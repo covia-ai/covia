@@ -1,0 +1,34 @@
+{
+	"name": "Delete a Kubernetes object",
+	"description": "Deletes one object. Deleting something already gone succeeds with deleted: false, so teardown can be repeated safely. Dependents (a Deployment's pods) go in the background by default; propagation foreground waits for them, orphan leaves them. Use dryRun: true to check without deleting.",
+	"operation": {
+		"adapter": "kubernetes:delete",
+		"readOnly": false,
+		"activityLabel": "Deleting a Kubernetes object",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"kind": { "type": "string", "description": "Kind of object" },
+				"name": { "type": "string", "description": "Object name, or kind/name" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace" },
+				"apiVersion": { "type": "string", "description": "Only to pick a version or group other than the cluster's preferred one" },
+				"propagation": { "type": "string", "enum": ["background", "foreground", "orphan"], "description": "What happens to dependents (default background)" },
+				"dryRun": { "type": "boolean", "description": "Check without deleting" }
+			},
+			"required": ["name"],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"kind": { "type": "string" },
+				"name": { "type": "string" },
+				"namespace": { "type": "string" },
+				"deleted": { "type": "boolean" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

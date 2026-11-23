@@ -1,0 +1,41 @@
+{
+	"name": "List Kubernetes objects",
+	"description": "Objects of one kind as the table kubectl prints (for pods: name, ready, status, restarts, age), in a namespace or across all of them. Narrow with labelSelector (\"app=web\") or fieldSelector (\"status.phase=Running\"). Pass full: true for the objects themselves instead of the table. Large lists come in pages: call again with continue.",
+	"operation": {
+		"adapter": "kubernetes:list",
+		"readOnly": true,
+		"activityLabel": "Listing Kubernetes objects",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"kind": { "type": "string", "description": "Kind of object: pods, deploy, Service, events, a custom resource's kind…" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace. \"all\" lists across namespaces" },
+				"allNamespaces": { "type": "boolean", "description": "List across every namespace you may reach" },
+				"labelSelector": { "type": "string", "description": "Label selector, such as app=web or tier in (front,back)" },
+				"fieldSelector": { "type": "string", "description": "Field selector, such as status.phase=Running or involvedObject.name=web-1" },
+				"limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Most items per page (default 100)" },
+				"continue": { "type": "string", "description": "The continue value of the previous page" },
+				"full": { "type": "boolean", "description": "Return the objects in full instead of the table" },
+				"apiVersion": { "type": "string", "description": "Only to pick a version or group other than the cluster's preferred one" }
+			},
+			"required": ["kind"],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"kind": { "type": "string" },
+				"apiVersion": { "type": "string" },
+				"namespace": { "type": "string" },
+				"count": { "type": "integer" },
+				"columns": { "type": "array", "items": { "type": "string" } },
+				"rows": { "type": "array", "items": { "type": "array" } },
+				"items": { "type": "array", "description": "With full: true, the objects" },
+				"continue": { "type": "string" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

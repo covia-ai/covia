@@ -1,0 +1,383 @@
+package covia.adapter.kubernetes;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.ServerSocket;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import convex.auth.ucan.Capability;
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.AVector;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
+import convex.core.lang.RT;
+import convex.core.util.JSON;
+import covia.exception.AuthException;
+import covia.exception.CapabilityDeniedException;
+import covia.exception.ConfigurationException;
+import covia.exception.ConflictException;
+import covia.exception.ForbiddenException;
+import covia.exception.InvalidInputException;
+import covia.exception.NotFoundException;
+import covia.exception.UnavailableException;
+import covia.grid.Job;
+import covia.grid.Status;
+import covia.test.IntegrationTest;
+import covia.venue.Config;
+import covia.venue.Engine;
+import covia.venue.RequestContext;
+
+/**
+ * The adapter against a venue engine and {@link FakeKubernetes}, a loopback
+ * stand-in for an API server: the operations, the owner's and the allow-list's
+ * bounds, outbound authority on each request, and how each status the
+ * cluster answers reaches an agent.
+ */
+@IntegrationTest
+class KubernetesAdapterTest {
+
+	private static final AString OWNER = Strings.create("did:test:kubernetes:owner");
+	private static final AString OTHER = Strings.create("did:test:kubernetes:other");
+	private static final RequestContext OWNER_CTX = RequestContext.of(OWNER);
+	private static final RequestContext OTHER_CTX = RequestContext.of(OTHER);
+
+	@TempDir static Path dir;
+	private static FakeKubernetes fake;
+	private static Engine engine;
+	private static KubernetesAdapter adapter;
+
+	@BeforeAll
+	static void boot() throws Exception {
+		fake = new FakeKubernetes();
+		Path good = fake.kubeconfig(dir, "good.yaml", FakeKubernetes.TOKEN, "shop");
+		Path badToken = fake.kubeconfig(dir, "bad-token.yaml", "wrong-token", "shop");
+		int closedPort;
+		try (ServerSocket s = new ServerSocket(0)) {
+			closedPort = s.getLocalPort();
+		}
+		Path unreachable = FakeKubernetes.writeKubeconfig(dir, "down.yaml", "http://127.0.0.1:" + closedPort, FakeKubernetes.TOKEN, "shop");
+
+		AMap<AString, ACell> clusters = Maps.of(
+			"dev", Maps.of("kubeconfig", good.toString(), "user", OWNER.toString(), "description", "Fake dev cluster"),
+			"limited", Maps.of("kubeconfig", good.toString(), "user", OWNER.toString(), "namespaces", Vectors.of("shop")),
+			"theirs", Maps.of("kubeconfig", good.toString(), "user", OTHER.toString()),
+			"badtoken", Maps.of("kubeconfig", badToken.toString(), "user", OWNER.toString()),
+			"down", Maps.of("kubeconfig", unreachable.toString(), "user", OWNER.toString()));
+		engine = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.ADAPTERS, Maps.of(Strings.create(KubernetesAdapter.NAME), Maps.of(KubernetesAdapter.K_CLUSTERS, clusters))));
+		adapter = new KubernetesAdapter();
+		engine.registerAdapter(adapter);
+		Engine.addDemoAssets(engine);
+
+		fake.put("""
+			{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop",
+			 "annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{...}"}},
+			 "spec":{"replicas":2,"selector":{"matchLabels":{"app":"web"}}},"status":{"readyReplicas":2}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-1","namespace":"shop","labels":{"app":"web"},
+			 "creationTimestamp":"2026-01-01T00:00:00Z"},
+			 "status":{"phase":"Running","containerStatuses":[{"name":"app","ready":true}]}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-2","namespace":"shop","labels":{"app":"web"},
+			 "creationTimestamp":"2026-01-02T00:00:00Z"},
+			 "status":{"phase":"Running","containerStatuses":[{"name":"app","ready":true}]}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Pod","metadata":{"name":"web-3","namespace":"shop","labels":{"app":"web"},
+			 "creationTimestamp":"2026-01-03T00:00:00Z"},"status":{"phase":"Pending"}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Pod","metadata":{"name":"cook-1","namespace":"kitchen"},"status":{"phase":"Running"}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Secret","metadata":{"name":"creds","namespace":"shop"},
+			 "type":"Opaque","data":{"password":"c2VjcmV0"}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"}}""");
+		fake.putLog("shop", "web-1", "one\ntwo\nthree\n");
+		fake.putLog("shop", "web-2", "newest pod\n");
+	}
+
+	@AfterAll
+	static void shutdown() {
+		engine.close();
+		fake.close();
+	}
+
+	private static AMap<AString, ACell> in(Object... kv) {
+		return Maps.of(kv);
+	}
+
+	private static String str(ACell cell, String... path) {
+		ACell v = cell;
+		for (String p : path) v = RT.getIn(v, Strings.create(p));
+		return v == null ? null : v.toString();
+	}
+
+	@Test
+	void operationsRunAsJobs() {
+		Job job = engine.jobs().invokeOperation("v/ops/kubernetes/get",
+			in("cluster", "dev", "kind", "deploy", "name", "web", "namespace", "shop"), OWNER_CTX);
+		ACell result = job.awaitResult(10_000);
+		assertEquals(Status.COMPLETE, job.getStatus(), job.getErrorMessage());
+		assertEquals("Deployment", str(result, "kind"));
+	}
+
+	@Test
+	void clustersShowsOnlyThoseTheCallerMayUse() {
+		ACell result = adapter.clusters(OWNER_CTX, null);
+		AVector<ACell> list = RT.ensureVector(RT.getIn(result, KubeFields.CLUSTERS));
+		String names = JSON.toString(list);
+		assertTrue(names.contains("\"dev\"") && names.contains("\"limited\""), names);
+		assertFalse(names.contains("\"theirs\""), names);
+		ACell dev = null;
+		ACell down = null;
+		for (long i = 0; i < list.count(); i++) {
+			if ("dev".equals(str(list.get(i), "name"))) dev = list.get(i);
+			if ("down".equals(str(list.get(i), "name"))) down = list.get(i);
+		}
+		assertEquals(FakeKubernetes.VERSION, str(dev, "version"));
+		assertEquals(CVMBool.TRUE, RT.getIn(dev, KubeFields.REACHABLE));
+		assertEquals("all", str(dev, "namespaces"));
+		assertEquals("shop", str(dev, "defaultNamespace"));
+		assertEquals(CVMBool.FALSE, RT.getIn(down, KubeFields.REACHABLE));
+		assertTrue(str(down, "error").contains("Could not reach cluster 'down'"), str(down, "error"));
+	}
+
+	@Test
+	void resourcesListsDiscoveredKindsWithoutSubresources() {
+		ACell result = adapter.resources(OWNER_CTX, in("cluster", "dev", "filter", "deploy"));
+		assertEquals("1", str(result, "count"));
+		AVector<ACell> rows = RT.ensureVector(RT.getIn(result, KubeFields.RESOURCES));
+		assertEquals("apps/v1", str(rows.get(0), "apiVersion"));
+		String all = adapter.resources(OWNER_CTX, in("cluster", "dev")).toString();
+		assertFalse(all.contains("pods/log"), all);
+	}
+
+	@Test
+	void getTakesKubectlNamesAndStripsBookkeeping() {
+		ACell web = adapter.get(OWNER_CTX, in("cluster", "dev", "name", "deployments.apps/web"));
+		assertEquals("web", str(web, "metadata", "name"));
+		assertNull(RT.getIn(web, KubeFields.METADATA, KubeFields.MANAGED_FIELDS));
+		assertNull(RT.getIn(web, KubeFields.METADATA, KubeFields.ANNOTATIONS), "kubectl's last-applied copy is dropped");
+		// The kubeconfig context's namespace is the default
+		assertEquals("Deployment", str(adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "deploy", "name", "web")), "kind"));
+	}
+
+	@Test
+	void getHidesSecretValues() {
+		ACell secret = adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "secret", "name", "creds"));
+		assertEquals(Views.HIDDEN.formatted(6), str(secret, "data", "password"));
+		assertFalse(secret.toString().contains("c2VjcmV0"));
+	}
+
+	@Test
+	void anUnknownKindNamesTheNearestKinds() {
+		InvalidInputException e = assertThrows(InvalidInputException.class,
+			() -> adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "Deploymnet", "name", "web")));
+		assertTrue(e.getMessage().contains("Deployment (apps/v1)"), e.getMessage());
+	}
+
+	@Test
+	void anUnknownFieldIsRefusedWithTheFieldsTaken() {
+		InvalidInputException e = assertThrows(InvalidInputException.class,
+			() -> adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespce", "shop")));
+		assertTrue(e.getMessage().contains("'namespace'"), e.getMessage());
+		// An alias is taken for its field
+		ACell rows = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "ns", "shop", "labels", "app=web"));
+		assertEquals("3", str(rows, "count"));
+	}
+
+	@Test
+	void listReturnsTheServersTable() {
+		ACell result = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "po", "namespace", "shop"));
+		assertEquals("[\"Name\",\"Status\",\"Age\"]", JSON.toString(RT.getIn(result, KubeFields.COLUMNS)), "wide columns are left out");
+		assertEquals("3", str(result, "count"));
+		ACell all = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespace", "all"));
+		assertEquals("Namespace", str(RT.ensureVector(RT.getIn(all, KubeFields.COLUMNS)).get(0)));
+		assertEquals("4", str(all, "count"));
+	}
+
+	@Test
+	void listFullReturnsCleanObjects() {
+		ACell result = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespace", "shop", "full", true));
+		AVector<ACell> items = RT.ensureVector(RT.getIn(result, KubeFields.ITEMS));
+		assertEquals(3, items.count());
+		assertEquals("Pod", str(items.get(0), "kind"));
+		assertNull(RT.getIn(items.get(0), KubeFields.METADATA, KubeFields.MANAGED_FIELDS));
+	}
+
+	@Test
+	void anEmptyListSaysSo() {
+		ACell result = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "configmaps", "namespace", "empty"));
+		assertEquals("0", str(result, "count"));
+		assertEquals(KubernetesAdapter.NOTE_EMPTY.formatted("configmaps", "in namespace \"empty\""), str(result, "note"));
+	}
+
+	@Test
+	void applyCreatesThenConfiguresAndRoundTripsWhatGetReturns() {
+		String yaml = """
+			apiVersion: v1
+			kind: ConfigMap
+			metadata:
+			  name: settings
+			data:
+			  mode: fast
+			  since: 2024-01-01
+			---
+			apiVersion: v1
+			kind: Namespace
+			metadata:
+			  name: fresh
+			""";
+		ACell first = adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", yaml, "namespace", "shop"));
+		AVector<ACell> applied = RT.ensureVector(RT.getIn(first, KubeFields.APPLIED));
+		assertEquals("Namespace", str(applied.get(0), "kind"), "namespaces go first");
+		assertEquals("created", str(applied.get(1), "result"));
+		assertEquals("2024-01-01", str(adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "settings")), "data", "since"),
+			"a YAML date stays text");
+		assertTrue(fake.requests().stream().anyMatch(r -> r.startsWith("PATCH") && r.contains("fieldManager=covia")));
+
+		AMap<AString, ACell> read = RT.castMap(adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "settings")));
+		AMap<AString, ACell> edited = read.assoc(KubeFields.DATA, Maps.of("mode", "slow"));
+		ACell second = adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", edited));
+		assertEquals("configured", str(RT.ensureVector(RT.getIn(second, KubeFields.APPLIED)).get(0), "result"));
+		String sent = fake.appliedBody("/api/v1/namespaces/shop/configmaps/settings");
+		assertFalse(sent.contains("resourceVersion") || sent.contains("\"uid\"") || sent.contains("creationTimestamp"), sent);
+		assertEquals("slow", str(adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "settings")), "data", "mode"));
+	}
+
+	@Test
+	void aDryRunChangesNothing() {
+		ACell result = adapter.apply(OWNER_CTX, in("cluster", "dev", "dryRun", true, "manifest",
+			Maps.of("apiVersion", "v1", "kind", "ConfigMap", "metadata", Maps.of("name", "draft", "namespace", "shop"))));
+		assertEquals("created (dry run)", str(RT.ensureVector(RT.getIn(result, KubeFields.APPLIED)).get(0), "result"));
+		assertThrows(NotFoundException.class, () -> adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "draft")));
+	}
+
+	@Test
+	void anInvalidObjectCarriesWhatKubernetesSaid() {
+		InvalidInputException e = assertThrows(InvalidInputException.class, () -> adapter.apply(OWNER_CTX, in("cluster", "dev",
+			"manifest", Maps.of("apiVersion", "apps/v1", "kind", "Deployment", "metadata", Maps.of("name", "broken")))));
+		assertTrue(e.getMessage().contains("Kubernetes says:") && e.getMessage().contains("spec.selector"), e.getMessage());
+	}
+
+	@Test
+	void aFailedApplySaysWhatWasAppliedAndWhatWasNot() {
+		String yaml = """
+			apiVersion: v1
+			kind: ConfigMap
+			metadata: {name: before}
+			---
+			apiVersion: apps/v1
+			kind: Deployment
+			metadata: {name: broken}
+			---
+			apiVersion: v1
+			kind: ConfigMap
+			metadata: {name: after}
+			""";
+		InvalidInputException e = assertThrows(InvalidInputException.class,
+			() -> adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", yaml)));
+		assertTrue(e.getMessage().contains(KubernetesAdapter.APPLIED_BEFORE.formatted("ConfigMap \"before\" in namespace \"shop\"")), e.getMessage());
+		assertTrue(e.getMessage().contains("Not attempted: ConfigMap \"after\""), e.getMessage());
+	}
+
+	@Test
+	void aConflictSuggestsForce() {
+		ConflictException e = assertThrows(ConflictException.class, () -> adapter.apply(OWNER_CTX, in("cluster", "dev",
+			"manifest", Maps.of("apiVersion", "v1", "kind", "ConfigMap",
+				"metadata", Maps.of("name", "contested", "annotations", Maps.of("fake/conflict", "yes"))))));
+		assertTrue(e.getMessage().contains("force: true"), e.getMessage());
+	}
+
+	@Test
+	void deleteIsSafeToRepeat() {
+		adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest",
+			Maps.of("apiVersion", "v1", "kind", "ConfigMap", "metadata", Maps.of("name", "doomed"))));
+		ACell first = adapter.delete(OWNER_CTX, in("cluster", "dev", "name", "configmap/doomed"));
+		assertEquals(CVMBool.TRUE, RT.getIn(first, KubeFields.DELETED));
+		ACell again = adapter.delete(OWNER_CTX, in("cluster", "dev", "name", "configmap/doomed"));
+		assertEquals(CVMBool.FALSE, RT.getIn(again, KubeFields.DELETED));
+		assertTrue(str(again, "note").contains("nothing to delete"), str(again, "note"));
+	}
+
+	@Test
+	void logsTailAPodOrFindAWorkloadsNewestReadyPod() {
+		ACell tail = adapter.logs(OWNER_CTX, in("cluster", "dev", "pod", "web-1", "tail", "2"));
+		assertEquals("two\nthree\n", str(tail, "log"));
+		assertEquals("2", str(tail, "lines"));
+
+		ACell chosen = adapter.logs(OWNER_CTX, in("cluster", "dev", "pod", "deployment/web"));
+		assertEquals("web-2", str(chosen, "pod"), "the newest ready pod, not the newer pending one");
+		assertEquals("[\"web-1\",\"web-3\"]", JSON.toString(RT.getIn(chosen, KubeFields.OTHER_PODS)));
+		assertTrue(fake.requests().stream().anyMatch(r -> r.contains("/pods/web-2/log") && r.contains("limitBytes=")));
+	}
+
+	@Test
+	void sinceTakesDurations() {
+		assertEquals("600", KubernetesAdapter.since(Strings.create("10m")));
+		assertEquals("45", KubernetesAdapter.since(convex.core.data.prim.CVMLong.create(45)));
+		assertThrows(InvalidInputException.class, () -> KubernetesAdapter.since(Strings.create("soon")));
+	}
+
+	@Test
+	void anotherUsersClusterNeedsTheirDelegation() {
+		assertThrows(AuthException.class, () -> adapter.get(OTHER_CTX, in("cluster", "dev", "kind", "deploy", "name", "web")));
+		assertThrows(AuthException.class, () -> adapter.get(OWNER_CTX, in("cluster", "theirs", "kind", "deploy", "name", "web")));
+		InvalidInputException e = assertThrows(InvalidInputException.class,
+			() -> adapter.get(OWNER_CTX, in("kind", "deploy", "name", "web")));
+		assertTrue(e.getMessage().contains("dev") && !e.getMessage().contains("theirs"), e.getMessage());
+	}
+
+	@Test
+	void theAllowListBoundsEveryCaller() {
+		ForbiddenException ns = assertThrows(ForbiddenException.class,
+			() -> adapter.list(OWNER_CTX, in("cluster", "limited", "kind", "pods", "namespace", "kitchen")));
+		assertTrue(ns.getMessage().contains("\"kitchen\""), ns.getMessage());
+		assertThrows(ForbiddenException.class, () -> adapter.list(OWNER_CTX, in("cluster", "limited", "kind", "nodes")));
+		ACell all = adapter.list(OWNER_CTX, in("cluster", "limited", "kind", "pods", "allNamespaces", true));
+		assertEquals("3", str(all, "count"), "only the allowed namespace is listed");
+	}
+
+	@Test
+	void eachRequestNeedsTheCallersOutboundAuthority() {
+		RequestContext noEgress = OWNER_CTX.withCaps(Vectors.of(
+			Capability.create(Strings.create(OWNER + "/kubernetes/dev"), KubernetesAdapter.ABILITY_READ)));
+		assertThrows(CapabilityDeniedException.class,
+			() -> adapter.get(noEgress, in("cluster", "dev", "kind", "deploy", "name", "web")));
+	}
+
+	@Test
+	void clusterRefusalsAreTypedAndQuoted() {
+		ForbiddenException rbac = assertThrows(ForbiddenException.class,
+			() -> adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespace", FakeKubernetes.LOCKED_NAMESPACE)));
+		assertTrue(rbac.getMessage().contains("RBAC") && rbac.getMessage().contains("Kubernetes says:"), rbac.getMessage());
+
+		NotFoundException missing = assertThrows(NotFoundException.class,
+			() -> adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "nothing-here")));
+		assertTrue(missing.getMessage().contains("has no ConfigMap \"nothing-here\""), missing.getMessage());
+
+		ConfigurationException token = assertThrows(ConfigurationException.class,
+			() -> adapter.get(OWNER_CTX, in("cluster", "badtoken", "kind", "cm", "name", "x")));
+		assertTrue(token.getMessage().contains("credentials"), token.getMessage());
+
+		UnavailableException down = assertThrows(UnavailableException.class,
+			() -> adapter.get(OWNER_CTX, in("cluster", "down", "kind", "cm", "name", "x")));
+		assertNotNull(down.getMessage());
+		assertInstanceOf(UnavailableException.class, down);
+	}
+}

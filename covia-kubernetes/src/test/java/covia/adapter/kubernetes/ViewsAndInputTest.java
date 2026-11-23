@@ -1,0 +1,85 @@
+package covia.adapter.kubernetes;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.lang.RT;
+import convex.core.util.JSON;
+import covia.exception.InvalidInputException;
+
+/** Small helpers: how objects and tables are shown, how input is read, how a cluster's refusal is quoted. */
+class ViewsAndInputTest {
+
+	@Test
+	void cleanHidesSecretValuesAndBookkeeping() {
+		AMap<AString, ACell> secret = RT.castMap(JSON.parse("""
+			{"kind":"Secret","metadata":{"name":"s","managedFields":[{}]},
+			 "data":{"token":"c2VjcmV0"},"stringData":{"plain":"abc"}}"""));
+		AMap<AString, ACell> shown = Views.clean(secret);
+		assertNull(RT.getIn(shown, "metadata", "managedFields"));
+		assertEquals(Strings.create(Views.HIDDEN.formatted(6)), RT.getIn(shown, "data", "token"));
+		assertEquals(Strings.create(Views.HIDDEN.formatted(3)), RT.getIn(shown, "stringData", "plain"));
+	}
+
+	@Test
+	void aTableKeepsDefaultColumnsAndAddsTheNamespaceWhenSpanning() {
+		ACell table = JSON.parse("""
+			{"kind":"Table","metadata":{"continue":"next-page"},
+			 "columnDefinitions":[{"name":"Name","priority":0},{"name":"IP","priority":1},{"name":"Age","priority":0}],
+			 "rows":[{"cells":["web-1","10.0.0.1","5d"],"object":{"metadata":{"name":"web-1","namespace":"shop"}}}]}""");
+		Views.Table spanning = Views.table(table, true);
+		assertEquals("[\"Namespace\",\"Name\",\"Age\"]", JSON.toString(spanning.columns()));
+		assertEquals("[[\"shop\",\"web-1\",\"5d\"]]", JSON.toString(spanning.rows()));
+		assertEquals("next-page", spanning.next());
+		assertEquals("[\"Name\",\"Age\"]", JSON.toString(Views.table(table, false).columns()));
+	}
+
+	@Test
+	void aPlainListBecomesANameAndCreationTable() {
+		ACell list = JSON.parse("{\"items\":[{\"metadata\":{\"name\":\"a\",\"creationTimestamp\":\"2026-01-01T00:00:00Z\"}}]}");
+		assertEquals("[[\"a\",\"2026-01-01T00:00:00Z\"]]", JSON.toString(Views.fromList(list, false).rows()));
+	}
+
+	@Test
+	void inputTakesAliasesAndTextNumbers() {
+		KubeInput in = KubeInput.read("op", Maps.of("ns", "shop", "tail", "20", "dryRun", "true"),
+			List.of("namespace", "tail", "dryRun"));
+		assertEquals("shop", in.string("namespace"));
+		assertEquals(20, in.integer("tail", 1, 100));
+		assertTrue(in.flag("dryRun"));
+		assertThrows(InvalidInputException.class, () -> in.integer("tail", 1, 10));
+	}
+
+	@Test
+	void inputRefusesUnknownAndDoubledFields() {
+		InvalidInputException unknown = assertThrows(InvalidInputException.class,
+			() -> KubeInput.read("op", Maps.of("namespce", "x"), List.of("namespace", "kind")));
+		assertEquals(KubeInput.UNKNOWN_FIELD.formatted("op", "namespce", " (did you mean 'namespace'?)", "namespace, kind"),
+			unknown.getMessage());
+		InvalidInputException doubled = assertThrows(InvalidInputException.class,
+			() -> KubeInput.read("op", Maps.of("namespace", "a", "ns", "b"), List.of("namespace")));
+		assertTrue(doubled.getMessage().contains("'namespace'") && doubled.getMessage().contains("'ns'"), doubled.getMessage());
+		assertThrows(InvalidInputException.class, () -> KubeInput.read("op", Strings.create("text"), List.of()));
+	}
+
+	@Test
+	void theClustersMessageIsQuoted() {
+		assertEquals(KubeClient.SAYS.formatted("pods \"x\" not found"),
+			KubeClient.says("{\"kind\":\"Status\",\"message\":\"pods \\\"x\\\" not found\"}"));
+		assertEquals(KubeClient.SAYS.formatted("spec.selector: Required value"),
+			KubeClient.says("{\"kind\":\"Status\",\"details\":{\"causes\":[{\"field\":\"spec.selector\",\"message\":\"Required value\"}]}}"));
+		assertEquals(KubeClient.SAYS.formatted("upstream down"), KubeClient.says("upstream down"));
+		assertEquals("", KubeClient.says(""));
+	}
+}

@@ -1,0 +1,694 @@
+package covia.adapter.kubernetes;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.AVector;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
+import convex.core.data.prim.CVMLong;
+import convex.core.lang.RT;
+import convex.core.util.JSON;
+import covia.adapter.AAdapter;
+import covia.exception.AuthException;
+import covia.exception.ConfigurationException;
+import covia.exception.ConflictException;
+import covia.exception.CoviaException;
+import covia.exception.ForbiddenException;
+import covia.exception.InvalidInputException;
+import covia.exception.NotFoundException;
+import covia.exception.ResponseException;
+import covia.exception.UnavailableException;
+import covia.exception.UnsupportedException;
+import covia.venue.RequestContext;
+import io.kubernetes.client.openapi.Pair;
+
+/**
+ * Kubernetes adapter: lets agents inspect and manage workloads on clusters
+ * the venue operator has declared ({@code adapters.kubernetes.clusters}).
+ *
+ * <p>The operations are built for agents rather than as a full API: kinds
+ * may be named as kubectl names them, a single cluster need not be named,
+ * lists come back as kubectl's compact table, objects come back without the
+ * server's bookkeeping and with Secret values hidden, and a failure says what
+ * was attempted, why it failed in the venue's words, and then what the
+ * cluster said.</p>
+ *
+ * <p>Authority: {@code kubernetes/read} or {@code kubernetes/write} on
+ * {@code <owner>/kubernetes/<cluster>/<namespace>} for objects in a
+ * namespace and {@code <owner>/kubernetes/<cluster>} for cluster-wide ones
+ * (which also covers every namespace), plus the caller's outbound HTTP
+ * authority for the cluster's API server on each request. A cluster's
+ * {@code namespaces} allow-list bounds every caller. See {@link ClusterSpec}.</p>
+ */
+public class KubernetesAdapter extends AAdapter implements AutoCloseable {
+
+	public static final String NAME = "kubernetes";
+
+	/** Read objects, lists, kinds and logs. */
+	public static final AString ABILITY_READ = Strings.intern("kubernetes/read");
+	/** Apply and delete objects. */
+	public static final AString ABILITY_WRITE = Strings.intern("kubernetes/write");
+
+	static final AString K_CLUSTERS = Strings.intern("clusters");
+	private static final AString K_ENABLED = Strings.intern("enabled");
+	private static final Set<AString> KNOWN_KEYS = Set.of(K_CLUSTERS, K_ENABLED);
+
+	/** Refusals of the {@code adapters.kubernetes} settings. */
+	public static final String UNKNOWN_SETTING = "adapters.kubernetes: unknown setting %s (known: clusters, enabled)";
+	public static final String CLUSTERS_NOT_OBJECT = "adapters.kubernetes.clusters must be an object of cluster name -> settings";
+
+	/** Refusals of a call. */
+	public static final String NO_CLUSTERS = "This venue has no Kubernetes clusters configured (adapters.kubernetes.clusters)";
+	public static final String CLUSTER_REQUIRED = "cluster is required: you may use several clusters here (%s)";
+	public static final String UNKNOWN_CLUSTER = "This venue has no Kubernetes cluster named '%s' that you may use (%s)";
+	public static final String NAMESPACE_OUT_OF_REACH = "Cluster '%s' is limited to namespaces %s, so namespace \"%s\" is out of reach";
+	public static final String CLUSTER_SCOPE_OUT_OF_REACH = "Cluster '%s' is limited to namespaces %s, so cluster-wide objects such as %s are out of reach";
+	public static final String BAD_NAMESPACE = "namespace \"%s\" is not a valid namespace name (lowercase letters, digits and '-', at most 63)";
+	public static final String BAD_NAME = "\"%s\" is not a valid Kubernetes object name";
+	public static final String NAME_REQUIRED = "name is required: the name of the %s to %s. To see the %s there, use kubernetes:list";
+	public static final String KIND_TWICE = "kind is \"%s\" but name \"%s\" names another kind; give the kind once";
+	public static final String POD_REQUIRED = "pod is required: a pod's name, or a workload as kind/name such as deployment/web";
+	public static final String NO_SELECTOR = "%s has no label selector to find its pods by; name a pod instead";
+	public static final String NO_PODS = "%s has no pods (selector %s)";
+	public static final String BAD_SINCE = "since must be a duration such as 30s, 10m, 2h or 1d, or a number of seconds";
+	public static final String BAD_PROPAGATION = "propagation must be background, foreground or orphan";
+	public static final String APPLIED_BEFORE = " Applied before the failure: %s.";
+	public static final String NOT_ATTEMPTED = " Not attempted: %s.";
+
+	/** Notes in results. */
+	public static final String NOTE_EMPTY = "No %s %s.";
+	public static final String NOTE_MORE = "More items exist: call again with continue set to this result's continue value.";
+	public static final String NOTE_NO_CLUSTERS = "You may not use any of this venue's Kubernetes clusters.";
+	public static final String NOTE_ABSENT = "%s was not there, so there was nothing to delete.";
+	public static final String NOTE_DELETING = "Kubernetes accepted the deletion; dependent objects and finalizers may take a moment to finish.";
+	public static final String NOTE_DRY_RUN = "Dry run: the cluster checked the request and changed nothing.";
+	public static final String NOTE_EMPTY_LOG = "The container has written nothing%s.";
+	public static final String NOTE_TRUNCATED = "The log was cut at %d bytes; use tail or since to read less.";
+	public static final String NOTE_CHOSEN_POD = "Read pod %s of %s; its other pods are in otherPods.";
+
+	static final int DEFAULT_LIST_LIMIT = 100;
+	static final int MAX_LIST_LIMIT = 500;
+	static final int DEFAULT_TAIL = 200;
+	static final int MAX_TAIL = 10_000;
+	static final int LOG_LIMIT_BYTES = 256 * 1024;
+
+	private static final List<String> RESOURCES_FIELDS = List.of("cluster", "filter", "refresh");
+	private static final List<String> GET_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion");
+	private static final List<String> LIST_FIELDS = List.of("cluster", "kind", "namespace", "allNamespaces",
+		"labelSelector", "fieldSelector", "limit", "continue", "full", "apiVersion");
+	private static final List<String> LOGS_FIELDS = List.of("cluster", "pod", "kind", "name", "namespace",
+		"container", "tail", "since", "previous", "timestamps");
+	private static final List<String> APPLY_FIELDS = List.of("cluster", "manifest", "namespace", "dryRun", "force");
+	private static final List<String> DELETE_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion",
+		"propagation", "dryRun");
+
+	private static final Pattern DURATION = Pattern.compile("(\\d{1,9})\\s*([smhd]?)");
+	/** Kinds whose pods {@code logs} finds through {@code spec.selector}. */
+	private static final Set<String> SELECTOR_KINDS = Set.of("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet",
+		"Job", "ReplicationController", "Service");
+
+	private volatile Map<String, KubeClient> clusters = Map.of();
+
+	@Override
+	public String getName() {
+		return NAME;
+	}
+
+	@Override
+	public String getDescription() {
+		return "Inspects and manages workloads on the Kubernetes clusters the venue operator has declared: "
+			+ "discover kinds, get and list objects, read pod logs, apply manifests and delete objects.";
+	}
+
+	@Override
+	protected void installAssets() {
+		for (String op : List.of("clusters", "resources", "get", "list", "logs", "apply", "delete")) {
+			installAsset("kubernetes/" + op, "/adapters/kubernetes/" + op + ".json");
+		}
+		installSkill("adapters/kubernetes", "/adapters/kubernetes/skill.json");
+	}
+
+	// ------------------------------------------------------------ configuration
+
+	@Override
+	public void configure(AMap<AString, ACell> config, boolean strict) {
+		if (config == null) config = Maps.empty();
+		if (strict) {
+			for (long i = 0; i < config.count(); i++) {
+				ACell k = config.entryAt(i).getKey();
+				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
+					throw new ConfigurationException(UNKNOWN_SETTING.formatted(k));
+				}
+			}
+		}
+		AMap<AString, ACell> declared = Maps.empty();
+		ACell cell = config.get(K_CLUSTERS);
+		if (cell != null) {
+			declared = RT.castMap(cell);
+			if (declared == null) throw new ConfigurationException(CLUSTERS_NOT_OBJECT);
+		}
+		List<ClusterSpec> specs = new ArrayList<>();
+		for (long i = 0; i < declared.count(); i++) {
+			var e = declared.entryAt(i);
+			specs.add(ClusterSpec.parse(String.valueOf(e.getKey()), e.getValue(), strict));
+		}
+		Map<String, KubeClient> previous = clusters;
+		Map<String, KubeClient> next = new LinkedHashMap<>();
+		for (ClusterSpec spec : specs) {
+			KubeClient existing = previous.get(spec.name());
+			next.put(spec.name(), existing != null && existing.spec.equals(spec) ? existing : new KubeClient(spec, () -> engine));
+		}
+		clusters = Map.copyOf(next);
+		for (KubeClient old : previous.values()) {
+			if (next.get(old.spec.name()) != old) old.close();
+		}
+	}
+
+	@Override
+	public void close() {
+		for (KubeClient c : clusters.values()) c.close();
+	}
+
+	// ------------------------------------------------------------ dispatch
+
+	@Override
+	public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		String op = getSubOperation(meta);
+		Function<ACell, ACell> work = switch (op == null ? "" : op) {
+			case "clusters" -> in -> clusters(ctx, in);
+			case "resources" -> in -> resources(ctx, in);
+			case "get" -> in -> get(ctx, in);
+			case "list" -> in -> list(ctx, in);
+			case "logs" -> in -> logs(ctx, in);
+			case "apply" -> in -> apply(ctx, in);
+			case "delete" -> in -> delete(ctx, in);
+			default -> throw new UnsupportedException("Unsupported Kubernetes operation: " + op);
+		};
+		return CompletableFuture.supplyAsync(() -> work.apply(input), VIRTUAL_EXECUTOR);
+	}
+
+	// ------------------------------------------------------------ authority
+
+	private AString resource(ClusterSpec spec, String namespace) {
+		String base = spec.userDID(engine) + "/kubernetes/" + spec.name();
+		return Strings.create(namespace == null ? base : base + "/" + namespace);
+	}
+
+	private void require(RequestContext ctx, KubeClient c, String namespace, AString ability) {
+		engine.requireLocalAccess(ctx, resource(c.spec, namespace), ability);
+	}
+
+	private boolean may(RequestContext ctx, KubeClient c, String namespace, AString ability) {
+		try {
+			require(ctx, c, namespace, ability);
+			return true;
+		} catch (AuthException e) {
+			return false;
+		}
+	}
+
+	/** Whether the caller holds either ability on the cluster or on any namespace it is likely to use there. */
+	private boolean mayUse(RequestContext ctx, KubeClient c) {
+		List<String> scopes = new ArrayList<>();
+		scopes.add(null);
+		scopes.add(c.spec.defaultNamespace());
+		scopes.addAll(c.spec.namespaces());
+		for (String ns : scopes) {
+			if (may(ctx, c, ns, ABILITY_READ) || may(ctx, c, ns, ABILITY_WRITE)) return true;
+		}
+		return false;
+	}
+
+	/** Refuses a caller with no grant on the cluster before anything is sent to it, discovery included. */
+	private KubeClient usable(RequestContext ctx, KubeClient c) {
+		if (!mayUse(ctx, c)) require(ctx, c, null, ABILITY_READ);
+		return c;
+	}
+
+	/** The cluster a call names, or the one it may mean when it names none, once the caller may use it. */
+	private KubeClient cluster(RequestContext ctx, String name) {
+		Map<String, KubeClient> all = clusters;
+		if (all.isEmpty()) throw new UnsupportedException(NO_CLUSTERS);
+		if (name != null && all.containsKey(name)) return usable(ctx, all.get(name));
+		if (name == null && all.size() == 1) return usable(ctx, all.values().iterator().next());
+		List<String> usable = new ArrayList<>();
+		for (KubeClient c : all.values()) if (mayUse(ctx, c)) usable.add(c.spec.name());
+		String choices = usable.isEmpty() ? "none you may use" : String.join(", ", usable);
+		if (name != null) throw new InvalidInputException(UNKNOWN_CLUSTER.formatted(name, choices));
+		if (usable.size() == 1) return all.get(usable.get(0));
+		throw new InvalidInputException(CLUSTER_REQUIRED.formatted(choices));
+	}
+
+	/**
+	 * The namespace a call on {@code type} acts in (null for a cluster-wide
+	 * kind), once the caller's authority and the cluster's allow-list admit it.
+	 */
+	private String target(RequestContext ctx, KubeClient c, ResourceType type, String requested, AString ability) {
+		if (!type.namespaced()) {
+			require(ctx, c, null, ability);
+			if (!c.spec.reachesClusterScope()) {
+				throw new ForbiddenException(CLUSTER_SCOPE_OUT_OF_REACH.formatted(c.spec.name(), c.spec.namespaces(), type.kind()));
+			}
+			return null;
+		}
+		String ns = requested != null ? requested : c.spec.defaultNamespace();
+		checkNamespace(ns);
+		require(ctx, c, ns, ability);
+		if (!c.spec.allows(ns)) {
+			throw new ForbiddenException(NAMESPACE_OUT_OF_REACH.formatted(c.spec.name(), c.spec.namespaces(), ns));
+		}
+		return ns;
+	}
+
+	static void checkNamespace(String ns) {
+		if (!ClusterSpec.NAMESPACE.matcher(ns).matches()) throw new InvalidInputException(BAD_NAMESPACE.formatted(ns));
+	}
+
+	static void checkName(String name) {
+		if (name.length() > 253 || name.equals(".") || name.equals("..") || !name.matches("[^/%?#\\s]+")) {
+			throw new InvalidInputException(BAD_NAME.formatted(name));
+		}
+	}
+
+	/** A kind and name, where the name may carry the kind as {@code kind/name}. */
+	record Named(String kind, String name) {
+		static Named of(String kind, String name) {
+			if (name == null || !name.contains("/")) return new Named(kind, name);
+			int slash = name.indexOf('/');
+			String k = name.substring(0, slash);
+			String n = name.substring(slash + 1);
+			if (kind != null && !kind.equalsIgnoreCase(k)) throw new InvalidInputException(KIND_TWICE.formatted(kind, name));
+			return new Named(kind != null ? kind : k, n.isEmpty() ? null : n);
+		}
+	}
+
+	// ------------------------------------------------------------ operations
+
+	ACell clusters(RequestContext ctx, ACell input) {
+		KubeInput.read("kubernetes:clusters", input, List.of());
+		AVector<ACell> out = Vectors.empty();
+		for (KubeClient c : clusters.values()) {
+			if (!mayUse(ctx, c)) continue;
+			ClusterSpec s = c.spec;
+			AMap<AString, ACell> entry = Maps.of(
+				KubeFields.NAME, Strings.create(s.name()),
+				KubeFields.DEFAULT_NAMESPACE, Strings.create(s.defaultNamespace()),
+				KubeFields.NAMESPACES, s.namespaces().isEmpty() ? KubeFields.ALL : strings(s.namespaces()));
+			if (s.description() != null) entry = entry.assoc(KubeFields.DESCRIPTION, Strings.create(s.description()));
+			try {
+				String version = c.version(ctx);
+				entry = entry.assoc(KubeFields.REACHABLE, CVMBool.TRUE).assoc(KubeFields.SERVER, Strings.create(c.serverOrigin()));
+				if (version != null) entry = entry.assoc(KubeFields.VERSION, Strings.create(version));
+			} catch (CoviaException e) {
+				entry = entry.assoc(KubeFields.REACHABLE, CVMBool.FALSE).assoc(KubeFields.ERROR, Strings.create(e.getMessage()));
+			}
+			out = out.conj(entry);
+		}
+		AMap<AString, ACell> result = Maps.of(KubeFields.CLUSTERS, out);
+		if (out.isEmpty()) result = result.assoc(KubeFields.NOTE, Strings.create(clusters.isEmpty() ? NO_CLUSTERS : NOTE_NO_CLUSTERS));
+		return result;
+	}
+
+	ACell resources(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:resources", input, RESOURCES_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		String filter = in.string("filter");
+		String f = filter == null ? null : filter.toLowerCase(Locale.ROOT);
+		AVector<ACell> rows = Vectors.empty();
+		for (ResourceType t : c.catalog(ctx, in.flag("refresh")).types()) {
+			if (f != null && !(t.kind().toLowerCase(Locale.ROOT).contains(f) || t.plural().contains(f)
+					|| t.group().contains(f) || t.shortNames().contains(f))) continue;
+			AMap<AString, ACell> row = Maps.of(
+				KubeFields.KIND, Strings.create(t.kind()),
+				KubeFields.API_VERSION, Strings.create(t.apiVersion()),
+				KubeFields.NAME, Strings.create(t.plural()),
+				KubeFields.NAMESPACED, CVMBool.create(t.namespaced()));
+			if (!t.shortNames().isEmpty()) row = row.assoc(KubeFields.SHORT_NAMES, strings(t.shortNames()));
+			rows = rows.conj(row);
+		}
+		return Maps.of(KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.COUNT, CVMLong.create(rows.count()), KubeFields.RESOURCES, rows);
+	}
+
+	ACell get(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:get", input, GET_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		Named named = Named.of(in.string("kind"), in.string("name"));
+		ResourceType type = c.resolve(ctx, named.kind(), in.string("apiVersion"));
+		String ns = target(ctx, c, type, in.string("namespace"), ABILITY_READ);
+		if (named.name() == null) throw new InvalidInputException(NAME_REQUIRED.formatted(type.kind(), "read", type.plural()));
+		checkName(named.name());
+		String action = "get " + Text.object(type.kind(), named.name(), ns);
+		ACell object = c.getJson(ctx, type.objectPath(ns, named.name()), null, null, action);
+		AMap<AString, ACell> map = RT.castMap(object);
+		return map == null ? object : Views.clean(map);
+	}
+
+	ACell list(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:list", input, LIST_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		ResourceType type = c.resolve(ctx, in.string("kind"), in.string("apiVersion"));
+		String requested = in.string("namespace");
+		boolean all = in.flag("allNamespaces") || "*".equals(requested) || "all".equalsIgnoreCase(String.valueOf(requested));
+		if (all) requested = null;
+		boolean full = in.flag("full");
+		Integer limitIn = in.integer("limit", 1, MAX_LIST_LIMIT);
+		int limit = limitIn == null ? DEFAULT_LIST_LIMIT : limitIn;
+		List<Pair> query = KubeClient.query(
+			"labelSelector", in.string("labelSelector"),
+			"fieldSelector", in.string("fieldSelector"),
+			"limit", Integer.toString(limit),
+			"continue", in.string("continue"));
+
+		AMap<AString, ACell> result = Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.KIND, Strings.create(type.kind()),
+			KubeFields.API_VERSION, Strings.create(type.apiVersion()));
+		String where;
+		List<String> namespaces = new ArrayList<>();   // one list call per entry; null entry = whole cluster
+		if (!type.namespaced()) {
+			target(ctx, c, type, null, ABILITY_READ);
+			namespaces.add(null);
+			where = "on the cluster";
+		} else if (all && c.spec.reachesClusterScope()) {
+			require(ctx, c, null, ABILITY_READ);
+			namespaces.add(null);
+			result = result.assoc(KubeFields.ALL_NAMESPACES, CVMBool.TRUE);
+			where = "in any namespace";
+		} else if (all) {
+			for (String ns : c.spec.namespaces()) {
+				require(ctx, c, ns, ABILITY_READ);
+				namespaces.add(ns);
+			}
+			result = result.assoc(KubeFields.NAMESPACES, strings(c.spec.namespaces()));
+			where = "in namespaces " + c.spec.namespaces();
+		} else {
+			String ns = target(ctx, c, type, requested, ABILITY_READ);
+			namespaces.add(ns);
+			result = result.assoc(KubeFields.NAMESPACE, Strings.create(ns));
+			where = "in namespace \"" + ns + "\"";
+		}
+		boolean spanning = (type.namespaced() && namespaces.size() == 1 && namespaces.get(0) == null) || namespaces.size() > 1;
+		String action = "list " + type.plural() + " " + where;
+
+		if (full) {
+			AVector<ACell> items = Vectors.empty();
+			String next = null;
+			for (String ns : namespaces) {
+				ACell list = c.getJson(ctx, type.collectionPath(ns), query, null, action);
+				AVector<ACell> found = RT.ensureVector(RT.getIn(list, KubeFields.ITEMS));
+				if (found != null) for (long i = 0; i < found.count(); i++) {
+					AMap<AString, ACell> item = RT.castMap(found.get(i));
+					if (item == null) continue;
+					// List items carry no kind or apiVersion of their own
+					item = item.assoc(KubeFields.API_VERSION, Strings.create(type.apiVersion()))
+						.assoc(KubeFields.KIND, Strings.create(type.kind()));
+					items = items.conj(Views.clean(item));
+				}
+				if (namespaces.size() == 1) next = Manifests.str(RT.getIn(list, KubeFields.METADATA, KubeFields.CONTINUE));
+			}
+			result = result.assoc(KubeFields.COUNT, CVMLong.create(items.count())).assoc(KubeFields.ITEMS, items);
+			return finishList(result, items.count(), next, type, where);
+		}
+		Views.Table table = null;
+		for (String ns : namespaces) {
+			ACell answer = c.getJson(ctx, type.collectionPath(ns), query, KubeClient.TABLE_TYPE, action);
+			Views.Table t = "Table".equals(Manifests.str(RT.getIn(answer, KubeFields.KIND)))
+				? Views.table(answer, spanning) : Views.fromList(answer, spanning);
+			table = table == null ? t : table.plus(t);
+		}
+		String next = namespaces.size() == 1 ? table.next() : null;
+		result = result.assoc(KubeFields.COUNT, CVMLong.create(table.rows().count()))
+			.assoc(KubeFields.COLUMNS, table.columns()).assoc(KubeFields.ROWS, table.rows());
+		return finishList(result, table.rows().count(), next, type, where);
+	}
+
+	private static ACell finishList(AMap<AString, ACell> result, long count, String next, ResourceType type, String where) {
+		if (next != null) {
+			result = result.assoc(KubeFields.CONTINUE, Strings.create(next)).assoc(KubeFields.NOTE, Strings.create(NOTE_MORE));
+		} else if (count == 0) {
+			result = result.assoc(KubeFields.NOTE, Strings.create(NOTE_EMPTY.formatted(type.plural(), where)));
+		}
+		return result;
+	}
+
+	ACell logs(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:logs", input, LOGS_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		String podIn = in.string("pod");
+		Named named = podIn != null ? Named.of(in.string("kind"), podIn) : Named.of(in.string("kind"), in.string("name"));
+		if (named.name() == null) throw new InvalidInputException(POD_REQUIRED);
+		checkName(named.name());
+		ResourceType podType = c.resolve(ctx, "Pod", "v1");
+		String ns = target(ctx, c, podType, in.string("namespace"), ABILITY_READ);
+
+		String pod = named.name();
+		AVector<ACell> others = Vectors.empty();
+		String workload = null;
+		if (named.kind() != null) {
+			ResourceType type = c.resolve(ctx, named.kind(), null);
+			if (!type.kind().equals("Pod")) {
+				workload = Text.object(type.kind(), named.name(), ns);
+				List<String> pods = podsOf(ctx, c, type, ns, named.name(), workload);
+				pod = pods.get(0);
+				for (int i = 1; i < pods.size(); i++) others = others.conj(Strings.create(pods.get(i)));
+			}
+		}
+		Integer tailIn = in.integer("tail", 1, MAX_TAIL);
+		int tail = tailIn == null ? DEFAULT_TAIL : tailIn;
+		String container = in.string("container");
+		boolean previous = in.flag("previous");
+		List<Pair> query = KubeClient.query(
+			"container", container,
+			"tailLines", Integer.toString(tail),
+			"sinceSeconds", since(in.raw("since")),
+			"previous", previous ? "true" : null,
+			"timestamps", in.flag("timestamps") ? "true" : null,
+			"limitBytes", Integer.toString(LOG_LIMIT_BYTES));
+		String action = "read the logs of " + Text.object("pod", pod, ns);
+		KubeClient.Answer answer = c.send(ctx, "GET", "/api/v1/namespaces/" + ns + "/pods/" + pod + "/log",
+			query, null, null, "text/plain", action);
+		byte[] bytes = answer.body() == null ? new byte[0] : answer.body();
+		String log = new String(bytes, StandardCharsets.UTF_8);
+		long lines = log.isEmpty() ? 0 : log.lines().count();
+
+		AMap<AString, ACell> result = Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.NAMESPACE, Strings.create(ns),
+			KubeFields.POD, Strings.create(pod),
+			KubeFields.LINES, CVMLong.create(lines),
+			KubeFields.LOG, Strings.create(log));
+		if (container != null) result = result.assoc(KubeFields.CONTAINER, Strings.create(container));
+		List<String> notes = new ArrayList<>();
+		if (bytes.length >= LOG_LIMIT_BYTES) {
+			result = result.assoc(KubeFields.TRUNCATED, CVMBool.TRUE);
+			notes.add(NOTE_TRUNCATED.formatted(LOG_LIMIT_BYTES));
+		}
+		if (log.isEmpty()) notes.add(NOTE_EMPTY_LOG.formatted(previous ? " in its previous run" : ""));
+		if (!others.isEmpty()) {
+			result = result.assoc(KubeFields.OTHER_PODS, others);
+			notes.add(NOTE_CHOSEN_POD.formatted(pod, workload));
+		}
+		if (!notes.isEmpty()) result = result.assoc(KubeFields.NOTE, Strings.create(String.join(" ", notes)));
+		return result;
+	}
+
+	/** The pods a workload selects, the one to read first: running and ready, newest first. */
+	private List<String> podsOf(RequestContext ctx, KubeClient c, ResourceType type, String ns, String name, String described) {
+		if (!type.namespaced() || !SELECTOR_KINDS.contains(type.kind())) {
+			throw new InvalidInputException(NO_SELECTOR.formatted(described));
+		}
+		ACell object = c.getJson(ctx, type.objectPath(ns, name), null, null, "get " + described);
+		AMap<AString, ACell> labels = "Service".equals(type.kind())
+			? RT.castMap(RT.getIn(object, KubeFields.SPEC, KubeFields.SELECTOR))
+			: RT.castMap(RT.getIn(object, KubeFields.SPEC, KubeFields.SELECTOR, KubeFields.MATCH_LABELS));
+		if (labels == null || labels.isEmpty()) throw new InvalidInputException(NO_SELECTOR.formatted(described));
+		List<String> terms = new ArrayList<>();
+		for (long i = 0; i < labels.count(); i++) {
+			var e = labels.entryAt(i);
+			terms.add(e.getKey() + "=" + e.getValue());
+		}
+		String selector = String.join(",", terms);
+		ACell list = c.getJson(ctx, "/api/v1/namespaces/" + ns + "/pods", KubeClient.query("labelSelector", selector),
+			null, "list the pods of " + described);
+		AVector<ACell> items = RT.ensureVector(RT.getIn(list, KubeFields.ITEMS));
+		record Candidate(String name, boolean ready, String created) {}
+		List<Candidate> candidates = new ArrayList<>();
+		if (items != null) for (long i = 0; i < items.count(); i++) {
+			ACell p = items.get(i);
+			String podName = Manifests.str(RT.getIn(p, KubeFields.METADATA, KubeFields.NAME));
+			if (podName == null) continue;
+			String created = Manifests.str(RT.getIn(p, KubeFields.METADATA, KubeFields.CREATION_TIMESTAMP));
+			candidates.add(new Candidate(podName, running(p), created == null ? "" : created));
+		}
+		if (candidates.isEmpty()) throw new NotFoundException(NO_PODS.formatted(described, selector), described);
+		candidates.sort((a, b) -> a.ready() != b.ready() ? (a.ready() ? -1 : 1) : b.created().compareTo(a.created()));
+		List<String> out = new ArrayList<>();
+		for (Candidate cand : candidates) out.add(cand.name());
+		return out;
+	}
+
+	/** Whether a pod is running with every container ready. */
+	private static boolean running(ACell pod) {
+		if (!"Running".equals(Manifests.str(RT.getIn(pod, KubeFields.STATUS, KubeFields.PHASE)))) return false;
+		AVector<ACell> statuses = RT.ensureVector(RT.getIn(pod, KubeFields.STATUS, KubeFields.CONTAINER_STATUSES));
+		if (statuses == null) return false;
+		for (long i = 0; i < statuses.count(); i++) {
+			if (!(RT.getIn(statuses.get(i), KubeFields.READY) instanceof CVMBool b) || !b.booleanValue()) return false;
+		}
+		return true;
+	}
+
+	/** {@code since} as seconds: a number, or a duration such as {@code 10m}. */
+	static String since(ACell cell) {
+		if (cell == null) return null;
+		String text = cell instanceof CVMLong n ? n.toString() : cell instanceof AString s ? s.toString().trim() : null;
+		if (text == null) throw new InvalidInputException(BAD_SINCE);
+		Matcher m = DURATION.matcher(text.toLowerCase(Locale.ROOT));
+		if (!m.matches()) throw new InvalidInputException(BAD_SINCE);
+		long n = Long.parseLong(m.group(1));
+		long seconds = switch (m.group(2)) {
+			case "m" -> n * 60;
+			case "h" -> n * 3600;
+			case "d" -> n * 86400;
+			default -> n;
+		};
+		if (seconds < 1) throw new InvalidInputException(BAD_SINCE);
+		return Long.toString(seconds);
+	}
+
+	ACell apply(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:apply", input, APPLY_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		List<AMap<AString, ACell>> objects = Manifests.read(in.raw("manifest"));
+		String namespaceIn = in.string("namespace");
+		boolean dryRun = in.flag("dryRun");
+		boolean force = in.flag("force");
+
+		// Everything is resolved and authorised before anything is sent
+		record Planned(ResourceType type, String namespace, String name, AMap<AString, ACell> body) {
+			String described() {
+				return Text.object(type.kind(), name, namespace);
+			}
+		}
+		List<Planned> plan = new ArrayList<>();
+		for (AMap<AString, ACell> o : objects) {
+			String apiVersion = Manifests.str(o.get(KubeFields.API_VERSION));
+			ResourceType type = c.resolve(ctx, Manifests.kindOf(o), apiVersion);
+			String name = Manifests.nameOf(o);
+			checkName(name);
+			String own = Manifests.namespaceOf(o);
+			String ns = target(ctx, c, type, own != null ? own : namespaceIn, ABILITY_WRITE);
+			plan.add(new Planned(type, ns, name, Manifests.forApply(o, ns)));
+		}
+
+		AVector<ACell> applied = Vectors.empty();
+		List<String> done = new ArrayList<>();
+		for (int i = 0; i < plan.size(); i++) {
+			Planned p = plan.get(i);
+			List<Pair> query = KubeClient.query(
+				"fieldManager", KubeClient.FIELD_MANAGER,
+				"force", force ? "true" : null,
+				"dryRun", dryRun ? "All" : null);
+			KubeClient.Answer answer;
+			try {
+				answer = c.send(ctx, "PATCH", p.type().objectPath(p.namespace(), p.name()), query,
+					JSON.toString(p.body()).getBytes(StandardCharsets.UTF_8), KubeClient.APPLY_TYPE, KubeClient.JSON_TYPE,
+					"apply " + p.described());
+			} catch (RuntimeException e) {
+				if (done.isEmpty()) throw e;
+				List<String> rest = new ArrayList<>();
+				for (int j = i + 1; j < plan.size(); j++) rest.add(plan.get(j).described());
+				String context = APPLIED_BEFORE.formatted(String.join(", ", done))
+					+ (rest.isEmpty() ? "" : NOT_ATTEMPTED.formatted(String.join(", ", rest)));
+				throw withContext(e, context);
+			}
+			String outcome = answer.status() == 201 ? "created" : "configured";
+			AMap<AString, ACell> entry = Maps.of(
+				KubeFields.KIND, Strings.create(p.type().kind()),
+				KubeFields.NAME, Strings.create(p.name()),
+				KubeFields.RESULT, Strings.create(dryRun ? outcome + " (dry run)" : outcome));
+			if (p.namespace() != null) entry = entry.assoc(KubeFields.NAMESPACE, Strings.create(p.namespace()));
+			applied = applied.conj(entry);
+			done.add(p.described());
+		}
+		AMap<AString, ACell> result = Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.APPLIED, applied);
+		if (dryRun) result = result.assoc(KubeFields.DRY_RUN, CVMBool.TRUE).assoc(KubeFields.NOTE, Strings.create(NOTE_DRY_RUN));
+		return result;
+	}
+
+	/** {@code e} with {@code context} added to its message, as the same kind of failure. */
+	static RuntimeException withContext(RuntimeException e, String context) {
+		String m = e.getMessage() + context;
+		if (e instanceof InvalidInputException) return new InvalidInputException(m, e);
+		if (e instanceof ForbiddenException) return new ForbiddenException(m, e);
+		if (e instanceof NotFoundException nf) return new NotFoundException(m, nf.getRef());
+		if (e instanceof ConflictException) return new ConflictException(m);
+		if (e instanceof UnavailableException) return new UnavailableException(m, e);
+		if (e instanceof ConfigurationException) return new ConfigurationException(m, e);
+		if (e instanceof UnsupportedException) return new UnsupportedException(m);
+		if (e instanceof ResponseException) return new ResponseException(m, e);
+		return e;
+	}
+
+	ACell delete(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:delete", input, DELETE_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		Named named = Named.of(in.string("kind"), in.string("name"));
+		ResourceType type = c.resolve(ctx, named.kind(), in.string("apiVersion"));
+		String ns = target(ctx, c, type, in.string("namespace"), ABILITY_WRITE);
+		if (named.name() == null) throw new InvalidInputException(NAME_REQUIRED.formatted(type.kind(), "delete", type.plural()));
+		checkName(named.name());
+		String propagation = propagation(in.string("propagation"));
+		boolean dryRun = in.flag("dryRun");
+		String described = Text.object(type.kind(), named.name(), ns);
+		AMap<AString, ACell> result = Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.KIND, Strings.create(type.kind()),
+			KubeFields.NAME, Strings.create(named.name()));
+		if (ns != null) result = result.assoc(KubeFields.NAMESPACE, Strings.create(ns));
+		try {
+			c.send(ctx, "DELETE", type.objectPath(ns, named.name()),
+				KubeClient.query("propagationPolicy", propagation, "dryRun", dryRun ? "All" : null),
+				null, null, KubeClient.JSON_TYPE, "delete " + described);
+		} catch (NotFoundException absent) {
+			return result.assoc(KubeFields.DELETED, CVMBool.FALSE)
+				.assoc(KubeFields.NOTE, Strings.create(NOTE_ABSENT.formatted(described)));
+		}
+		return result.assoc(KubeFields.DELETED, CVMBool.create(!dryRun))
+			.assoc(KubeFields.NOTE, Strings.create(dryRun ? NOTE_DRY_RUN : NOTE_DELETING));
+	}
+
+	static String propagation(String value) {
+		if (value == null) return "Background";
+		return switch (value.toLowerCase(Locale.ROOT)) {
+			case "background" -> "Background";
+			case "foreground" -> "Foreground";
+			case "orphan" -> "Orphan";
+			default -> throw new InvalidInputException(BAD_PROPAGATION);
+		};
+	}
+
+	private static AVector<ACell> strings(List<String> values) {
+		AVector<ACell> out = Vectors.empty();
+		for (String v : values) out = out.conj(Strings.create(v));
+		return out;
+	}
+}

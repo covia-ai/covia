@@ -1,0 +1,145 @@
+<project xmlns="https://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="https://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>ai.covia</groupId>
+		<artifactId>covia</artifactId>
+		<version>0.13.0-SNAPSHOT</version>
+	</parent>
+	<artifactId>covia-kubernetes</artifactId>
+
+	<name>Covia Kubernetes Module</name>
+	<description>Kubernetes adapter for Covia venues: lets agents inspect and manage workloads on operator-declared clusters. Packaged as a loadable venue module (the shaded -module.jar), not part of covia.jar.</description>
+
+	<!-- Not under the EPL: this module has its own licence (LICENSE in this folder). -->
+	<licenses>
+		<license>
+			<name>Covia Licence</name>
+			<url>https://github.com/covia-ai/covia/blob/develop/covia-kubernetes/LICENSE</url>
+		</license>
+	</licenses>
+
+	<properties>
+		<covia.module.name>covia.kubernetes</covia.module.name>
+	</properties>
+
+	<dependencies>
+		<!-- The venue SPI — provided by the loading venue, never bundled -->
+		<dependency>
+			<groupId>ai.covia</groupId>
+			<artifactId>venue</artifactId>
+			<version>${project.version}</version>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.kubernetes</groupId>
+			<artifactId>client-java</artifactId>
+			<version>${kubernetes.client.version}</version>
+		</dependency>
+
+		<!-- Testing -->
+		<dependency>
+			<groupId>ai.covia</groupId>
+			<artifactId>venue</artifactId>
+			<version>${project.version}</version>
+			<type>test-jar</type>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter-api</artifactId>
+			<version>${junit.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter-engine</artifactId>
+			<version>${junit.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.platform</groupId>
+			<artifactId>junit-platform-launcher</artifactId>
+			<version>${junit.version}</version>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-failsafe-plugin</artifactId>
+				<configuration>
+					<systemPropertyVariables>
+						<covia.module.jar>${project.build.directory}/${project.build.finalName}-module.jar</covia.module.jar>
+						<covia.venue.jar>${project.parent.basedir}/venue/target/covia.jar</covia.venue.jar>
+						<covia.test.classes>${project.build.testOutputDirectory}</covia.test.classes>
+					</systemPropertyVariables>
+				</configuration>
+				<executions>
+					<execution>
+						<goals>
+							<goal>integration-test</goal>
+							<goal>verify</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-shade-plugin</artifactId>
+				<version>3.6.2</version>
+				<executions>
+					<execution>
+						<phase>package</phase>
+						<goals>
+							<goal>shade</goal>
+						</goals>
+						<configuration>
+							<!-- -module.jar is a GitHub Releases artifact, never attached. -->
+							<outputFile>${project.build.directory}/${project.build.finalName}-module.jar</outputFile>
+							<createDependencyReducedPom>false</createDependencyReducedPom>
+							<artifactSet>
+								<excludes>
+									<!-- Covia, Convex and logging come from the venue -->
+									<exclude>ai.covia:venue</exclude>
+									<exclude>ai.covia:covia-core</exclude>
+									<exclude>world.convex:*</exclude>
+									<exclude>org.slf4j:*</exclude>
+									<exclude>ch.qos.logback:*</exclude>
+									<!-- Libraries covia.jar already ships: the module uses the venue's copy -->
+									<exclude>com.google.code.gson:*</exclude>
+									<exclude>com.fasterxml.jackson.core:*</exclude>
+									<exclude>com.fasterxml.jackson.datatype:*</exclude>
+									<exclude>com.google.protobuf:*</exclude>
+									<exclude>org.bouncycastle:*</exclude>
+									<exclude>org.jetbrains.kotlin:*</exclude>
+									<exclude>org.jetbrains:annotations</exclude>
+									<exclude>com.google.errorprone:*</exclude>
+									<exclude>jakarta.annotation:*</exclude>
+								</excludes>
+							</artifactSet>
+							<filters>
+								<filter>
+									<artifact>*:*</artifact>
+									<excludes>
+										<exclude>module-info.class</exclude>
+										<exclude>META-INF/*.SF</exclude>
+										<exclude>META-INF/*.DSA</exclude>
+										<exclude>META-INF/*.RSA</exclude>
+										<exclude>META-INF/versions/*/module-info.class</exclude>
+									</excludes>
+								</filter>
+							</filters>
+							<transformers>
+								<transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+							</transformers>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+</project>

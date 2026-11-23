@@ -1,0 +1,36 @@
+{
+	"name": "List Kubernetes clusters",
+	"description": "The Kubernetes clusters on this venue you may use: name, description, default namespace, the namespaces the venue may reach there (\"all\" or a list), and whether the cluster answers now, with its version. Clusters are declared by the venue operator; start here to find a cluster name.",
+	"operation": {
+		"adapter": "kubernetes:clusters",
+		"readOnly": true,
+		"activityLabel": "Listing Kubernetes clusters",
+		"input": {
+			"type": "object",
+			"properties": {},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"clusters": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"name": { "type": "string" },
+							"description": { "type": "string" },
+							"defaultNamespace": { "type": "string" },
+							"namespaces": { "description": "\"all\", or the namespaces the venue may reach" },
+							"reachable": { "type": "boolean" },
+							"server": { "type": "string", "description": "The API server's origin" },
+							"version": { "type": "string" },
+							"error": { "type": "string", "description": "Why the cluster could not be reached" }
+						}
+					}
+				},
+				"note": { "type": "string" }
+			}
+		}
+	}
+}
