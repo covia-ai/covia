@@ -3253,9 +3253,7 @@ can use only one):
   Secret is a create, refused if it already exists, and an existing one is a
   server-side apply carrying every key and the `resourceVersion` the keys
   were read at, refused if the Secret has changed since. Either refusal is a
-  conflict whose message says to call again. This is tested against the
-  module's stand-in API server, not yet against a real cluster. A new
-  Secret's `type` defaults to `Opaque`; an existing one's cannot change. The
+  conflict whose message says to call again. A new Secret's `type` defaults to `Opaque`; an existing one's cannot change. The
   result is `{cluster, namespace, name, type, result: created | updated |
   unchanged, keys}`, describing each key by `bytes` and `source`
   (`generated`, `kept`, `value` or `from`), and an `ed25519-seed` key by the

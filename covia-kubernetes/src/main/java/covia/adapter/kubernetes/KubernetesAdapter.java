@@ -706,7 +706,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	 * taken from the caller's own secret store, and says what it holds without
 	 * showing a value. The cluster is the only store: keys already there are
 	 * kept, generated keys are made again only when {@code rotate} names
-	 * them, and nothing is written when nothing changes.
+	 * them, and nothing is written when nothing changes. A write never
+	 * replaces what another writer did after the Secret was read.
 	 */
 	ACell secret(RequestContext ctx, ACell input) {
 		KubeInput in = KubeInput.read("kubernetes:secret", input, SECRET_FIELDS);
