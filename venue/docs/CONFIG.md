@@ -3188,7 +3188,7 @@ context's namespace (or the pod's, in-cluster) when the allow-list admits it,
 else the first allowed namespace, else `default`.
 
 **Authority.** `kubernetes/read` (get, list, logs, kinds) and
-`kubernetes/write` (apply, delete) on `<owner>/kubernetes/<cluster>/<namespace>`
+`kubernetes/write` (apply, delete, secret) on `<owner>/kubernetes/<cluster>/<namespace>`
 for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
 cluster-wide objects, which also covers every namespace; `kubernetes` covers
 both abilities. A caller with no grant anywhere on a cluster is refused before
@@ -3235,6 +3235,27 @@ can use only one):
 - `delete {kind, name, namespace?, propagation?, dryRun?}` — background
   propagation by default. Deleting an object that is not there succeeds with
   `deleted: false`.
+- `secret {name, namespace?, type?, generate?, values?, from?, rotate?}` —
+  creates or updates a Secret without its values passing through the caller.
+  Each of `generate`, `values` and `from` maps Secret keys to what goes in
+  them, and a key may appear in only one. `generate` makes a value in the
+  venue: `password` (32 letters and digits), `token` (32 random bytes as hex)
+  or `ed25519-seed` (a seed as hex, the form of a venue's `seed` setting).
+  `values` stores text the caller gives. `from` copies one of the caller's
+  own secrets (`s/NAME`), resolved with `secret/use` for the API server as
+  destination; another principal's secret is refused, since a value in a
+  Secret can be read back from the cluster. The cluster is the only store:
+  nothing is kept in the venue or written to a secret store. Keys already in
+  the Secret are kept, a generated key is made again only when `rotate` names
+  it (`true` for all), and nothing is written when nothing changes. The write
+  is a server-side apply carrying every key and the `resourceVersion` the
+  keys were read at, so a change in between is refused rather than
+  overwritten. A new Secret's `type` defaults to `Opaque`; an existing one's
+  cannot change. The result is `{cluster, namespace, name, type, result:
+  created | updated | unchanged, keys}`, describing each key by `bytes` and
+  `source` (`generated`, `kept`, `value` or `from`), and an `ed25519-seed`
+  key by the `accountKey` and `did` its seed makes, reported again whenever
+  the seed is kept. No value is ever returned.
 
 Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
 `deploy`, `deployments`, `deployments.apps`) and a name may carry its kind

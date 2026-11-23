@@ -2,6 +2,10 @@ package covia.adapter.kubernetes;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,6 +24,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
+import convex.core.data.prim.CVMDouble;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
@@ -34,6 +39,7 @@ import covia.exception.NotFoundException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.venue.Engine;
 import covia.venue.RequestContext;
 import io.kubernetes.client.openapi.Pair;
 
@@ -87,6 +93,18 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	public static final String NO_PODS = "%s has no pods (selector %s)";
 	public static final String BAD_SINCE = "since must be a duration such as 30s, 10m, 2h or 1d, or a number of seconds";
 	public static final String BAD_PROPAGATION = "propagation must be background, foreground or orphan";
+	public static final String SECRET_NAME_REQUIRED = "name is required: the name of the Secret to create or update";
+	public static final String SECRET_EMPTY = "give at least one of generate, values or from: the keys to set in the Secret";
+	public static final String NOT_KEY_MAP = "%s must be an object of Secret key -> %s";
+	public static final String BAD_KEY = "\"%s\" is not a valid Secret key (letters, digits, '-', '_' and '.')";
+	public static final String KEY_TWICE = "key \"%s\" is given in more than one of generate, values and from";
+	public static final String UNKNOWN_GENERATOR = "generate.%s: no kind of value \"%s\"%s. Kinds: %s";
+	public static final String BAD_ROTATE = "rotate must be true or a list of keys named in generate";
+	public static final String ROTATE_NOT_GENERATED = "rotate names \"%s\", which generate does not; only generated keys are rotated";
+	public static final String FROM_NOT_REF = "from.%s must name one of your secrets as s/NAME";
+	public static final String FROM_OWN_ONLY = "from.%s names %s, which is not in your own secret store; a value put in a Secret can be read back from the cluster, so only your own secrets are taken";
+	public static final String FROM_MISSING = "from.%s names %s, but your secret store has no such secret";
+	public static final String TYPE_FIXED = "%s is of type %s, and a Secret's type cannot change (asked for %s)";
 	public static final String APPLIED_BEFORE = " Applied before the failure: %s.";
 	public static final String NOT_ATTEMPTED = " Not attempted: %s.";
 
@@ -116,6 +134,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	private static final List<String> APPLY_FIELDS = List.of("cluster", "manifest", "namespace", "dryRun", "force");
 	private static final List<String> DELETE_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion",
 		"propagation", "dryRun");
+	static final List<String> SECRET_FIELDS = List.of("cluster", "name", "namespace", "type", "generate", "values",
+		"from", "rotate");
 
 	private static final Pattern DURATION = Pattern.compile("(\\d{1,9})\\s*([smhd]?)");
 	/** Kinds whose pods {@code logs} finds through {@code spec.selector}. */
@@ -137,7 +157,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 
 	@Override
 	protected void installAssets() {
-		for (String op : List.of("clusters", "resources", "get", "list", "logs", "apply", "delete")) {
+		for (String op : List.of("clusters", "resources", "get", "list", "logs", "apply", "delete", "secret")) {
 			installAsset("kubernetes/" + op, "/adapters/kubernetes/" + op + ".json");
 		}
 		installSkill("adapters/kubernetes", "/adapters/kubernetes/skill.json");
@@ -174,7 +194,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			KubeClient existing = previous.get(spec.name());
 			next.put(spec.name(), existing != null && existing.spec.equals(spec) ? existing : new KubeClient(spec, () -> engine));
 		}
-		clusters = java.util.Collections.unmodifiableMap(next);
+		clusters = Collections.unmodifiableMap(next);
 		for (KubeClient old : previous.values()) {
 			if (next.get(old.spec.name()) != old) old.close();
 		}
@@ -198,6 +218,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			case "logs" -> in -> logs(ctx, in);
 			case "apply" -> in -> apply(ctx, in);
 			case "delete" -> in -> delete(ctx, in);
+			case "secret" -> in -> secret(ctx, in);
 			default -> throw new UnsupportedException("Unsupported Kubernetes operation: " + op);
 		};
 		return CompletableFuture.supplyAsync(() -> work.apply(input), VIRTUAL_EXECUTOR);
@@ -678,6 +699,164 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		}
 		return result.assoc(KubeFields.DELETED, CVMBool.create(!dryRun))
 			.assoc(KubeFields.NOTE, Strings.create(dryRun ? NOTE_DRY_RUN : NOTE_DELETING));
+	}
+
+	/**
+	 * Creates or updates a Secret from values made in the venue, given, or
+	 * taken from the caller's own secret store, and says what it holds without
+	 * showing a value. The cluster is the only store: keys already there are
+	 * kept, generated keys are made again only when {@code rotate} names
+	 * them, and nothing is written when nothing changes.
+	 */
+	ACell secret(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:secret", input, SECRET_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		String name = in.string("name");
+		if (name == null) throw new InvalidInputException(SECRET_NAME_REQUIRED);
+		checkName(name);
+		Map<String, String> generate = keyMap(in.raw("generate"), "generate", "kind of value");
+		Map<String, String> values = keyMap(in.raw("values"), "values", "text");
+		Map<String, String> from = keyMap(in.raw("from"), "from", "s/NAME");
+		if (generate.isEmpty() && values.isEmpty() && from.isEmpty()) throw new InvalidInputException(SECRET_EMPTY);
+		Set<String> seen = new HashSet<>();
+		for (Map<String, String> m : List.of(generate, values, from)) for (String k : m.keySet()) {
+			if (!seen.add(k)) throw new InvalidInputException(KEY_TWICE.formatted(k));
+		}
+		for (var e : generate.entrySet()) {
+			if (!Secrets.KINDS.contains(e.getValue())) {
+				String hint = KubeInput.suggestion(e.getValue(), Secrets.KINDS);
+				throw new InvalidInputException(UNKNOWN_GENERATOR.formatted(e.getKey(), e.getValue(),
+					hint == null ? "" : " (did you mean " + hint + "?)", String.join(", ", Secrets.KINDS)));
+			}
+		}
+		Set<String> rotate = rotate(in.raw("rotate"), generate.keySet());
+
+		ResourceType type = c.resolve(ctx, "Secret", "v1");
+		String ns = target(ctx, c, type, in.string("namespace"), ABILITY_WRITE);
+		String described = Text.object("Secret", name, ns);
+		String path = type.objectPath(ns, name);
+
+		// From the caller's own store only, checked and resolved before anything is read or written
+		Map<String, byte[]> taken = new TreeMap<>();
+		for (var e : from.entrySet()) {
+			String ref = e.getValue();
+			if (!Engine.isSecretRef(ref)) throw new InvalidInputException(FROM_NOT_REF.formatted(e.getKey()));
+			if (!engine.isOwnSecretRef(ref, ctx)) throw new ForbiddenException(FROM_OWN_ONLY.formatted(e.getKey(), ref));
+			String value = engine.resolveSecret(ref, ctx, c.url(path));
+			if (value == null) throw new InvalidInputException(FROM_MISSING.formatted(e.getKey(), ref));
+			taken.put(e.getKey(), value.getBytes(StandardCharsets.UTF_8));
+		}
+
+		AMap<AString, ACell> existing = null;
+		try {
+			existing = RT.castMap(c.getJson(ctx, path, null, null, "get " + described));
+		} catch (NotFoundException absent) {
+			// A new Secret
+		}
+		String existingType = existing == null ? null : Manifests.str(existing.get(KubeFields.TYPE));
+		String requestedType = in.string("type");
+		if (existingType != null && requestedType != null && !requestedType.equals(existingType)) {
+			throw new InvalidInputException(TYPE_FIXED.formatted(described, existingType, requestedType));
+		}
+		String secretType = existingType != null ? existingType : requestedType != null ? requestedType : "Opaque";
+
+		Map<String, byte[]> data = new TreeMap<>();
+		AMap<AString, ACell> current = existing == null ? null : RT.castMap(existing.get(KubeFields.DATA));
+		if (current != null) for (long i = 0; i < current.count(); i++) {
+			var e = current.entryAt(i);
+			if (e.getValue() instanceof AString b64) data.put(e.getKey().toString(), Base64.getDecoder().decode(b64.toString()));
+		}
+		Map<String, String> sources = new TreeMap<>();
+		boolean changed = existing == null;
+		for (var e : values.entrySet()) {
+			byte[] bytes = e.getValue().getBytes(StandardCharsets.UTF_8);
+			changed |= !Arrays.equals(data.put(e.getKey(), bytes), bytes);
+			sources.put(e.getKey(), "value");
+		}
+		for (var e : taken.entrySet()) {
+			changed |= !Arrays.equals(data.put(e.getKey(), e.getValue()), e.getValue());
+			sources.put(e.getKey(), "from");
+		}
+		for (var e : generate.entrySet()) {
+			if (data.containsKey(e.getKey()) && !rotate.contains(e.getKey())) {
+				sources.put(e.getKey(), "kept");
+				continue;
+			}
+			data.put(e.getKey(), Secrets.generate(e.getValue()));
+			sources.put(e.getKey(), "generated");
+			changed = true;
+		}
+
+		String outcome = existing == null ? "created" : changed ? "updated" : "unchanged";
+		if (changed) {
+			AMap<AString, ACell> encoded = Maps.empty();
+			for (var e : data.entrySet()) {
+				encoded = encoded.assoc(Strings.create(e.getKey()), Strings.create(Base64.getEncoder().encodeToString(e.getValue())));
+			}
+			AMap<AString, ACell> meta = Maps.of(KubeFields.NAME, Strings.create(name), KubeFields.NAMESPACE, Strings.create(ns));
+			// The values kept were read at this version: a change in between is refused, not overwritten
+			ACell version = existing == null ? null : RT.getIn(existing, KubeFields.METADATA, KubeFields.RESOURCE_VERSION);
+			if (version != null) meta = meta.assoc(KubeFields.RESOURCE_VERSION, version);
+			AMap<AString, ACell> body = Maps.of(
+				KubeFields.API_VERSION, Strings.create("v1"),
+				KubeFields.KIND, Strings.create("Secret"),
+				KubeFields.METADATA, meta,
+				KubeFields.TYPE, Strings.create(secretType),
+				KubeFields.DATA, encoded);
+			c.send(ctx, "PATCH", path, KubeClient.query("fieldManager", KubeClient.FIELD_MANAGER, "force", "true"),
+				JSON.toString(body).getBytes(StandardCharsets.UTF_8), KubeClient.APPLY_TYPE, KubeClient.JSON_TYPE,
+				"write " + described);
+		}
+
+		AMap<AString, ACell> keys = Maps.empty();
+		for (var e : data.entrySet()) {
+			String source = sources.getOrDefault(e.getKey(), "kept");
+			keys = keys.assoc(Strings.create(e.getKey()), Secrets.describe(e.getValue(), source, generate.get(e.getKey())));
+		}
+		return Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.NAMESPACE, Strings.create(ns),
+			KubeFields.NAME, Strings.create(name),
+			KubeFields.TYPE, Strings.create(secretType),
+			KubeFields.RESULT, Strings.create(outcome),
+			KubeFields.KEYS, keys);
+	}
+
+	/** An object of Secret key to text, empty when absent. */
+	private static Map<String, String> keyMap(ACell cell, String field, String what) {
+		Map<String, String> out = new TreeMap<>();
+		if (cell == null) return out;
+		AMap<AString, ACell> map = RT.castMap(cell);
+		if (map == null) throw new InvalidInputException(NOT_KEY_MAP.formatted(field, what));
+		for (long i = 0; i < map.count(); i++) {
+			var e = map.entryAt(i);
+			String key = String.valueOf(e.getKey());
+			if (!Secrets.KEY.matcher(key).matches()) throw new InvalidInputException(BAD_KEY.formatted(key));
+			ACell v = e.getValue();
+			String text = v instanceof AString s ? s.toString() : (v instanceof CVMLong || v instanceof CVMDouble
+				|| v instanceof CVMBool) ? v.toString() : null;
+			if (text == null) throw new InvalidInputException(NOT_KEY_MAP.formatted(field, what));
+			out.put(key, text);
+		}
+		return out;
+	}
+
+	/** The generated keys to make again: all of them for {@code true}, else those listed. */
+	private static Set<String> rotate(ACell cell, Set<String> generated) {
+		if (cell == null || cell == CVMBool.FALSE) return Set.of();
+		if (cell == CVMBool.TRUE) return generated;
+		List<String> listed = new ArrayList<>();
+		if (cell instanceof AString s) listed.add(s.toString());
+		else if (cell instanceof AVector<?> v) {
+			for (long i = 0; i < v.count(); i++) {
+				if (!(v.get(i) instanceof AString s)) throw new InvalidInputException(BAD_ROTATE);
+				listed.add(s.toString());
+			}
+		} else {
+			throw new InvalidInputException(BAD_ROTATE);
+		}
+		for (String k : listed) if (!generated.contains(k)) throw new InvalidInputException(ROTATE_NOT_GENERATED.formatted(k));
+		return Set.copyOf(listed);
 	}
 
 	static String propagation(String value) {

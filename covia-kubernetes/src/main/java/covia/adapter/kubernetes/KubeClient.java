@@ -188,6 +188,12 @@ final class KubeClient implements AutoCloseable {
 		}
 	}
 
+	/** The full URL of {@code path} on the API server, for checks that need the destination. */
+	String url(String path) {
+		String base = api().getBasePath();
+		return (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + path;
+	}
+
 	/** The path part of the API server's URL, without a trailing slash: empty unless it sits behind a proxy path. */
 	private static String basePath(ApiClient client) {
 		String raw = java.net.URI.create(client.getBasePath()).getRawPath();

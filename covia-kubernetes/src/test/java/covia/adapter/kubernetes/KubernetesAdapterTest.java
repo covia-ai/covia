@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterAll;
@@ -15,8 +17,13 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.google.gson.JsonObject;
+
 import convex.auth.ucan.Capability;
+import convex.auth.ucan.UCAN;
+import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
+import convex.core.data.Blob;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
@@ -104,6 +111,9 @@ class KubernetesAdapterTest {
 			{"apiVersion":"v1","kind":"Pod","metadata":{"name":"cook-1","namespace":"kitchen"},"status":{"phase":"Running"}}""");
 		fake.put("""
 			{"apiVersion":"v1","kind":"Secret","metadata":{"name":"creds","namespace":"shop"},
+			 "type":"Opaque","data":{"password":"c2VjcmV0"}}""");
+		fake.put("""
+			{"apiVersion":"v1","kind":"Secret","metadata":{"name":"legacy","namespace":"shop"},
 			 "type":"Opaque","data":{"password":"c2VjcmV0"}}""");
 		fake.put("""
 			{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"}}""");
@@ -327,6 +337,93 @@ class KubernetesAdapterTest {
 		assertEquals("web-2", str(chosen, "pod"), "the newest ready pod, not the newer pending one");
 		assertEquals("[\"web-1\",\"web-3\"]", JSON.toString(RT.getIn(chosen, KubeFields.OTHER_PODS)));
 		assertTrue(fake.requests().stream().anyMatch(r -> r.contains("/pods/web-2/log") && r.contains("limitBytes=")));
+	}
+
+	/** A key's value as the cluster stores it. */
+	private static String stored(String secret, String key) {
+		JsonObject o = fake.object("/api/v1/namespaces/shop/secrets/" + secret);
+		return new String(Base64.getDecoder().decode(o.getAsJsonObject("data").get(key).getAsString()), StandardCharsets.UTF_8);
+	}
+
+	@Test
+	void secretValuesAreGeneratedInTheVenueAndNeverShown() {
+		AMap<AString, ACell> generate = Maps.of("seed", "ed25519-seed", "password", "password");
+		ACell first = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "venue3-identity", "generate", generate));
+		assertEquals("created", str(first, "result"));
+		String seed = stored("venue3-identity", "seed");
+		String did = str(first, "keys", "seed", "did");
+		assertEquals(UCAN.toDIDKey(AKeyPair.create(Blob.fromHex(seed)).getAccountKey()).toString(), did, "the did:key the stored seed makes");
+		assertEquals("64", str(first, "keys", "seed", "bytes"));
+		assertEquals("32", str(first, "keys", "password", "bytes"));
+		assertEquals("generated", str(first, "keys", "password", "source"));
+		assertFalse(JSON.toString(first).contains(seed) || JSON.toString(first).contains(stored("venue3-identity", "password")));
+
+		ACell again = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "venue3-identity", "generate", generate));
+		assertEquals("unchanged", str(again, "result"));
+		assertEquals("kept", str(again, "keys", "seed", "source"));
+		assertEquals(did, str(again, "keys", "seed", "did"), "a kept seed's identity is reported again");
+
+		String password = stored("venue3-identity", "password");
+		ACell rotated = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "venue3-identity", "generate", generate,
+			"rotate", Vectors.of("password")));
+		assertEquals("updated", str(rotated, "result"));
+		assertEquals(did, str(rotated, "keys", "seed", "did"));
+		assertFalse(password.equals(stored("venue3-identity", "password")));
+	}
+
+	@Test
+	void secretTakesGivenValuesAndOnlyTheCallersOwnSecrets() {
+		Job set = engine.jobs().invokeOperation("v/ops/secret/set", in("name", "K8S_TEST_API_KEY", "value", "sk-test-value"), OWNER_CTX);
+		set.awaitResult(10_000);
+		assertEquals(Status.COMPLETE, set.getStatus(), set.getErrorMessage());
+		ACell result = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "app-config",
+			"values", Maps.of("user", "admin"), "from", Maps.of("apiKey", "s/K8S_TEST_API_KEY")));
+		assertEquals("sk-test-value", stored("app-config", "apiKey"));
+		assertEquals("admin", stored("app-config", "user"));
+		assertEquals("from", str(result, "keys", "apiKey", "source"));
+		assertFalse(JSON.toString(result).contains("sk-test-value"));
+
+		String theirs = OTHER + "/s/THEIR_KEY";
+		ForbiddenException other = assertThrows(ForbiddenException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "app-config", "from", Maps.of("apiKey", theirs))));
+		assertEquals(KubernetesAdapter.FROM_OWN_ONLY.formatted("apiKey", theirs), other.getMessage());
+		InvalidInputException missing = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "app-config", "from", Maps.of("apiKey", "s/NO_SUCH_SECRET"))));
+		assertEquals(KubernetesAdapter.FROM_MISSING.formatted("apiKey", "s/NO_SUCH_SECRET"), missing.getMessage());
+	}
+
+	@Test
+	void secretKeepsTheKeysAlreadyThere() {
+		ACell result = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "legacy", "values", Maps.of("username", "bob")));
+		assertEquals("updated", str(result, "result"));
+		assertEquals("kept", str(result, "keys", "password", "source"));
+		assertEquals("secret", stored("legacy", "password"));
+		InvalidInputException retype = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "legacy", "type", "kubernetes.io/tls", "values", Maps.of("username", "bob"))));
+		assertEquals(KubernetesAdapter.TYPE_FIXED.formatted("Secret \"legacy\" in namespace \"shop\"", "Opaque", "kubernetes.io/tls"),
+			retype.getMessage());
+	}
+
+	@Test
+	void secretInputMistakesAreNamed() {
+		InvalidInputException kind = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "s1", "generate", Maps.of("seed", "ed25519"))));
+		assertEquals(KubernetesAdapter.UNKNOWN_GENERATOR.formatted("seed", "ed25519", " (did you mean ed25519-seed?)",
+			String.join(", ", Secrets.KINDS)), kind.getMessage());
+		InvalidInputException key = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "s1", "values", Maps.of("bad key", "x"))));
+		assertEquals(KubernetesAdapter.BAD_KEY.formatted("bad key"), key.getMessage());
+		InvalidInputException rotate = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "s1", "values", Maps.of("a", "x"), "rotate", Vectors.of("a"))));
+		assertEquals(KubernetesAdapter.ROTATE_NOT_GENERATED.formatted("a"), rotate.getMessage());
+		InvalidInputException twice = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "s1", "values", Maps.of("a", "x"), "generate", Maps.of("a", "token"))));
+		assertEquals(KubernetesAdapter.KEY_TWICE.formatted("a"), twice.getMessage());
+		InvalidInputException empty = assertThrows(InvalidInputException.class,
+			() -> adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "s1")));
+		assertEquals(KubernetesAdapter.SECRET_EMPTY, empty.getMessage());
+		assertThrows(AuthException.class, () -> adapter.secret(OTHER_CTX,
+			in("cluster", "dev", "name", "s1", "generate", Maps.of("a", "token"))));
 	}
 
 	@Test

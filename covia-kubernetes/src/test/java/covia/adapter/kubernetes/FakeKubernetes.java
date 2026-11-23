@@ -309,6 +309,12 @@ public final class FakeKubernetes implements AutoCloseable {
 			return;
 		}
 		JsonObject existing = objects.get(objectPath);
+		if (meta.has("resourceVersion") && (existing == null
+				|| !existing.getAsJsonObject("metadata").get("resourceVersion").getAsString().equals(meta.get("resourceVersion").getAsString()))) {
+			status(ex, 409, "Conflict", "Operation cannot be fulfilled on " + kind.plural() + " \"" + name
+				+ "\": the object has been modified; please apply your changes to the latest version and try again");
+			return;
+		}
 		JsonObject result = existing == null ? new JsonObject() : existing.deepCopy();
 		merge(result, patch);
 		JsonObject rm = result.getAsJsonObject("metadata");

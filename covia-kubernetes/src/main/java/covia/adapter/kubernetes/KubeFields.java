@@ -83,4 +83,5 @@ final class KubeFields {
 	static final AString LINES = Strings.intern("lines");
 	static final AString TRUNCATED = Strings.intern("truncated");
 	static final AString OTHER_PODS = Strings.intern("otherPods");
+	static final AString KEYS = Strings.intern("keys");
 }
