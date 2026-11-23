@@ -179,6 +179,11 @@ public final class FakeKubernetes implements AutoCloseable {
 				status(ex, 401, "Unauthorized", "Unauthorized");
 				return;
 			}
+			if (!acceptable(ex.getRequestHeaders().getFirst("Accept"))) {
+				status(ex, 406, "NotAcceptable",
+					"only the following media types are accepted: application/json, application/yaml, application/vnd.kubernetes.protobuf");
+				return;
+			}
 			switch (rawPath) {
 				case "/version" -> json(ex, 200, "{\"major\":\"1\",\"minor\":\"35\",\"gitVersion\":\"" + VERSION + "\"}");
 				case "/api/v1" -> json(ex, 200, discovery("", "v1"));
@@ -189,6 +194,23 @@ public final class FakeKubernetes implements AutoCloseable {
 				default -> resource(ex, method, rawPath, query, body);
 			}
 		}
+	}
+
+	/**
+	 * Whether a real API server would answer this {@code Accept}: it negotiates
+	 * against its JSON, YAML and protobuf encoders for every response, a pod's
+	 * plain-text log included, so {@code text/plain} alone is refused.
+	 */
+	private static boolean acceptable(String accept) {
+		if (accept == null) return true;
+		for (String part : accept.split(",")) {
+			String type = part.split(";")[0].trim();
+			if (type.equals("*/*") || type.equals("application/*") || type.equals("application/json")
+					|| type.equals("application/yaml") || type.equals("application/vnd.kubernetes.protobuf")) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static String discovery(String group, String version) {

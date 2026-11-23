@@ -1,6 +1,7 @@
 package covia.adapter.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +32,10 @@ class ViewsAndInputTest {
 		assertNull(RT.getIn(shown, "metadata", "managedFields"));
 		assertEquals(Strings.create(Views.HIDDEN.formatted(6)), RT.getIn(shown, "data", "token"));
 		assertEquals(Strings.create(Views.HIDDEN.formatted(3)), RT.getIn(shown, "stringData", "plain"));
+
+		AMap<AString, ACell> plain = Views.clean(RT.castMap(JSON.parse("""
+			{"kind":"Secret","metadata":{"name":"s"},"data":{"token":"c2VjcmV0"}}""")));
+		assertFalse(plain.containsKey(Strings.create("stringData")), "a field the Secret does not have is not added");
 	}
 
 	@Test

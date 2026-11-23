@@ -508,7 +508,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			"limitBytes", Integer.toString(LOG_LIMIT_BYTES));
 		String action = "read the logs of " + Text.object("pod", pod, ns);
 		KubeClient.Answer answer = c.send(ctx, "GET", "/api/v1/namespaces/" + ns + "/pods/" + pod + "/log",
-			query, null, null, "text/plain", action);
+			query, null, null, KubeClient.ANY_TYPE, action);
 		byte[] bytes = answer.body() == null ? new byte[0] : answer.body();
 		String log = new String(bytes, StandardCharsets.UTF_8);
 		long lines = log.isEmpty() ? 0 : log.lines().count();
@@ -525,7 +525,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			result = result.assoc(KubeFields.TRUNCATED, CVMBool.TRUE);
 			notes.add(NOTE_TRUNCATED.formatted(LOG_LIMIT_BYTES));
 		}
-		if (log.isEmpty()) notes.add(NOTE_EMPTY_LOG.formatted(previous ? " in its previous run" : ""));
+		if (log.isEmpty()) notes.add(NOTE_EMPTY_LOG.formatted(
+			(previous ? " in its previous run" : "") + (in.raw("since") != null ? " in that time" : "")));
 		if (!others.isEmpty()) {
 			result = result.assoc(KubeFields.OTHER_PODS, others);
 			notes.add(NOTE_CHOSEN_POD.formatted(pod, workload));

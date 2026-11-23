@@ -54,8 +54,9 @@ final class Views {
 	}
 
 	private static AMap<AString, ACell> hideValues(AMap<AString, ACell> secret, AString field, boolean base64) {
+		// Absent stays absent: RT.castMap would make an empty map of it
+		if (!(secret.get(field) instanceof AMap<?, ?>)) return secret;
 		AMap<AString, ACell> values = RT.castMap(secret.get(field));
-		if (values == null) return secret;
 		AMap<AString, ACell> hidden = Maps.empty();
 		for (long i = 0; i < values.count(); i++) {
 			var e = values.entryAt(i);

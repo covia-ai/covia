@@ -61,6 +61,12 @@ final class KubeClient implements AutoCloseable {
 	static final String APPLY_TYPE = "application/apply-patch+yaml";
 	/** Ask for the table kubectl prints, falling back to a plain list where a server cannot. */
 	static final String TABLE_TYPE = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json";
+	/**
+	 * Any type, for a pod's log: the API server streams it as plain text but
+	 * refuses {@code Accept: text/plain} (406), as it negotiates against its
+	 * JSON, YAML and protobuf encoders.
+	 */
+	static final String ANY_TYPE = "*/*";
 	private static final String[] AUTH = { "BearerToken" };
 	private static final Duration TOKEN_REFRESH = Duration.ofMinutes(10);
 	static final int CONNECT_TIMEOUT_MILLIS = 10_000;
@@ -241,12 +247,18 @@ final class KubeClient implements AutoCloseable {
 			case 403 -> new ForbiddenException(FORBIDDEN.formatted(name, action) + says);
 			case 404 -> new NotFoundException(NOT_FOUND.formatted(name, object) + says, object);
 			case 405 -> new UnsupportedException(NOT_ALLOWED.formatted(name, action) + says);
-			case 409 -> new ConflictException(CONFLICT.formatted(name, action) + says
-				+ (conflictHint == null ? "" : conflictHint));
+			case 409 -> new ConflictException(CONFLICT.formatted(name, action) + withHint(says, conflictHint));
 			case 422 -> new InvalidInputException(INVALID.formatted(name, object) + says);
 			case 429, 500, 502, 503, 504 -> new UnavailableException(FAILED.formatted(name, action, code) + says);
 			default -> new ResponseException(FAILED.formatted(name, action, code) + says);
 		};
+	}
+
+	/** What the cluster said, then the hint as a sentence of its own, when there is one. */
+	private static String withHint(String says, String hint) {
+		if (hint == null) return says;
+		boolean ended = says.isEmpty() || says.endsWith(".") || says.endsWith("…") || says.endsWith("?") || says.endsWith("!");
+		return says + (ended ? "" : ".") + hint;
 	}
 
 	/** {@code " Kubernetes says: …"} from a Status body, or empty when it has no message. */
