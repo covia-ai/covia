@@ -3247,15 +3247,21 @@ can use only one):
   Secret can be read back from the cluster. The cluster is the only store:
   nothing is kept in the venue or written to a secret store. Keys already in
   the Secret are kept, a generated key is made again only when `rotate` names
-  it (`true` for all), and nothing is written when nothing changes. The write
-  is a server-side apply carrying every key and the `resourceVersion` the
-  keys were read at, so a change in between is refused rather than
-  overwritten. A new Secret's `type` defaults to `Opaque`; an existing one's
-  cannot change. The result is `{cluster, namespace, name, type, result:
-  created | updated | unchanged, keys}`, describing each key by `bytes` and
-  `source` (`generated`, `kept`, `value` or `from`), and an `ed25519-seed`
-  key by the `accountKey` and `did` its seed makes, reported again whenever
-  the seed is kept. No value is ever returned.
+  it (`true` for all), and nothing is written when nothing changes. Writes
+  use the field manager `covia-secret`, apart from `apply`'s `covia`, and
+  never overwrite what another writer did after the Secret was read: a new
+  Secret is a create, refused if it already exists, and an existing one is a
+  server-side apply carrying every key and the `resourceVersion` the keys
+  were read at, refused if the Secret has changed since. Either refusal is a
+  conflict whose message says to call again. This is tested against the
+  module's stand-in API server, not yet against a real cluster. A new
+  Secret's `type` defaults to `Opaque`; an existing one's cannot change. The
+  result is `{cluster, namespace, name, type, result: created | updated |
+  unchanged, keys}`, describing each key by `bytes` and `source`
+  (`generated`, `kept`, `value` or `from`), and an `ed25519-seed` key by the
+  `accountKey` and `did` its seed makes, reported again whenever the seed is
+  kept, or by a `note` when the value kept there is not a seed. No value is
+  ever returned.
 
 Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
 `deploy`, `deployments`, `deployments.apps`) and a name may carry its kind

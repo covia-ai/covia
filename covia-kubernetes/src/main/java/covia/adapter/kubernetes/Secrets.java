@@ -35,6 +35,10 @@ final class Secrets {
 	static final AString SOURCE = Strings.intern("source");
 	static final AString ACCOUNT_KEY = Strings.intern("accountKey");
 	static final AString DID = Strings.intern("did");
+	static final AString NOTE = Strings.intern("note");
+
+	/** What a key asked to be a seed says when the value already there is not one. */
+	public static final String NOT_A_SEED = "The value already here is not an Ed25519 seed; rotate this key to make one.";
 
 	private static final String ALPHANUMERIC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 	private static final int PASSWORD_LENGTH = 32;
@@ -72,7 +76,8 @@ final class Secrets {
 		AMap<AString, ACell> out = Maps.of(BYTES, CVMLong.create(value.length), SOURCE, Strings.create(source));
 		if (ED25519_SEED.equals(kind)) {
 			AKeyPair key = seedKeyPair(value);
-			if (key != null) out = out.assoc(ACCOUNT_KEY, key.getAccountKey()).assoc(DID, UCAN.toDIDKey(key.getAccountKey()));
+			out = key == null ? out.assoc(NOTE, Strings.create(NOT_A_SEED))
+				: out.assoc(ACCOUNT_KEY, key.getAccountKey()).assoc(DID, UCAN.toDIDKey(key.getAccountKey()));
 		}
 		return out;
 	}

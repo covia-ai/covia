@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import convex.auth.ucan.Capability;
 import convex.auth.ucan.UCAN;
@@ -129,6 +130,15 @@ class KubernetesAdapterTest {
 
 	private static AMap<AString, ACell> in(Object... kv) {
 		return Maps.of(kv);
+	}
+
+	/** Whether a {@code method} request was sent to {@code path}, carrying {@code param} when it is not null. */
+	private static boolean sent(String method, String path, String param) {
+		return fake.requests().stream().anyMatch(r -> {
+			String[] parts = r.split("[ ?]", 3);
+			return parts[0].equals(method) && parts[1].equals(path)
+				&& (param == null || (parts.length > 2 && List.of(parts[2].split("&")).contains(param)));
+		});
 	}
 
 	private static String str(ACell cell, String... path) {
@@ -260,7 +270,7 @@ class KubernetesAdapterTest {
 		assertEquals("created", str(applied.get(1), "result"));
 		assertEquals("2024-01-01", str(adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "settings")), "data", "since"),
 			"a YAML date stays text");
-		assertTrue(fake.requests().stream().anyMatch(r -> r.startsWith("PATCH") && r.contains("fieldManager=covia")));
+		assertTrue(sent("PATCH", "/api/v1/namespaces/shop/configmaps/settings", "fieldManager=" + KubeClient.FIELD_MANAGER));
 
 		AMap<AString, ACell> read = RT.castMap(adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "settings")));
 		AMap<AString, ACell> edited = read.assoc(KubeFields.DATA, Maps.of("mode", "slow"));
@@ -357,6 +367,9 @@ class KubernetesAdapterTest {
 		assertEquals("32", str(first, "keys", "password", "bytes"));
 		assertEquals("generated", str(first, "keys", "password", "source"));
 		assertFalse(JSON.toString(first).contains(seed) || JSON.toString(first).contains(stored("venue3-identity", "password")));
+		String path = "/api/v1/namespaces/shop/secrets/venue3-identity";
+		assertTrue(sent("POST", "/api/v1/namespaces/shop/secrets", "fieldManager=" + KubeClient.SECRET_FIELD_MANAGER));
+		assertFalse(sent("PATCH", path, null), "a new Secret is created, not applied");
 
 		ACell again = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "venue3-identity", "generate", generate));
 		assertEquals("unchanged", str(again, "result"));
@@ -369,6 +382,7 @@ class KubernetesAdapterTest {
 		assertEquals("updated", str(rotated, "result"));
 		assertEquals(did, str(rotated, "keys", "seed", "did"));
 		assertFalse(password.equals(stored("venue3-identity", "password")));
+		assertTrue(sent("PATCH", path, "fieldManager=" + KubeClient.SECRET_FIELD_MANAGER));
 	}
 
 	@Test
@@ -394,14 +408,53 @@ class KubernetesAdapterTest {
 
 	@Test
 	void secretKeepsTheKeysAlreadyThere() {
+		String path = "/api/v1/namespaces/shop/secrets/legacy";
+		String version = fake.object(path).getAsJsonObject("metadata").get("resourceVersion").getAsString();
 		ACell result = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "legacy", "values", Maps.of("username", "bob")));
 		assertEquals("updated", str(result, "result"));
 		assertEquals("kept", str(result, "keys", "password", "source"));
 		assertEquals("secret", stored("legacy", "password"));
+		assertEquals("bob", stored("legacy", "username"));
+		JsonObject written = JsonParser.parseString(fake.appliedBody(path)).getAsJsonObject();
+		assertEquals("c2VjcmV0", written.getAsJsonObject("data").get("password").getAsString(), "a kept key is written back as it was");
+		assertEquals(version, written.getAsJsonObject("metadata").get("resourceVersion").getAsString(), "at the version it was read at");
+		assertTrue(sent("PATCH", path, "fieldManager=" + KubeClient.SECRET_FIELD_MANAGER));
 		InvalidInputException retype = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
 			in("cluster", "dev", "name", "legacy", "type", "kubernetes.io/tls", "values", Maps.of("username", "bob"))));
 		assertEquals(KubernetesAdapter.TYPE_FIXED.formatted("Secret \"legacy\" in namespace \"shop\"", "Opaque", "kubernetes.io/tls"),
 			retype.getMessage());
+	}
+
+	@Test
+	void aSecretChangedOrCreatedMeanwhileIsNotOverwritten() {
+		String changed = "/api/v1/namespaces/shop/secrets/contended";
+		fake.put("""
+			{"apiVersion":"v1","kind":"Secret","metadata":{"name":"contended","namespace":"shop"},
+			 "type":"Opaque","data":{"password":"c2VjcmV0"}}""");
+		fake.afterNextRead(changed, () -> fake.put("""
+			{"apiVersion":"v1","kind":"Secret","metadata":{"name":"contended","namespace":"shop"},
+			 "type":"Opaque","data":{"password":"b3RoZXI="}}"""));
+		ConflictException stale = assertThrows(ConflictException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "contended", "values", Maps.of("username", "bob"))));
+		assertTrue(stale.getMessage().endsWith(KubeClient.SECRET_CONFLICT_HINT), stale.getMessage());
+		assertEquals("other", stored("contended", "password"), "the other writer's value stands");
+		assertNull(fake.object(changed).getAsJsonObject("data").get("username"));
+
+		String raced = "/api/v1/namespaces/shop/secrets/raced";
+		fake.afterNextRead(raced, () -> fake.put("""
+			{"apiVersion":"v1","kind":"Secret","metadata":{"name":"raced","namespace":"shop"},
+			 "type":"Opaque","data":{"seed":"c2VjcmV0"}}"""));
+		AMap<AString, ACell> seed = Maps.of("seed", "ed25519-seed");
+		ConflictException created = assertThrows(ConflictException.class, () -> adapter.secret(OWNER_CTX,
+			in("cluster", "dev", "name", "raced", "generate", seed)));
+		assertTrue(created.getMessage().endsWith(KubeClient.SECRET_CONFLICT_HINT), created.getMessage());
+		assertEquals("secret", stored("raced", "seed"), "the Secret created first stands");
+
+		ACell again = adapter.secret(OWNER_CTX, in("cluster", "dev", "name", "raced", "generate", seed));
+		assertEquals("unchanged", str(again, "result"));
+		assertEquals("kept", str(again, "keys", "seed", "source"));
+		assertEquals(Secrets.NOT_A_SEED, str(again, "keys", "seed", "note"), "a kept value that is no seed says so");
+		assertNull(str(again, "keys", "seed", "did"));
 	}
 
 	@Test

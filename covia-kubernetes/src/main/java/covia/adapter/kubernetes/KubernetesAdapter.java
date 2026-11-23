@@ -634,7 +634,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			try {
 				answer = c.send(ctx, "PATCH", p.type().objectPath(p.namespace(), p.name()), query,
 					JSON.toString(p.body()).getBytes(StandardCharsets.UTF_8), KubeClient.APPLY_TYPE, KubeClient.JSON_TYPE,
-					"apply " + p.described());
+					"apply " + p.described(), KubeClient.APPLY_CONFLICT_HINT);
 			} catch (RuntimeException e) {
 				if (done.isEmpty()) throw e;
 				List<String> rest = new ArrayList<>();
@@ -794,7 +794,6 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 				encoded = encoded.assoc(Strings.create(e.getKey()), Strings.create(Base64.getEncoder().encodeToString(e.getValue())));
 			}
 			AMap<AString, ACell> meta = Maps.of(KubeFields.NAME, Strings.create(name), KubeFields.NAMESPACE, Strings.create(ns));
-			// The values kept were read at this version: a change in between is refused, not overwritten
 			ACell version = existing == null ? null : RT.getIn(existing, KubeFields.METADATA, KubeFields.RESOURCE_VERSION);
 			if (version != null) meta = meta.assoc(KubeFields.RESOURCE_VERSION, version);
 			AMap<AString, ACell> body = Maps.of(
@@ -803,9 +802,16 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 				KubeFields.METADATA, meta,
 				KubeFields.TYPE, Strings.create(secretType),
 				KubeFields.DATA, encoded);
-			c.send(ctx, "PATCH", path, KubeClient.query("fieldManager", KubeClient.FIELD_MANAGER, "force", "true"),
-				JSON.toString(body).getBytes(StandardCharsets.UTF_8), KubeClient.APPLY_TYPE, KubeClient.JSON_TYPE,
-				"write " + described);
+			byte[] json = JSON.toString(body).getBytes(StandardCharsets.UTF_8);
+			if (existing == null) {
+				// A create, refused if another caller created it first, so no one is told of a seed that was replaced
+				c.send(ctx, "POST", type.collectionPath(ns), KubeClient.query("fieldManager", KubeClient.SECRET_FIELD_MANAGER),
+					json, KubeClient.JSON_TYPE, KubeClient.JSON_TYPE, "create " + described, KubeClient.SECRET_CONFLICT_HINT);
+			} else {
+				// Every key goes in, at the version they were read at: a change in between is refused, not overwritten
+				c.send(ctx, "PATCH", path, KubeClient.query("fieldManager", KubeClient.SECRET_FIELD_MANAGER, "force", "true"),
+					json, KubeClient.APPLY_TYPE, KubeClient.JSON_TYPE, "write " + described, KubeClient.SECRET_CONFLICT_HINT);
+			}
 		}
 
 		AMap<AString, ACell> keys = Maps.empty();

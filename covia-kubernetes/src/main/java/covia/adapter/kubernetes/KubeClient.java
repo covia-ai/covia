@@ -49,8 +49,14 @@ import okhttp3.Response;
  */
 final class KubeClient implements AutoCloseable {
 
-	/** The field manager Covia's server-side applies are recorded under. */
+	/** The field manager {@code kubernetes:apply} is recorded under. */
 	static final String FIELD_MANAGER = "covia";
+	/**
+	 * The field manager {@code kubernetes:secret} is recorded under: apart from
+	 * {@code apply}'s, so applying a manifest of the same Secret that leaves out
+	 * a key the secret operation set does not remove it.
+	 */
+	static final String SECRET_FIELD_MANAGER = "covia-secret";
 	static final String JSON_TYPE = "application/json";
 	static final String APPLY_TYPE = "application/apply-patch+yaml";
 	/** Ask for the table kubectl prints, falling back to a plain list where a server cannot. */
@@ -75,6 +81,7 @@ final class KubeClient implements AutoCloseable {
 	public static final String NOT_ALLOWED = "Cluster '%s' does not allow you to %s.";
 	public static final String CONFLICT = "Cluster '%s' refused to %s because of a conflict.";
 	public static final String APPLY_CONFLICT_HINT = " Other field managers own some of these fields; pass force: true to take them over.";
+	public static final String SECRET_CONFLICT_HINT = " The Secret changed, or was created, while it was being written; call again to work from what is there now.";
 	public static final String INVALID = "Cluster '%s' rejected %s as invalid.";
 	public static final String FAILED = "Cluster '%s' failed to %s (HTTP %d).";
 	public static final String NOT_JSON = "Cluster '%s' answered %s with something other than JSON";
@@ -157,6 +164,15 @@ final class KubeClient implements AutoCloseable {
 	 */
 	Answer send(RequestContext ctx, String method, String path, List<Pair> query, byte[] body,
 			String contentType, String accept, String action) {
+		return send(ctx, method, path, query, body, contentType, accept, action, null);
+	}
+
+	/**
+	 * As above, with what a conflict (HTTP 409) should tell the caller to do,
+	 * which depends on the operation that sent the request.
+	 */
+	Answer send(RequestContext ctx, String method, String path, List<Pair> query, byte[] body,
+			String contentType, String accept, String action, String conflictHint) {
 		ApiClient client = api();
 		Map<String, String> headers = new HashMap<>();
 		if (accept != null) headers.put("Accept", accept);
@@ -178,7 +194,7 @@ final class KubeClient implements AutoCloseable {
 		try (Response response = call.execute()) {
 			byte[] bytes = response.body().bytes();
 			if (!response.isSuccessful()) {
-				throw failure(response.code(), new String(bytes, StandardCharsets.UTF_8), action, method);
+				throw failure(response.code(), new String(bytes, StandardCharsets.UTF_8), action, conflictHint);
 			}
 			return new Answer(response.code(), bytes);
 		} catch (IOException e) {
@@ -215,7 +231,7 @@ final class KubeClient implements AutoCloseable {
 	}
 
 	/** The failure for what the cluster answered, typed by its status, with the cluster's own message. */
-	RuntimeException failure(int code, String body, String action, String method) {
+	RuntimeException failure(int code, String body, String action, String conflictHint) {
 		String says = says(body);
 		String name = spec.name();
 		String object = action.replaceFirst("^\\w+ ", "");
@@ -226,7 +242,7 @@ final class KubeClient implements AutoCloseable {
 			case 404 -> new NotFoundException(NOT_FOUND.formatted(name, object) + says, object);
 			case 405 -> new UnsupportedException(NOT_ALLOWED.formatted(name, action) + says);
 			case 409 -> new ConflictException(CONFLICT.formatted(name, action) + says
-				+ ("PATCH".equals(method) ? APPLY_CONFLICT_HINT : ""));
+				+ (conflictHint == null ? "" : conflictHint));
 			case 422 -> new InvalidInputException(INVALID.formatted(name, object) + says);
 			case 429, 500, 502, 503, 504 -> new UnavailableException(FAILED.formatted(name, action, code) + says);
 			default -> new ResponseException(FAILED.formatted(name, action, code) + says);

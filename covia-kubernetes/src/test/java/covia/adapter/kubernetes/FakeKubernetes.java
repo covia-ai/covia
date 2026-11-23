@@ -29,10 +29,11 @@ import com.sun.net.httpserver.HttpServer;
  * An in-process stand-in for a Kubernetes API server on a loopback port:
  * discovery for a few core and apps kinds, objects kept in memory, list as
  * a plain list or a server-side Table, server-side apply (create or merge,
- * dry run), delete, pod logs, and the error statuses a real server returns
- * (401 for a wrong token, 403 for namespace {@code locked}, 404, 409 for an
- * object annotated {@code fake/conflict}, 422 for a Deployment without a
- * selector). Requests are recorded for assertions.
+ * dry run), create, delete, pod logs, and the error statuses a real server
+ * returns (401 for a wrong token, 403 for namespace {@code locked}, 404, 409
+ * for an object annotated {@code fake/conflict}, a stale
+ * {@code resourceVersion} or a create of an object that exists, 422 for a
+ * Deployment without a selector). Requests are recorded for assertions.
  */
 public final class FakeKubernetes implements AutoCloseable {
 
@@ -65,8 +66,10 @@ public final class FakeKubernetes implements AutoCloseable {
 	private final Map<String, String> logs = new ConcurrentHashMap<>();
 	private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
 	private final AtomicLong versions = new AtomicLong(1);
-	/** The last apply body sent for each object path. */
+	/** The last apply or create body sent for each object path. */
 	private final Map<String, String> applied = new ConcurrentHashMap<>();
+	/** What happens once, after the next read of an object path is answered and before the reply is sent. */
+	private final Map<String, Runnable> afterRead = new ConcurrentHashMap<>();
 
 	public FakeKubernetes() throws IOException {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -139,9 +142,18 @@ public final class FakeKubernetes implements AutoCloseable {
 		}
 	}
 
-	/** The last apply body sent for the object at {@code path}. */
+	/** The last apply or create body sent for the object at {@code path}. */
 	public String appliedBody(String path) {
 		return applied.get(path);
+	}
+
+	/**
+	 * Runs {@code action} once, when the object at {@code path} is next read:
+	 * after the reply is decided and before it is sent, so the reader's next
+	 * request sees what another writer did in between.
+	 */
+	public void afterNextRead(String path, Runnable action) {
+		afterRead.put(path, action);
 	}
 
 	static Kind kindOf(String kind) {
@@ -252,11 +264,11 @@ public final class FakeKubernetes implements AutoCloseable {
 		}
 		boolean dryRun = "All".equals(query.get("dryRun"));
 		if (name == null) {
-			if (!method.equals("GET")) {
-				status(ex, 405, "MethodNotAllowed", "the server does not allow this method on the requested resource");
-				return;
+			switch (method) {
+				case "GET" -> list(ex, kind, ns, query);
+				case "POST" -> create(ex, kind, ns, body, dryRun);
+				default -> status(ex, 405, "MethodNotAllowed", "the server does not allow this method on the requested resource");
 			}
-			list(ex, kind, ns, query);
 			return;
 		}
 		String objectPath = path(kind, ns, name);
@@ -277,8 +289,11 @@ public final class FakeKubernetes implements AutoCloseable {
 		switch (method) {
 			case "GET" -> {
 				JsonObject o = objects.get(objectPath);
-				if (o == null) notFound(ex, kind, name);
-				else json(ex, 200, withManagedFields(o).toString());
+				String reply = o == null ? null : withManagedFields(o).toString();
+				Runnable then = afterRead.remove(objectPath);
+				if (then != null) then.run();
+				if (reply == null) notFound(ex, kind, name);
+				else json(ex, 200, reply);
 			}
 			case "PATCH" -> apply(ex, kind, ns, name, objectPath, body, dryRun);
 			case "DELETE" -> {
@@ -324,6 +339,30 @@ public final class FakeKubernetes implements AutoCloseable {
 		if (!rm.has("creationTimestamp")) rm.addProperty("creationTimestamp", CREATED);
 		if (!dryRun) objects.put(objectPath, result);
 		json(ex, existing == null ? 201 : 200, withManagedFields(result).toString());
+	}
+
+	/** A create, refused when the object exists or the body names a version. */
+	private void create(HttpExchange ex, Kind kind, String ns, String body, boolean dryRun) throws IOException {
+		JsonObject o = JsonParser.parseString(body).getAsJsonObject();
+		JsonObject meta = o.getAsJsonObject("metadata");
+		String name = meta.get("name").getAsString();
+		String objectPath = path(kind, ns, name);
+		applied.put(objectPath, body);
+		if (meta.has("resourceVersion")) {
+			status(ex, 400, "BadRequest", "resourceVersion should not be set on objects to be created");
+			return;
+		}
+		if (ns != null) meta.addProperty("namespace", ns);
+		meta.addProperty("uid", "uid-" + name);
+		meta.addProperty("resourceVersion", Long.toString(versions.incrementAndGet()));
+		meta.addProperty("creationTimestamp", CREATED);
+		JsonObject before = dryRun ? objects.get(objectPath) : objects.putIfAbsent(objectPath, o);
+		if (before != null) {
+			String what = kind.group().isEmpty() ? kind.plural() : kind.plural() + "." + kind.group();
+			status(ex, 409, "AlreadyExists", what + " \"" + name + "\" already exists");
+			return;
+		}
+		json(ex, 201, withManagedFields(o).toString());
 	}
 
 	private static void merge(JsonObject into, JsonObject from) {
