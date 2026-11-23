@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import convex.core.data.ACell;
 import convex.core.data.AString;
@@ -32,6 +33,11 @@ final class ResourceCatalog {
 	public static final String UNKNOWN_KIND = "Cluster '%s' serves no kind named \"%s\"%s.%s Use kubernetes:resources to list the kinds it serves.";
 	public static final String KIND_REQUIRED = "kind is required: the kind of object, such as Deployment, Pod, Service or a custom resource's kind";
 	public static final String BAD_API_VERSION = "apiVersion \"%s\" is not of the form v1 or <group>/<version>";
+
+	/** An API version: a DNS label such as {@code v1} or {@code v1beta2}. */
+	static final Pattern VERSION = Pattern.compile("[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?");
+	/** An API group: a DNS subdomain such as {@code apps} or {@code cert-manager.io}. */
+	static final Pattern GROUP = Pattern.compile("[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?");
 
 	private final List<ResourceType> types;
 
@@ -85,13 +91,15 @@ final class ResourceCatalog {
 		String version = null;
 		if (apiVersion != null) {
 			String[] parts = apiVersion.split("/", -1);
-			if (parts.length == 1 && !parts[0].isEmpty()) {
+			if (parts.length == 1) {
 				group = "";
 				version = parts[0];
-			} else if (parts.length == 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
+			} else if (parts.length == 2 && GROUP.matcher(parts[0]).matches()) {
 				group = parts[0];
 				version = parts[1];
-			} else {
+			}
+			// The version goes into request paths, so it must be a DNS label
+			if (version == null || !VERSION.matcher(version).matches()) {
 				throw new InvalidInputException(BAD_API_VERSION.formatted(apiVersion));
 			}
 		}

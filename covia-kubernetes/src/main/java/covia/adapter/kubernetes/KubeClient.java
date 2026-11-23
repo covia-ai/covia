@@ -79,6 +79,7 @@ final class KubeClient implements AutoCloseable {
 	public static final String FAILED = "Cluster '%s' failed to %s (HTTP %d).";
 	public static final String NOT_JSON = "Cluster '%s' answered %s with something other than JSON";
 	public static final String NO_CALLER = "Kubernetes request sent outside an operation";
+	public static final String PATH_CHANGED = "Refused to %s: the names given would send the request to another path";
 
 	private static final ThreadLocal<RequestContext> CALLER = new ThreadLocal<>();
 
@@ -168,6 +169,11 @@ final class KubeClient implements AutoCloseable {
 		} catch (ApiException e) {
 			throw new IllegalStateException("Kubernetes request could not be built: " + method + " " + path, e);
 		}
+		// Authority was checked for this path: refuse a request whose URL would reach another one
+		String expected = basePath(client) + path;
+		if (!call.request().url().encodedPath().equals(expected)) {
+			throw new InvalidInputException(PATH_CHANGED.formatted(action));
+		}
 		CALLER.set(ctx);
 		try (Response response = call.execute()) {
 			byte[] bytes = response.body().bytes();
@@ -180,6 +186,13 @@ final class KubeClient implements AutoCloseable {
 		} finally {
 			CALLER.remove();
 		}
+	}
+
+	/** The path part of the API server's URL, without a trailing slash: empty unless it sits behind a proxy path. */
+	private static String basePath(ApiClient client) {
+		String raw = java.net.URI.create(client.getBasePath()).getRawPath();
+		if (raw == null) return "";
+		return raw.endsWith("/") ? raw.substring(0, raw.length() - 1) : raw;
 	}
 
 	/** A GET whose answer is JSON. */

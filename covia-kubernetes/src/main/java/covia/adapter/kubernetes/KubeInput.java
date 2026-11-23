@@ -81,7 +81,10 @@ final class KubeInput {
 			}
 			AString ck = Strings.create(canonical);
 			if (out.containsKey(ck)) {
-				throw new InvalidInputException(DUPLICATE_FIELD.formatted(op, original(map, canonical, key), key));
+				String other = original(map, canonical, key);
+				String first = other.compareTo(key) <= 0 ? other : key;
+				String second = first.equals(other) ? key : other;
+				throw new InvalidInputException(DUPLICATE_FIELD.formatted(op, first, second));
 			}
 			if (e.getValue() != null) out = out.assoc(ck, e.getValue());
 		}

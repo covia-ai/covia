@@ -3142,9 +3142,9 @@ may take many minutes; clients poll and reconnect by job id.
 The **covia-kubernetes** module (`kubernetes` adapter) lets agents inspect and
 manage workloads on Kubernetes clusters the operator declares. It uses the
 official Kubernetes Java client, so a cluster is reached as `kubectl` reaches
-it: through a kubeconfig file (certificates, tokens and exec credential
-plugins such as `gke-gcloud-auth-plugin`, refreshed as they expire), or, for a
-venue running in a pod, through the pod's own service account. The module has
+it: through a kubeconfig file (certificates, tokens, or exec credential
+plugins such as `gke-gcloud-auth-plugin`), or, for a venue running in a pod,
+through the pod's own service account. The module has
 its own licence (`covia-kubernetes/LICENSE`), not the EPL.
 
 ```json
@@ -3209,7 +3209,9 @@ can use only one):
   version, or why not.
 - `resources {cluster?, filter?, refresh?}` — the kinds a cluster serves,
   custom resources included, from its API discovery (cached for five
-  minutes; an unknown kind triggers a fresh discovery).
+  minutes; a kind it does not know is looked for again in a fresh discovery
+  once the cached one is more than 30 seconds old; `refresh: true` forces
+  one).
 - `get {kind, name, namespace?, apiVersion?}` — one object.
 - `list {kind, namespace?, allNamespaces?, labelSelector?, fieldSelector?,
   limit?, continue?, full?}` — the server's table, the columns `kubectl get`
@@ -3236,7 +3238,9 @@ can use only one):
 
 Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
 `deploy`, `deployments`, `deployments.apps`) and a name may carry its kind
-(`deployment/web`); common alternative field names are taken (`ns`,
+(`deployment/web`). Names are letters, digits and `. _ : -`, and an
+`apiVersion`'s version a DNS label, so nothing a caller writes can change the
+request's path; common alternative field names are taken (`ns`,
 `labels`, `tailLines`…) and a field an operation does not take is refused
 with those it does. Objects come back without `managedFields` or kubectl's
 last-applied copy, and a Secret's values are replaced by their sizes, so they

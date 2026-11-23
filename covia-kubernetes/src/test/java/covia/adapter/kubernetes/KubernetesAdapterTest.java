@@ -2,14 +2,13 @@ package covia.adapter.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -60,17 +59,18 @@ class KubernetesAdapterTest {
 	private static FakeKubernetes fake;
 	private static Engine engine;
 	private static KubernetesAdapter adapter;
+	/** The origin of a server nothing listens on. */
+	private static String downOrigin;
 
 	@BeforeAll
 	static void boot() throws Exception {
 		fake = new FakeKubernetes();
 		Path good = fake.kubeconfig(dir, "good.yaml", FakeKubernetes.TOKEN, "shop");
 		Path badToken = fake.kubeconfig(dir, "bad-token.yaml", "wrong-token", "shop");
-		int closedPort;
 		try (ServerSocket s = new ServerSocket(0)) {
-			closedPort = s.getLocalPort();
+			downOrigin = "http://127.0.0.1:" + s.getLocalPort();
 		}
-		Path unreachable = FakeKubernetes.writeKubeconfig(dir, "down.yaml", "http://127.0.0.1:" + closedPort, FakeKubernetes.TOKEN, "shop");
+		Path unreachable = FakeKubernetes.writeKubeconfig(dir, "down.yaml", downOrigin, FakeKubernetes.TOKEN, "shop");
 
 		AMap<AString, ACell> clusters = Maps.of(
 			"dev", Maps.of("kubeconfig", good.toString(), "user", OWNER.toString(), "description", "Fake dev cluster"),
@@ -154,7 +154,7 @@ class KubernetesAdapterTest {
 		assertEquals("all", str(dev, "namespaces"));
 		assertEquals("shop", str(dev, "defaultNamespace"));
 		assertEquals(CVMBool.FALSE, RT.getIn(down, KubeFields.REACHABLE));
-		assertTrue(str(down, "error").contains("Could not reach cluster 'down'"), str(down, "error"));
+		assertTrue(str(down, "error").startsWith(KubeClient.UNREACHABLE.formatted("down", downOrigin, "")), str(down, "error"));
 	}
 
 	@Test
@@ -195,7 +195,8 @@ class KubernetesAdapterTest {
 	void anUnknownFieldIsRefusedWithTheFieldsTaken() {
 		InvalidInputException e = assertThrows(InvalidInputException.class,
 			() -> adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespce", "shop")));
-		assertTrue(e.getMessage().contains("'namespace'"), e.getMessage());
+		assertEquals(KubeInput.UNKNOWN_FIELD.formatted("kubernetes:list", "namespce", " (did you mean 'namespace'?)",
+			String.join(", ", KubernetesAdapter.LIST_FIELDS)), e.getMessage());
 		// An alias is taken for its field
 		ACell rows = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "ns", "shop", "labels", "app=web"));
 		assertEquals("3", str(rows, "count"));
@@ -272,7 +273,8 @@ class KubernetesAdapterTest {
 	void anInvalidObjectCarriesWhatKubernetesSaid() {
 		InvalidInputException e = assertThrows(InvalidInputException.class, () -> adapter.apply(OWNER_CTX, in("cluster", "dev",
 			"manifest", Maps.of("apiVersion", "apps/v1", "kind", "Deployment", "metadata", Maps.of("name", "broken")))));
-		assertTrue(e.getMessage().contains("Kubernetes says:") && e.getMessage().contains("spec.selector"), e.getMessage());
+		assertEquals(KubeClient.INVALID.formatted("dev", "Deployment \"broken\" in namespace \"shop\"")
+			+ KubeClient.SAYS.formatted("Deployment.apps \"broken\" is invalid: spec.selector: Required value"), e.getMessage());
 	}
 
 	@Test
@@ -293,7 +295,7 @@ class KubernetesAdapterTest {
 		InvalidInputException e = assertThrows(InvalidInputException.class,
 			() -> adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", yaml)));
 		assertTrue(e.getMessage().contains(KubernetesAdapter.APPLIED_BEFORE.formatted("ConfigMap \"before\" in namespace \"shop\"")), e.getMessage());
-		assertTrue(e.getMessage().contains("Not attempted: ConfigMap \"after\""), e.getMessage());
+		assertTrue(e.getMessage().endsWith(KubernetesAdapter.NOT_ATTEMPTED.formatted("ConfigMap \"after\" in namespace \"shop\"")), e.getMessage());
 	}
 
 	@Test
@@ -301,7 +303,7 @@ class KubernetesAdapterTest {
 		ConflictException e = assertThrows(ConflictException.class, () -> adapter.apply(OWNER_CTX, in("cluster", "dev",
 			"manifest", Maps.of("apiVersion", "v1", "kind", "ConfigMap",
 				"metadata", Maps.of("name", "contested", "annotations", Maps.of("fake/conflict", "yes"))))));
-		assertTrue(e.getMessage().contains("force: true"), e.getMessage());
+		assertTrue(e.getMessage().endsWith(KubeClient.APPLY_CONFLICT_HINT), e.getMessage());
 	}
 
 	@Test
@@ -312,7 +314,7 @@ class KubernetesAdapterTest {
 		assertEquals(CVMBool.TRUE, RT.getIn(first, KubeFields.DELETED));
 		ACell again = adapter.delete(OWNER_CTX, in("cluster", "dev", "name", "configmap/doomed"));
 		assertEquals(CVMBool.FALSE, RT.getIn(again, KubeFields.DELETED));
-		assertTrue(str(again, "note").contains("nothing to delete"), str(again, "note"));
+		assertEquals(KubernetesAdapter.NOTE_ABSENT.formatted("ConfigMap \"doomed\" in namespace \"shop\""), str(again, "note"));
 	}
 
 	@Test
@@ -340,14 +342,28 @@ class KubernetesAdapterTest {
 		assertThrows(AuthException.class, () -> adapter.get(OWNER_CTX, in("cluster", "theirs", "kind", "deploy", "name", "web")));
 		InvalidInputException e = assertThrows(InvalidInputException.class,
 			() -> adapter.get(OWNER_CTX, in("kind", "deploy", "name", "web")));
-		assertTrue(e.getMessage().contains("dev") && !e.getMessage().contains("theirs"), e.getMessage());
+		assertEquals(KubernetesAdapter.CLUSTER_REQUIRED.formatted("badtoken, dev, down, limited"), e.getMessage());
+	}
+
+	@Test
+	void namesThatWouldChangeTheRequestPathAreRefusedBeforeAnythingIsSent() {
+		String escape = "x\\..\\..\\..\\kitchen\\pods\\cook-1";
+		assertThrows(InvalidInputException.class,
+			() -> adapter.get(OWNER_CTX, in("cluster", "limited", "kind", "pods", "name", escape)));
+		assertThrows(InvalidInputException.class,
+			() -> adapter.delete(OWNER_CTX, in("cluster", "limited", "kind", "pods", "name", escape)));
+		for (String apiVersion : new String[] { "v1?", "apps/..", "apps%2Fv1", "../v1", "apps/v1/x" }) {
+			assertThrows(InvalidInputException.class,
+				() -> adapter.get(OWNER_CTX, in("cluster", "limited", "kind", "pods", "name", "web-1", "apiVersion", apiVersion)), apiVersion);
+		}
+		assertFalse(fake.requests().stream().anyMatch(r -> r.contains("kitchen/pods/cook-1")), fake.requests().toString());
 	}
 
 	@Test
 	void theAllowListBoundsEveryCaller() {
 		ForbiddenException ns = assertThrows(ForbiddenException.class,
 			() -> adapter.list(OWNER_CTX, in("cluster", "limited", "kind", "pods", "namespace", "kitchen")));
-		assertTrue(ns.getMessage().contains("\"kitchen\""), ns.getMessage());
+		assertEquals(KubernetesAdapter.NAMESPACE_OUT_OF_REACH.formatted("limited", List.of("shop"), "kitchen"), ns.getMessage());
 		assertThrows(ForbiddenException.class, () -> adapter.list(OWNER_CTX, in("cluster", "limited", "kind", "nodes")));
 		ACell all = adapter.list(OWNER_CTX, in("cluster", "limited", "kind", "pods", "allNamespaces", true));
 		assertEquals("3", str(all, "count"), "only the allowed namespace is listed");
@@ -363,21 +379,23 @@ class KubernetesAdapterTest {
 
 	@Test
 	void clusterRefusalsAreTypedAndQuoted() {
+		String says = KubeClient.SAYS.formatted("");
 		ForbiddenException rbac = assertThrows(ForbiddenException.class,
 			() -> adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespace", FakeKubernetes.LOCKED_NAMESPACE)));
-		assertTrue(rbac.getMessage().contains("RBAC") && rbac.getMessage().contains("Kubernetes says:"), rbac.getMessage());
+		assertTrue(rbac.getMessage().startsWith(KubeClient.FORBIDDEN.formatted("dev", "list pods in namespace \"locked\"") + says),
+			rbac.getMessage());
 
 		NotFoundException missing = assertThrows(NotFoundException.class,
 			() -> adapter.get(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "nothing-here")));
-		assertTrue(missing.getMessage().contains("has no ConfigMap \"nothing-here\""), missing.getMessage());
+		assertTrue(missing.getMessage().startsWith(KubeClient.NOT_FOUND.formatted("dev", "ConfigMap \"nothing-here\" in namespace \"shop\"")),
+			missing.getMessage());
 
 		ConfigurationException token = assertThrows(ConfigurationException.class,
 			() -> adapter.get(OWNER_CTX, in("cluster", "badtoken", "kind", "cm", "name", "x")));
-		assertTrue(token.getMessage().contains("credentials"), token.getMessage());
+		assertTrue(token.getMessage().startsWith(KubeClient.CREDENTIALS_REFUSED.formatted("badtoken", "badtoken")), token.getMessage());
 
 		UnavailableException down = assertThrows(UnavailableException.class,
 			() -> adapter.get(OWNER_CTX, in("cluster", "down", "kind", "cm", "name", "x")));
-		assertNotNull(down.getMessage());
-		assertInstanceOf(UnavailableException.class, down);
+		assertTrue(down.getMessage().startsWith(KubeClient.UNREACHABLE.formatted("down", downOrigin, "")), down.getMessage());
 	}
 }

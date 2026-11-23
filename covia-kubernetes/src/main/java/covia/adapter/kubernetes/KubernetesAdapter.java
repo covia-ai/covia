@@ -2,11 +2,11 @@ package covia.adapter.kubernetes;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -107,9 +107,9 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	static final int MAX_TAIL = 10_000;
 	static final int LOG_LIMIT_BYTES = 256 * 1024;
 
-	private static final List<String> RESOURCES_FIELDS = List.of("cluster", "filter", "refresh");
-	private static final List<String> GET_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion");
-	private static final List<String> LIST_FIELDS = List.of("cluster", "kind", "namespace", "allNamespaces",
+	static final List<String> RESOURCES_FIELDS = List.of("cluster", "filter", "refresh");
+	static final List<String> GET_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion");
+	static final List<String> LIST_FIELDS = List.of("cluster", "kind", "namespace", "allNamespaces",
 		"labelSelector", "fieldSelector", "limit", "continue", "full", "apiVersion");
 	private static final List<String> LOGS_FIELDS = List.of("cluster", "pod", "kind", "name", "namespace",
 		"container", "tail", "since", "previous", "timestamps");
@@ -168,12 +168,13 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			specs.add(ClusterSpec.parse(String.valueOf(e.getKey()), e.getValue(), strict));
 		}
 		Map<String, KubeClient> previous = clusters;
-		Map<String, KubeClient> next = new LinkedHashMap<>();
+		// By name, so listings and messages read the same every time
+		Map<String, KubeClient> next = new TreeMap<>();
 		for (ClusterSpec spec : specs) {
 			KubeClient existing = previous.get(spec.name());
 			next.put(spec.name(), existing != null && existing.spec.equals(spec) ? existing : new KubeClient(spec, () -> engine));
 		}
-		clusters = Map.copyOf(next);
+		clusters = java.util.Collections.unmodifiableMap(next);
 		for (KubeClient old : previous.values()) {
 			if (next.get(old.spec.name()) != old) old.close();
 		}
@@ -279,8 +280,11 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		if (!ClusterSpec.NAMESPACE.matcher(ns).matches()) throw new InvalidInputException(BAD_NAMESPACE.formatted(ns));
 	}
 
+	/** Characters an object name may have here: those Kubernetes names use, nothing that could change a URL path. */
+	private static final Pattern OBJECT_NAME = Pattern.compile("[A-Za-z0-9._:-]{1,253}");
+
 	static void checkName(String name) {
-		if (name.length() > 253 || name.equals(".") || name.equals("..") || !name.matches("[^/%?#\\s]+")) {
+		if (name.equals(".") || name.equals("..") || !OBJECT_NAME.matcher(name).matches()) {
 			throw new InvalidInputException(BAD_NAME.formatted(name));
 		}
 	}

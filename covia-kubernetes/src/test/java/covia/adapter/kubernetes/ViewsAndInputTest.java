@@ -69,7 +69,7 @@ class ViewsAndInputTest {
 			unknown.getMessage());
 		InvalidInputException doubled = assertThrows(InvalidInputException.class,
 			() -> KubeInput.read("op", Maps.of("namespace", "a", "ns", "b"), List.of("namespace")));
-		assertTrue(doubled.getMessage().contains("'namespace'") && doubled.getMessage().contains("'ns'"), doubled.getMessage());
+		assertEquals(KubeInput.DUPLICATE_FIELD.formatted("op", "namespace", "ns"), doubled.getMessage());
 		assertThrows(InvalidInputException.class, () -> KubeInput.read("op", Strings.create("text"), List.of()));
 	}
 
