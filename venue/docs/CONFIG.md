@@ -3201,6 +3201,44 @@ do. Write access to a namespace lets a caller run any pod the account may
 create there, and so reach that namespace's Secrets, so give the venue an
 account limited to what any granted caller may do.
 
+**A limited account.** A ServiceAccount bound to the `edit` role in one
+namespace may manage workloads there and nothing elsewhere. Its long-lived
+token, and the cluster's CA certificate, come from a Secret the cluster fills
+in:
+
+```bash
+kubectl create namespace covia-test
+kubectl -n covia-test create serviceaccount covia-venue
+kubectl -n covia-test create rolebinding covia-venue-edit --clusterrole=edit --serviceaccount=covia-test:covia-venue
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: covia-venue-token
+  namespace: covia-test
+  annotations:
+    kubernetes.io/service-account.name: covia-venue
+type: kubernetes.io/service-account-token
+EOF
+```
+
+Then build the venue's kubeconfig from that Secret alone, so it holds no
+other credentials:
+
+```bash
+kubectl -n covia-test get secret covia-venue-token -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+kubectl --kubeconfig covia.kubeconfig config set-cluster k8s --embed-certs --certificate-authority=ca.crt \
+  --server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+kubectl --kubeconfig covia.kubeconfig config set-credentials covia-venue \
+  --token="$(kubectl -n covia-test get secret covia-venue-token -o jsonpath='{.data.token}' | base64 -d)"
+kubectl --kubeconfig covia.kubeconfig config set-context covia --cluster=k8s --user=covia-venue --namespace=covia-test
+kubectl --kubeconfig covia.kubeconfig config use-context covia
+```
+
+Name `covia.kubeconfig` as the cluster's `kubeconfig`, with
+`"namespaces": ["covia-test"]`, so the venue asks for nothing the account
+cannot do.
+
 Operations (`v/ops/kubernetes/…`; `cluster` may be left out when the caller
 can use only one):
 
