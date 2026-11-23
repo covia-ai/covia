@@ -3137,6 +3137,117 @@ adapter, never a call): `addDirs`, `mcpConfig`, `strictMcpConfig`,
 (`v/skills/adapters/claudecode`). Jobs have no framework timeout — a Claude Code run
 may take many minutes; clients poll and reconnect by job id.
 
+### Kubernetes (covia-kubernetes)
+
+The **covia-kubernetes** module (`kubernetes` adapter) lets agents inspect and
+manage workloads on Kubernetes clusters the operator declares. It uses the
+official Kubernetes Java client, so a cluster is reached as `kubectl` reaches
+it: through a kubeconfig file (certificates, tokens and exec credential
+plugins such as `gke-gcloud-auth-plugin`, refreshed as they expire), or, for a
+venue running in a pod, through the pod's own service account. The module has
+its own licence (`covia-kubernetes/LICENSE`), not the EPL.
+
+```json
+{
+  "modules": ["modules/covia-kubernetes-<version>-module.jar"],
+  "adapters": {
+    "kubernetes": {
+      "clusters": {
+        "dev": {
+          "kubeconfig": "/etc/covia/kubeconfig",
+          "context": "gke_covia_dev",
+          "user": "venue",
+          "namespaces": ["covia-test"],
+          "description": "Dev cluster for hosted venues"
+        },
+        "here": { "inCluster": true, "user": "u:ops" }
+      }
+    }
+  }
+}
+```
+
+Per cluster (`adapters.kubernetes.clusters.<name>`, name `[A-Za-z0-9_-]+`):
+
+- `kubeconfig` — a kubeconfig file, read at configuration; relative
+  certificate paths in it are taken from its folder. Or `inCluster: true`.
+  One of the two is required.
+- `context` — the kubeconfig context to use (default: its
+  `current-context`).
+- `user` — the cluster's owner, as for Claude Code projects: a DID, `u:<name>`,
+  `"public"` or `"venue"` (the default). That principal and their agents may
+  use it; anyone else needs a delegation from them.
+- `namespaces` — the only namespaces the venue reaches on this cluster,
+  whatever a caller holds. With a list, cluster-wide objects (nodes,
+  namespaces, CRDs, cluster roles) are out of reach. Without one, everything
+  the venue's credentials allow is.
+- `description` — shown to callers by `kubernetes:clusters`.
+
+A call names no namespace to use the cluster's default: the kubeconfig
+context's namespace (or the pod's, in-cluster) when the allow-list admits it,
+else the first allowed namespace, else `default`.
+
+**Authority.** `kubernetes/read` (get, list, logs, kinds) and
+`kubernetes/write` (apply, delete) on `<owner>/kubernetes/<cluster>/<namespace>`
+for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
+cluster-wide objects, which also covers every namespace; `kubernetes` covers
+both abilities. A caller with no grant anywhere on a cluster is refused before
+anything is sent to it. Every request to the API server also needs the
+caller's outbound HTTP authority for its URL (`outbound/http/<method>`, see
+[OUTBOUND.md](OUTBOUND.md)); the API server is the operator's endpoint, so it
+passes the address policy. Redirects are not followed. The venue's own
+Kubernetes credentials are the ceiling: grants divide what that account may
+do. Write access to a namespace lets a caller run any pod the account may
+create there, and so reach that namespace's Secrets, so give the venue an
+account limited to what any granted caller may do.
+
+Operations (`v/ops/kubernetes/…`; `cluster` may be left out when the caller
+can use only one):
+
+- `clusters {}` — the clusters the caller may use, with default namespace,
+  allow-list (`"all"` when none), and whether each answers now with its
+  version, or why not.
+- `resources {cluster?, filter?, refresh?}` — the kinds a cluster serves,
+  custom resources included, from its API discovery (cached for five
+  minutes; an unknown kind triggers a fresh discovery).
+- `get {kind, name, namespace?, apiVersion?}` — one object.
+- `list {kind, namespace?, allNamespaces?, labelSelector?, fieldSelector?,
+  limit?, continue?, full?}` — the server's table, the columns `kubectl get`
+  prints (`columns` and `rows`, with a Namespace column when the list spans
+  namespaces), or the objects with `full: true`. At most 500 a page (default
+  100); `continue` fetches the next.
+- `logs {pod, namespace?, container?, tail?, since?, previous?, timestamps?}`
+  — a container's last lines (default 200, at most 10 000, cut at 256 KiB).
+  `pod` may name a workload as `kind/name` (Deployment, StatefulSet,
+  DaemonSet, ReplicaSet, Job, ReplicationController, Service): its newest
+  ready pod is read and the others are listed in `otherPods`.
+- `apply {manifest, namespace?, dryRun?, force?}` — server-side apply under
+  field manager `covia`. `manifest` is YAML or JSON text of one or more
+  documents, an object, an array, or a `List`, at most 100 objects;
+  Namespaces and CRDs are applied first. What the server owns
+  (`status`, `resourceVersion`, `uid`, `managedFields` and the like) is left
+  out, so an object read with `get` can be applied back. Every object is
+  resolved and authorised before any is sent; the first failure stops the
+  apply, and its message names what was applied before it and what was not
+  attempted. Each object reports `created` or `configured`.
+- `delete {kind, name, namespace?, propagation?, dryRun?}` — background
+  propagation by default. Deleting an object that is not there succeeds with
+  `deleted: false`.
+
+Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
+`deploy`, `deployments`, `deployments.apps`) and a name may carry its kind
+(`deployment/web`); common alternative field names are taken (`ns`,
+`labels`, `tailLines`…) and a field an operation does not take is refused
+with those it does. Objects come back without `managedFields` or kubectl's
+last-applied copy, and a Secret's values are replaced by their sizes, so they
+never reach a model. A refusal says what was attempted in the venue's words,
+then what the cluster said (`Kubernetes says: …`): the cluster's 401 is a
+`ConfigurationException`, 403 a `ForbiddenException` naming its RBAC, 404
+`NotFoundException`, 409 `ConflictException` (suggesting `force: true` on
+apply), 400 and 422 `InvalidInputException`, 429 and 5xx or an unreachable
+server `UnavailableException`. The module ships a `kubernetes` agent skill
+(`v/skills/adapters/kubernetes`).
+
 ## Agent-visible effective configuration
 
 `GET /api/v1/status` and `v/ops/venue/show-config` include `access.publicCaps`:

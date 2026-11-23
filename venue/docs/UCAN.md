@@ -273,6 +273,7 @@ being installed or a tool being advertised grants no resource authority.
 | WhatsApp | `whatsapp/send`, `whatsapp/download`, `whatsapp/manage` | `U/whatsapp/<binding>`. [Configuration](CONFIG.md#whatsapp-and-slack-text-messaging) |
 | Slack | `slack/send`, `slack/manage` | `U/slack/<binding>`. [Configuration](CONFIG.md#whatsapp-and-slack-text-messaging) |
 | Claude Code | `claudecode/run`, `claudecode/manage` | Run/session access: `U/claudecode/<project>`. Project creation/deletion: `V/claudecode/projects`. The CLI's work also depends on the project's configured permissions. [Configuration](CONFIG.md#claude-code-covia-claude-code) |
+| Kubernetes | `kubernetes/read`, `kubernetes/write` | `U/kubernetes/<cluster>/<namespace>` for namespaced objects, `U/kubernetes/<cluster>` for cluster-wide ones (covering every namespace). Each request also needs outbound HTTP authority for the API server; a cluster's `namespaces` allow-list and the venue's own cluster credentials bound every grant. [Configuration](CONFIG.md#kubernetes-covia-kubernetes) |
 | Python | `admin/execute/python` | `V/python/operations/<id>`; in-process code execution is venue authority. [Contract](adapters/PYTHON.md) |
 
 Documents, speech and SonnyLabs introduce no separate ability family. They

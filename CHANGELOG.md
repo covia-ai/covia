@@ -11,6 +11,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
+- `covia-kubernetes` module: agents get, list, apply and delete objects and read pod logs on Kubernetes clusters the operator declares (`adapters.kubernetes.clusters`, abilities `kubernetes/read` and `kubernetes/write`); its own licence, not the EPL.
 
 ### Changed
 
