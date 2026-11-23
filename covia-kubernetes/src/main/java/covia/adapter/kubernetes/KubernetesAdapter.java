@@ -39,6 +39,7 @@ import covia.exception.NotFoundException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.utils.NearestNames;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import io.kubernetes.client.openapi.Pair;
@@ -725,9 +726,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		}
 		for (var e : generate.entrySet()) {
 			if (!Secrets.KINDS.contains(e.getValue())) {
-				String hint = KubeInput.suggestion(e.getValue(), Secrets.KINDS);
 				throw new InvalidInputException(UNKNOWN_GENERATOR.formatted(e.getKey(), e.getValue(),
-					hint == null ? "" : " (did you mean " + hint + "?)", String.join(", ", Secrets.KINDS)));
+					NearestNames.hint(e.getValue(), Secrets.KINDS), String.join(", ", Secrets.KINDS)));
 			}
 		}
 		Set<String> rotate = rotate(in.raw("rotate"), generate.keySet());

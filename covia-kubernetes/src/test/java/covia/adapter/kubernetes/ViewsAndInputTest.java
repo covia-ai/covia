@@ -17,6 +17,7 @@ import convex.core.data.Strings;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.exception.InvalidInputException;
+import covia.utils.NearestNames;
 
 /** Small helpers: how objects and tables are shown, how input is read, how a cluster's refusal is quoted. */
 class ViewsAndInputTest {
@@ -65,7 +66,7 @@ class ViewsAndInputTest {
 	void inputRefusesUnknownAndDoubledFields() {
 		InvalidInputException unknown = assertThrows(InvalidInputException.class,
 			() -> KubeInput.read("op", Maps.of("namespce", "x"), List.of("namespace", "kind")));
-		assertEquals(KubeInput.UNKNOWN_FIELD.formatted("op", "namespce", " (did you mean 'namespace'?)", "namespace, kind"),
+		assertEquals(KubeInput.UNKNOWN_FIELD.formatted("op", "namespce", NearestNames.DID_YOU_MEAN.formatted("namespace"), "namespace, kind"),
 			unknown.getMessage());
 		InvalidInputException doubled = assertThrows(InvalidInputException.class,
 			() -> KubeInput.read("op", Maps.of("namespace", "a", "ns", "b"), List.of("namespace")));

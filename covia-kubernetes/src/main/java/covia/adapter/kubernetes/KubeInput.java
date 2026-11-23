@@ -15,6 +15,7 @@ import convex.core.data.prim.CVMDouble;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.exception.InvalidInputException;
+import covia.utils.NearestNames;
 
 /**
  * An operation's input as an agent sends it, read forgivingly: common
@@ -75,9 +76,8 @@ final class KubeInput {
 			String key = String.valueOf(e.getKey());
 			String canonical = knownSet.contains(key) ? key : ALIASES.get(key);
 			if (canonical == null || !knownSet.contains(canonical)) {
-				String hint = suggestion(key, known);
 				throw new InvalidInputException(UNKNOWN_FIELD.formatted(op, key,
-					hint == null ? "" : " (did you mean '" + hint + "'?)", String.join(", ", known)));
+					NearestNames.hint(key, known), String.join(", ", known)));
 			}
 			AString ck = Strings.create(canonical);
 			if (out.containsKey(ck)) {
@@ -98,22 +98,6 @@ final class KubeInput {
 			if (!key.equals(other) && (key.equals(canonical) || canonical.equals(ALIASES.get(key)))) return key;
 		}
 		return canonical;
-	}
-
-	/** The known field nearest to an unknown one, or null when none is close. */
-	static String suggestion(String key, List<String> known) {
-		String lower = key.toLowerCase(Locale.ROOT);
-		String best = null;
-		int bestDistance = Integer.MAX_VALUE;
-		for (String k : known) {
-			String kl = k.toLowerCase(Locale.ROOT);
-			int d = (kl.contains(lower) || lower.contains(kl)) && lower.length() >= 3 ? 1 : Text.distance(lower, kl);
-			if (d < bestDistance) {
-				bestDistance = d;
-				best = k;
-			}
-		}
-		return bestDistance <= Math.max(2, key.length() / 4) ? best : null;
 	}
 
 	boolean has(String key) {

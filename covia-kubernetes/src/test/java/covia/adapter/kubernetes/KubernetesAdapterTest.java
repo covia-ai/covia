@@ -45,6 +45,7 @@ import covia.exception.UnavailableException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.test.IntegrationTest;
+import covia.utils.NearestNames;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -215,7 +216,7 @@ class KubernetesAdapterTest {
 	void anUnknownFieldIsRefusedWithTheFieldsTaken() {
 		InvalidInputException e = assertThrows(InvalidInputException.class,
 			() -> adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "namespce", "shop")));
-		assertEquals(KubeInput.UNKNOWN_FIELD.formatted("kubernetes:list", "namespce", " (did you mean 'namespace'?)",
+		assertEquals(KubeInput.UNKNOWN_FIELD.formatted("kubernetes:list", "namespce", NearestNames.DID_YOU_MEAN.formatted("namespace"),
 			String.join(", ", KubernetesAdapter.LIST_FIELDS)), e.getMessage());
 		// An alias is taken for its field
 		ACell rows = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods", "ns", "shop", "labels", "app=web"));
@@ -461,7 +462,7 @@ class KubernetesAdapterTest {
 	void secretInputMistakesAreNamed() {
 		InvalidInputException kind = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
 			in("cluster", "dev", "name", "s1", "generate", Maps.of("seed", "ed25519"))));
-		assertEquals(KubernetesAdapter.UNKNOWN_GENERATOR.formatted("seed", "ed25519", " (did you mean ed25519-seed?)",
+		assertEquals(KubernetesAdapter.UNKNOWN_GENERATOR.formatted("seed", "ed25519", NearestNames.DID_YOU_MEAN.formatted("ed25519-seed"),
 			String.join(", ", Secrets.KINDS)), kind.getMessage());
 		InvalidInputException key = assertThrows(InvalidInputException.class, () -> adapter.secret(OWNER_CTX,
 			in("cluster", "dev", "name", "s1", "values", Maps.of("bad key", "x"))));
