@@ -56,7 +56,17 @@ replace this public Covia ID.
 
 Each turn sent to an external agent is recorded in its Covia session with its
 `caller` and the request's `route`, from the request context only, as a native
-agent's user turn is. The backend itself receives only the turn's content.
+agent's user turn is. Claude Code is also told who sent the turn: its prompt is
+the `From` line a native agent would see before the turn
+([AGENT_CONTEXT.md §1.2](./AGENT_CONTEXT.md#12-instruction-labels-and-data-boundaries),
+in the `bracket` dialect), a blank line, then the turn's content. Where a
+native agent would see no line, the prompt is the content alone. Continuity is
+measured against what the backend has answered: a backend conversation not yet
+begun is the start of the conversation, and the previous turn counts only when
+the backend replied to it, so the owner's turn after one it did not answer is
+named. The session keeps the content as sent. A2A endpoints and Covia venue
+proxies receive the content alone: the line names the venue's users and
+routes, which are not for a service outside the venue.
 
 | Implementation | Provider conversation identity |
 |---|---|

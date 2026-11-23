@@ -316,7 +316,8 @@ keeps the original route and adds no ingress record. A route recorded before
 routes named where they started establishes no continuity. A legacy turn
 without a recorded caller has no source label and breaks continuity;
 generated notices and tool results have their own labels or roles, not an
-implied owner source.
+implied owner source. An agent on Claude Code receives the same line at the
+front of its prompt ([AGENT_SESSIONS.md §2.2](./AGENT_SESSIONS.md#22-external-agent-sessions)).
 
 **Turns recorded before.** A turn whose route does not name where it started
 keeps its earlier label wording: its

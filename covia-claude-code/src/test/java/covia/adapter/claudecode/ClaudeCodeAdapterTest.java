@@ -139,6 +139,65 @@ public class ClaudeCodeAdapterTest {
 		assertNotEquals(sid, providerId);
 	}
 
+	/**
+	 * Claude Code is told who sent an agent's turn as a native agent is, by the
+	 * venue's line before the turn's text: anyone but its owner going on as before
+	 * is named. A message sent while a turn runs is refused, so no turn reaches it
+	 * without that line.
+	 */
+	@Test void agentFacetTurnsSayWhoSentThem() throws Exception {
+		RequestContext guest = RequestContext.of(Strings.create("did:test:claudecode:guest"));
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "told-facet",
+			"agent", Maps.of(Fields.ADAPTER, "claudecode", "project", "alpha"),
+			Fields.CONFIG, Maps.of(Config.CAPS, Config.UNRESTRICTED, Fields.ACCEPTS, Vectors.of(guest.getUserDID()))),
+			OWNER_CTX).awaitResult(5000);
+		AString address = Strings.create(OWNER + "/g/told-facet");
+		AMap<AString, ACell> first = run(OWNER_CTX, "v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.MESSAGE, "owner turn"));
+		assertEquals("echo: owner turn", RT.getIn(first, Fields.RESPONSE).toString());
+		ACell sid = first.get(Fields.SESSION_ID);
+		AMap<AString, ACell> told = run(guest, "v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "guest turn"));
+		String line = fromLine("told-facet", sid);
+		assertTrue(line.contains(guest.getUserDID().toString()), line);
+		assertEquals("echo: " + line + ClaudeCodeAdapter.FROM_SEPARATOR + "guest turn", RT.getIn(told, Fields.RESPONSE).toString());
+		var state = engine.getVenueState().users().user(OWNER).agent(Strings.create("told-facet"));
+		AVector<ACell> turns = covia.adapter.agent.GoalTreeContext.activeConversation(state.session(Job.parseID(sid)).rootFrame());
+		assertEquals(Strings.create("guest turn"), RT.getIn(turns.get(turns.count() - 2), Agent.K_CONTENT),
+			"the session keeps the turn as sent");
+		AMap<AString, ACell> back = run(OWNER_CTX, "v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "owner again"));
+		assertEquals("echo: " + fromLine("told-facet", sid) + ClaudeCodeAdapter.FROM_SEPARATOR + "owner again",
+			RT.getIn(back, Fields.RESPONSE).toString(), "the owner after a guest is named");
+
+		Job running = engine.jobs().invokeOperation("v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "tool 10000"), OWNER_CTX);
+		try {
+			await(() -> running.getData().get(Fields.PROGRESS) != null, 10_000);
+			Job message = engine.jobs().invokeOperation("v/ops/agent/message", Maps.of(Fields.AGENT_ID, address,
+				Fields.SESSION_ID, sid, Fields.MESSAGE, "while it runs"), guest);
+			assertThrows(Exception.class, () -> message.awaitResult(5000));
+			assertEquals(covia.adapter.remote.RemoteInteraction.MESSAGE_UNSUPPORTED, message.getErrorMessage());
+		} finally {
+			running.cancel();
+		}
+	}
+
+	/** The line a native agent sees before the latest incoming turn of agent {@code id}'s session {@code sid}. */
+	private static String fromLine(String id, ACell sid) {
+		var state = engine.getVenueState().users().user(OWNER).agent(Strings.create(id));
+		AVector<ACell> turns = covia.adapter.agent.GoalTreeContext.activeConversation(state.session(Job.parseID(sid)).rootFrame());
+		AMap<AString, ACell> turn = null;
+		for (long i = turns.count() - 1; turn == null; i--) {
+			AMap<AString, ACell> t = RT.ensureMap(turns.get(i));
+			if (Agent.ROLE_USER.equals(t.get(Agent.K_ROLE))) turn = t;
+		}
+		RequestContext reader = engine.harnessContext(OWNER, Strings.create(id));
+		return covia.adapter.agent.Labels.renderSentence(covia.adapter.agent.Labels.BRACKET,
+			covia.adapter.agent.Labels.Kind.FROM_ROUTE,
+			covia.venue.Provenance.of(turn).text(covia.venue.Provenance.Reader.of(engine, reader)));
+	}
+
 	@Test
 	public void testProjectSpecValidation() {
 		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("user", "did:test:a"), true,

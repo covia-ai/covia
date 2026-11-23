@@ -70,6 +70,20 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 		throw new UnsupportedException(UNSUPPORTED_AGENT_OPERATION + operation);
 	}
 
+	/**
+	 * As {@link #agentInvocation(String, AMap, ACell, ACell)}, given also the
+	 * venue's line saying who sent {@code content} and what carried it, worded
+	 * as a native agent's {@code From} element (AGENT_CONTEXT.md §1.2), or null
+	 * where a native agent would have none: its owner's message on an unchanged
+	 * route. An adapter whose backend shows the line to its model overrides
+	 * this. By default the line is dropped: it names the venue's users and
+	 * routes, which are not for a service outside the venue.
+	 */
+	public AgentInvocation agentInvocation(String operation, AMap<AString, ACell> definition,
+		ACell content, String from, ACell session) {
+		return agentInvocation(operation, definition, content, session);
+	}
+
 	/** Provider conversation identity, independent of the Covia session and task IDs. */
 	public ACell agentSession(Job job) { return null; }
 

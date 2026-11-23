@@ -13,6 +13,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
 - `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
+- An agent on Claude Code is told who sent each message: the `[From …]` line a native agent sees comes first in the prompt, when a native agent would see it (#713).
 
 ### Changed
 

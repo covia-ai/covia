@@ -951,6 +951,10 @@ its venue.
 Adapters implement `validateAgent`, `agentInvocation`, `agentSession` and,
 when needed, `agentOutput` on the shared base. `agentInvocation` is a pure
 translation into a backend operation and input; it must not submit work. The
+venue calls the form that is also given the line naming who sent the turn, or
+null where a native agent would see none (AGENT_SESSIONS.md §2.2); by default
+it drops the line and calls the form without it. An adapter whose backend
+shows the line to its model overrides it, as Claude Code does. The
 base's existing interaction lifecycle handles that backend Job. `agentSession`
 must work for failed and cancelled Jobs too. Parent recovery attaches to the
 saved child; child recovery belongs to its provider. Neither path resubmits an

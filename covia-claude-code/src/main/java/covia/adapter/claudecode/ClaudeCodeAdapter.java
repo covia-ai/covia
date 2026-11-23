@@ -551,12 +551,21 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 			throw new InvalidInputException(INVALID_AGENT_DEFINITION + "Claude Code requires project");
 	}
 
+	/** Between the venue's line naming who sent an agent's turn and the turn's own text, in the prompt. */
+	public static final String FROM_SEPARATOR = "\n\n";
+
+	/**
+	 * An agent's turn is one {@code run}: its prompt is the turn's text, after
+	 * the venue's line naming who sent it and what carried it when there is
+	 * one, as a native agent sees that line before the turn.
+	 */
 	@Override public AgentInvocation agentInvocation(String operation, AMap<AString, ACell> definition,
-			ACell content, ACell session) {
+			ACell content, String from, ACell session) {
 		if (!"chat".equals(operation) && !"request".equals(operation))
-			return super.agentInvocation(operation, definition, content, session);
+			return super.agentInvocation(operation, definition, content, from, session);
+		AString text = (content instanceof AString s) ? s : Strings.create(convex.core.util.JSON.toString(content));
 		AMap<AString, ACell> input = definition.dissoc(Fields.ADAPTER).dissoc(K_SESSION)
-			.assoc(K_PROMPT, content instanceof AString ? content : Strings.create(convex.core.util.JSON.toString(content)));
+			.assoc(K_PROMPT, (from == null) ? text : Strings.create(from + FROM_SEPARATOR + text));
 		if (session != null) input = input.assoc(K_SESSION, session);
 		return new AgentInvocation("run", input);
 	}
