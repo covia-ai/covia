@@ -127,6 +127,22 @@ public class JobMirrorTest {
 		}
 	}
 
+	/** Deleting a mirror cancels it first, so the call it stands for does not run on with no job to find it by. */
+	@Test
+	public void deletingTheMirrorCancelsTheCall(TestInfo info) throws Exception {
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));
+		String gateName = "mirror-delete-" + ctx.getUserDID();
+		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName)) {
+			Job call = heldCall(engine, ctx, gate, Maps.of("gate", gateName));
+			Job mirror = engine.jobs().mirror(call);
+			assertTrue(engine.jobs().deleteJob(mirror.getID(), ctx));
+			awaitFinished(call);
+			assertEquals(Status.CANCELLED, call.getStatus(), "the call is cancelled with its mirror");
+			assertEquals(JobManager.JOB_DELETED, error(call), "with the reason the mirror was cancelled for");
+			assertNull(engine.jobs().getJobData(mirror.getID(), ctx), "and the mirror's record is gone");
+		}
+	}
+
 	@Test
 	public void cancellingTheCallSettlesTheMirror(TestInfo info) throws Exception {
 		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));

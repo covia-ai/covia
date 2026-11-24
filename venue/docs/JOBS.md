@@ -532,6 +532,9 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   cancelled record, and the delete can be asked again.
 - Deleting a finished job only removes its record. Nothing the job produced
   elsewhere is touched.
+- A job recorded as unfinished that is not running on this venue has no work
+  here to stop: its record and entry are removed as they are, without it
+  becoming `CANCELLED`.
 - Once the record is gone the job reads as not found on every route.
 
 ## Pause and resume — Job verbs, adapter opt-in

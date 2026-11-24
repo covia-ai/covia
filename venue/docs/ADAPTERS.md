@@ -368,7 +368,9 @@ semantics and authority requirements are in
 ### Ending a job
 
 Every job is run by one adapter, fixed when the job is created, and that
-adapter ends what it started when the job is cancelled. The job calls it once:
+adapter ends what it started when the job is cancelled. Deleting a job that
+has not finished cancels it first, so the same holds then. The job calls it
+once:
 
 - `cancelIn(draft, job, adapterData)` runs inside the transaction that cancels
   the job. It ends what the adapter linked to the job (a request it opened, a
