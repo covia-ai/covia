@@ -96,6 +96,8 @@ public class JobManager {
 	public static final String JOB_NOT_ACTIVE = "Job is not active: ";
 	/** A message to a job whose operation does not take messages; the id follows. */
 	public static final String JOB_NO_MESSAGES = "Job does not accept messages: ";
+	/** Why a job deleted before it finished was cancelled: its {@code error} to whoever was following it. */
+	public static final String JOB_DELETED = "Job deleted";
 	/** A private run on a venue that does not enable them. */
 	public static final String PRIVATE_RUNS_DISABLED =
 		"Private runs are disabled on this venue (enablePrivateJobs=false)";
@@ -121,7 +123,6 @@ public class JobManager {
 
 	private final Engine engine;
 
-	/** Admission gate closed before engine shutdown begins. */
 	/** Public top-level admission: closed first at shutdown. */
 	private final AtomicBoolean acceptingTopLevel = new AtomicBoolean(true);
 	/** Internal composition (sub-jobs of in-flight work): stays open through the grace window. */
@@ -1474,10 +1475,17 @@ public class JobManager {
 		if (authorizedRecord(id, ctx, owner, ability) == null) throw jobNotFound(id);
 	}
 
-	/** A result wait rechecks access at delivery, so an expired grant discloses no result. */
+	/**
+	 * A result wait rechecks access at delivery, so an expired grant discloses no result.
+	 *
+	 * @throws InvalidStateException for an unfinished job that is not running
+	 *         here: nothing on this venue will finish it, so the wait would never end
+	 */
 	public CompletableFuture<ACell> awaitResult(Blob id, RequestContext ctx, AString owner) {
-		Job job = getJob(id, ctx, owner);
-		if (job == null) throw jobNotFound(id);
+		Authorized read = authorized(id, ctx, owner, Abilities.JOB_READ);
+		if (read == null) throw jobNotFound(id);
+		if (read.live() == null && !Job.isFinished(read.data())) throw notLive(id, read.data());
+		Job job = (read.live() != null) ? read.live() : new Job(Attribution.inFull(read.data(), read.account()));
 		return job.future().handle((result, error) -> {
 			requireAccess(id, ctx, owner, Abilities.JOB_READ);
 			if (error != null) throw new java.util.concurrent.CompletionException(error);
@@ -1672,6 +1680,12 @@ public class JobManager {
 	/**
 	 * Deletes a job permanently with request context: removes the durable
 	 * record from the owning user's job index and evicts the active cache.
+	 * A job that has not finished is cancelled first, as {@link #cancelJob}
+	 * cancels it, so no work runs on behind a record its caller can no longer
+	 * reach: its adapter ends what it linked to the job and stops the work, and
+	 * whoever follows the job sees it end as {@code CANCELLED} with
+	 * {@link #JOB_DELETED} before the record goes.
+	 * @return whether this call removed the record
 	 * @throws AuthException if the caller lacks the required Job ability
 	 */
 	public boolean deleteJob(Blob id, RequestContext ctx) {
@@ -1681,6 +1695,8 @@ public class JobManager {
 	public boolean deleteJob(Blob id, RequestContext ctx, AString owner) {
 		Authorized read = authorized(id, ctx, owner, Abilities.JOB_MANAGE);
 		if (read == null) return false;
+		// No effect on a job that has finished, or that finishes first
+		if (read.live() != null) read.live().cancel(JOB_DELETED);
 		AString ownerDID = read.account();
 		boolean removed = ownerDID != null && venue().transact(draft -> {
 			User user = draft.users().user(ownerDID);
@@ -1700,7 +1716,8 @@ public class JobManager {
 	// ========== Message Delivery ==========
 
 	/**
-	 * Delivers a message to a job's message queue with request context.
+	 * Delivers a message to a job with request context: it returns once the
+	 * job's adapter has taken the message.
 	 * @throws AuthException if the caller lacks the required Job ability
 	 */
 	public void deliverMessage(Blob jobID, AMap<AString, ACell> message, RequestContext ctx) {
@@ -1906,14 +1923,6 @@ public class JobManager {
 	}
 
 	// ========== Adapter Resolution ==========
-
-	/**
-	 * Resolves the metadata for a job by looking up the operation reference
-	 * in the job record.
-	 */
-	private AMap<AString, ACell> resolveJobMeta(Job job) {
-		return resolveJobMeta(job.getData(), accountOf(job));
-	}
 
 	/** The metadata of the operation {@code data}, a job record kept in {@code account}, names. */
 	private AMap<AString, ACell> resolveJobMeta(AMap<AString, ACell> data, AString account) {

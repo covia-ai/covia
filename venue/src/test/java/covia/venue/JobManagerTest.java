@@ -936,7 +936,9 @@ public class JobManagerTest {
 		assertFalse(updater.isAlive());
 		assertNull(engine.getVenueState().users().user(did).jobs().getRecord(job.getID()),
 			"an update committed before deletion must not persist after deletion");
-		job.cancel("test cleanup");
+		assertEquals(Status.CANCELLED, job.getStatus(), "deleting an unfinished job cancels it");
+		assertEquals(Strings.create(JobManager.JOB_DELETED), job.getData().get(Fields.ERROR), "and says why");
+		assertNull(engine.jobs().getJob(job.getID()), "nothing of a deleted job is left live");
 	}
 
 	@Test
@@ -946,7 +948,37 @@ public class JobManagerTest {
 		assertEquals(1, Rendezvous.all(delete, delete).stream()
 			.filter(Boolean::booleanValue).count());
 		assertNull(engine.getVenueState().users().user(did).jobs().getRecord(job.getID()));
-		job.cancel("test cleanup");
+		assertEquals(Status.CANCELLED, job.getStatus(), "deleting an unfinished job cancels it");
+	}
+
+	/** Whoever waits on an unfinished job that is deleted learns it was cancelled, and why. */
+	@Test
+	public void testDeletingAnUnfinishedJobFailsItsWaitersWithTheReason() {
+		Job job = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), ctx);
+		CompletableFuture<ACell> waiting = engine.jobs().awaitResult(job.getID(), ctx, null);
+		assertTrue(engine.jobs().deleteJob(job.getID(), ctx));
+		ExecutionException ended = assertThrows(ExecutionException.class, () -> waiting.get(5, TimeUnit.SECONDS));
+		assertEquals(JobManager.JOB_DELETED,
+			assertInstanceOf(covia.exception.JobFailedException.class, ended.getCause()).getMessage());
+		assertNull(engine.jobs().getJobData(job.getID(), ctx), "then the job is gone");
+	}
+
+	/**
+	 * A job recorded as unfinished that is not running here has nothing to
+	 * finish it, so a wait for its result is refused as its controls are,
+	 * instead of never ending.
+	 */
+	@Test
+	public void testResultWaitRefusesAJobThatIsNotRunningHere() {
+		Job job = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), ctx);
+		try {
+			engine.jobs().evictActive(job.getID()); // as a record with no handle here
+			InvalidStateException refused = assertThrows(InvalidStateException.class,
+				() -> engine.jobs().awaitResult(job.getID(), ctx, null));
+			assertEquals(JobManager.JOB_NOT_ACTIVE + job.getID(), refused.getMessage());
+		} finally {
+			job.cancel();
+		}
 	}
 
 	// ========== Argument defaults (operation.default) ==========

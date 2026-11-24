@@ -82,7 +82,9 @@ submit it again. The wait remains STARTED while the target needs input; its
 `delegation.remoteStatus` reports that state. Send input to the target Job,
 not to the result waiter. Unbounded remote waits reattach after restart when
 their saved connection permits it; bounded waits end on restart rather than
-starting a fresh timeout budget. Local waits are process-bound.
+starting a fresh timeout budget. Local waits are process-bound. A wait on a
+job that is recorded as unfinished but is not running on this venue is
+refused, as a control of it is: nothing here would finish it.
 
 `message` requires a map `message`, forwarded unchanged in the receiving
 operation's format, for example `{content: "continue"}`. An acknowledgement
@@ -245,7 +247,7 @@ What each terminal status means, as the venue actually emits them:
 |--------|---------|
 | `COMPLETE` | The op succeeded; `output` carries the result. |
 | `FAILED` | The op failed — the `error` message carries the reason. This is the **single failure status** the invoke / agent dispatch path emits: execution errors, schema / invalid-input errors, **and authorisation/capability denials** (`"Capability denied: requires <ability> on <resource>. …"`). An adapter may additionally supply an optional `errorCode` for programmatic handling; the status alone does not classify failures. |
-| `CANCELLED` | The caller cancelled the job (`cancel()` / `jobs/{id}/cancel`). |
+| `CANCELLED` | The job was cancelled before it finished: by a caller (`jobs/{id}/cancel`), by its deletion, or at shutdown when its work cannot pause. `error` says why. |
 | `REJECTED` | Reserved for a policy/protocol rejection distinct from an execution failure. Core invoke/agent dispatch **does not emit it today** — it is defined in the lifecycle and used by the A2A protocol mapping (`TASK_STATE_REJECTED` ↔ `REJECTED`). A capability denial is a `FAILED` job with a detailed error string, **not** a `REJECTED` job. |
 
 This is **ruled, not open** (covia#209, closed): denials stay `FAILED` because
@@ -374,10 +376,11 @@ job id (`JobIndex`), and no route reads it. Each entry holds:
 
 An entry is written with its record when the job is admitted, in one
 transaction, and removed in the same transaction as the update that finishes
-the job. Deleting the job removes it with the record, and deleting a user
-removes the entries of that user's jobs with the account. So an entry exists
-exactly while its record is unfinished, and nothing is left to sweep. A job
-held only in memory has neither.
+the job. Deleting an unfinished job cancels it first ([Deletion](#deletion)),
+so its entry goes with that update, and removing a record removes any entry
+still there with it; deleting a user removes the entries of that user's jobs
+with the account. So an entry exists exactly while its record is unfinished,
+and nothing is left to sweep. A job held only in memory has neither.
 
 ## A job's state
 
@@ -508,6 +511,24 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   one key explains every way a job can end short of completion.
 - Best-effort: side effects already produced are not undone.
 
+## Deletion
+
+`PUT /jobs/{id}/delete` removes a job's record for good. It needs
+`job/manage` on the job, as cancelling it does, and no other ability.
+
+- **An unfinished job is cancelled first**, exactly as
+  [a cancel](#cancellation) with the reason "Job deleted" cancels it: its
+  adapter ends what it linked to the job and stops the work, a waiter on its
+  result fails with that reason, and its SSE stream ends with the `CANCELLED`
+  record. Then the record is removed. So a deleted job never leaves work
+  running that no caller can reach.
+- The cancellation and the removal are two commits. A reader between them
+  sees the job `CANCELLED`; a venue that stops between them keeps the
+  cancelled record, and the delete can be asked again.
+- Deleting a finished job only removes its record. Nothing the job produced
+  elsewhere is touched.
+- Once the record is gone the job reads as not found on every route.
+
 ## Pause and resume — Job verbs, adapter opt-in
 
 - Pause/resume are **`Job` verbs**: `job.pause()` / `job.resume()`. The job's
@@ -520,8 +541,8 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   `InvalidStateException`, also 409.
 - `Job.pause()` is `STARTED`-only; `resume()` accepts the whole paused family.
 - While the job's adapter is not running, pause and resume are refused with
-  `UnavailableException`, as messages to the job are, and the job is
-  unchanged: a stopped adapter takes no new work for its jobs
+  `UnavailableException` (HTTP 503), as messages to the job are, and the job
+  is unchanged: a stopped adapter takes no new work for its jobs
   ([ADAPTERS.md](ADAPTERS.md#an-adapter-that-is-not-running)).
 - Resume **never re-invokes the operation from its stored input** — that would
   duplicate non-idempotent side effects and lose request authority. Resumption
@@ -552,10 +573,10 @@ inbound messages durably in `session.pending` — see AGENT_SESSIONS.md).
   jobs. Late cancellation evidence edits the latest record and cannot overwrite
   independent history or scratch updates.
 - Removal cannot be undone by a retained handle. If its row or owning account is
-  erased, that handle detaches permanently and may settle outstanding work in
-  local memory, preserving the existing deletion behaviour. It never recreates
-  storage; public job queries do not expose this detached record. Account
-  generation guards also prevent writes into a recreated account.
+  erased, that handle detaches permanently and settles in local memory. It
+  never recreates storage; public job queries do not expose this detached
+  record. Account generation guards also prevent writes into a recreated
+  account.
 - Transient Job wrappers used by result-oriented read-only runs, explicit
   private runs, and ordinary internal composition are never persisted:
   memory-only, no recovery, gone when terminal or on restart. A caller that
@@ -874,7 +895,7 @@ pass as an authorization refusal.
 | Direct remote Job rights | `RemoteJobSecurityTest`, `JobAdapterRemoteTest`: every control requires its destination right; grants cannot be retargeted to siblings; owner selection does not impersonate; anonymous mode never borrows a supplied login; venue identity cannot be borrowed; host constraints hold; manage-only acknowledgements expose no records. |
 | Generic invocation | `RemoteJobSecurityTest`, `InvocationAuthorityTest`, `CrossVenueTest`: direct and nested Grid calls cannot turn a read grant into cancellation; dynamic operation references and input constraints still require source invoke authority. |
 | Proxy lifecycle and recovery | `JobAdapterRemoteTest`, `RemoteDelegationTest`, `VenueIdentityProofTest`: one proxy's grant cannot cancel a sibling; result waiters never cancel their targets; late acceptance, refused/unconfirmed cancellation and restart preserve ownership; caller credentials are neither persisted nor invented on recovery. |
-| Streaming disclosure | `JobSseSubscriptionTest`, `JobRoutesTest`: completion during subscription cannot be lost; revoked access or deletion closes the stream without disclosing subsequent results. |
+| Streaming disclosure | `JobSseSubscriptionTest`, `JobRoutesTest`: completion during subscription cannot be lost; revoked access closes the stream without disclosing subsequent results, and deleting an unfinished job ends its stream with the cancellation. |
 
 The default suite runs with `mvn -pl venue -am test`. Cross-component tests marked
 `@IntegrationTest`, including `RemoteJobSecurityTest` and `JobAdapterRemoteTest`,

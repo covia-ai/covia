@@ -1389,6 +1389,9 @@ public class CoviaAPI extends ACoviaAPI {
 			buildError(ctx, 403, e.getMessage());
 		} catch (InvalidStateException | UnsupportedException e) {
 			buildError(ctx, 409, e.getMessage());
+		} catch (UnavailableException e) {
+			// The job's adapter is not running here now, and may be again
+			buildError(ctx, 503, e.getMessage());
 		}
 	}
 
@@ -1425,6 +1428,9 @@ public class CoviaAPI extends ACoviaAPI {
 			buildError(ctx, 403, e.getMessage());
 		} catch (InvalidStateException | UnsupportedException e) {
 			buildError(ctx, 409, e.getMessage());
+		} catch (UnavailableException e) {
+			// The job's adapter is not running here now, and may be again
+			buildError(ctx, 503, e.getMessage());
 		}
 	}
 
@@ -1432,6 +1438,8 @@ public class CoviaAPI extends ACoviaAPI {
 			methods = HttpMethod.PUT,
 			tags = { "Covia"},
 			summary = "Deletes a job.",
+			description = "Removes the job's record for good. A job that has not finished is cancelled first, "
+				+ "as PUT /jobs/{id}/cancel cancels it, so its work stops.",
 			operationId = CoviaAPI.DELETE_JOB,
 			pathParams = {
 					@OpenApiParam(

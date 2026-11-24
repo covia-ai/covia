@@ -22,6 +22,13 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
 - Refusals of an unknown setting or input field in the Convex, P2P, preferences, Python, Discord, Slack and WhatsApp adapters name the one most likely meant, when one is close.
 - An agent calling a tool name it cannot call gets one hint: the skill to load when an advertised skill binds that name, otherwise the callable tool it most likely misspelt, typing slips now included as well as case and separators.
+- Deleting a job that has not finished (`PUT /jobs/{id}/delete`) cancels it first, with the reason "Job deleted": its work stops, its waiters and SSE stream see the cancellation, and then the record is removed. It used to remove the record and leave the work running.
+
+### Fixed
+
+- `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
+- `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
+- A `VenueHTTP` job handle whose polling thread is interrupted reports that polling stopped, instead of showing the job as cancelled.
 
 ## [0.12.1] - 2026-11-23
 
