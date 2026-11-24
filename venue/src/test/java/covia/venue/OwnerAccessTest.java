@@ -234,6 +234,19 @@ public class OwnerAccessTest {
 	}
 
 	@Test
+	public void testAJobsScratchByItsAddressNeedsItsOwnerOrAGrant() {
+		// Found by job id in the venue's entries, and still decided by the job's policy
+		String scratch = alice + "/j/" + job.toHexString() + "/temp/scratch";
+		assertReads("t-scratch", ALICE, scratch);
+		assertDenied(BOB, scratch);
+		assertDenied(BOB.withJobId(job), scratch);
+		assertDenied(PUBLIC, scratch);
+		assertDenied(agent(NONE), scratch);
+		assertReads("t-scratch", bobGranted(scratch, Capability.CRUD_READ), scratch);
+		assertDenied(bobGranted(alice + "/w/", Capability.CRUD_READ), scratch);
+	}
+
+	@Test
 	public void testAJobsScratchIsAllOfItsEntryAPathReaches() {
 		assertEquals(Maps.of("scratch", "t-scratch"), read(ALICE.withJobId(job), "t"), "the scratch, and nothing else the venue keeps");
 		String record = "j/" + job.toHexString();
