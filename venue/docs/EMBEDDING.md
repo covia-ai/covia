@@ -356,6 +356,7 @@ identity token through an operation", and HELD_KEYS.md.
 | 0.12.x | Current |
 |--------|---------|
 | `engine.jobs().deleteJob` on an unfinished job removing its record while its work ran on | The job is cancelled first, with the reason `JobManager.JOB_DELETED`, so its adapter's `cancelIn` and `stop` run before the record goes ([JOBS.md](JOBS.md#deletion)) |
+| `Job.resume()` restarting a job in `INPUT_REQUIRED` or `AUTH_REQUIRED` whose adapter answered `canResume` | Refused with `InvalidStateException`: resume is for a `PAUSED` job, and a job waiting for input or authorisation is carried on by a message (COG-8) |
 | A mirror's record naming its call as `mirrorOf` (`JobManager.MIRROR_OF`) | The record does not say that it is a mirror. The venue keeps the call's id in the mirror's entry while the mirror is unfinished (`JobIndex.MIRROR_OF`) |
 | `remoteAgent` on a `remoteagent` job's record, and `project` and `kind` on a Claude Code job's | Gone, from stored records too (venue version 5, [MIGRATE.md](MIGRATE.md)): a record holds what its caller is told, and an adapter keeps what recovers a job in the job's adapter data ([ADAPTERS.md](ADAPTERS.md#ending-a-job)). A Claude Code job's `session` stays |
 

@@ -294,6 +294,9 @@ public class JobTest {
 		job.pause();
 		job.resume();
 		assertEquals(Status.INPUT_REQUIRED, job.getStatus(), "continuation's next state must not be overwritten");
+		// A job waiting for input is carried on by a message, whatever its operation can resume
+		assertThrows(InvalidStateException.class, job::resume);
+		assertEquals(Status.INPUT_REQUIRED, job.getStatus());
 	}
 
 	@Test

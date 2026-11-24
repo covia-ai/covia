@@ -230,7 +230,7 @@ task-specific grants; the admin template is unrestricted.
 
 `PENDING → STARTED → COMPLETE | FAILED | CANCELLED | REJECTED` (terminal,
 **sticky**), plus the paused family `PAUSED`, `INPUT_REQUIRED`,
-`AUTH_REQUIRED` (each resumes to `STARTED`). `Status.TIMEOUT` exists as a
+`AUTH_REQUIRED` (each returns to `STARTED`). `Status.TIMEOUT` exists as a
 constant for protocol interop but is emitted by no code path — there is no
 timeout status, by design (see Waiting below).
 
@@ -573,7 +573,7 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   → HTTP 409): changing only the status while work continues underneath is not
   a pause. A job not in a state that allows it is refused with
   `InvalidStateException`, also 409.
-- `Job.pause()` is `STARTED`-only; `resume()` accepts the whole paused family.
+- `Job.pause()` is `STARTED`-only and `resume()` is `PAUSED`-only (COG-8).
 - While the job's adapter is not running, pause and resume are refused with
   `UnavailableException` (HTTP 503), as messages to the job are, and the job
   is unchanged: a stopped adapter takes no new work for its jobs
@@ -582,7 +582,7 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   duplicate non-idempotent side effects and lose request authority. Resumption
   continues from the suspended state the adapter holds.
 - `INPUT_REQUIRED`/`AUTH_REQUIRED` jobs are advanced by **message delivery**,
-  not the resume endpoint, unless their adapter can restart them.
+  never by resume, whatever their adapter can restart.
 
 ## Message delivery — no per-job queue
 
@@ -593,6 +593,13 @@ cannot take it throws rather than dropping it. Delivery to a terminal job is
 rejected (409). The base `Job` holds **no message queue**;
 buffering, when needed, is the receiving operation's concern (agents queue
 inbound messages durably in `session.pending` — see AGENT_SESSIONS.md).
+
+The route answers 202 with `{"status": "queued"}` (COG-21), and the
+`job:message` operation with `{id, delivered: true}`: both say the job's
+adapter took the message, and neither that it has been processed. COG-9
+describes delivery as a queue each job keeps; here the keeping is the
+operation's, so a job whose operation takes no messages, or none in its
+current state, refuses one with 409 (COG-21) where that model would hold it.
 
 ## Persistence, redaction, validation
 

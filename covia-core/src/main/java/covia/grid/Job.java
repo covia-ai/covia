@@ -667,8 +667,8 @@ public class Job {
 	protected void onPaused() {}
 
 	/**
-	 * Whether this Job's suspended work can be restarted through {@link #resume()}.
-	 * Without it the Job advances only by message delivery.
+	 * Whether this Job's paused work can be restarted through {@link #resume()}.
+	 * Without it {@link #resume()} is refused.
 	 */
 	protected boolean supportsResume() { return false; }
 
@@ -699,15 +699,15 @@ public class Job {
 
 	/**
 	 * Atomically resumes a paused Job, then restarts its work ({@link #onResumed}).
-	 * @throws InvalidStateException if the job is not paused or waiting
+	 * A Job waiting for input or authorisation is carried on by a message, not
+	 * by resuming it (COG-8).
+	 * @throws InvalidStateException if the job is not PAUSED
 	 * @throws UnsupportedException if its operation cannot restart its work this way
 	 */
 	public void resume() {
 		boolean changed = commitUpdate(job -> {
-			ACell status = job.get(Fields.STATUS);
-			if (!Status.PAUSED.equals(status) && !Status.INPUT_REQUIRED.equals(status)
-					&& !Status.AUTH_REQUIRED.equals(status)) {
-				throw new InvalidStateException("Cannot resume job: expected PAUSED, INPUT_REQUIRED, or AUTH_REQUIRED");
+			if (!Status.PAUSED.equals(job.get(Fields.STATUS))) {
+				throw new InvalidStateException("Cannot resume job: expected PAUSED");
 			}
 			if (!supportsResume()) throw new UnsupportedException(
 				"Cannot resume job: its operation does not provide a resume action");
