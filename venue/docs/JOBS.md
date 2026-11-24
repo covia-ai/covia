@@ -354,10 +354,13 @@ observed id does not reveal the next.
 
 ### What an adapter adds
 
-A record may hold more than the fields COG-8 defines: an adapter adds what the
-callers of its operations are told, and nothing it keeps only for itself,
-which goes in the job's entry
-([The venue's job entries](#the-venues-job-entries)). In this build:
+A record may hold more than the fields COG-8 defines and the venue's own that
+the sections here describe (`adapter`, `parent`, `progress`, `history`,
+`errorCode`): an adapter adds what the callers of its operations are told.
+What it keeps only for itself goes in the job's entry
+([The venue's job entries](#the-venues-job-entries)). The bundled adapters and
+the Claude Code module add these, among others an operation documents as its
+own:
 
 | Field | Added by | What it tells the caller |
 |---|---|---|
@@ -373,8 +376,8 @@ which goes in the job's entry
 
 A job's record is what its caller sees: the fields COG-8 defines, and those an
 adapter adds for the callers of its operations
-([What an adapter adds](#what-an-adapter-adds)). Nothing is kept on it only
-for the venue's or an adapter's own use. What the venue needs to carry an
+([What an adapter adds](#what-an-adapter-adds)). It is not the place for what
+the venue or an adapter keeps only for its own use. What the venue needs to carry an
 unfinished job to its end is its own, kept in the venue's `:jobs` region by
 job id (`JobIndex`), and no route reads it. Each entry holds:
 
