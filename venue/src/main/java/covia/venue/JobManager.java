@@ -1230,7 +1230,7 @@ public class JobManager {
 	 * same request; and its execution scopes (agent, session, job and task),
 	 * where a context with no job scope of its own takes the job's
 	 * ({@link Admission#record}). It is kept in the job's entry
-	 * ({@link JobIndex}), which no route reads, and goes with it when the job
+	 * ({@link JobIndex}), where no route reads it, and goes with it when the job
 	 * ends. A job that is not recorded does not outlive the request, so it
 	 * keeps none.
 	 */
@@ -1286,8 +1286,8 @@ public class JobManager {
 
 	/**
 	 * Changes what a job's adapter keeps to carry the job to its end. It is
-	 * kept in the job's entry ({@link JobIndex}), which no route reads and which
-	 * goes when the job finishes, or with the job itself when it is held only in
+	 * kept in the job's entry ({@link JobIndex}), where no route reads it and
+	 * which goes when the job finishes, or with the job itself when it is held only in
 	 * memory. A finished job keeps none.
 	 *
 	 * @param change Pure edit of the data, empty when there is none; null removes it

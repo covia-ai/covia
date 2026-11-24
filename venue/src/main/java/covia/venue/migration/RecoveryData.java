@@ -17,19 +17,21 @@ import covia.lattice.Namespace;
 import covia.venue.JobIndex;
 
 /**
- * Venue version 4 to 5: a job's record holds what its caller is told, and what
- * the venue or the job's adapter kept there only to recover the job is theirs,
- * in the job's entry.
+ * Venue version 4 to 5: a job's record holds what its caller is told. What the
+ * venue or the job's adapter kept there only to recover the job is theirs, in
+ * the job's entry, and so is the scratch its work wrote through {@code t/}.
  *
- * <p>Every job record loses its {@code mirrorOf} and {@code remoteAgent}, and
- * a record of the Claude Code adapter's its {@code project} and {@code kind}.
- * So do the copies of its children's records an orchestration's record shows
- * as {@code steps}.</p>
+ * <p>Every job record loses its {@code mirrorOf}, {@code remoteAgent} and
+ * {@code temp}, and a record of the Claude Code adapter's its {@code project}
+ * and {@code kind}. So do the copies of its children's records an
+ * orchestration's record shows as {@code steps}.</p>
  *
  * <p>An unfinished job still needs them, so its entry takes them: a mirror's
- * entry names its call as {@code mirrorOf}, and the entry's adapter data takes
+ * entry names its call as {@code mirrorOf}, the entry's adapter data takes
  * {@code remoteAgent}, and the {@code kind} and {@code project} of a Claude
- * Code session. A finished job has no entry, and nothing recovers it.</p>
+ * Code session, and the entry keeps {@code temp} as its {@code scratch}. A
+ * finished job has no entry: nothing recovers it, and its scratch ended with
+ * it.</p>
  */
 public final class RecoveryData implements MigrationStep {
 
@@ -48,6 +50,9 @@ public final class RecoveryData implements MigrationStep {
 	/** On a Claude Code record, {@link #SESSION} for a conversation a restart restores. */
 	static final AString KIND = Strings.intern("kind");
 	static final AString SESSION = Strings.intern("session");
+
+	/** On a record, the scratch the job's work wrote through {@code t/}. */
+	static final AString TEMP = Strings.intern("temp");
 
 	@Override
 	public ACell apply(ACell venue) {
@@ -84,11 +89,12 @@ public final class RecoveryData implements MigrationStep {
 	}
 
 	/**
-	 * A job record without what was kept on it for its recovery, in itself and
-	 * in the copies of its children's records; the same cell when it holds none.
+	 * A job record without what was kept on it for its recovery or as its
+	 * scratch, in itself and in the copies of its children's records; the same
+	 * cell when it holds none.
 	 */
 	static AMap<AString, ACell> shown(AMap<AString, ACell> record) {
-		AMap<AString, ACell> result = without(record, MIRROR_OF, REMOTE_AGENT);
+		AMap<AString, ACell> result = without(record, MIRROR_OF, REMOTE_AGENT, TEMP);
 		if (CLAUDE_CODE.equals(record.get(Fields.ADAPTER))) result = without(result, PROJECT, KIND);
 		if (result.get(Fields.STEPS) instanceof AVector<?> steps) {
 			ACell converted = vectorValues(steps, step -> {
@@ -100,11 +106,13 @@ public final class RecoveryData implements MigrationStep {
 		return result;
 	}
 
-	/** An unfinished job's entry with what {@code record} kept for its recovery. */
+	/** An unfinished job's entry with what {@code record} kept for its recovery, and its scratch. */
 	static AMap<AString, ACell> keeping(AMap<AString, ACell> entry, AMap<AString, ACell> record) {
 		AMap<AString, ACell> result = entry;
 		ACell call = record.get(MIRROR_OF);
 		if (call != null) result = result.assoc(JobIndex.MIRROR_OF, call);
+		ACell scratch = record.get(TEMP);
+		if (scratch != null) result = result.assoc(JobIndex.SCRATCH, scratch);
 
 		AMap<AString, ACell> kept = RT.ensureMap(entry.get(JobIndex.ADAPTER_DATA));
 		AMap<AString, ACell> data = (kept == null) ? Maps.empty() : kept;

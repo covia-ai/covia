@@ -1982,8 +1982,9 @@ public class CoviaAPI extends ACoviaAPI {
 			case "t" -> {
 				rejectParam(ctx, "session", "t/");
 				Blob taskId = parseBlobParam(ctx, "task", "t/");
-				// A task is its agent:request Job. Its durable scratch belongs on
-				// that Job record, while the agent task index remains a queue view.
+				// A task is its agent:request Job, and its scratch is that Job's, named
+				// by the Job's address while the task is open; the agent's task index
+				// is a queue view.
 				yield agent.owner() + "/j/" + taskId.toHexString() + "/temp" + suffix;
 			}
 			case "c" -> {

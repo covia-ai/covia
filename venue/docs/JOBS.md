@@ -370,7 +370,6 @@ own:
 | `steps` | `orchestrator` | Each step's job record as it stands, without that step's own `steps` |
 | `session` | `claudecode` | The Claude Code session the job's conversation is in, which a later call or the agent's next turn resumes |
 | `a2aAgentAsset` | `a2a` | The asset id of the agent profile a send used, when it named one |
-| `temp` | Whoever writes the job's `t/` scratch | That scratch data ([AGENT_SESSIONS.md](AGENT_SESSIONS.md#41-user-scratch-shorthands)) |
 
 ## The venue's job entries
 
@@ -379,7 +378,8 @@ adapter adds for the callers of its operations
 ([What an adapter adds](#what-an-adapter-adds)). It is not the place for what
 the venue or an adapter keeps only for its own use. What the venue needs to carry an
 unfinished job to its end is its own, kept in the venue's `:jobs` region by
-job id (`JobIndex`), and no route reads it. Each entry holds:
+job id (`JobIndex`). No route reads an entry, except that the job's scratch
+in it is reached by path ([Scratch](#scratch)). Each entry holds:
 
 - **`owner`**: the account whose `j/` holds the record.
 - **`rules`**: what the job's operation declared about its data when the job
@@ -397,6 +397,8 @@ job id (`JobIndex`), and no route reads it. Each entry holds:
   handle instead.
 - **`mirrorOf`**: on a mirror's entry, the id of the transient call it stands
   for ([Mirrors](#mirrors)).
+- **`scratch`**: what the job's work has written to `t/`
+  ([Scratch](#scratch)).
 
 An entry is written with its record when the job is admitted, in one
 transaction, and removed in the same transaction as the update that finishes
@@ -405,6 +407,35 @@ so its entry goes with that update, and removing a record removes any entry
 still there with it; deleting a user removes the entries of that user's jobs
 with the account. So an entry exists exactly while its record is unfinished,
 and nothing is left to sweep. A job held only in memory has neither.
+
+### Scratch
+
+Work running in a job keeps working data for itself in the job's scratch,
+which it reads and writes as `t/<path>`
+([GRID_LATTICE_DESIGN.md §4.5](GRID_LATTICE_DESIGN.md)). Scratch is the
+working state of the run, not part of the job's record: a read of the job
+never shows it, and a write to it changes nothing in the record, its `updated`
+stamp included.
+
+It is kept in the job's entry, so it lasts exactly as long as the job is
+unfinished: it survives a restart with the job, and it goes in the
+transaction that finishes the job, whether the job completes, fails or is
+cancelled. Nothing reads a finished job's scratch, and a write to it is
+refused (`JobIndex.NO_SCRATCH`); whatever is to outlast the job belongs in
+its output or in `w/`, `n/` or `c/`. A job held only in memory has no entry
+and so no scratch.
+
+The entry is found by job id alone, so the scratch is the job's only for the
+account that holds the job's record: a request of any other account that
+carries the id finds none and can make none. Nothing else in the entry is
+reached through it.
+
+Work running in the job reaches its scratch of right. Reading it from outside
+the job is no part of what a job promises its caller. For now a principal
+with CRUD authority over the scratch, which a grant names
+`<owner>/j/<id>/temp/<path>`, can read it by that path, and through the task
+read of the values routes ([READ_API.md](READ_API.md)); the path may go,
+leaving `t/` inside the job and that task read. No path changes it but `t/`.
 
 ## A job's state
 
@@ -470,8 +501,8 @@ update. For recorded venue jobs this edits `JobRecord`, not an in-memory copy:
   race for one winner. History and cancellation diagnostics remain independently
   editable after completion, without replaying terminal hooks.
 - Each update replaces the current state. A job never embeds or links earlier
-  versions under `prev`. Message `history` and scratch data remain ordinary
-  fields; version retention and audit are separate concerns.
+  versions under `prev`. Message `history` remains an ordinary field; version
+  retention and audit are separate concerns.
 - Original outputs and typed failures are runtime outcomes. The primary record
   is redacted; `awaitResult()` and `getOutput()` on the executing handle retain
   the original result. Reading `getData()` always reads the primary record while
@@ -612,7 +643,7 @@ current state, refuses one with 409 (COG-21) where that model would hold it.
   activity.
 - History appends use one component operation for both active and completed
   jobs. Late cancellation evidence edits the latest record and cannot overwrite
-  independent history or scratch updates.
+  independent history updates.
 - Removal cannot be undone by a retained handle. If its row or owning account is
   erased, that handle detaches permanently and settles in local memory. It
   never recreates storage; public job queries do not expose this detached

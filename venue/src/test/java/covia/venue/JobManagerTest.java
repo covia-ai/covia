@@ -773,12 +773,12 @@ public class JobManagerTest {
 		AMap<AString, ACell> message = Maps.of(Fields.MESSAGE_ID, "component-edit");
 		user.execute(draft -> {
 			draft.jobs().job(job.getID()).appendHistory(message);
-			draft.jobs().job(job.getID()).update(data -> data.assoc(Strings.intern("temp"), Maps.of("kept", true)));
+			draft.jobs().job(job.getID()).update(data -> data.assoc(Strings.intern("edited"), Maps.of("kept", true)));
 		});
 		assertEquals(user.jobs().getRecord(job.getID()), job.getData());
 		job.setStatus(Status.INPUT_REQUIRED);
 		assertEquals(Vectors.of(message), job.getData().get(Fields.HISTORY));
-		assertEquals(Maps.of("kept", true), job.getData().get(Strings.intern("temp")));
+		assertEquals(Maps.of("kept", true), job.getData().get(Strings.intern("edited")));
 		AuthException rejection = new AuthException("test updater rejection");
 		assertSame(rejection, assertThrows(AuthException.class, () -> job.update(data -> { throw rejection; })));
 		job.cancel();

@@ -1319,7 +1319,7 @@ public class CoviaAdapter extends AAdapter {
 			}
 			// A stretch of the whole path, so a refusal names the path with its DID
 			Path below = CoviaPath.segments(target.ownerDID()).concat(target.path()).slice(1);
-			return Located.below(state.users().at(target.ownerDID()), below);
+			return inUser(state, state.users().at(target.ownerDID()), below);
 		}
 		Path segments = CoviaPath.of(path);
 		// A principal's record is never one value to hand out: a path reaches a namespace
@@ -1345,11 +1345,40 @@ public class CoviaAdapter extends AAdapter {
 			return Located.below(requestUser(state, ctx).agents().at(agentId).session(sessionId), segments);
 		}
 		if (T.equals(namespace)) {
-			JobRecord job = requestUser(state, ctx).jobs().at(scopedJob(ctx));
+			User user = requestUser(state, ctx);
+			Blob job = scopedJob(ctx);
 			Path rest = segments.slice(1);
-			return new Located(job.workspace(), rest, Owner.decide(job, JobRecord.inScratch(rest)));
+			return new Located(state.jobIndex().scratch(user.getDID(), job), rest,
+				Owner.decide(user.jobs().at(job), JobRecord.inScratch(rest)));
 		}
-		return Located.below(requestUser(state, ctx), segments);
+		return inUser(state, requestUser(state, ctx), segments);
+	}
+
+	/**
+	 * {@code path} below {@code user}, which the user resolves, except for a
+	 * job's scratch named by its address, {@code j/<id>/temp/<rest>}: the
+	 * venue keeps that with the job's entry, not in the user's data
+	 * ({@link covia.venue.JobIndex#scratch}), and the job's policy decides on
+	 * it as on anything else below the job.
+	 *
+	 * <p><b>This direct path is provisional and may go.</b> A job's scratch is
+	 * the working state of its run, and reading it from outside the job is not
+	 * part of what a job promises its caller. The path is kept for now because
+	 * it is the address grants name, and because the task read of the values
+	 * routes is expanded to it ({@code CoviaAPI.expandValueScope}), which would
+	 * then need a route of its own. The likely end is that scratch is reached
+	 * only as {@code t/} inside the job and through that task read. The path is
+	 * read-only already ({@link #requireChangeable}).</p>
+	 */
+	private static Located inUser(VenueState state, User user, Path path) {
+		if (path.count() >= 3 && Namespace.J.equals(path.get(0))) {
+			Blob job = ValuePath.blobKey(path.get(1));
+			Path rest = (job == null) ? null : JobRecord.scratchIn(path.slice(2));
+			if (rest != null) {
+				return new Located(state.jobIndex().scratch(user.getDID(), job), rest, Owner.decide(user, path));
+			}
+		}
+		return Located.below(user, path);
 	}
 
 	/**
@@ -1405,9 +1434,27 @@ public class CoviaAdapter extends AAdapter {
 	private static Blob scopedJob(RequestContext ctx) {
 		Blob taskId = (ctx == null) ? null : ctx.getTaskId();
 		if (taskId != null && ctx.getAgentId() == null) throw new IllegalStateException(TASK_WITHOUT_AGENT);
-		Blob jobId = (taskId != null) ? taskId : (ctx == null) ? null : ctx.getJobId();
+		Blob jobId = scratchScope(ctx);
 		if (jobId == null) throw new WrongScopeException(NO_JOB_SCOPE);
 		return jobId;
+	}
+
+	/** The task or job a request is scoped to, the task first; null when it has neither. */
+	private static Blob scratchScope(RequestContext ctx) {
+		if (ctx == null) return null;
+		Blob taskId = ctx.getTaskId();
+		return (taskId != null) ? taskId : ctx.getJobId();
+	}
+
+	/**
+	 * The job whose scratch {@code path} names for a request, as
+	 * {@link #locate} resolves a {@code t/} path: null for any other path, and
+	 * for a request scoped to no task or job.
+	 */
+	static Blob scratchJob(RequestContext ctx, AString path) {
+		if (didPath(path) != null) return null;
+		Path segments = CoviaPath.of(path);
+		return (!segments.isEmpty() && T.equals(segments.get(0))) ? scratchScope(ctx) : null;
 	}
 
 	/**

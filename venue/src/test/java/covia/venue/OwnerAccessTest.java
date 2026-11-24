@@ -2,6 +2,7 @@ package covia.venue;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +33,7 @@ import covia.lattice.CoviaPath;
  * Who may use each owner's data through a request's {@link Access}: the owner,
  * one of its agents under caps, a principal it granted, another user and the
  * public principal, for a user's workspace, an agent's {@code n/}, a session's
- * {@code c/}, a job's record and {@code temp}, and the venue's {@code v/}. The
+ * {@code c/}, a job's record and scratch, and the venue's {@code v/}. The
  * owner names the place, so every way of writing a path to the same data needs
  * the same authority.
  */
@@ -70,10 +71,14 @@ public class OwnerAccessTest {
 		agent.sessions().create(OTHER_SESSION, alice, null);
 		agent.session(SESSION).workspace().write(CoviaPath.parse("draft"), Strings.create("c-draft"));
 		agent.session(OTHER_SESSION).workspace().write(CoviaPath.parse("draft"), Strings.create("c-other"));
-		Job echo = engine.jobs().callOperation("v/test/ops/echo", Maps.of("message", "scope"), ALICE);
-		echo.awaitResult(5000);
-		job = echo.getID();
-		user.jobs().scratch(job).write(CoviaPath.parse("scratch"), Strings.create("t-scratch"));
+		// A job's scratch lasts while the job is unfinished, so the job is held open
+		job = engine.jobs().callOperation("v/test/ops/never", Maps.empty(), ALICE).getID();
+		engine.getVenueState().jobIndex().scratch(alice, job).write(CoviaPath.parse("scratch"), Strings.create("t-scratch"));
+	}
+
+	@AfterEach
+	void endJob() {
+		engine.jobs().cancelJob(job);
 	}
 
 	// ========== principals ==========
@@ -211,6 +216,32 @@ public class OwnerAccessTest {
 		assertReads("t-scratch", working, record + "/temp/scratch");
 		assertDenied(working, record);
 		assertReads("t-scratch", ALICE, record + "/temp/scratch");
+	}
+
+	@Test
+	public void testAJobsScratchIsItsOwnersAlone() {
+		// The venue's entries are keyed by job id alone: another user's request
+		// carrying the id finds no scratch, and may not make one
+		RequestContext other = BOB.withJobId(job);
+		assertNull(read(other, "t/scratch"));
+		assertNull(read(other, "j/" + job.toHexString() + "/temp/scratch"));
+		Job refused = run("v/ops/covia/write", Maps.of("path", "t/scratch", "value", "theirs"), other);
+		assertEquals(Status.FAILED, refused.getStatus());
+		assertTrue(refused.getErrorMessage().contains(String.format(JobIndex.NO_SCRATCH, job.toHexString())),
+			refused.getErrorMessage());
+		assertReads("t-scratch", ALICE.withJobId(job), "t/scratch");
+		assertEquals(alice, engine.getVenueState().jobIndex().entry(job).get(JobIndex.OWNER));
+	}
+
+	@Test
+	public void testAJobsScratchIsAllOfItsEntryAPathReaches() {
+		assertEquals(Maps.of("scratch", "t-scratch"), read(ALICE.withJobId(job), "t"), "the scratch, and nothing else the venue keeps");
+		String record = "j/" + job.toHexString();
+		assertEquals(Maps.of("scratch", "t-scratch"), read(ALICE, record + "/temp"));
+		assertNull(RT.getIn(read(ALICE, record), "temp"), "the record does not hold it");
+		for (AString kept : new AString[] {JobIndex.CONTEXT, JobIndex.RULES, JobIndex.ADAPTER_DATA, JobIndex.SCRATCH}) {
+			assertNull(read(ALICE, record + "/" + kept), kept.toString());
+		}
 	}
 
 	@Test

@@ -102,6 +102,27 @@ class RecoveryDataTest {
 		assertNull(entry(venue, DONE), "a finished job has no entry");
 	}
 
+	@Test void scratchLeavesTheRecordForTheEntryOfAnUnfinishedJob() {
+		Blob working = Blob.fromHex("08".repeat(16));
+		Blob ended = Blob.fromHex("09".repeat(16));
+		AMap<AString, ACell> notes = Maps.of("draft", "working");
+		AMap<AString, ACell> open = job(working, Status.STARTED, "test").assoc(RecoveryData.TEMP, notes);
+		Index<Blob, ACell> jobs = Index.<Blob, ACell>none()
+			.assoc(working, open)
+			.assoc(ended, job(ended, Status.COMPLETE, "orchestrator").assoc(RecoveryData.TEMP, notes).assoc(Fields.STEPS, Vectors.of(open)));
+		ACell venue = STEP.apply(Index.<Keyword, ACell>none()
+			.assoc(Covia.USER_DATA, Maps.of(ALICE, Maps.of(Namespace.J, jobs)))
+			.assoc(Covia.JOBS, Index.<Blob, ACell>none().assoc(working, Maps.of(JobIndex.OWNER, ALICE))));
+
+		assertEquals(job(working, Status.STARTED, "test"), record(venue, working));
+		assertEquals(Maps.of(JobIndex.OWNER, ALICE, JobIndex.SCRATCH, notes), entry(venue, working),
+			"an unfinished job keeps its scratch, in its entry");
+		assertEquals(job(ended, Status.COMPLETE, "orchestrator").assoc(Fields.STEPS, Vectors.of(job(working, Status.STARTED, "test"))),
+			record(venue, ended), "a finished job's scratch ended with it, and the copies of its children show none");
+		assertNull(entry(venue, ended));
+		assertSame(venue, STEP.apply(venue));
+	}
+
 	@Test void anotherAdaptersFieldsOfTheSameNamesStay() {
 		ACell before = legacy();
 		ACell venue = STEP.apply(before);

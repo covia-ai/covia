@@ -13,7 +13,7 @@ Five shorthands, one per scope. Each resolves to a single state bucket. Data is 
 
 | Prefix | Resolves to | Scope | Writes accepted while… |
 |--------|------------|-------|------------------------|
-| `t/` | `j/{taskId}/temp/...` | Task/Job scratch (the task ID is its `agent:request` Job ID) | A task or Job is focused |
+| `t/` | The focused task or Job's scratch | Task/Job scratch (the task ID is its `agent:request` Job ID), which ends with the task or Job | A task or Job is focused and unfinished |
 | `c/` | `g/{agent}/sessions/{sid}/c/...` | Session / conversation state | A session is active |
 | `n/` | `g/{agent}/n/...` | Agent state (cross-session) | Agent is not TERMINATED |
 | `w/` | `<DID>/w/...` | User shared data | Always |
@@ -24,8 +24,8 @@ requires either a focused agent task or an ordinary Job scope. Full paths (e.g.
 `g/{agent}/timeline/0`) work everywhere permitted by capability checks.
 
 **Note:** `t/` means **Job scratch**. For an agent task, the task ID is the
-caller-facing `agent:request` Job ID, so `t/key` resolves to
-`j/{taskId}/temp/key`. The agent's `tasks` Index remains its in-flight work
+caller-facing `agent:request` Job ID, so `t/key` resolves to `key` in that
+Job's scratch ([JOBS.md](JOBS.md#scratch)). The agent's `tasks` Index remains its in-flight work
 queue; it is not a second scratch store. Do not confuse tasks with **goal-tree
 nodes** (internal recursive context scoping — see "Goal tree" below), which
 have no top-level shorthand.
@@ -92,7 +92,7 @@ A task may contain a goal tree (`goals` field inside taskdata); a goal tree alwa
 | Agent writes | Resolves to |
 |-------------|-------------|
 | `n/notes/x` | `g/alice/n/notes/x` (agent-private) |
-| `t/snapshot` | `j/{taskId}/temp/snapshot` — focused task Job's scratch |
+| `t/snapshot` | `snapshot` in the focused task Job's scratch |
 | `c/topic` | `g/alice/sessions/{sid}/c/topic` — active session's scratch |
 | `w/data/x` | `<DID>/w/data/x` (user shared) |
 | `o/myop` | `<DID>/o/myop` (user operations) |
@@ -134,7 +134,7 @@ Tool results (`explore`, `compare`) are not "loaded" — they appear in the goal
 
 ## Goal-Scoped Conversation
 
-Each goal has its own conversation history. This is the fundamental mechanism that keeps context clean. Goals live inside a task; a single task can host a whole goal tree. Task-level scratch (the `t/` shorthand backed by the task Job's `temp` field) is orthogonal to goal scope.
+Each goal has its own conversation history. This is the fundamental mechanism that keeps context clean. Goals live inside a task; a single task can host a whole goal tree. Task-level scratch (the `t/` shorthand, the task Job's scratch) is orthogonal to goal scope.
 
 ### Push (start child goal)
 
@@ -622,8 +622,8 @@ plan({path: "/unblock/api-spec",
 ```
 
 → Pop: scoped loads leave active context. `t/auth-options` remains in the task
-Job's `temp` field (`t/` is task-level, not goal-level — it persists across goal
-pops within the same task). The `n/auth-recommendation` note is visible from
+Job's scratch (`t/` is task-level, not goal-level — it persists across goal
+pops within the same task, and goes when the task ends). The `n/auth-recommendation` note is visible from
 every subsequent goal in every subsequent task on this agent.
 
 Parent conversation gets: `[api-spec completed: "auth design recommended"]`
@@ -673,9 +673,9 @@ Marketing goal auto-unblocked.
 
 **Progressive data resolution.** CellExplorer is unique. A 50MB lattice structure rendered at 500 bytes with structural annotations. No other framework offers budget-controlled views of arbitrary data.
 
-**Task-level scratch.** `t/` scratch is stored in the task Job's `temp` field and
-shared across all goals within that task. It persists as audit after the task
-completes. No fork or overlay mechanics. Claude Code has manual file checkpoints
+**Task-level scratch.** `t/` scratch is the task Job's, shared across all goals
+within that task. It ends with the task: what should outlast it goes in the
+task's result or in `c/`, `n/` or `w/`. No fork or overlay mechanics. Claude Code has manual file checkpoints
 but they're not Covia-task-scoped.
 
 **Structural change detection.** `compare()` skips unchanged subtrees via hash comparison. Orders of magnitude more efficient than re-reading or searching recall memory.
@@ -739,7 +739,7 @@ Covia: RAII for attention (records stay; only the active window contracts and ex
 13. **Goal tree at bottom of context.** Adjacent to current turn for recency attention.
 14. **Harness continuation prompt.** Always appended. States current goal, scoped loads, and suggested next step.
 15. **Context map is simple.** Paths + budgets + scopes. No result tracking, no TTL countdowns.
-16. **Destination shorthand.** `n/` → `g/{agent}/n/`, `t/` → the focused task or current Job's scratch (`j/{jobId}/temp/`; a task ID is its `agent:request` Job ID), `c/` → current session scratch (`g/{agent}/sessions/{sid}/c/`), `w/` → `<DID>/w/`, `o/` → `<DID>/o/`. Full paths work everywhere permitted by capabilities.
+16. **Destination shorthand.** `n/` → `g/{agent}/n/`, `t/` → the focused task or current Job's scratch (a task ID is its `agent:request` Job ID), `c/` → current session scratch (`g/{agent}/sessions/{sid}/c/`), `w/` → `<DID>/w/`, `o/` → `<DID>/o/`. Full paths work everywhere permitted by capabilities.
 17. **Single root goal in active context.** Harness manages a queue of pending tasks. Each new Covia task starts with a fresh root goal.
 18. **Safety valve.** 70%: harness warns in continuation prompt. 90%: auto-prune — unload global loads (most recently loaded first), then truncate oldest conversation turns from the active view. Never touches pinned or scoped loads, and never alters the lattice record.
 19. **Scope incentivises decomposition.** Want automatic active-context shrinkage? Break work into goals.

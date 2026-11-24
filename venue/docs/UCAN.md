@@ -568,7 +568,7 @@ request:
 - **A check that happens later needs its evidence kept.** Grant proofs are
   kept only for work that continues after the request: a scheduled event
   keeps them with the event, and a recorded job keeps them in its entry,
-  which no route reads, as part of its state (JOBS.md, A job's state). They
+  where no route reads them, as part of its state (JOBS.md, A job's state). They
   are kept in the form checked on arrival, with no second signature check,
   since the store is the trust boundary for the whole record. The work
   presents them again each time it acts, through `Engine.contextOf`, which

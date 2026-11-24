@@ -662,9 +662,9 @@ public class RequestContext {
 
 	/**
 	 * Returns a new context with job scope. When set, the {@code t/} path prefix
-	 * resolves to the Job's temp field at {@code j/{jobId}/temp/}. When an
-	 * agent task is also focused, its task id (which is the caller-facing Job
-	 * id) takes precedence over an internal transition Job id.
+	 * resolves to that Job's scratch, which lasts while the Job is unfinished.
+	 * When an agent task is also focused, its task id (which is the
+	 * caller-facing Job id) takes precedence over an internal transition Job id.
 	 */
 	public RequestContext withJobId(Blob jobId) {
 		ExecutionScope scope = localExecutionScope();
@@ -694,7 +694,7 @@ public class RequestContext {
 	/**
 	 * Returns a new context with task scope. When set together with an
 	 * {@code agentId}, the {@code t/} path prefix resolves to the task Job's
-	 * temp field at {@code j/{taskId}/temp/}. A task id is its
+	 * scratch, which lasts while the task is open. A task id is its
 	 * {@code agent:request} Job id; the agent's task index is only a pending
 	 * work queue.
 	 */

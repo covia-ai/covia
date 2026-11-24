@@ -148,6 +148,9 @@ public class AgentAdapter extends AAdapter {
 	public static final String REQUIRED_FIELD = "%s is required";
 	/** Why {@code agent:request} refused an agent that takes no tasks ({@link #acceptsTasks}): the agent named. */
 	public static final String TASKS_NOT_ACCEPTED = "Agent %s does not take tasks: its config does not set acceptTasks";
+	/** Refusal of a request whose {@code outputPath} is in the request's own scratch, which goes when the request ends. */
+	public static final String OUTPUT_PATH_OWN_SCRATCH =
+		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
 	/** Why a task failed after a cycle that neither resolved it nor left anything to resume it. */
@@ -1724,6 +1727,11 @@ public class AgentAdapter extends AAdapter {
 			job.fail("outputPath must be a non-empty string");
 			return;
 		}
+		// A request made in no other job's scope has only its own scratch for t/
+		if (outputPath != null && java.util.Objects.equals(job.getID(), CoviaAdapter.scratchJob(ctx, outputPath))) {
+			job.fail(OUTPUT_PATH_OWN_SCRATCH);
+			return;
+		}
 
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
@@ -1740,7 +1748,8 @@ public class AgentAdapter extends AAdapter {
 		// Build canonical taskdata map: {input, caller, created, sessionId, responseSchema?}
 		// Task rows are transient — status/result/error live on the Job record
 		// and in the agent timeline's taskResults snapshot. Per-task t/ scratch
-		// lives on that same Job's persistent temp field, not this queue row.
+		// is that Job's, kept with its entry while the task is open, not on this
+		// queue row.
 		//
 		// Task ID == caller's Job ID. There is no separate task identifier:
 		// the request Job is the system of record, and the task entry in the
@@ -3853,6 +3862,12 @@ public class AgentAdapter extends AAdapter {
 			}
 			if (!(engine.getAdapter("covia") instanceof CoviaAdapter covia)) {
 				end(draft, agent, taskId, request, handoff + "covia adapter is unavailable");
+				return;
+			}
+			// As handleRequest refuses it, for a request taken before it did: the
+			// write would commit with the completion that removes it
+			if (java.util.Objects.equals(taskId, CoviaAdapter.scratchJob(context.ctx(), outputPath))) {
+				end(draft, agent, taskId, request, handoff + OUTPUT_PATH_OWN_SCRATCH);
 				return;
 			}
 			ACell output = completion.get(Fields.OUTPUT);

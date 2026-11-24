@@ -167,8 +167,9 @@ class VenueMigrationEndToEndTest {
 			// before the requester's namespace was recorded, and a task's output
 			// snapshot on a suspended agent, which does not run.
 			AString agentDID = Principals.agentDID(USER, Strings.create(AGENT));
+			// Scratch written through t/ was kept on the record through version 4
 			AMap<AString, ACell> agentJob = Maps.of(Fields.ID, AGENT_JOB, Fields.STATUS, Status.COMPLETE,
-				Fields.CALLER, USER, Strings.create("actor"), agentDID);
+				Fields.CALLER, USER, Strings.create("actor"), agentDID, Strings.create("temp"), Maps.of("draft", "done"));
 			user.cursor().path(Namespace.J).updateAndGet(jobs -> ((Index<Blob, ACell>) jobs).assoc(AGENT_JOB, agentJob));
 			AMap<AString, ACell> running = Maps.of(Fields.ID, RUNNING_JOB, Fields.STATUS, Status.STARTED,
 				Fields.CALLER, USER, Fields.OP, "v/test/ops/never", Fields.ADAPTER, "test");
@@ -208,7 +209,7 @@ class VenueMigrationEndToEndTest {
 			user.cursor().path(Namespace.J).updateAndGet(jobs -> ((Index<Blob, ACell>) jobs).assoc(CODE_SESSION, Maps.of(
 				Fields.ID, CODE_SESSION, Fields.STATUS, Status.INPUT_REQUIRED, Fields.CALLER, USER, Fields.OP, "v/ops/claudecode/session",
 				Fields.ADAPTER, "claudecode", Strings.create("kind"), "session", Strings.create("project"), "alpha",
-				Strings.create("session"), "claude-1")));
+				Strings.create("session"), "claude-1", Strings.create("temp"), Maps.of("note", "kept"))));
 			AString parkedDID = Principals.agentDID(USER, Strings.create(PARKED));
 			Covia.entry(user.cursor(), Namespace.H).set(Maps.of(Covia.WORKSPACE_DATA, Maps.of(hex(ASK), Maps.of(
 				Hitl.ID, hex(ASK), Strings.create("from"), parkedDID, Hitl.STATUS, Hitl.OPEN,
@@ -271,7 +272,8 @@ class VenueMigrationEndToEndTest {
 			assertEquals(versions, venue.adapterVersions());
 			User migrated = venue.users().user(USER);
 			assertEquals(Maps.of(Fields.ID, AGENT_JOB, Fields.STATUS, Status.COMPLETE, Fields.CALLER, agentDID),
-				migrated.jobs().getRecord(AGENT_JOB).dissoc(Fields.UPDATED), "an agent's job names the agent alone");
+				migrated.jobs().getRecord(AGENT_JOB).dissoc(Fields.UPDATED),
+				"an agent's job names the agent alone, and a finished job's scratch ended with it");
 			assertEquals(Maps.of(Fields.ID, DELEGATE_JOB, Fields.STATUS, Status.FAILED, Fields.CALLER, DELEGATE,
 					Fields.ERROR, covia.venue.migration.OneCaller.DELEGATE_WORK_ENDED, Fields.OP, "v/test/ops/never", Fields.ADAPTER, "test"),
 				migrated.jobs().getRecord(DELEGATE_JOB).dissoc(Fields.UPDATED), "a delegate's unfinished job ends, naming the delegate");
@@ -322,8 +324,9 @@ class VenueMigrationEndToEndTest {
 				"a mirror's entry names its call");
 			assertEquals(Maps.of(Fields.ID, MIRROR_JOB, Fields.STATUS, Status.STARTED, Fields.OP, "v/test/ops/never", Fields.ADAPTER, "test"),
 				migrated.jobs().getRecord(MIRROR_JOB).dissoc(Fields.UPDATED));
-			assertEquals(Maps.of(JobIndex.OWNER, USER, JobIndex.ADAPTER_DATA, Maps.of("kind", "session", "project", "alpha")),
-				venue.jobIndex().entry(CODE_SESSION), "a Claude Code session's adapter keeps what restores it");
+			assertEquals(Maps.of(JobIndex.OWNER, USER, JobIndex.ADAPTER_DATA, Maps.of("kind", "session", "project", "alpha"),
+					JobIndex.SCRATCH, Maps.of("note", "kept")),
+				venue.jobIndex().entry(CODE_SESSION), "a Claude Code session's adapter keeps what restores it, and the entry the job's scratch");
 			assertEquals(Maps.of(Fields.ID, CODE_SESSION, Fields.STATUS, Status.INPUT_REQUIRED, Fields.OP, "v/ops/claudecode/session",
 					Fields.ADAPTER, "claudecode", Strings.create("session"), "claude-1"),
 				migrated.jobs().getRecord(CODE_SESSION).dissoc(Fields.UPDATED), "and its record the session its caller continues");
@@ -358,6 +361,8 @@ class VenueMigrationEndToEndTest {
 			// A waiting session is kept, with what restores it, until its adapter is loaded again
 			assertEquals(Status.INPUT_REQUIRED, engine.jobs().getJob(CODE_SESSION, ctx).getStatus());
 			assertEquals(Maps.of("kind", "session", "project", "alpha"), engine.jobs().adapterData(engine.jobs().getJob(CODE_SESSION, ctx)));
+			// Its scratch is still its work's to read, as t/
+			assertEquals(Strings.create("kept"), engine.resolvePath(Strings.create("t/note"), ctx.withJobId(CODE_SESSION)));
 			// The queued chat is still waiting for the cycle that takes its message
 			assertEquals(Status.PENDING, engine.jobs().getJob(PARKED_CHAT, ctx).getStatus());
 			// The open request still waits, and its answer reaches the session that asked

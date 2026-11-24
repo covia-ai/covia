@@ -23,7 +23,7 @@
 				},
 				"outputPath": {
 					"type": "string",
-					"description": "Optional mutable Covia path for structural result handoff (for example w/pipeline/run1/chapter1, t/stage1, or an authorised DID-URL path). On successful completion the framework writes the worker's full result there under the requester's captured authority and returns a small {status, outputPath, bytes} receipt instead of the payload. Remote did:web paths are resolved through federation. If omitted, the existing direct output response is unchanged. Failed or cancelled tasks write nothing."
+					"description": "Optional mutable Covia path for structural result handoff (for example w/pipeline/run1/chapter1, t/stage1 when the request is made from inside a job or task, or an authorised DID-URL path). A t/ path is the requesting job's scratch, which lasts until that job finishes; a request made outside any job has only its own, and is refused. On successful completion the framework writes the worker's full result there under the requester's captured authority and returns a small {status, outputPath, bytes} receipt instead of the payload. Remote did:web paths are resolved through federation. If omitted, the existing direct output response is unchanged. Failed or cancelled tasks write nothing."
 				},
 				"responseSchema": {
 					"type": "object",

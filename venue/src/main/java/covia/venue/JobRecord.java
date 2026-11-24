@@ -21,7 +21,6 @@ import covia.lattice.CoviaPath;
 import covia.lattice.CoviaValue;
 import covia.lattice.Namespace;
 import covia.lattice.Owner;
-import covia.lattice.Workspace;
 
 /** Primary record of an existing venue job. Updates never create a missing row.
  * Transactions compose data changes only; execution and notifications belong
@@ -32,7 +31,7 @@ public final class JobRecord extends ALatticeComponent<ACell>
 	private final AForkableCursor<ACell> edits;
 	private final AString owner;
 	private final Blob id;
-	/** Who may use this job's data: see {@link #resolve(AString[], int, int)}. */
+	/** Who may use this job's data: see {@link #jobPolicy}. */
 	private final AccessPolicy policy;
 
 	/**
@@ -54,8 +53,11 @@ public final class JobRecord extends ALatticeComponent<ACell>
 	}
 
 	/**
-	 * Work running in a job reaches its {@code temp} of right; anything else in
-	 * the job needs authority over {@code <owner>/j/<id>/<path>}.
+	 * Work running in a job reaches its scratch, which a grant names
+	 * {@code <owner>/j/<id>/temp/<path>}, of right; anything else of the job
+	 * needs authority over {@code <owner>/j/<id>/<path>}. The scratch is not in
+	 * the record: the venue keeps it with the job's entry
+	 * ({@link JobIndex#scratch}), and this policy decides who may use it.
 	 */
 	private static AccessPolicy jobPolicy(AString owner, Blob id) {
 		String base = owner + "/" + Namespace.J + "/" + id.toHexString();
@@ -76,35 +78,33 @@ public final class JobRecord extends ALatticeComponent<ACell>
 	/** The job's record, or null when there is no such job. */
 	public AMap<AString, ACell> getRecord() { return RT.ensureMap(cursor().getOrDefault(null)); }
 
-	/** The job's scratch area ({@code temp}); a change to it needs the job. */
-	public Workspace workspace() {
-		return Workspace.inRecord(cursor(), Fields.TEMP);
-	}
-
-	/**
-	 * {@code temp} is the job's workspace; the rest of the job is its record,
-	 * read-only. Work running in the job reaches its {@code temp} of right, and
-	 * anything else needs authority over {@code <owner>/j/<id>/<path>}.
-	 */
+	/** A job's data is its record, read-only: only the job's own updates change it. */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
 		if (start == end) return this;
-		if (Fields.TEMP.equals(segments[start])) return workspace().resolve(segments, start + 1, end);
 		return CoviaValue.within(this, segments, start, end);
 	}
 
-	/** See {@link #resolve(AString[], int, int)}; none outside any user. */
+	/** Who may use the job's record and its scratch ({@link #jobPolicy}); none outside any user. */
 	@Override
 	public AccessPolicy policy() {
 		return policy;
 	}
 
 	/**
-	 * The path in the job of a stretch of its scratch area, as a request's
-	 * {@code t/} names one: {@code temp/<path>}, which the job's policy reads.
+	 * The path below the job that its policy reads for a stretch of its scratch,
+	 * as a request's {@code t/} names one: {@code temp/<path>}.
 	 */
 	public static Path inScratch(Path path) {
 		return SCRATCH.concat(path);
+	}
+
+	/**
+	 * The stretch of the job's scratch that {@code path}, a path below the job,
+	 * names: what follows {@code temp}, or null when the path names the record.
+	 */
+	public static Path scratchIn(Path path) {
+		return (!path.isEmpty() && Fields.TEMP.equals(path.get(0))) ? path.slice(1) : null;
 	}
 
 	private static final Path SCRATCH = CoviaPath.segments(Fields.TEMP);

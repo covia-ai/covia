@@ -24,6 +24,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - An agent calling a tool name it cannot call gets one hint: the skill to load when an advertised skill binds that name, otherwise the callable tool it most likely misspelt, typing slips now included as well as case and separators.
 - Deleting a job that has not finished (`PUT /jobs/{id}/delete`) cancels it first, with the reason "Job deleted": its work stops, its waiters and SSE stream see the cancellation, and then the record is removed. It used to remove the record and leave the work running.
 - Job records no longer carry what the venue kept on them only to carry a job on after a restart, and older records lose it too (venue version 5): `mirrorOf` on the job a caller is given when it stops waiting on a tool call, `remoteAgent` on a `remoteagent` job, and `project` and `kind` on a Claude Code job. A Claude Code job's `session` stays, and its project is in its `input`.
+- A job's scratch (`t/`) lasts until the job finishes and is not part of its record: a read of a job shows no `temp`, a finished job or task has no scratch to read, and a `t/` write no longer changes the job's `updated`. Older records lose `temp` too (venue version 5), and only an unfinished job's scratch is kept.
+- `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
 
 ### Fixed
 

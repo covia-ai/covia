@@ -15,7 +15,7 @@ is the Job's id, and the Job holds its status and result
 ([JOBS.md](./JOBS.md)). While the task is open, the agent also holds a row for
 it at `g/<agent>/tasks/<id>`: its input, the further inputs queued behind that,
 and when it next runs. The row goes when the task ends. A task's `t/` scratch
-space lives on the Job.
+is its Job's, and lasts until the task ends ([JOBS.md](./JOBS.md#scratch)).
 
 Every task belongs to one session, named in the request or minted for it. A
 session can hold several tasks and chats.
@@ -38,7 +38,7 @@ An agent can be asked in three ways:
 | `loads` | Context to pre-load, only when the request creates the session |
 | `responseSchema` | The shape wanted for the result, shown to the agent |
 | `strict` | Enforce `responseSchema` when the task completes; requires one |
-| `outputPath` | Write the result here, as the asker. The Job then ends with a receipt `{status, outputPath, bytes}` instead of the result. A write that fails fails the task; a failed or cancelled task writes nothing |
+| `outputPath` | Write the result here, as the asker. The Job then ends with a receipt `{status, outputPath, bytes}` instead of the result. A write that fails fails the task; a failed or cancelled task writes nothing. A `t/` path is the scratch of the job the asker is working in, so it serves a request made from inside a job or task; a request made outside any has only its own scratch, which ends with it, and is refused |
 | `timeout` | How long a synchronous call waits for the result, in milliseconds (default 5000; 0 does not wait), before returning the Job's id and status. It does not affect the task: tasks have no deadline. An agent asking itself while it runs does not wait, since its task waits for the cycle in progress |
 
 A request is refused if the asker may not ask the agent (`config.accepts`, or
