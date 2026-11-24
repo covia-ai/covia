@@ -1027,7 +1027,7 @@ public class CoviaAPI extends ACoviaAPI {
 					+ "the window the finished record is returned directly (200); otherwise the "
 					+ "current record is returned (201) and the caller "
 					+ "continues polling. This contract applies uniformly, including to "
-					+ "meta-operations: e.g. grid:job-result itself returns a local job that "
+					+ "meta-operations: e.g. grid:jobResult itself returns a local job that "
 					+ "completes with the remote job's result (it supports an op-level timeout "
 					+ "input for bounded waits). Invoke always creates a durable Job; callers "
 					+ "that only want an operation result should use POST /api/v1/run.",
@@ -1052,7 +1052,7 @@ public class CoviaAPI extends ACoviaAPI {
 			responses = {
 					@OpenApiResponse(
 							status = "201",
-							description = "Operation invoked asynchronously: a job status record is returned and the Location header names the job to poll. Job ID can be any string, but by convention 32 characters hex.",
+							description = "Operation invoked asynchronously: a job status record is returned and the Location header names the job to poll. A Job ID is 16 bytes, written in hex.",
 							content = {
 								@OpenApiContent(
 										type = "application/json",

@@ -60,7 +60,7 @@ and `job.fail(exception)` produce no `errorCode`. An adapter may opt in with
 and supports as a stable machine-readable contract. The human-readable `error`
 remains available. There is no mandatory taxonomy or inference from prose;
 consumers must handle missing and unfamiliar codes as generic failures. See
-[JOBS.md](JOBS.md#optional-adapter-specific-error-codes-462) for the job surface
+[JOBS.md](JOBS.md#optional-adapter-specific-error-codes) for the job surface
 and the agent adapter's `agent:unknown-session` example.
 
 Cancellation hooks run after cancellation commits, including when registered
@@ -242,7 +242,7 @@ The significant lifecycle is:
    non-terminal durable Job the adapter's operations own, whether or not
    the adapter will start. The default stabilises and never re-executes;
    override to re-attach or retry
-   (see [JOBS.md § Recovery](JOBS.md#recovery-on-restart-214)). An
+   (see [JOBS.md § Recovery](JOBS.md#recovery-on-restart)). An
    adapter's jobs are recovered once per venue run: enable and restart do
    not recover them again.
 5. `start()` is the second phase: only an enabled adapter is started, and

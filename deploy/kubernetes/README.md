@@ -121,7 +121,7 @@ Whichever way it is kept, back it up with the volume.
   after a machine crash ([PERSISTENCE.md](../../venue/docs/PERSISTENCE.md));
   jobs that were running are failed with "effects may or may not have
   applied; verify state before retrying", and paused jobs come back
-  ([JOBS.md, Recovery on restart](../../venue/docs/JOBS.md#recovery-on-restart-214)).
+  ([JOBS.md, Recovery on restart](../../venue/docs/JOBS.md#recovery-on-restart)).
   An encrypted store (`etch.version: 3`) that crashes with unsaved writes
   refuses to open until it is repaired, so the pod restarts repeatedly until
   someone repairs or restores it.
