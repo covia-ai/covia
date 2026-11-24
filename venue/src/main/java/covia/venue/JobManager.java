@@ -1107,6 +1107,8 @@ public class JobManager {
 		private final BiFunction<JobRecord, AMap<AString, ACell>, VenueJob> handle;
 		/** The state the entry keeps ({@link #jobState}), or null. */
 		private AMap<AString, ACell> state;
+		/** For a mirror, the unrecorded call it stands for, which its entry names ({@link JobIndex#MIRROR_OF}); else null. */
+		private Blob mirrorOf;
 		/** The id each run of the transaction took, in order. */
 		private final List<Blob> ids = new ArrayList<>();
 		/** The generation of the owner's account the Job was recorded in ({@link Users#requireCurrent}). */
@@ -1146,6 +1148,7 @@ public class JobManager {
 				AMap<AString, ACell> context = state.containsKey(Fields.JOB_ID) ? state : state.assoc(Fields.JOB_ID, id);
 				entry = entry.assoc(JobIndex.CONTEXT, context);
 			}
+			if (mirrorOf != null) entry = entry.assoc(JobIndex.MIRROR_OF, mirrorOf);
 			venue.jobIndex().put(id, entry);
 			generation = RT.getIn(account.get(), Users.GENERATION);
 			return id;
@@ -1311,9 +1314,6 @@ public class JobManager {
 
 	// ========== Mirrors ==========
 
-	/** On a mirror job, the id of the unrecorded job it follows ({@link #mirror}). */
-	public static final AString MIRROR_OF = Strings.intern("mirrorOf");
-
 	/** A mirror asked of a job this manager did not start as an internal or tool call. */
 	public static final String MIRROR_NEEDS_CALL = "Only an unrecorded internal or tool call can be mirrored";
 
@@ -1329,8 +1329,9 @@ public class JobManager {
 	 * A recorded job for a call that has none, so a caller who stops waiting
 	 * can be pointed at a job to look up, one that outlasts a restart. The
 	 * mirror looks like the call: its operation, input (secrets hidden), name,
-	 * adapter, caller, parent and creation time, kept in the call's account, and it names the call
-	 * in {@link #MIRROR_OF}. It stays STARTED until the call ends, then takes
+	 * adapter, caller, parent and creation time, kept in the call's account. Which call it
+	 * stands for is the venue's own: its entry names the call
+	 * ({@link JobIndex#MIRROR_OF}), not its record. It stays STARTED until the call ends, then takes
 	 * the call's status, output and error; cancelling it cancels the call.
 	 * No adapter runs it: it takes no messages, and a restart fails it and
 	 * shutdown cancels it by the default path
@@ -1351,8 +1352,7 @@ public class JobManager {
 		AMap<AString, ACell> status = Maps.of(
 			Fields.STATUS, Status.STARTED,
 			Fields.CREATED, CVMLong.create(ts),
-			Fields.UPDATED, CVMLong.create(ts),
-			MIRROR_OF, call.getID());
+			Fields.UPDATED, CVMLong.create(ts));
 		for (AString field : MIRRORED_FIELDS) {
 			ACell value = data.get(field);
 			if (value != null) status = status.assoc(field, value);
@@ -1360,6 +1360,7 @@ public class JobManager {
 		AString owner = unrecorded.accountDID();
 		Admission admission = new Admission(ts, status, unrecorded.rules(), owner, false, false,
 			(record, mirrored) -> new MirrorJob(record, mirrored, unrecorded.rules(), owner, this, call));
+		admission.mirrorOf = call.getID();
 		admission.commit();
 		VenueJob mirror = admission.publish();
 		Blob jobID = mirror.getID();
@@ -1403,11 +1404,6 @@ public class JobManager {
 			next = (value == null) ? next.dissoc(field) : next.assoc(field, value);
 		}
 		return next;
-	}
-
-	/** Whether a job is a mirror ({@link #mirror}), which no adapter runs. */
-	static boolean isMirror(Job job) {
-		return job.getData().get(MIRROR_OF) != null;
 	}
 
 	// ========== Job Queries ==========
@@ -1834,7 +1830,9 @@ public class JobManager {
 			AMap<AString, ACell> record = (state == null) ? null : state.getRecord();
 			if (record == null || Job.isFinished(record)) continue;
 			OutputRules rules = OutputRules.fromCell(RT.getIn(entry, JobIndex.RULES));
-			VenueJob job = new VenueJob(state, record, rules, ownerDID, this, owningAdapter(record, ownerDID));
+			// A mirror's record copies its call's adapter, but no adapter runs it
+			AAdapter adapter = (entry.get(JobIndex.MIRROR_OF) != null) ? null : owningAdapter(record, ownerDID);
+			VenueJob job = new VenueJob(state, record, rules, ownerDID, this, adapter);
 			activeJobs.put(jobID, job);
 			restored.add(job);
 		}
@@ -1868,7 +1866,7 @@ public class JobManager {
 	/**
 	 * The adapter that owns the Job whose record is {@code data}
 	 * ({@link #adapterName}), started or not: the installed one registered
-	 * under its name. Null for a mirror, or when that adapter is missing.
+	 * under its name. Null when that adapter is missing.
 	 */
 	private AAdapter owningAdapter(AMap<AString, ACell> data, AString account) {
 		String name = adapterName(data, account);
@@ -1977,11 +1975,12 @@ public class JobManager {
 	 * operation names; null for a mirror, which no adapter runs.
 	 */
 	private String adapterName(Job job) {
+		if (job instanceof MirrorJob) return null;
 		return adapterName(job.getData(), accountOf(job));
 	}
 
+	/** The adapter a job record names, which for a mirror's record is its call's. */
 	private String adapterName(AMap<AString, ACell> data, AString account) {
-		if (data.get(MIRROR_OF) != null) return null;
 		AString recorded = RT.ensureString(data.get(Fields.ADAPTER));
 		if (recorded != null) return recorded.toString();
 		AMap<AString, ACell> meta = resolveJobMeta(data, account);

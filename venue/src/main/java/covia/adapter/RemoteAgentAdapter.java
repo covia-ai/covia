@@ -98,10 +98,10 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 			credentials = connection.credentials();
 		}
 		VenueRemoteAgent proxy = new VenueRemoteAgent(venue, agent);
-		job.update(data -> data.assoc(AGENT, agent));
 		RemoteJobs observer = engine.remoteJobs();
+		// Which agent recovery follows again is kept with the connection, not on the record
 		observer.prepare(job, (target == null ? LOCAL_PROTOCOL : PROTOCOL).toString(),
-			target == null ? engine.getDIDString().toString() : target.toString(), credentials);
+			target == null ? engine.getDIDString().toString() : target.toString(), credentials.assoc(AGENT, agent));
 		if (job.isFinished()) return;
 		proxy.submit(getSubOperation(meta), params.dissoc(Fields.VENUE).dissoc(AUTHENTICATE_AS)).whenComplete((accepted, error) -> {
 			observer.received(job, () -> {
@@ -197,13 +197,14 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		if (kept == null) { super.recoverJob(job); return; }
 		AString savedId = RemoteJobs.remoteId(job);
 		Blob id = savedId == null ? null : Job.parseID(savedId);
-		if (LOCAL_PROTOCOL.equals(kept.get(RemoteJobs.PROTOCOL))) { recoverLocal(job, id); return; }
+		AString agent = RT.ensureString(kept.get(AGENT));
+		if (LOCAL_PROTOCOL.equals(kept.get(RemoteJobs.PROTOCOL))) { recoverLocal(job, id, agent); return; }
 		if (id == null) { engine.remoteJobs().submissionUnknown(job, null); return; }
 		try {
 			AMap<AString, ACell> saved = engine.remoteJobs().connection(job);
 			if (!VenueConnection.resumable(saved)) { engine.remoteJobs().credentialNotKept(job); return; }
 			Venue venue = VenueConnection.restore(engine, engine.jobs().callerContext(job), RT.ensureString(kept.get(RemoteJobs.TARGET)), saved);
-			VenueRemoteAgent proxy = new VenueRemoteAgent(venue, RT.ensureString(job.getData().get(AGENT)));
+			VenueRemoteAgent proxy = new VenueRemoteAgent(venue, agent);
 			bind(job, proxy, id, false);
 			watch(job, proxy, id);
 		} catch (RuntimeException e) { engine.remoteJobs().unavailable(job, e); }
@@ -217,7 +218,7 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 	 * now. Either way the agent's task runs on: the venue never acts on it
 	 * without its caller's authority.
 	 */
-	private void recoverLocal(Job job, Blob id) {
+	private void recoverLocal(Job job, Blob id, AString agent) {
 		if (id == null) {
 			engine.remoteJobs().end(job, LOCAL_INTERRUPTED);
 			return;
@@ -229,7 +230,7 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 			engine.remoteJobs().end(job, CALLER_CANNOT_ACT.formatted(cannot.getMessage(), id));
 			return;
 		}
-		VenueRemoteAgent proxy = new VenueRemoteAgent(localVenue(caller), RT.ensureString(job.getData().get(AGENT)));
+		VenueRemoteAgent proxy = new VenueRemoteAgent(localVenue(caller), agent);
 		bind(job, proxy, id, true);
 		watch(job, proxy, id);
 	}

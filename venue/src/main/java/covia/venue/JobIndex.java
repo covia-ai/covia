@@ -56,6 +56,13 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 */
 	public static final AString ADAPTER_DATA = Strings.intern("adapterData");
 
+	/**
+	 * On a mirror's entry, the id of the unrecorded call it stands for
+	 * ({@link JobManager#mirror}). No adapter runs a mirror, whichever adapter
+	 * its record copies from the call.
+	 */
+	public static final AString MIRROR_OF = Strings.intern("mirrorOf");
+
 	JobIndex(AForkableCursor<Index<Blob, ACell>> cursor) {
 		super(cursor);
 	}

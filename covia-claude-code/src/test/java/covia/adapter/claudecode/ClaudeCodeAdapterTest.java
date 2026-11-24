@@ -723,7 +723,11 @@ public class ClaudeCodeAdapterTest {
 		String session = str(out, "session");
 		assertNotNull(session);
 		assertEquals(Strings.create(session), job.getData().get(ClaudeCodeAdapter.K_SESSION), "session recorded on the job");
-		assertEquals(Strings.create("alpha"), job.getData().get(ClaudeCodeAdapter.K_PROJECT));
+		AMap<AString, ACell> kept = engine.jobs().adapterData(job);
+		assertEquals(Strings.create("alpha"), kept.get(ClaudeCodeAdapter.K_PROJECT), "the adapter keeps what restores the conversation");
+		assertEquals(ClaudeCodeAdapter.KIND_SESSION, kept.get(ClaudeCodeAdapter.K_KIND));
+		assertNull(job.getData().get(ClaudeCodeAdapter.K_PROJECT), "and the job's record does not carry it");
+		assertNull(job.getData().get(ClaudeCodeAdapter.K_KIND));
 
 		// A message is the next turn (REST wraps a bare body as {content}).
 		engine.jobs().deliverMessage(job.getID(), Maps.of("content", "count"), OWNER_CTX);
@@ -765,7 +769,7 @@ public class ClaudeCodeAdapterTest {
 		Job job = engine.jobs().invokeOperation("v/ops/claudecode/session", Maps.of("project", "alpha", "prompt", "count"), OWNER_CTX);
 		await(() -> Status.INPUT_REQUIRED.equals(job.getStatus()), 30_000);
 		String session = str(output(job), "session");
-		// Simulate the venue forgetting the live state (restart): the adapter rebuilds it from the job record.
+		// Simulate the venue forgetting the live state (restart): the adapter rebuilds it from what it kept for the job.
 		adapter.forgetSessionJobForTest(job.getID());
 		run(OWNER_CTX, "v/ops/claudecode/stop", Maps.of("session", session));
 		engine.jobs().deliverMessage(job.getID(), Maps.of("content", "count"), OWNER_CTX);

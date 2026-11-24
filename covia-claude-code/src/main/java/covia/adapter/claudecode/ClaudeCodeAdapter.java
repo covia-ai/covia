@@ -728,12 +728,15 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 		TurnInteraction turnBinding = sj != null ? sj : new TurnInteraction();
 		bindInteraction(job, turnBinding);
 
-		job.update(d -> {
-			d = d.assoc(K_PROJECT, Strings.create(plan.project().name()));
-			if (multiTurn) d = d.assoc(K_KIND, KIND_SESSION);
-			if (plan.resumeId() != null) d = d.assoc(K_SESSION, Strings.create(plan.resumeId()));
-			return d;
-		});
+		// What restores a conversation after a restart is the adapter's own, kept with the
+		// unfinished job and not on its record: that it is a session, and its project.
+		if (multiTurn) {
+			engine.jobs().updateAdapterData(job, d -> d
+				.assoc(K_KIND, KIND_SESSION).assoc(K_PROJECT, Strings.create(plan.project().name())));
+		}
+		// The session a job continues stays on its record: an agent's next turn
+		// reads it there once the job has finished (agentSession).
+		if (plan.resumeId() != null) job.update(d -> d.assoc(K_SESSION, Strings.create(plan.resumeId())));
 		if (job.isFinished()) return;
 		if (plan.prompt() == null) {
 			// A session opened without a first prompt waits for input. It claims
@@ -930,16 +933,13 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 		}
 	}
 
-	private static boolean isSessionJob(Job job) {
-		return KIND_SESSION.equals(job.getData().get(K_KIND));
-	}
-
 	/** Rebuild the live state of a session job restored from the lattice (INPUT_REQUIRED at boot). */
 	@Override
 	protected RemoteInteraction restoreInteraction(Job job) {
-		if (!isSessionJob(job)) return null;
+		AMap<AString, ACell> kept = engine.jobs().adapterData(job);
+		if (kept == null || !KIND_SESSION.equals(kept.get(K_KIND))) return null;
 		AMap<AString, ACell> data = job.getData();
-		ACell projectName = data.get(K_PROJECT);
+		ACell projectName = kept.get(K_PROJECT);
 		ProjectSpec project = project(projectName == null ? null : projectName.toString());
 		if (project == null) {
 			job.fail("Claude Code project " + projectName + " no longer exists on this venue");
