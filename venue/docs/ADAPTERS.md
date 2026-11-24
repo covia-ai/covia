@@ -903,7 +903,10 @@ Providers validate their target, credentials, options and resource authority
 before effects. Construct a passive `RemoteInteraction` and bind it with
 `bindInteraction` before starting work, or on remote acceptance when its handle
 first becomes known. Late acceptance after local cancellation still cancels
-the interaction.
+the interaction. An adapter that records the remote job with `RemoteJobs`
+binds through `accepted(job, id, bind)`, which runs the binding before the
+record shows the remote id: whoever can see the id can then cancel the remote
+work.
 
 An interaction implements `deliver(messageRecord)` and `cancel()`. Delivery
 receives the original structured Job message; it must throw on unsupported or

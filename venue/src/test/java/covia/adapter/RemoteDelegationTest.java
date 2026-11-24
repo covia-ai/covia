@@ -184,6 +184,50 @@ class RemoteDelegationTest {
 		}
 	}
 
+	@Test void gridCancelFollowingAcceptanceIsSent() throws Exception { cancelFollowingAcceptanceIsSent("grid"); }
+	@Test void a2aCancelFollowingAcceptanceIsSent() throws Exception { cancelFollowingAcceptanceIsSent("a2a"); }
+	@Test void remoteagentCancelFollowingAcceptanceIsSent() throws Exception { cancelFollowingAcceptanceIsSent("remoteagent"); }
+
+	/**
+	 * Whoever can see a job's remote id can cancel the remote job. The adapter
+	 * is held where the record first shows the id, and a cancel then, with the
+	 * venue closing behind it, still reaches the remote venue: shutdown waits
+	 * for a cancel that has begun, and begins none once the job has left.
+	 */
+	private void cancelFollowingAcceptanceIsSent(String protocol) throws Exception {
+		AMap<AString, ACell> config = Maps.of(Config.SHUTDOWN, Maps.of(Config.GRACE_MS, TimeUnit.DAYS.toMillis(1)));
+		CountDownLatch shown = new CountDownLatch(1);
+		CountDownLatch carryOn = new CountDownLatch(1);
+		try (CancellationPeer peer = new CancellationPeer(protocol, config)) {
+			peer.acceptance = new CountDownLatch(1);
+			Job running = peer.submit();
+			AtomicBoolean held = new AtomicBoolean();
+			running.subscribe(job -> {
+				if (RemoteJobs.remoteId(job) == null || !held.compareAndSet(false, true)) return;
+				shown.countDown();
+				try { carryOn.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+			});
+			try {
+				peer.acceptance.countDown();
+				assertTrue(shown.await(10, TimeUnit.SECONDS), "the record shows the remote job");
+				Thread closer = Thread.ofVirtual().start(peer.engine::close);
+				long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+				while (!peer.engine.isClosing()) {
+					assertTrue(System.nanoTime() < deadline, "close never began");
+					Thread.onSpinWait();
+				}
+				running.cancel();
+				assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS), "the cancel reaches the remote venue");
+				carryOn.countDown();
+				peer.cancelResponse.countDown();
+				closer.join();
+				assertEquals(RemoteJobs.OUTCOME_ACKNOWLEDGED, convex.core.lang.RT.getIn(running.getData(), Fields.CANCELLATION, RemoteJobs.OUTCOME));
+			} finally {
+				carryOn.countDown();
+			}
+		}
+	}
+
 	@Test void gridLateAcceptance() throws Exception { lateAcceptanceStillCancelsRemoteWork("grid"); }
 	@Test void a2aLateAcceptance() throws Exception { lateAcceptanceStillCancelsRemoteWork("a2a"); }
 	@Test void remoteagentLateAcceptance() throws Exception { lateAcceptanceStillCancelsRemoteWork("remoteagent"); }

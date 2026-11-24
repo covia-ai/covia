@@ -829,7 +829,10 @@ Cancellation commits locally and propagates through owned local child hooks
 without waiting for network IO. Grid runs, A2A sends and remote-agent calls
 then attempt backend cancellation once, asynchronously, with their captured
 transport authority. A handle arriving after local cancellation still triggers
-the attempt. A `grid:jobResult` observer does not own the remote execution:
+the attempt. The adapter binds the remote job to the local one before the
+record shows `delegation.remoteId` (`RemoteJobs.accepted`), so a cancellation
+by anyone who can see the remote id is told to the remote venue by the
+cancelling job itself, and shutdown waits for it. A `grid:jobResult` observer does not own the remote execution:
 cancelling that local wait never cancels the remote job. The job's entry
 keeps this distinction (`ownsRemote`) for recovery; a job whose entry does
 not say it owns the remote job gains no cancellation authority.

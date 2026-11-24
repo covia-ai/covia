@@ -111,8 +111,8 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 					return;
 				}
 				try {
-					observer.accepted(job, accepted.getID().toHexString());
-					bind(job, proxy, accepted.getID(), target == null);
+					observer.accepted(job, accepted.getID().toHexString(),
+						() -> bind(job, proxy, accepted.getID(), target == null));
 					if (job.isFinished()) return;
 					apply(job, accepted.getData());
 				} catch (RuntimeException | Error failure) { observer.submissionUnknown(job, failure); }
