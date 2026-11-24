@@ -3145,7 +3145,8 @@ official Kubernetes Java client, so a cluster is reached as `kubectl` reaches
 it: through a kubeconfig file (certificates, tokens, or exec credential
 plugins such as `gke-gcloud-auth-plugin`), or, for a venue running in a pod,
 through the pod's own service account. The module has
-its own licence (`covia-kubernetes/LICENSE`), not the EPL.
+its own licence (`covia-kubernetes/LICENSE`), not the EPL. Its design is in
+[adapters/KUBERNETES.md](adapters/KUBERNETES.md).
 
 ```json
 {

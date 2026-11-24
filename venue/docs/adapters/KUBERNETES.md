@@ -1,0 +1,92 @@
+# Kubernetes adapter
+
+The optional `kubernetes` adapter (module `covia-kubernetes`, under its own
+[licence](../../../covia-kubernetes/LICENSE), not the EPL) lets agents inspect
+and manage workloads on Kubernetes clusters the operator declares. Its
+settings, operations, authority and refusals are in
+[CONFIG.md](../CONFIG.md#kubernetes-covia-kubernetes), and its abilities in
+[UCAN.md](../UCAN.md). This document is its design: the choices behind those,
+and what it leaves out.
+
+## What it does
+
+Agents do kubectl's everyday work through eight operations: find what a
+cluster serves (`clusters`, `resources`), read it (`get`, `list`, `logs`),
+change it (`apply`, `delete`) and put credentials into it (`secret`). It is
+not the whole Kubernetes API: most other changes are a manifest given to
+`apply`.
+
+## Design
+
+- **The operator's account is the ceiling, and grants divide it.** The venue
+  connects with credentials the operator gives it, from a kubeconfig or the
+  venue pod's service account, never with a caller's. Kubernetes RBAC on that
+  account decides what the venue may do. Covia grants decide which principals
+  share it and how far: a cluster has an owner, and `kubernetes/read` or
+  `kubernetes/write` apply to the whole cluster or one namespace, within the
+  cluster's namespace allow-list. Covia does not keep a copy of RBAC: the
+  cluster already enforces it, and two copies would drift. Each request is
+  also an outbound HTTP call that the caller's authority must allow, as for
+  any other endpoint ([OUTBOUND.md](../OUTBOUND.md)).
+- **One generic client, driven by discovery.** The official Java client
+  supplies authentication (certificates, tokens, exec plugins and their
+  refresh, in-cluster service accounts). Requests are plain JSON on the REST
+  API, not the client's generated models, and the kinds come from the
+  cluster's API discovery, so custom resources work as built-in kinds do.
+- **Connections are made on first use.** A cluster that cannot be reached or
+  authenticated to fails its own calls, and `clusters` says why; it never
+  stops the venue starting.
+- **Input and output are shaped for a model.**
+  - Input is read forgivingly: kinds named as kubectl names them, a name
+    carrying its kind, common alternative field names, numbers as strings. A
+    field an operation does not take, or a kind the cluster does not serve, is
+    refused with what would work instead, so a misspelling never silently
+    does nothing.
+  - Lists are the server's own table, the columns `kubectl get` prints, which
+    costs a model far less context than full objects.
+  - Objects come back without the server's bookkeeping (`managedFields`,
+    kubectl's last-applied copy), and a Secret's values are replaced by their
+    sizes wherever a Secret is returned.
+  - A refusal says what was attempted and why in the venue's words, then what
+    the cluster said. Its type follows the cluster's status, so an agent can
+    tell its own mistake from a refusal or an outage.
+- **Changes are server-side apply.** `apply` sends the state a caller
+  declares, under field manager `covia`, and the API server merges it and
+  records who owns each field. An agent's change sits alongside kubectl, Helm
+  and controllers instead of replacing their objects, and a field another
+  manager owns is a conflict, which `force` takes over only when the caller
+  means to. What the server owns is stripped before sending, so an object read
+  with `get` can be edited and applied back. Every object in a manifest is
+  resolved and authorised before any is sent. Kubernetes has no transactions,
+  so a failure part-way reports what was applied and what was not.
+- **Secret values never pass through a model.** `secret` generates values in
+  the venue, or copies the caller's own Covia secrets, straight into a Secret,
+  and reports only each key's size and source. For an Ed25519 seed it also
+  reports the DID the seed gives; the seed is in the form a venue's `seed`
+  setting takes, so an agent can give a new venue an identity it never sees.
+  - The cluster is the only store. Nothing is kept in the venue, so there is
+    one copy to rotate or revoke.
+  - A caller may copy only their own secrets, because a value written to a
+    Secret can be read back by anyone the cluster lets read it.
+  - `secret` writes under its own field manager, `covia-secret`, so applying a
+    manifest of the same Secret that leaves out a key does not remove it.
+  - It never overwrites a change made after it read the Secret: a new Secret
+    is a create that fails if one now exists, and an existing one is an apply
+    conditional on the version it read.
+
+## Limits and open questions
+
+- **One account for every caller.** The venue's jobs record which principal
+  made each call, but the cluster's audit log shows only the venue's account.
+  Kubernetes impersonation could carry the principal through to RBAC and the
+  audit log. It would need a mapping from principals to Kubernetes users, and
+  RBAC for each.
+- **Writing to a namespace reaches its Secrets.** A caller who may create pods
+  in a namespace may mount any Secret there. Grants cannot narrow that; only a
+  narrower account can ([CONFIG.md](../CONFIG.md#kubernetes-covia-kubernetes)).
+- **No lifecycle verbs.** Scaling and restarting have no operation of their
+  own: an agent applies a changed replica count, or deletes a pod for its
+  controller to replace.
+- **Nothing streams.** An operation is one request with one answer, so there
+  is no exec, attach, port-forward or watch, and `logs` returns a snapshot. An
+  agent waits for a rollout by polling `get` or `list`.
