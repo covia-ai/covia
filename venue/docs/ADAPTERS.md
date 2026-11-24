@@ -391,11 +391,18 @@ nothing.
 
 What `cancelIn` needs to find its links goes in the job's **adapter data**
 (`JobManager.updateAdapterData`), kept with the unfinished job outside its
-status record. Only the job's adapter reads it, callers never see it, and it
-goes when the job finishes. Keep it before the link exists, or check
-`job.isFinished()` after making the link, so a cancel in between leaves nothing
-behind. Adapters hold work and data this way, never callbacks: a job has no
-mutable hooks.
+status record. So does anything else the adapter keeps only to carry the job
+on, such as what `recoverJob` needs after a restart. Only the job's adapter
+reads it, callers never see it, and it goes when the job finishes. Keep it
+before the link exists, or check `job.isFinished()` after making the link, so
+a cancel in between leaves nothing behind. Adapters hold work and data this
+way, never callbacks: a job has no mutable hooks.
+
+The job's record is for its caller. An adapter writes there only what the
+callers of its operations are told, and documents each field it adds
+([JOBS.md](JOBS.md#what-an-adapter-adds)); a field a finished job's caller
+still reads, such as the session a later call continues, belongs there, and
+the adapter's own bookkeeping never does.
 
 An adapter whose work can be suspended answers `canPause(job)` and implements
 `pause(job)`, and likewise `canResume(job)` and `resume(job)`. Both default to

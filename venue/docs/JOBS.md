@@ -352,9 +352,29 @@ observed id does not reveal the next.
   job it holds. Links are venue- and user-local: a job run on another venue
   through the grid adapter carries none.
 
+### What an adapter adds
+
+A record may hold more than the fields COG-8 defines: an adapter adds what the
+callers of its operations are told, and nothing it keeps only for itself,
+which goes in the job's entry
+([The venue's job entries](#the-venues-job-entries)). In this build:
+
+| Field | Added by | What it tells the caller |
+|---|---|---|
+| `delegation`, `cancellation` | An adapter that hands the work to another venue or agent | What the caller can follow of that work ([Remote delegation](#remote-delegation)) |
+| `agentId`, `address`, `sessionId` | `agent`, and an external agent's adapter | The agent a request or chat reached, its address, and the session the job belongs to ([AGENT_SESSIONS.md](AGENT_SESSIONS.md)) |
+| `tokens` | `agent` | The token usage the model reported for the agent's work on the job |
+| `steps` | `orchestrator` | Each step's job record as it stands, without that step's own `steps` |
+| `session` | `claudecode` | The Claude Code session the job's conversation is in, which a later call or the agent's next turn resumes |
+| `a2aAgentAsset` | `a2a` | The asset id of the agent profile a send used, when it named one |
+| `temp` | Whoever writes the job's `t/` scratch | That scratch data ([AGENT_SESSIONS.md](AGENT_SESSIONS.md#41-user-scratch-shorthands)) |
+
 ## The venue's job entries
 
-A job's record is what its caller sees. What the venue needs to carry an
+A job's record is what its caller sees: the fields COG-8 defines, and those an
+adapter adds for the callers of its operations
+([What an adapter adds](#what-an-adapter-adds)). Nothing is kept on it only
+for the venue's or an adapter's own use. What the venue needs to carry an
 unfinished job to its end is its own, kept in the venue's `:jobs` region by
 job id (`JobIndex`), and no route reads it. Each entry holds:
 
@@ -368,9 +388,12 @@ job id (`JobIndex`), and no route reads it. Each entry holds:
 - **`context`**: the state the job runs in ([A job's state](#a-jobs-state)).
 - **`adapterData`**: what the job's adapter keeps to carry it to its end
   (`JobManager.adapterData`), read only by that adapter: how a remote job is
-  followed and reached again ([Remote delegation](#remote-delegation)), or
-  which backend job serves an external agent's turn. A job held only in
-  memory keeps it with its handle instead.
+  followed and reached again ([Remote delegation](#remote-delegation)),
+  which backend job serves an external agent's turn, or what restores a
+  conversation after a restart. A job held only in memory keeps it with its
+  handle instead.
+- **`mirrorOf`**: on a mirror's entry, the id of the transient call it stands
+  for ([Mirrors](#mirrors)).
 
 An entry is written with its record when the job is admitted, in one
 transaction, and removed in the same transaction as the update that finishes
@@ -895,8 +918,11 @@ and `grid_job_result` find, and that outlasts a restart. A call that is
 already recorded is its own job and needs none.
 
 - The mirror looks like the call. Its record copies `op`, `input` (secrets
-  hidden), `name`, `adapter`, `caller`, `parent` and `created`, and
-  `mirrorOf` names the transient call. It is kept in the call's account.
+  hidden), `name`, `adapter`, `caller`, `parent` and `created`, and is kept
+  in the call's account. Which transient call it stands for is the venue's
+  to know, in the mirror's entry
+  ([The venue's job entries](#the-venues-job-entries)): the record does not
+  say that it is a mirror.
 - It is `STARTED` until the call ends, then takes the call's `status`,
   `output` and `error`. Cancelling the mirror cancels the call with the same
   reason, and cancelling the call settles the mirror.

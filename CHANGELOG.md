@@ -23,6 +23,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Refusals of an unknown setting or input field in the Convex, P2P, preferences, Python, Discord, Slack and WhatsApp adapters name the one most likely meant, when one is close.
 - An agent calling a tool name it cannot call gets one hint: the skill to load when an advertised skill binds that name, otherwise the callable tool it most likely misspelt, typing slips now included as well as case and separators.
 - Deleting a job that has not finished (`PUT /jobs/{id}/delete`) cancels it first, with the reason "Job deleted": its work stops, its waiters and SSE stream see the cancellation, and then the record is removed. It used to remove the record and leave the work running.
+- A job's record holds only what its caller is told. What the venue kept there to carry the job on after a restart is gone, from older records too (venue version 5): `mirrorOf` on the job a caller is given when it stops waiting on a tool call, `remoteAgent` on a `remoteagent` job, and `project` and `kind` on a Claude Code job, whose `session` stays.
 
 ### Fixed
 

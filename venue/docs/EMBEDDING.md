@@ -351,6 +351,14 @@ application that keeps the key itself signs with `VenueAuth.namedKeyPair`. See
 AUTH.md, "Nested installation identities below a did:key" and "Minting an
 identity token through an operation", and HELD_KEYS.md.
 
+## Upgrading from 0.12.x
+
+| 0.12.x | Current |
+|--------|---------|
+| `engine.jobs().deleteJob` on an unfinished job removing its record while its work ran on | The job is cancelled first, with the reason `JobManager.JOB_DELETED`, so its adapter's `cancelIn` and `stop` run before the record goes ([JOBS.md](JOBS.md#deletion)) |
+| A mirror's record naming its call as `mirrorOf` (`JobManager.MIRROR_OF`) | The record does not say that it is a mirror. The venue keeps the call's id in the mirror's entry while the mirror is unfinished (`JobIndex.MIRROR_OF`) |
+| `remoteAgent` on a `remoteagent` job's record, and `project` and `kind` on a Claude Code job's | Gone, from stored records too (venue version 5, [MIGRATE.md](MIGRATE.md)): a record holds what its caller is told, and an adapter keeps what recovers a job in the job's adapter data ([ADAPTERS.md](ADAPTERS.md#ending-a-job)). A Claude Code job's `session` stays |
+
 ## Upgrading from 0.11.0
 
 Audit application-owned agent context when upgrading: `config.context` and
@@ -370,8 +378,8 @@ names its issuer, not its unknown holder. Updated standard templates explain
 these distinctions; existing agents keep the prompts they were created with.
 See [AGENT_CONTEXT.md §1.2](AGENT_CONTEXT.md#12-instruction-labels-and-data-boundaries).
 
-| 0.11.0 | Current |
-|--------|---------|
+| 0.11.0 | 0.12.0 |
+|--------|--------|
 | `User`'s `agentAt`, `createAgent`, `forkAgent`, `removeAgent`, `getAgents` and `ensureAgent` | The user's agents, `user.agents()`: `at`, `create`, `createFork`, `remove` and `all` (empty, not null, when there are none); for `ensureAgent`, `create` then `agent`. `user.agent(id)` stays, and still finds a deleted agent: `agent.isTerminated()` says whether it is one |
 | `Agent`'s `initialise`, `initialiseFromFork` and `putRecord` | `user.agents().create` and `createFork`; a test seeding a raw record writes it through `agent.cursor()` |
 | `agent.updateConfigAndState(config, state)` and the static `Agent.applyStateChange` | `agent.update(null, null, config, state)`; `mergeRunResult` applies a transition's state change |
