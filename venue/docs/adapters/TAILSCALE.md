@@ -50,7 +50,7 @@ answers one, all in this shape. Fields the daemon does not report are absent.
 
 | Field | Meaning |
 |---|---|
-| `state` | The daemon's own state: `Running` when connected; `NeedsLogin`, `NeedsMachineAuth`, `Stopped`, `Starting` or `NoState` otherwise |
+| `state` | The daemon's own state: `Running` when connected; `NeedsLogin`, `NeedsMachineAuth`, `Stopped`, `Starting`, `InUseOtherUser` or `NoState` otherwise |
 | `version` | The daemon's version |
 | `authURL` | Present while a login waits for someone to open this link |
 | `self` | This machine as a device |

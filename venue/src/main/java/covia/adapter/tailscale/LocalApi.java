@@ -6,15 +6,21 @@ import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -161,25 +167,56 @@ final class LocalApi {
 	}
 
 	/**
-	 * A Windows named pipe opened as a file. A pipe handle opened this way is
-	 * synchronous, so the request is written in full before the answer is
-	 * read; a read at the server's end of the pipe is end of stream.
+	 * A Windows named pipe, opened for overlapped I/O so that closing it
+	 * cancels a read in progress: a pipe opened synchronously cannot be
+	 * released from another thread, so the deadline could not end a read the
+	 * daemon never answers. Positions are ignored on a pipe. The daemon
+	 * frames every answer, so nothing reads past its end.
 	 */
 	private static Connection openPipe(String name) throws IOException {
-		RandomAccessFile pipe = new RandomAccessFile(name, "rw");
+		AsynchronousFileChannel pipe = AsynchronousFileChannel.open(Path.of(name),
+			StandardOpenOption.READ, StandardOpenOption.WRITE);
 		InputStream in = new InputStream() {
-			public int read() throws IOException { return pipe.read(); }
-			public int read(byte[] b, int off, int len) throws IOException { return pipe.read(b, off, len); }
+			public int read() throws IOException {
+				byte[] one = new byte[1];
+				return (read(one, 0, 1) < 0) ? -1 : one[0] & 0xFF;
+			}
+			public int read(byte[] b, int off, int len) throws IOException {
+				if (len == 0) return 0;
+				int n;
+				while ((n = await(pipe.read(ByteBuffer.wrap(b, off, len), 0))) == 0) {
+					// an empty read is not the end; wait for data
+				}
+				return n;
+			}
 		};
 		OutputStream out = new OutputStream() {
-			public void write(int b) throws IOException { pipe.write(b); }
-			public void write(byte[] b, int off, int len) throws IOException { pipe.write(b, off, len); }
+			public void write(int b) throws IOException {
+				write(new byte[] {(byte) b}, 0, 1);
+			}
+			public void write(byte[] b, int off, int len) throws IOException {
+				ByteBuffer buf = ByteBuffer.wrap(b, off, len);
+				while (buf.hasRemaining()) await(pipe.write(buf, 0));
+			}
 		};
 		return new Connection() {
 			public InputStream in() { return in; }
 			public OutputStream out() { return out; }
 			public void close() throws IOException { pipe.close(); }
 		};
+	}
+
+	/** The result of one overlapped pipe read or write. */
+	private static int await(Future<Integer> op) throws IOException {
+		try {
+			return op.get();
+		} catch (ExecutionException e) {
+			if (e.getCause() instanceof IOException io) throw io;
+			throw new IOException(e.getCause());
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new InterruptedIOException();
+		}
 	}
 
 	private static void closeQuietly(Closeable c) {

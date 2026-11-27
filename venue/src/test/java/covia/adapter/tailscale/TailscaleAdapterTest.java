@@ -50,7 +50,9 @@ import covia.venue.TestTemp;
 
 /**
  * The Tailscale adapter against a stand-in tailscaled: a Unix domain socket
- * answering LocalAPI requests with recorded shapes of tailscaled's JSON.
+ * answering LocalAPI requests with JSON shaped as tailscaled's source defines
+ * it (ipnstate.Status, apitype.WhoIsResponse), field names, trailing dots,
+ * host prefixes and omitted fields included.
  */
 public class TailscaleAdapterTest {
 
@@ -298,7 +300,7 @@ public class TailscaleAdapterTest {
 			{"ID":202,"LoginName":"tagged-devices","DisplayName":"Tagged Devices"}""";
 		private static final String SELF = """
 			{"ID":"nSELF1CNTRL","PublicKey":"nodekey:aa","HostName":"VENUE-HOST","DNSName":"venue.tail1234.ts.net.",
-			 "OS":"linux","UserID":101,"TailscaleIPs":["100.64.0.1","fd7a:115c:a1e0::1"],"Tags":null,"Online":true}""";
+			 "OS":"linux","UserID":101,"TailscaleIPs":["100.64.0.1","fd7a:115c:a1e0::1"],"Online":true}""";
 
 		private static String status(String peers) {
 			return """
@@ -312,7 +314,7 @@ public class TailscaleAdapterTest {
 		private static final String PEER_MAP = """
 			{"nodekey:bb":{"ID":"nMUSE2CNTRL","PublicKey":"nodekey:bb","HostName":"localhost",
 			   "DNSName":"muse.tail1234.ts.net.","OS":"linux","UserID":101,
-			   "TailscaleIPs":["100.64.0.2","fd7a:115c:a1e0::2"],"Tags":null,"Online":true},
+			   "TailscaleIPs":["100.64.0.2","fd7a:115c:a1e0::2"],"Online":true},
 			 "nodekey:cc":{"ID":"nBOX3CNTRL","PublicKey":"nodekey:cc","HostName":"box",
 			   "DNSName":"box.tail1234.ts.net.","OS":"linux","UserID":202,
 			   "TailscaleIPs":["100.64.0.3"],"Tags":["tag:server"],"Online":false}}""";
