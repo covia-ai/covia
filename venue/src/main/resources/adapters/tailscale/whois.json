@@ -1,0 +1,40 @@
+{
+  "name": "Tailscale whois",
+  "description": "Which tailnet device, and which user or tags, is behind a tailnet address, as the Tailscale daemon on the venue's host knows it. The address is a tailnet IP, optionally with a port (100.101.102.103, 100.101.102.103:41641, [fd7a:115c:a1e0::1]:443). Answers the device in the same shape as tailscale:peers; online appears when the daemon knows it. Fails as not found when no device has the address, and as unavailable when the daemon cannot be reached. Venue-owned: requires tailscale/read on <venue DID>/tailscale.",
+  "operation": {
+    "adapter": "tailscale:whois",
+    "readOnly": true,
+    "activityLabel": "Looking up a tailnet address",
+    "input": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string",
+          "description": "A tailnet IP address, optionally with a port"
+        }
+      },
+      "required": ["address"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "dnsName": { "type": "string" },
+        "addresses": { "type": "array", "items": { "type": "string" } },
+        "os": { "type": "string" },
+        "online": { "type": "boolean" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "user": {
+          "type": "object",
+          "properties": {
+            "login": { "type": "string" },
+            "displayName": { "type": "string" }
+          }
+        }
+      },
+      "required": ["addresses"]
+    }
+  }
+}

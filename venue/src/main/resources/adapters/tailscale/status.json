@@ -1,0 +1,51 @@
+{
+  "name": "Tailscale status",
+  "description": "The state of the Tailscale daemon on the venue's host and this machine's place on the tailnet: state is the daemon's own (Running when connected; NeedsLogin, NeedsMachineAuth, Stopped, Starting or NoState otherwise), self is this machine as a device (id, name, dnsName, addresses, os, online, and tags or the owning user), tailnet gives the tailnet's name and MagicDNS suffix, authURL appears while a login waits for someone to open it, and health lists any warnings the daemon reports. Fails as unavailable when the daemon cannot be reached. Venue-owned: requires tailscale/read on <venue DID>/tailscale.",
+  "operation": {
+    "adapter": "tailscale:status",
+    "readOnly": true,
+    "activityLabel": "Checking Tailscale",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "state": { "type": "string" },
+        "version": { "type": "string" },
+        "authURL": { "type": "string" },
+        "self": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "dnsName": { "type": "string" },
+            "addresses": { "type": "array", "items": { "type": "string" } },
+            "os": { "type": "string" },
+            "online": { "type": "boolean" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "user": {
+              "type": "object",
+              "properties": {
+                "login": { "type": "string" },
+                "displayName": { "type": "string" }
+              }
+            }
+          },
+          "required": ["addresses"]
+        },
+        "tailnet": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "magicDNSSuffix": { "type": "string" }
+          }
+        },
+        "health": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["state"]
+    }
+  }
+}

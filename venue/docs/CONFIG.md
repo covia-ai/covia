@@ -3417,6 +3417,29 @@ the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
 
+## Tailscale (`adapters.tailscale`)
+
+```json
+{
+  "adapters": {
+    "tailscale": { "socket": "/var/run/tailscale/tailscaled.sock" }
+  }
+}
+```
+
+Reads the Tailscale daemon on the venue's host: `tailscale:status`,
+`tailscale:peers` and `tailscale:whois`, each venue-owned and requiring
+`tailscale/read` on `<venue DID>/tailscale`. The venue does not join a
+tailnet itself: install Tailscale on the host and log it in, and the venue's
+port is reachable from the tailnet unless `bindAddress` keeps it on loopback.
+The operations fail as unavailable while the daemon is not running. Design,
+answer shapes and platform notes are in
+[adapters/TAILSCALE.md](adapters/TAILSCALE.md).
+
+- `socket` — the daemon's LocalAPI socket: a Unix domain socket path, or a
+  Windows named pipe (`\\.\pipe\...`). Defaults to the daemon's standard one
+  for the platform; set it for a daemon run with `--socket`.
+
 ## Secrets bootstrap
 
 Per-venue config can pre-populate the encrypted per-user secret stores at startup:
