@@ -3440,6 +3440,10 @@ answer shapes and platform notes are in
   Windows named pipe (`\\.\pipe\...`). Defaults to the daemon's standard one
   for the platform; set it for a daemon run with `--socket`.
 
+On Windows the pipe needs Java 25 or later; run the venue with
+`--enable-native-access=ALL-UNNAMED` (as for the Python adapter) to keep the
+JVM from warning about the native call that opens it.
+
 ## Secrets bootstrap
 
 Per-venue config can pre-populate the encrypted per-user secret stores at startup:

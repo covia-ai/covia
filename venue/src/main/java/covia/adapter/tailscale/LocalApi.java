@@ -6,21 +6,16 @@ import java.io.Closeable;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.Channels;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -49,6 +44,11 @@ final class LocalApi {
 
 	/** Windows named pipes are addressed under this prefix. */
 	static final String PIPE_PREFIX = "\\\\.\\pipe\\";
+	/** The native pipe client, built only on {@link #PIPE_JAVA} or later. */
+	static final String PIPE_CLASS = "covia.adapter.tailscale.WindowsPipe";
+	static final int PIPE_JAVA = 25;
+	static final String PIPE_NEEDS_JAVA = "a Windows named pipe needs Java " + PIPE_JAVA + " or later; this is Java %d";
+	static final String PIPE_NOT_BUILT = "this build has no Windows named pipe client; build it on Java " + PIPE_JAVA + " or later";
 
 	/** The largest answer read; a status for a large tailnet is well under this. */
 	static final int MAX_BODY = 16 * 1024 * 1024;
@@ -136,7 +136,8 @@ final class LocalApi {
 		}
 	}
 
-	private interface Connection extends Closeable {
+	/** One open connection to the daemon; {@link #close()} may come from another thread and ends a call in progress. */
+	interface Connection extends Closeable {
 		InputStream in();
 		OutputStream out();
 	}
@@ -167,55 +168,30 @@ final class LocalApi {
 	}
 
 	/**
-	 * A Windows named pipe, opened for overlapped I/O so that closing it
-	 * cancels a read in progress: a pipe opened synchronously cannot be
-	 * released from another thread, so the deadline could not end a read the
-	 * daemon never answers. Positions are ignored on a pipe. The daemon
-	 * frames every answer, so nothing reads past its end.
+	 * A Windows named pipe, through {@link WindowsPipe}: tailscaled accepts
+	 * only a client that opened its pipe at the identification impersonation
+	 * level, which needs a native call. That class is built only on Java 25 or
+	 * later, so it is loaded reflectively and its absence is a reason, not a
+	 * failure to load this class.
 	 */
 	private static Connection openPipe(String name) throws IOException {
-		AsynchronousFileChannel pipe = AsynchronousFileChannel.open(Path.of(name),
-			StandardOpenOption.READ, StandardOpenOption.WRITE);
-		InputStream in = new InputStream() {
-			public int read() throws IOException {
-				byte[] one = new byte[1];
-				return (read(one, 0, 1) < 0) ? -1 : one[0] & 0xFF;
-			}
-			public int read(byte[] b, int off, int len) throws IOException {
-				if (len == 0) return 0;
-				int n;
-				while ((n = await(pipe.read(ByteBuffer.wrap(b, off, len), 0))) == 0) {
-					// an empty read is not the end; wait for data
-				}
-				return n;
-			}
-		};
-		OutputStream out = new OutputStream() {
-			public void write(int b) throws IOException {
-				write(new byte[] {(byte) b}, 0, 1);
-			}
-			public void write(byte[] b, int off, int len) throws IOException {
-				ByteBuffer buf = ByteBuffer.wrap(b, off, len);
-				while (buf.hasRemaining()) await(pipe.write(buf, 0));
-			}
-		};
-		return new Connection() {
-			public InputStream in() { return in; }
-			public OutputStream out() { return out; }
-			public void close() throws IOException { pipe.close(); }
-		};
-	}
-
-	/** The result of one overlapped pipe read or write. */
-	private static int await(Future<Integer> op) throws IOException {
+		int java = Runtime.version().feature();
+		if (java < PIPE_JAVA) throw new IOException(PIPE_NEEDS_JAVA.formatted(java));
+		Method open;
 		try {
-			return op.get();
-		} catch (ExecutionException e) {
+			open = Class.forName(PIPE_CLASS).getDeclaredMethod("open", String.class);
+		} catch (ClassNotFoundException e) {
+			throw new IOException(PIPE_NOT_BUILT, e);
+		} catch (ReflectiveOperationException | LinkageError e) {
+			throw new IOException(e.toString(), e);
+		}
+		try {
+			return (Connection) open.invoke(null, name);
+		} catch (InvocationTargetException e) {
 			if (e.getCause() instanceof IOException io) throw io;
-			throw new IOException(e.getCause());
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new InterruptedIOException();
+			throw new IOException(String.valueOf(e.getCause()), e.getCause());
+		} catch (IllegalAccessException e) {
+			throw new IOException(e.toString(), e);
 		}
 	}
 

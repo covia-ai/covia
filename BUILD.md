@@ -16,7 +16,9 @@ host setup and store backups.
 The optional CPython bridge needs Java 22+ for its FFM implementation. Java 21
 builds retain the facade, report Python unavailable and skip native tests.
 Release builds include the Python adapter's FFM backend; the standard venue
-depends on neither Python module.
+depends on neither Python module. Likewise the Tailscale adapter's Windows
+pipe client is built only on Java 25+; a venue built on older Java loads
+without it.
 
 ## Building the Project
 

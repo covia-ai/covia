@@ -73,6 +73,17 @@ with the Host header `local-tailscaled.sock`. The JDK's HTTP client speaks
 over neither transport, so `LocalApi` opens a connection for each request,
 sends it with `Connection: close` and reads the answer to its end.
 
+On Windows, tailscaled identifies a client by impersonating it as the
+connection is accepted, before reading anything, which Windows allows only
+when the client opened the pipe at the identification impersonation level.
+The JDK's file APIs cannot ask for that, so `WindowsPipe` opens the pipe
+through kernel32 with the Foreign Function and Memory API, as Tailscale's own
+client does. That class is built only on Java 25 or later, and the venue
+loads it reflectively: on older Java, or a build made on one, the adapter's
+operations on Windows fail as unavailable and say why. Run the venue with
+`--enable-native-access=ALL-UNNAMED` to keep the JVM from warning about the
+native call.
+
 | Platform | Default socket |
 |---|---|
 | Linux and other Unix | `/var/run/tailscale/tailscaled.sock` |
