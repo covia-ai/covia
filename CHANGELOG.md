@@ -14,6 +14,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
+- `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
 
 ### Changed
 
