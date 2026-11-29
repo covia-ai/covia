@@ -1379,6 +1379,18 @@ stores the file at `vault/agent-output/report.pdf`. Because this is DLFS data,
 capabilities name the canonical DID-scoped resource
 `dlfs/vault/agent-output/report.pdf`, not the configured `file://` alias.
 
+`adapters.file.roots`, in the same shape, replaces `file.roots` when it is
+set. Because it is adapter configuration, `v/ops/venue/adapter/configure`
+can add, change or remove roots on a running venue: the new roots apply from
+the next request, and a root whose configuration is unchanged keeps its
+instance, so a temp root keeps its directory and files. A removed temp root's
+directory is still deleted only when the JVM exits. A `roots` value that is
+not an object is refused, and the roots stay as they were.
+
+```json
+{ "name": "file", "config": { "roots": { "workspace": "/srv/agent-workspace" } } }
+```
+
 File operations may also address an authorised DLFS path directly without a
 configured root: use `dlfs/<drive>/<path>` for the caller's own drive, or
 `<ownerDID>/dlfs/<drive>/<path>` with an appropriate cross-user proof. The

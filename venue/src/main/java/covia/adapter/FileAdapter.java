@@ -60,6 +60,10 @@ import covia.venue.RequestContext;
  * }
  * </pre>
  *
+ * <p>{@code adapters.file.roots}, in the same shape, replaces {@code file.roots}.
+ * Reconfiguring the adapter rebuilds its roots without a restart; a root whose
+ * configuration is unchanged keeps its instance, and a temp root its directory.</p>
+ *
  * <h3>Operations</h3>
  * <ul>
  *   <li>{@code file:roots}  — list configured roots</li>
@@ -107,12 +111,16 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	 * paths go through {@link DLFSAdapter} on every request.
 	 */
 	private static abstract class Root {
+		/** The configuration this root was built from: a reconfiguration that
+		 *  leaves it unchanged keeps this instance, and a temp root its directory. */
+		final ACell spec;
 		final boolean readOnly;
 		/** Operator-supplied human-readable description as an AString, or null if absent.
 		 *  Kept as AString since it originates from the config map and flows
 		 *  back out via {@code Maps.of} unchanged. */
 		final AString description;
-		Root(boolean readOnly, AString description) {
+		Root(ACell spec, boolean readOnly, AString description) {
+			this.spec = spec;
 			this.readOnly = readOnly;
 			this.description = description;
 		}
@@ -123,8 +131,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	private static final class HostRoot extends Root {
 		final Path canonical;
 		final boolean temp;
-		HostRoot(Path canonical, boolean readOnly, boolean temp, AString description) {
-			super(readOnly, description);
+		HostRoot(ACell spec, Path canonical, boolean readOnly, boolean temp, AString description) {
+			super(spec, readOnly, description);
 			this.canonical = canonical;
 			this.temp = temp;
 		}
@@ -135,8 +143,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	private static final class DLFSRoot extends Root {
 		final String driveName;
 		final String subpath;
-		DLFSRoot(String driveName, String subpath, boolean readOnly, AString description) {
-			super(readOnly, description);
+		DLFSRoot(ACell spec, String driveName, String subpath, boolean readOnly, AString description) {
+			super(spec, readOnly, description);
 			this.driveName = driveName;
 			this.subpath = subpath;
 		}
@@ -146,8 +154,19 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		@Override String kind() { return "dlfs"; }
 	}
 
-	/** Resolved root configuration, populated on install. */
-	private final Map<String, Root> roots = new LinkedHashMap<>();
+	public static final String ROOTS_NOT_A_MAP = "adapters.file.roots must be an object of root names to roots";
+
+	/** The root given when no configured root is usable. */
+	private static final AMap<AString, ACell> DEFAULT_ROOT = Maps.of(FIELD_TEMP, CVMBool.TRUE);
+
+	/**
+	 * Resolved roots, replaced whole on install and on each reconfiguration, so
+	 * a request sees one set of roots from start to finish.
+	 */
+	private volatile Map<String, Root> roots = Map.of();
+
+	/** {@code adapters.file.roots}, which replaces {@code file.roots}; null when unset. */
+	private AMap<AString, ACell> adapterRoots;
 
 	@Override
 	public String getName() {
@@ -161,6 +180,20 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			+ "an ephemeral temp dir (auto-cleaned on JVM exit), or a DLFS drive (lattice-backed, per-user). "
 			+ "Agents address files by root name + relative path regardless of backend. With no roots "
 			+ "configured the venue defaults to a single ephemeral 'tmp' root.";
+	}
+
+	/**
+	 * Takes {@code roots} from the adapter's own settings. Once installed, the
+	 * roots are rebuilt at once, so {@code venue:adapter/configure} adds,
+	 * changes or removes a root without a restart.
+	 */
+	@Override
+	public void configure(AMap<AString, ACell> config, boolean strict) {
+		ACell raw = (config == null) ? null : config.get(Config.ROOTS);
+		AMap<AString, ACell> configured = RT.ensureMap(raw);
+		if (raw != null && configured == null) throw new ConfigurationException(ROOTS_NOT_A_MAP);
+		adapterRoots = configured;
+		if (engine != null) loadRoots();
 	}
 
 	@Override
@@ -191,34 +224,47 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	// ==================== Configuration ====================
 
 	private void loadRoots() {
-		roots.clear();
-		AMap<AString, ACell> fileCfg = engine.config().getFileConfig();
-		AMap<AString, ACell> rootsCfg = (fileCfg != null) ? RT.ensureMap(fileCfg.get(Config.ROOTS)) : null;
+		AMap<AString, ACell> rootsCfg = adapterRoots;
+		if (rootsCfg == null) {
+			AMap<AString, ACell> fileCfg = engine.config().getFileConfig();
+			rootsCfg = (fileCfg != null) ? RT.ensureMap(fileCfg.get(Config.ROOTS)) : null;
+		}
 
+		Map<String, Root> previous = roots;
+		Map<String, Root> next = new LinkedHashMap<>();
 		if (rootsCfg != null) {
 			for (var entry : rootsCfg.entrySet()) {
-				loadRoot(entry.getKey().toString(), entry.getValue());
+				String name = entry.getKey().toString();
+				Root root = keepOrLoad(previous, name, entry.getValue());
+				if (root != null) next.put(name, root);
 			}
 		}
 
 		// Default: if the operator configured nothing usable, give agents a
 		// fresh ephemeral 'tmp' root. Auto-cleaned on JVM exit. Operators can
 		// suppress this by configuring at least one explicit root.
-		if (roots.isEmpty()) {
-			try {
-				addTempRoot("tmp", null, null, false, null);
+		if (next.isEmpty()) {
+			Root root = keepOrLoad(previous, "tmp", DEFAULT_ROOT);
+			if (root != null) {
+				next.put("tmp", root);
 				log.info("FileAdapter: no roots configured — defaulted to ephemeral 'tmp' root");
-			} catch (IOException e) {
-				log.warn("FileAdapter: could not create default temp root: {}", e.getMessage());
 			}
 		}
+		roots = java.util.Collections.unmodifiableMap(next);
 	}
 
+	/** The previous root of this name if its configuration is unchanged, else a new one; null if it is skipped. */
+	private Root keepOrLoad(Map<String, Root> previous, String name, ACell spec) {
+		Root old = previous.get(name);
+		return (old != null && old.spec.equals(spec)) ? old : loadRoot(name, spec);
+	}
+
+	/** A root built from its configuration, or null when the configuration is unusable and the root skipped. */
 	@SuppressWarnings("unchecked")
-	private void loadRoot(String name, ACell raw) {
+	private Root loadRoot(String name, ACell raw) {
 		try {
 			if (raw instanceof AString s) {
-				addPathRoot(name, s.toString(), false, null);
+				return addPathRoot(raw, name, s.toString(), false, null);
 			} else if (raw instanceof AMap<?,?> m) {
 				AMap<AString, ACell> rm = (AMap<AString, ACell>) m;
 				boolean isTemp = RT.bool(rm.get(FIELD_TEMP));
@@ -238,25 +284,25 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 					+ (rm.containsKey(FIELD_PATH) && !isTemp ? 1 : 0);
 				if (variants > 1) {
 					log.warn("FileAdapter: root '{}' specifies more than one of 'path'/'temp'/'dlfs' — skipped", name);
-					return;
+					return null;
 				}
 				if (isTemp) {
 					AString prefixCell = RT.ensureString(rm.get(FIELD_PREFIX));
 					AString parentCell = RT.ensureString(rm.get(FIELD_PATH));
 					Path parent = (parentCell != null) ? Path.of(parentCell.toString()) : null;
 					String prefix = (prefixCell != null) ? prefixCell.toString() : null;
-					addTempRoot(name, prefix, parent, readOnly, description);
+					return addTempRoot(raw, name, prefix, parent, readOnly, description);
 				} else if (dlfsCell != null) {
 					String subpath = (subpathCell == null) ? null
 						: normaliseDLFSSubpath(subpathCell.toString());
-					addDLFSRoot(name, dlfsCell.toString(), subpath, readOnly, description);
+					return addDLFSRoot(raw, name, dlfsCell.toString(), subpath, readOnly, description);
 				} else {
 					AString p = RT.ensureString(rm.get(FIELD_PATH));
 					if (p == null) {
 						log.warn("FileAdapter: root '{}' missing 'path', 'temp', or 'dlfs' — skipped", name);
-						return;
+						return null;
 					}
-					addPathRoot(name, p.toString(), readOnly, description);
+					return addPathRoot(raw, name, p.toString(), readOnly, description);
 				}
 			} else {
 				log.warn("FileAdapter: root '{}' must be string or map — skipped", name);
@@ -264,6 +310,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		} catch (IOException | ConfigurationException | IllegalArgumentException e) {
 			log.warn("FileAdapter: root '{}' failed: {}", name, e.getMessage());
 		}
+		return null;
 	}
 
 	/** Normalises a portable provider-relative DLFS subtree path. */
@@ -290,20 +337,20 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		return String.join("/", segments);
 	}
 
-	private void addPathRoot(String name, String pathStr, boolean readOnly, AString description) throws IOException {
+	private Root addPathRoot(ACell spec, String name, String pathStr, boolean readOnly, AString description) throws IOException {
 		Path canonical = Path.of(pathStr).toAbsolutePath().normalize();
 		if (!Files.isDirectory(canonical)) {
 			log.warn("FileAdapter: root '{}' path '{}' is not an existing directory — skipped",
 				name, canonical);
-			return;
+			return null;
 		}
 		// Real path so symlink-rooted configs are normalised once.
 		Path real = canonical.toRealPath();
-		roots.put(name, new HostRoot(real, readOnly, false, description));
 		log.info("FileAdapter: root '{}' -> {}{}", name, real, readOnly ? " (read-only)" : "");
+		return new HostRoot(spec, real, readOnly, false, description);
 	}
 
-	private void addTempRoot(String name, String prefix, Path parent, boolean readOnly, AString description) throws IOException {
+	private Root addTempRoot(ACell spec, String name, String prefix, Path parent, boolean readOnly, AString description) throws IOException {
 		String effPrefix = (prefix != null) ? prefix : ("covia-" + name + "-");
 		Path tempDir = (parent != null)
 			? Files.createTempDirectory(parent, effPrefix)
@@ -322,18 +369,18 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			}
 		}, "FileAdapter-tempCleanup-" + name));
 
-		roots.put(name, new HostRoot(real, readOnly, true, description));
 		log.info("FileAdapter: temp root '{}' -> {} (auto-cleanup on JVM exit){}",
 			name, real, readOnly ? " (read-only)" : "");
+		return new HostRoot(spec, real, readOnly, true, description);
 	}
 
-	private void addDLFSRoot(String name, String driveName, String subpath,
+	private Root addDLFSRoot(ACell spec, String name, String driveName, String subpath,
 			boolean readOnly, AString description) {
 		// Lookup is deferred — DLFSAdapter may register after FileAdapter.
-		roots.put(name, new DLFSRoot(driveName, subpath, readOnly, description));
 		log.info("FileAdapter: root '{}' -> dlfs:{}{}{}", name, driveName,
 			subpath == null ? "" : "/" + subpath,
 			readOnly ? " (read-only)" : "");
+		return new DLFSRoot(spec, driveName, subpath, readOnly, description);
 	}
 
 	// ==================== Path resolution ====================
