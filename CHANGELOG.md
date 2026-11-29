@@ -15,6 +15,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
 - An agent on Claude Code is told who sent each message: the `[From …]` line a native agent sees comes first in the prompt, when a native agent would see it (#713).
 - `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
+- Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
+- `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
 
 ### Changed
 
