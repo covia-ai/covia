@@ -118,7 +118,9 @@ public final class ConversationRouter {
 		Blob sid = sessions.get(conversation);
 		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, agentAddress(), Fields.MESSAGE, message);
 		if (sid != null) input = input.assoc(Fields.SESSION_ID, sid);
-		RequestContext ctx = context(channel);
+		// The binding chose the session, from its own conversation map: whoever in
+		// the conversation sent this may add to it (security#52).
+		RequestContext ctx = context(channel).withVenueSession();
 		ACell result;
 		try {
 			result = run(AGENT_CHAT, input, ctx);
@@ -171,7 +173,7 @@ public final class ConversationRouter {
 		Blob sid = sessions.get(conversation);
 		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, agentAddress(), Fields.MESSAGE, message);
 		if (sid != null) input = input.assoc(Fields.SESSION_ID, sid);
-		RequestContext ctx = context(channel).withSessionDelivery((draft, session, job) -> {
+		RequestContext ctx = context(channel).withVenueSession().withSessionDelivery((draft, session, job) -> {
 			boolean applied = delivery.accept(draft, session, job);
 			if (applied) sessions.put(draft, conversation, session);
 			return applied;

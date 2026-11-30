@@ -126,7 +126,7 @@ public class AgentConcurrencyTest {
 		Blob secondTask = Blob.fromHex("1002");
 		java.util.function.BiFunction<Blob, String, Agent.SessionIntake> intake = (task, marker) ->
 			agent.addTaskInSession(sid, ALICE_DID,
-				Maps.of("load", marker), task, Maps.of("marker", marker));
+				Maps.of("load", marker), task, Maps.of("marker", marker), true, null);
 		List<Agent.SessionIntake> raced = Rendezvous.all(
 			() -> intake.apply(firstTask, "first"),
 			() -> intake.apply(secondTask, "second"));
@@ -148,26 +148,26 @@ public class AgentConcurrencyTest {
 		ACell firstEnvelope = Maps.of("content", "first");
 
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.appendSessionPending(sid, ALICE_DID, null, firstEnvelope, false));
+			agent.appendSessionPending(sid, ALICE_DID, null, firstEnvelope, false, null));
 		assertNull(agent.session(sid).getRecord(),
 			"a supplied/strict session path must not mint a missing session");
 
 		AMap<AString, ACell> loads = Maps.of("seed", Strings.create("initial"));
 		assertEquals(Agent.SessionIntake.APPLIED,
-			agent.appendSessionPending(sid, ALICE_DID, loads, firstEnvelope, true));
+			agent.appendSessionPending(sid, ALICE_DID, loads, firstEnvelope, true, null));
 		assertEquals(Strings.create("initial"), RT.getIn(agent.session(sid).getRecord(),
 			Agent.KEY_FRAMES, CVMLong.ZERO, Fields.LOADS, "seed"));
 		assertEquals(1, agent.session(sid).pending().count());
 
 		assertEquals(Agent.SessionIntake.LOADS_ON_EXISTING,
 			agent.appendSessionPending(sid, ALICE_DID, Maps.empty(),
-				Maps.of("content", "rejected"), true));
+				Maps.of("content", "rejected"), true, null));
 		assertEquals(1, agent.session(sid).pending().count(),
 			"loads against an existing session reject the whole append");
 
 		assertEquals(Agent.SessionIntake.APPLIED,
 			agent.appendSessionPending(sid, ALICE_DID, null,
-				Maps.of("content", "second"), false));
+				Maps.of("content", "second"), false, null));
 		assertEquals(2, agent.session(sid).pending().count());
 	}
 
@@ -179,17 +179,17 @@ public class AgentConcurrencyTest {
 		Blob task = Blob.fromHex("1003");
 		List<Object> raced = Rendezvous.all(
 			() -> agent.terminate(),
-			() -> agent.addTaskInSession(sid, ALICE_DID, null, task, Maps.of("input", "work")));
+			() -> agent.addTaskInSession(sid, ALICE_DID, null, task, Maps.of("input", "work"), true, null));
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> before = (AMap<AString, ACell>) raced.get(0);
 		boolean givenBack = RT.getIn(before, Agent.KEY_TASKS, task) != null;
 		boolean refused = raced.get(1) == Agent.SessionIntake.MISSING;
 		assertTrue(givenBack != refused, "the task is in the record termination gives back, or intake refused it");
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.addTaskInSession(sid, ALICE_DID, null, Blob.fromHex("1004"), Maps.of("input", "late")),
+			agent.addTaskInSession(sid, ALICE_DID, null, Blob.fromHex("1004"), Maps.of("input", "late"), true, null),
 			"a terminated agent takes no task");
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.appendSessionPending(sid, ALICE_DID, null, Maps.of("content", "late"), true),
+			agent.appendSessionPending(sid, ALICE_DID, null, Maps.of("content", "late"), true, null),
 			"nor a message");
 	}
 

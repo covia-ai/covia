@@ -185,7 +185,15 @@ Resolution rules, lifetimes, scoping inheritance, and the split between user scr
 }
 ```
 
-The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendered as hex at API boundaries. `parties` records participants, title is optional and human-facing, and `updated` ratchets from persisted turn timestamps. Authorisation is capability-based; `parties` is not an ambient permission grant.
+The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendered as hex at API boundaries. `parties` records participants, title is optional and human-facing, and `updated` ratchets from persisted turn timestamps. `parties` grants nothing beyond the session itself: it decides who may add to the session, not what anyone may do elsewhere.
+
+**Who may add to a session** (security#52). Admission (`config.accepts`) decides who may ask the agent at all. A caller that names an existing session — `sessionId` on `agent_request`, `agent_chat` or `agent_message`, or A2A `contextId` — must also act for one of these, as admission means acting for ([AUTHORITY.md](./AUTHORITY.md): a principal itself, or an agent whose controller chain leads to it):
+
+- one of the session's `parties` (its starter);
+- the agent's owner, or its controller;
+- the agent itself.
+
+Anyone else gets `agent:unknown-session`, worded as for a session that does not exist, so the refusal says nothing about whose sessions exist. A session the venue chose rather than the caller takes any sender: a channel binding's conversation (the binding keeps the conversation's session and authenticates its members), and the venue's own deliveries into the session that asked (a HITL answer, a tracked call's outcome). A message continuing a task is gated by access to the task's Job instead.
 
 ---
 
@@ -217,6 +225,7 @@ Session-id inputs take the form every id does ([OPERATIONS.md](OPERATIONS.md)). 
 
 - `sessionId` supplied + session known → continue that session (caller echoes the id, A2A/MCP-style)
 - `sessionId` supplied + session unknown → error
+- `sessionId` supplied + a session the caller may not add to → `agent:unknown-session`, worded as for one that does not exist (see *Who may add to a session*)
 - `sessionId` omitted on `agent_request` / `agent_chat` → venue mints a new session, returns the id
 - `sessionId` omitted on `agent_message` → **error** (messages require a session)
 - `session={title: ..., parties: [...]}` on `agent_request` → create new session with explicit metadata; the response includes the minted id
