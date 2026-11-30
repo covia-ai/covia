@@ -496,10 +496,11 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @param actsFor whether the caller acts for a given principal
 	 */
 	public boolean mayAddTo(Blob sid, java.util.function.Predicate<AString> actsFor) {
-		return mayAddTo(sessions().get(sid), actsFor);
+		return mayAddToSession(sessions().get(sid), actsFor);
 	}
 
-	private boolean mayAddTo(ACell session, java.util.function.Predicate<AString> actsFor) {
+	/** As {@link #mayAddTo(Blob, java.util.function.Predicate)}, for a stored session value. */
+	private boolean mayAddToSession(ACell session, java.util.function.Predicate<AString> actsFor) {
 		if (!(session instanceof AMap<?, ?>)) return false;
 		if (actsFor.test(owner) || actsFor.test(getController())) return true;
 		if (owner != null && agentId != null
@@ -519,7 +520,7 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return SessionIntake.MISSING;
 			Sessions sessions = draft.sessions();
 			ACell raw = sessions.get(sid);
-			if (raw != null && actsFor != null && !draft.mayAddTo(raw, actsFor)) return SessionIntake.NOT_A_PARTY;
+			if (raw != null && actsFor != null && !draft.mayAddToSession(raw, actsFor)) return SessionIntake.NOT_A_PARTY;
 			if (raw != null && initialLoads != null) return SessionIntake.LOADS_ON_EXISTING;
 			if (raw == null) {
 				if (!create) return SessionIntake.MISSING;
