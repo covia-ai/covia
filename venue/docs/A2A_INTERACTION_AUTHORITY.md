@@ -82,9 +82,16 @@ refuse that config (`Admission.configProblem`).
   ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.2). Both are taken from the
   request context, beside the request and never from it, so nothing a caller
   sends can pose as either.
-- **A session is open to whoever may ask.** A caller who may ask the agent and
-  knows a session's id can add to that session. Each turn records who sent it,
-  and the agent's context shows that whenever the sender changes
+- **A session belongs to who started it.** Admission decides who may ask the
+  agent; a session's `parties` decide who may add to it. A caller who names a
+  session (`sessionId`, or A2A `contextId`) must act for one of its parties,
+  the agent's owner or controller, or the agent itself, as admission means
+  acting for (so a party's own agents may); anyone else is told the
+  session is unknown, as for one that does not exist, so a session id is not a
+  credential (security#52). A channel binding names the session it keeps for a
+  conversation itself, so every sender it admits to that conversation may add
+  to it. Each turn records who sent it, and the agent's context shows that
+  whenever the sender changes
   ([AGENT_SESSIONS.md](./AGENT_SESSIONS.md#2-core-abstraction-session)).
 
 Every anonymous caller is the one public principal, so they share its jobs:

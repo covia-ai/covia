@@ -159,7 +159,7 @@ public class AcceptTasksTest {
 			// A task queued before the agent stopped taking them: written into the record
 			Blob taskId = Blob.fromHex(runtime.contains("goaltree") ? "a77a5c0de002" : "a77a5c0de001");
 			assertEquals(Agent.SessionIntake.APPLIED, agent.addTaskInSession(sid, owner, null, taskId,
-				Maps.of(Fields.INPUT, "finish the queued work", Fields.SESSION_ID, sid)));
+				Maps.of(Fields.INPUT, "finish the queued work", Fields.SESSION_ID, sid), true, null));
 			try (AgentWatch watch = AgentWatch.open(engine, owner, id)) {
 				engine.jobs().invokeOperation("v/ops/agent/trigger",
 					Maps.of(Fields.AGENT_ID, id, Fields.FORCE, CVMBool.FALSE), ctx).awaitResult(5000);

@@ -1781,11 +1781,13 @@ public class AgentAdapter extends AAdapter {
 			.assoc(Fields.OWNER, target.ownerDID())
 			.assoc(Fields.AGENT_ID, agentId));
 		Agent.SessionIntake intake = agent.addTaskInSession(sid,
-			ctx.getAuthorityDID(), session.loads(), taskId, taskData);
+			ctx.getAuthorityDID(), session.loads(), taskId, taskData,
+			true, namer(ctx));
 		if (intake == Agent.SessionIntake.LOADS_ON_EXISTING) {
 			job.fail("loads can only be passed when a session is created — this session already exists");
 			return;
 		}
+		if (unknownSession(job, session, intake)) return;
 		if (intake != Agent.SessionIntake.APPLIED) {
 			job.fail("Agent no longer exists: " + agentId);
 			return;
@@ -1871,6 +1873,10 @@ public class AgentAdapter extends AAdapter {
 				if (parent != null) sid = Ids.stored(parent.getData().get(Fields.SESSION_ID));
 			}
 			if (sid == null) throw new InvalidStateException(ExternalAgents.NO_ACTIVE_TURN);
+			if (taskId == null && namer(ctx) != null && !agent.mayAddTo(sid, namer(ctx))) {
+				job.fail(UNKNOWN_SESSION_CODE, QUERY_UNKNOWN_SESSION);
+				return;
+			}
 			externalAgents().deliver(agent, taskId, sid, messageContent);
 			job.setStatus(Status.STARTED);
 			job.completeWith(identify(target, Maps.of(Fields.SESSION_ID, sid,
@@ -1908,11 +1914,13 @@ public class AgentAdapter extends AAdapter {
 			}
 		} else {
 			Agent.SessionIntake intake = agent.appendSessionPending(sid,
-				ctx.getAuthorityDID(), session.loads(), queued(envelope), true);
+				ctx.getAuthorityDID(), session.loads(), queued(envelope), true,
+				namer(ctx));
 			if (intake == Agent.SessionIntake.LOADS_ON_EXISTING) {
 				job.fail("loads can only be passed when a session is created — this session already exists");
 				return;
 			}
+			if (unknownSession(job, session, intake)) return;
 			if (intake != Agent.SessionIntake.APPLIED) {
 				job.fail("Agent no longer exists: " + agentId);
 				return;
@@ -2035,7 +2043,7 @@ public class AgentAdapter extends AAdapter {
 	private Agent.SessionIntake appendChatInput(Job job, Agent agent, AgentTarget target,
 			SessionSpec session, ACell envelope, RequestContext ctx) {
 		if (ctx.getSessionDelivery() == null) return agent.appendSessionPending(session.id(),
-			ctx.getAuthorityDID(), session.loads(), envelope, !session.supplied());
+			ctx.getAuthorityDID(), session.loads(), envelope, !session.supplied(), namer(ctx));
 		ChatIntake taken;
 		try {
 			taken = engine.getVenueState().transact(draft -> {
@@ -2045,7 +2053,7 @@ public class AgentAdapter extends AAdapter {
 					return new ChatIntake(Agent.SessionIntake.MISSING, null);
 				}
 				var intake = current.appendSessionPending(session.id(), ctx.getAuthorityDID(),
-					session.loads(), envelope, !session.supplied());
+					session.loads(), envelope, !session.supplied(), namer(ctx));
 				if (intake != Agent.SessionIntake.APPLIED) return new ChatIntake(intake, null);
 				if (!ctx.getSessionDelivery().accept(draft, session.id(), job.getID())) throw new DuplicateSessionDelivery();
 				Runnable changed = ((covia.venue.VenueJob) job).updateIn(draft, data ->
@@ -4344,8 +4352,9 @@ public class AgentAdapter extends AAdapter {
 
 	private static boolean appendSessionEnvelope(Agent agent, Blob sessionId, AString caller,
 			AMap<AString, ACell> envelope) {
+		// The venue chose the session (the one that asked), not the caller: no party check.
 		Agent.SessionIntake intake = agent.appendSessionPending(
-			sessionId, caller, null, envelope, false);
+			sessionId, caller, null, envelope, false, null);
 		return intake == Agent.SessionIntake.APPLIED;
 	}
 
@@ -6466,6 +6475,31 @@ public class AgentAdapter extends AAdapter {
 	 * silent ignore.</p>
 	 */
 	private record SessionSpec(Blob id, AMap<AString, ACell> loads, boolean supplied) {}
+
+	/**
+	 * Fails {@code job} as naming an unknown session when the session it names
+	 * is one the caller may not add to ({@link Agent#mayAddTo}, security#52),
+	 * worded as for one that does not exist, so a caller cannot learn whether
+	 * someone else's session exists.
+	 */
+	/**
+	 * Whom the caller of {@code ctx} acts for ({@link Engine#actsFor}), for the
+	 * session party check ({@link Agent#mayAddTo}); null when the venue chose
+	 * the session the request names ({@link RequestContext#isVenueSession}).
+	 */
+	private java.util.function.Predicate<AString> namer(RequestContext ctx) {
+		if (ctx.isVenueSession()) return null;
+		AString caller = ctx.getAuthorityDID();
+		return named -> engine.actsFor(caller, named);
+	}
+
+	private static boolean unknownSession(Job job, SessionSpec session, Agent.SessionIntake intake) {
+		if (intake == Agent.SessionIntake.NOT_A_PARTY) {
+			job.fail(UNKNOWN_SESSION_CODE, CHAT_UNKNOWN_SESSION.formatted(session.id()));
+			return true;
+		}
+		return false;
+	}
 
 	private SessionSpec resolveOrMintSession(Job job, ACell input) {
 		AMap<AString, ACell> initialLoads;

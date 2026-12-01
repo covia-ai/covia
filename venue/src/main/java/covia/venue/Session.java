@@ -474,6 +474,17 @@ public final class Session extends ALatticeComponent<ACell>
 		});
 	}
 
+	/** Whether any of stored session {@code session}'s {@code meta.parties} passes {@code test}. */
+	static boolean anyParty(ACell session, java.util.function.Predicate<AString> test) {
+		AVector<ACell> parties = RT.ensureVector(RT.getIn(session, K_META, K_PARTIES));
+		if (parties == null) return false;
+		for (long i = 0; i < parties.count(); i++) {
+			AString party = RT.ensureString(parties.get(i));
+			if (party != null && test.test(party)) return true;
+		}
+		return false;
+	}
+
 	static AMap<AString, ACell> newSession(AString caller,
 			AMap<AString, ACell> initialLoads, CVMLong created) {
 		AMap<AString, ACell> meta = Maps.of(
