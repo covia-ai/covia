@@ -15,9 +15,11 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
+- `allowedHosts`: the host names a venue answers to. A local venue (loopback bind, no `trustedProxies`) checks `Host` by default and refuses other names with 421, so a DNS-rebinding page cannot reach it (security#60).
 
 ### Changed
 
+- **Breaking for local venues:** with no `corsOrigins`, a local venue (loopback bind, no `trustedProxies`) now allows only loopback origins instead of `*`, so other websites the person visits cannot read it (security#60). A hosted page that should reach a local venue must be listed, e.g. `"corsOrigins": ["loopback", "https://app.covia.ai"]`; `"*"` restores the old behaviour.
 - An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
 - A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.

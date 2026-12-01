@@ -383,9 +383,16 @@ public class Config {
 	// ========== Server config keys ==========
 
 	/** Key for CORS allowed origins. Accepts a string, vector of strings, or
-	 * {@code false}; default is {@code "*"}. The {@code "loopback"} sentinel
-	 * matches literal localhost/127.0.0.1/::1 origins on any port. */
+	 * {@code false}; default is {@code "loopback"} for a local venue (loopback
+	 * bind, no {@code trustedProxies}) and {@code "*"} otherwise. The {@code "loopback"} sentinel matches literal
+	 * localhost/127.0.0.1/::1 origins on any port. */
 	public static final AString CORS_ORIGINS = Strings.intern("corsOrigins");
+
+	/** Key for the host names the venue answers to ({@code Host} header):
+	 * an array of names, or {@code "*"} to answer any. Checked by default on a
+	 * local venue (loopback bind, no trustedProxies), against DNS rebinding
+	 * (security#60). */
+	public static final AString ALLOWED_HOSTS = Strings.intern("allowedHosts");
 
 	/** Key for the Private Network Access opt-in (default: false). */
 	public static final AString ALLOW_PRIVATE_NETWORK = Strings.intern("allowPrivateNetwork");
@@ -456,7 +463,7 @@ public class Config {
 		"port", "bindAddress", "trustedProxies", "baseUrl", "rateLimit", "acceptQueueSize",
 		"httpSelectors", "httpAcceptors", "mcp", "a2a", "adapters",
 		"modules", "dynamicModules", "users", "store", "seed", "keystore", "storage", "etch",
-		"maxContentSize", "auth", "webdav", "file", "corsOrigins",
+		"maxContentSize", "auth", "webdav", "file", "corsOrigins", "allowedHosts",
 		"allowPrivateNetwork", "securityHeaders", "enablePrivateJobs", "recordReadOnlyOperations",
 		"recordToolCalls", "fixMcpStrings",
 		"outputValidation", "secrets", "strictAssets", "strictConfig", "scheduler",
@@ -572,6 +579,7 @@ public class Config {
 
 		// Reuse the canonical parser so malformed CORS never silently widens.
 		getCorsPolicy();
+		getHostPolicy();
 
 		AString outputValidation = optionalString(
 			config, OUTPUT_VALIDATION, "outputValidation");
@@ -1239,6 +1247,19 @@ public class Config {
 	private boolean isLoopbackBind() {
 		String b = getBindAddress();
 		return b != null && (b.equals("127.0.0.1") || b.equalsIgnoreCase("localhost") || b.equals("::1"));
+	}
+
+	/**
+	 * True for a venue on a person's own machine: bound to loopback with no
+	 * {@code trustedProxies}. Any page the person visits can make their browser
+	 * call it, so its CORS and Host defaults are strict (security#60). A
+	 * loopback venue behind a reverse proxy (the production profile) is a
+	 * public venue and keeps the public defaults.
+	 */
+	private boolean isLocalVenue() {
+		if (!isLoopbackBind()) return false;
+		ACell proxies = config.get(TRUSTED_PROXIES);
+		return proxies == null || (proxies instanceof AVector<?> v && v.count() == 0);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -2213,7 +2234,12 @@ public class Config {
 	/**
 	 * Parse {@code corsOrigins}. Supported forms:
 	 * <ul>
-	 *   <li>omitted or {@code "*"}: allow every valid HTTP(S) origin</li>
+	 *   <li>omitted: {@code "loopback"} for a local venue (loopback bind, no
+	 *       {@code trustedProxies}), otherwise {@code "*"} (security#60). A local venue is reachable from
+	 *       any page the person visits, so by default only pages served from
+	 *       their own machine may read its responses; a hosted page that should
+	 *       reach it must be listed.</li>
+	 *   <li>{@code "*"}: allow every valid HTTP(S) origin</li>
 	 *   <li>one origin string: allow that origin</li>
 	 *   <li>an array: allow all listed origins; may include {@code "loopback"}</li>
 	 *   <li>{@code "loopback"}: literal localhost / IPv4 / IPv6 loopback, any port</li>
@@ -2223,7 +2249,11 @@ public class Config {
 	 */
 	public CorsPolicy getCorsPolicy() {
 		ACell raw = config.get(CORS_ORIGINS);
-		if (raw == null) return new CorsPolicy(true, true, false, List.of());
+		if (raw == null) {
+			return isLocalVenue()
+				? new CorsPolicy(true, false, true, List.of())
+				: new CorsPolicy(true, true, false, List.of());
+		}
 		if (CVMBool.FALSE.equals(raw)) return new CorsPolicy(false, false, false, List.of());
 
 		ArrayList<String> values = new ArrayList<>();
@@ -2266,6 +2296,124 @@ public class Config {
 			return new CorsPolicy(false, false, false, List.of());
 		}
 		return new CorsPolicy(true, any, loopback, new ArrayList<>(exact));
+	}
+
+	/**
+	 * Which host names the venue answers to, from the {@code Host} header (and
+	 * {@code X-Forwarded-Host} from a trusted proxy). A DNS-rebinding page points
+	 * its own name at the venue's address and then makes same-origin requests,
+	 * which CORS never sees; refusing names the venue was not configured under
+	 * closes that (security#60).
+	 *
+	 * <p>An IP literal is always accepted, since rebinding needs a name the
+	 * attacker controls, and so are {@code localhost} and {@code *.localhost},
+	 * which browsers resolve to loopback themselves. Beyond those the venue
+	 * accepts its {@code hostname}, the host of {@code baseUrl}, and any name in
+	 * {@code allowedHosts}.</p>
+	 *
+	 * @param enforced whether the check runs at all
+	 * @param names lower-case names accepted beyond IP literals and localhost
+	 */
+	public record HostPolicy(boolean enforced, Set<String> names) {
+		public HostPolicy {
+			names = Set.copyOf(names);
+		}
+
+		/**
+		 * Whether a request naming this host may be answered.
+		 * @param hostHeader a {@code Host} or {@code X-Forwarded-Host} value,
+		 *        with or without a port; null or blank is allowed (not a browser)
+		 */
+		public boolean allows(String hostHeader) {
+			if (!enforced || hostHeader == null || hostHeader.isBlank()) return true;
+			String host = hostOf(hostHeader);
+			if (host == null) return false;
+			if (isIpLiteral(host)) return true;
+			if (host.equals("localhost") || host.endsWith(".localhost")) return true;
+			return names.contains(host);
+		}
+
+		/** The host of a {@code Host} value, lower case without port or brackets, or null if malformed. */
+		static String hostOf(String hostHeader) {
+			String h = hostHeader.trim().toLowerCase(Locale.ROOT);
+			// A forwarded header may list several hops; the first is the client's.
+			int comma = h.indexOf(',');
+			if (comma >= 0) h = h.substring(0, comma).trim();
+			if (h.startsWith("[")) {
+				int end = h.indexOf(']');
+				if (end < 0) return null;
+				String rest = h.substring(end + 1);
+				if (!rest.isEmpty() && !rest.matches(":[0-9]{1,5}")) return null;
+				return h.substring(1, end);
+			}
+			int colon = h.indexOf(':');
+			if (colon >= 0) {
+				if (!h.substring(colon).matches(":[0-9]{1,5}")) return null;
+				h = h.substring(0, colon);
+			}
+			if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+			if (h.isEmpty() || !h.matches("[a-z0-9._-]+")) return null;
+			return h;
+		}
+
+		static boolean isIpLiteral(String host) {
+			if (host.indexOf(':') >= 0) return host.matches("[0-9a-f:.]+");
+			return host.matches("(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+				+ "(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}");
+		}
+	}
+
+	/**
+	 * Parse {@code allowedHosts} into the venue's {@link HostPolicy}:
+	 * <ul>
+	 *   <li>omitted: checked for a local venue (loopback bind, no
+	 *       {@code trustedProxies}), where the only legitimate names are
+	 *       loopback ones and the venue's own; not checked on a LAN or public
+	 *       bind or behind a proxy, whose names the venue cannot know</li>
+	 *   <li>{@code "*"}: never checked</li>
+	 *   <li>an array of host names: checked on any bind, accepting these names
+	 *       as well as the venue's {@code hostname} and {@code baseUrl} host</li>
+	 * </ul>
+	 */
+	public HostPolicy getHostPolicy() {
+		ACell raw = config.get(ALLOWED_HOSTS);
+		if (raw instanceof AString s && s.toString().equals("*")) {
+			return new HostPolicy(false, Set.of());
+		}
+		LinkedHashSet<String> names = new LinkedHashSet<>();
+		boolean enforced;
+		if (raw == null) {
+			enforced = isLocalVenue();
+		} else if (raw instanceof AVector<?> vector) {
+			enforced = true;
+			for (long i = 0; i < vector.count(); i++) {
+				AString value = RT.ensureString(vector.get(i));
+				String host = (value == null) ? null : HostPolicy.hostOf(value.toString());
+				if (host == null || value.toString().contains(",")) {
+					throw new ConfigurationException(
+						"allowedHosts entries must be host names, got: " + vector.get(i));
+				}
+				names.add(host);
+			}
+		} else {
+			throw new ConfigurationException(
+				"allowedHosts must be an array of host names or \"*\"");
+		}
+		String hostname = HostPolicy.hostOf(getHostname());
+		if (hostname != null) names.add(hostname);
+		AString baseUrl = RT.ensureString(config.get(BASE_URL));
+		if (baseUrl != null) {
+			try {
+				String host = new URI(baseUrl.toString()).getHost();
+				if (host != null) {
+					String h = HostPolicy.hostOf(host);
+					if (h != null) names.add(h);
+				}
+			} catch (URISyntaxException e) {
+				// validateBaseUrl reports it
+			}
+		}
+		return new HostPolicy(enforced, names);
 	}
 
 	/**
