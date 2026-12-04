@@ -29,7 +29,7 @@ fi
 # venue -> port, heap, status name
 venue_info() {
   case $1 in
-    venue-test) echo "8080 768m Covia Test Venue" ;;
+    venue-test) echo "8080 768m Covia Dev Venue" ;;
     venue-1)    echo "8081 1g Covia Venue 1 (Stable)" ;;
     venue-2)    echo "8082 1g Covia Venue 2 (Stable)" ;;
     *) return 1 ;;
@@ -103,6 +103,10 @@ logging = venue.setdefault("logging", {})
 logging.setdefault("audit", True)
 logging.setdefault("access", True)
 if venue_name == "venue-test":
+    # venue-test is the Dev tier: it runs the :dev image from develop
+    # (security#53). Rename only the old default, keeping an operator's name.
+    if venue.get("name") == "Covia Test Venue":
+        venue["name"] = "Covia Dev Venue"
     users = venue.setdefault("users", {})
     if not isinstance(users, dict):
         raise SystemExit("venue-test users config must be an object")
