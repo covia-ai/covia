@@ -32,7 +32,7 @@ cat > ~/covia-data/config.json << 'EOF'
 {
   "venues": [
     {
-      "name": "Covia Venue 4 (Dev)",
+      "name": "Covia Venue 4 (Test)",
       "hostname": "venue-4.covia.ai",
       "store": "/data/venue.etch",
       "mcp": {}
