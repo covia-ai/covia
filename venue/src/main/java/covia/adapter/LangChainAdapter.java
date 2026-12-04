@@ -1306,10 +1306,26 @@ public class LangChainAdapter extends AAdapter {
 	 * key the provider refuses is then the operator's to fix, or the caller's.
 	 */
 	record ApiKey(String value, boolean operators) {
+		ApiKey {
+			value = cleanKey(value);
+		}
+
 		@Override
 		public String toString() {
 			return "ApiKey[operators=" + operators + "]";   // never the value
 		}
+	}
+
+	/**
+	 * A key without the byte-order mark and surrounding whitespace that an
+	 * editor or a paste adds. Neither can be part of a real key, and either
+	 * makes the {@code Authorization} header invalid (security#65).
+	 */
+	static String cleanKey(String key) {
+		if (key == null) return null;
+		String cleaned = key.strip();
+		while (cleaned.startsWith("\uFEFF")) cleaned = cleaned.substring(1).strip();
+		return cleaned;
 	}
 
 	/** The operation's default key reference, {@code s/<operation.secretKey>}:
