@@ -366,7 +366,10 @@ public class JobManager {
 		public Job accept() {
 			if (job == null) {
 				job = admission.publish();
-				if (job.isRecorded()) log.info("Submitted job: {}", job.getID());
+				if (job.isRecorded()) {
+					log.info("Submitted job: {}", job.getID());
+					jobLog().created(job);
+				}
 				else log.debug("Started transient job: {}", job.getID());
 				// Every adapter sees the immediate Job wrapper, including a transient one.
 				// jobId is narrower: it names a durable t/ temp scope. Preserve an inherited
@@ -1362,6 +1365,7 @@ public class JobManager {
 		admission.commit();
 		VenueJob mirror = admission.publish();
 		Blob jobID = mirror.getID();
+		jobLog().created(mirror);
 		whenFinished(call, () -> {
 			AMap<AString, ACell> outcome = call.getData();
 			try {
@@ -2029,6 +2033,11 @@ public class JobManager {
 	/** Remove a previously-added cross-cutting listener. */
 	public boolean removeJobUpdateListener(java.util.function.Consumer<Job> listener) {
 		return this.jobUpdateListeners.remove(listener);
+	}
+
+	/** This venue's job lifecycle log (covia#754). */
+	JobLog jobLog() {
+		return engine.jobLog();
 	}
 
 	/** Called by {@link VenueJob#onUpdate} to fan each Job update out to the
