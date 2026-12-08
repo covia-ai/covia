@@ -137,7 +137,31 @@ const pipeline = await venue.assets.register({
     },
   },
 });
-console.log(`Screened note orchestration: ${pipeline.id}\n`);
+// A readable name in the demo user's namespace, so an MCP client (a Claude
+// session holding the token mcp-token.sh makes) can run o/screened-note.
+await run('v/ops/covia/copy', { from: `a/${pipeline.id}`, to: 'o/screened-note' });
+console.log(`Screened note orchestration: ${pipeline.id} (o/screened-note)\n`);
+
+if (sql) {
+  // A fixed read of the table, the second tool an MCP token offers.
+  const recent = await venue.assets.register({
+    name: 'Recent screened notes',
+    description: 'The ten latest rows of screened_notes: id, time, the text (first 80 characters) and its summary or BLOCKED.',
+    operation: {
+      adapter: 'orchestrator',
+      input: { type: 'object', properties: {} },
+      steps: [{
+        op: 'v/ops/sql/query',
+        input: {
+          db: ['const', 'azure_pg'],
+          statement: ['const', 'SELECT id, created, left(input, 80), summary FROM screened_notes ORDER BY id DESC LIMIT 10'],
+        },
+      }],
+      result: [0],
+    },
+  });
+  await run('v/ops/covia/copy', { from: `a/${recent.id}`, to: 'o/recent-notes' });
+}
 
 const samples = [
   'Our team meets on Thursdays to review the venue deployment on Azure and plan the next release.',
