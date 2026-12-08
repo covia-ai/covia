@@ -146,12 +146,15 @@ Venue operations → Azure OpenAI · PostgreSQL Flexible (covia-sql) · Content 
 | Azure OpenAI | `covia-aoai` (South India) | Model operations through `langchain:openai` ([covia#749](https://github.com/covia-ai/covia/issues/749)), deployment `gpt-5.4-mini` |
 | Log Analytics | `covia-ref-logs` | Container logs (JSON lines), 30-day retention |
 | Application Insights | `covia-ref-appi` | Request traces, from the Java agent the image starts when its connection string is set |
-| PostgreSQL Flexible (B1ms) | `covia-ref-pg` | Database `covia`, registered with the venue as `azure-pg` for `v/ops/sql/*` |
+| PostgreSQL Flexible (B1ms) | `covia-ref-pg` (East Asia) | Database `covia`, registered with the venue as `azure_pg` for `v/ops/sql/*` |
 | AI Content Safety | `covia-ref-safety` (South India) | Prompt Shields, as an HTTP operation asset the demo publishes |
 | Front Door (Standard) | `covia-ref-fd` | TLS and the public endpoint, `/mcp` included |
 
 Azure OpenAI and Content Safety are in South India because Central India
-offers neither on pay-as-you-go; the rest is in Central India beside venue-4.
+offers neither on pay-as-you-go. PostgreSQL is in East Asia because Azure has
+no Burstable capacity for new servers in Central or South India (Azure support,
+December 2026); General Purpose would cost about $130 a month. The rest is in
+Central India beside venue-4.
 
 ## Setup
 
@@ -170,12 +173,11 @@ commits differ; [`resolve-image.py`](container-apps/resolve-image.py)), builds
 `covia-ref:<commit>` in ACR if it is new and rolls the app onto it. Override
 `IMAGE_TAG` and `MODULE_RELEASE` together to run another tier.
 
-Some subscriptions cannot create Burstable PostgreSQL servers
-(`SkuNotAvailable`, whatever the region or zone, though quota is free) until a
-support request (*Service and subscription limits (quotas)* → *Azure Database
-for PostgreSQL Flexible Server*) enables them. Until then run with
-`POSTGRES=off`, which leaves out the server and the `azure-pg` database; a
-later run without it adds both. `PG_TIER`, `PG_SKU` and `PG_LOCATION` choose
+Azure closes Burstable PostgreSQL to new servers in regions that are short of
+capacity (`SkuNotAvailable` or "The location is restricted", though quota is
+free and `list-skus` shows the SKU). Set `PG_LOCATION` to a region that still
+accepts them, or run with `POSTGRES=off`, which leaves out the server and the
+`azure_pg` database; a later run without it adds both. `PG_TIER`, `PG_SKU` and `PG_LOCATION` choose
 another server. A failed create holds the server name for a while: set `PG`
 to another name if the next attempt says it is already used.
 
@@ -213,7 +215,7 @@ changing a Key Vault secret, which a revision reads when it starts):
   restart`, which starts the new replica before stopping the old).
 - **Secrets** reach the container as environment variables from Key Vault:
   `COVIA_ETCH_KEY` (store encryption), `COVIA_PG_PASSWORD` (named as
-  `s/COVIA_PG_PASSWORD` by the `azure-pg` database entry),
+  `s/COVIA_PG_PASSWORD` by the `azure_pg` database entry),
   `AZURE_OPENAI_API_KEY` and `CONTENT_SAFETY_KEY` (the venue's own keys).
 - **Identity**: the seed in `venue-seed` gives the venue a stable `did:key`;
   `hostname` is the Front Door endpoint, so the venue also serves

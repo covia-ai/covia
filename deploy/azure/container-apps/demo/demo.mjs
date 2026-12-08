@@ -9,7 +9,7 @@
 //   3. Azure OpenAI summarises what passed, or answers BLOCKED
 //      (langchain:openai, covia#749).
 //   4. The text, the screening and the summary go into Azure Database for
-//      PostgreSQL (covia-sql module, registered database "azure-pg").
+//      PostgreSQL (covia-sql module, registered database "azure_pg").
 //
 // Run through demo.sh, which reads the settings below from Azure.
 //
@@ -70,7 +70,7 @@ const run = (op, input) => venue.operations.run(op, input);
 const sql = process.env.DEMO_SQL !== 'off';
 
 if (sql) await run('v/ops/sql/execute', {
-  db: 'azure-pg',
+  db: 'azure_pg',
   statement: `CREATE TABLE IF NOT EXISTS screened_notes (
     id serial PRIMARY KEY,
     created timestamptz NOT NULL DEFAULT now(),
@@ -124,7 +124,7 @@ const pipeline = await venue.assets.register({
       ...(sql ? [{
         op: 'v/ops/sql/execute',
         input: {
-          db: ['const', 'azure-pg'],
+          db: ['const', 'azure_pg'],
           statement: ['const', 'INSERT INTO screened_notes (input, shield, summary) VALUES (?, ?, ?)'],
           params: ['array', ['input', 'text'], [0, 'body'], [2, 'response']],
         },
@@ -161,7 +161,7 @@ for (const text of samples) {
 
 if (sql) {
   const rows = await run('v/ops/sql/query', {
-    db: 'azure-pg',
+    db: 'azure_pg',
     statement: 'SELECT id, created, left(input, 40), summary FROM screened_notes ORDER BY id DESC LIMIT 5',
   });
   console.log('Latest rows in screened_notes:');

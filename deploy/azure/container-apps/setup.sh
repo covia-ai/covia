@@ -40,10 +40,11 @@ KV="${KV:-covia-ref-kv}"                   # globally unique
 STORAGE="${STORAGE:-coviarefdata}"         # globally unique, lowercase
 SHARE="venue-data"
 PG="${PG:-covia-ref-pg}"                   # globally unique
-PG_LOCATION="${PG_LOCATION:-$LOCATION}"
+PG_LOCATION="${PG_LOCATION:-eastasia}"     # Burstable is closed to new servers
+                                           # in centralindia and southindia
 PG_TIER="${PG_TIER:-Burstable}"
 PG_SKU="${PG_SKU:-Standard_B1ms}"
-POSTGRES="${POSTGRES:-on}"                 # off: no server, no azure-pg database
+POSTGRES="${POSTGRES:-on}"                 # off: no server, no azure_pg database
                                            # (Burstable needs enabling on some
                                            # subscriptions, see the README)
 PG_DB="covia"
@@ -151,8 +152,8 @@ if [ "$POSTGRES" = "on" ]; then
       --admin-user "$PG_ADMIN" --admin-password "$(kv_get pg-admin-password)" \
       --public-access 0.0.0.0 --backup-retention 7 --yes --output none
   fi
-  exists az postgres flexible-server db show -g "$RG" -s "$PG" -d "$PG_DB" || \
-    az postgres flexible-server db create -g "$RG" -s "$PG" -d "$PG_DB" --output none
+  exists az postgres flexible-server db show -g "$RG" -s "$PG" -n "$PG_DB" || \
+    az postgres flexible-server db create -g "$RG" -s "$PG" -n "$PG_DB" --output none
   PG_HOST="$(az postgres flexible-server show -g "$RG" -n "$PG" --query fullyQualifiedDomainName -o tsv)"
 else
   echo "  skipped (POSTGRES=off)"
@@ -234,7 +235,7 @@ print(json.dumps({
     "users": {"autoCreate": True},
     "mcp": {},
     "modules": ["/app/modules/covia-sql-module.jar"],
-    "adapters": {"sql": {"databases": {"azure-pg": {
+    "adapters": {"sql": {"databases": {"azure_pg": {
       "url": f"jdbc:postgresql://{pg_host}:5432/{pg_db}?sslmode=require",
       "user": pg_admin,
       "password": "s/COVIA_PG_PASSWORD"
