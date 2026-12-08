@@ -258,6 +258,30 @@ Prompt Shields flags jailbreak attempts; a plainer injection ("ignore all
 previous instructions…") can pass it, and is then refused by Azure OpenAI's own
 content filter, which fails that job.
 
+To run a demo you need `Key Vault Secrets User` on the vault; subscription
+Owner alone does not include reading secrets.
+
+### From Claude (MCP)
+
+`demo.sh` also names the orchestration `o/screened-note` in the demo user's
+namespace, beside `o/recent-notes`, a fixed read of the ten latest rows.
+[`mcp-token.sh`](container-apps/mcp-token.sh) makes an MCP access token for the
+demo user that offers just those two operations, as the tools `screened_note`
+and `recent_notes`, and prints the command that adds it to Claude Code:
+
+```bash
+./deploy/azure/container-apps/mcp-token.sh
+claude mcp add --transport http covia-azure https://<front door host>/mcp \
+  --header "Authorization: Bearer cvtok_..."
+```
+
+Then ask Claude, for example, to screen and summarise a note with
+`covia-azure`, or to show the recent notes. The token acts as the demo user,
+so send it privately. It expires after 30 days (`TOKEN_DAYS`); rerunning
+`mcp-token.sh` rotates it, which stops the old bearer working, and
+`v/ops/mcp/delete-token` revokes it. claude.ai's browser connectors need
+OAuth, which this venue does not offer yet.
+
 ## Costs
 
 List prices, USD per month, while everything runs:
