@@ -52,6 +52,8 @@ final class HarnessTools {
 	private static final AString K_ADDED      = Strings.intern("added");
 	private static final AString K_NOTE       = Strings.intern("note");
 	private static final AString K_ERRORS     = Strings.intern("errors");
+	private static final AString K_LOADED     = Strings.intern("loaded");
+	private static final AString K_PINNED     = Strings.intern("pinned");
 	private static final AString K_NAME       = Strings.intern("name");
 	private static final AString K_INPUT      = Strings.intern("input");
 	private static final AString K_SUMMARY    = Strings.intern("summary");
@@ -484,6 +486,8 @@ final class HarnessTools {
 		}
 		ACell vol = RT.getIn(input, Loads.K_VOLATILE);
 		if (vol instanceof CVMBool) meta = meta.assoc(Loads.K_VOLATILE, vol);
+		ACell kept = keptPinned(key, scope);
+		if (kept != null) return kept;
 		scope.loads = scope.loads.assoc(key, meta);
 		String note = Loads.isVolatile(meta)
 			? "Loaded as agent-managed context. It is checked before every model call and appends only when changed."
@@ -545,12 +549,29 @@ final class HarnessTools {
 			+ ". Ordinary tool results are conversation history, not persistent loads, and need no cleanup.");
 	}
 
+	/**
+	 * The answer to a load whose key holds a pinned entry in the innermost
+	 * tier, or null when it holds none. Such an entry was declared with the
+	 * session: a load leaves it in place, since replacing it with an
+	 * agent-managed entry would put it within {@code context_unload}'s reach.
+	 * A pinned entry in an outer tier needs no check, as a load only shadows it.
+	 */
+	private static ACell keptPinned(AString key, LoadScope scope) {
+		ACell local = scope.loads.get(key);
+		if (local == null || Loads.isAgentManaged(local)) return null;
+		return Maps.of(AbstractLLMAdapter.K_PATH, key,
+			K_LOADED, CVMBool.TRUE,
+			K_PINNED, CVMBool.TRUE);
+	}
+
 	static ACell skillLoad(ACell input, LoadScope scope) {
 		try {
 			Skills.LoadOutcome outcome = Skills.load(scope.engine, scope.context,
 				scope.skillSources, input,
 				ContextChain.effective(scope.outerLoads, scope.loads));
 			if (outcome.entryMeta() != null) {
+				ACell kept = keptPinned(outcome.path(), scope);
+				if (kept != null) return kept;
 				scope.loads = scope.loads.assoc(outcome.path(), outcome.entryMeta());
 			}
 			return outcome.result();

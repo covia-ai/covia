@@ -755,6 +755,30 @@ public class LoadsTest {
 		assertEquals(2, declaredTools.count(), "unload does not rewrite the tool vector");
 	}
 
+	@Test
+	public void testLoadingADeclaredKeyLeavesTheDeclarationPinned() {
+		write("w/declared", Strings.create("declared value"));
+		AString skillKey = Strings.create("v/skills/data/lattice");
+		AString pathKey = Strings.create("w/declared");
+		AMap<AString, ACell> declared = ContextChain.declaredLoads(Maps.of(
+			skillKey, spec("skill", CVMBool.TRUE),
+			pathKey, Maps.empty()), "loads");
+		HarnessTools.LoadScope scope = new HarnessTools.LoadScope(
+			engine, ctx, declared, Maps.empty(), null, Maps.empty());
+
+		ACell reloadedSkill = HarnessTools.skillLoad(Maps.of("ref", skillKey), scope);
+		ACell reloadedPath = HarnessTools.contextLoad(Maps.of("path", pathKey), scope);
+		assertEquals(CVMBool.TRUE, RT.getIn(reloadedSkill, "pinned"), reloadedSkill.toString());
+		assertEquals(CVMBool.TRUE, RT.getIn(reloadedPath, "pinned"), reloadedPath.toString());
+		assertEquals(declared, scope.loads, "a load leaves a declared entry exactly as it was");
+
+		for (AString key : List.of(skillKey, pathKey)) {
+			ACell unloaded = HarnessTools.contextUnload(Maps.of("path", key), scope);
+			assertTrue(unloaded.toString().startsWith("Error:"), unloaded.toString());
+		}
+		assertEquals(declared, scope.loads, "the declared entries survive the unload attempts");
+	}
+
 	// ========== session tier: a skill pre-loaded at mint ==========
 
 	@Test
