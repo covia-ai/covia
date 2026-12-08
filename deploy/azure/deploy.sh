@@ -28,7 +28,7 @@ if [ ! -f /home/azureuser/covia-data/config.json ]; then
 {
   "venues": [
     {
-      "name": "Covia Venue 4 (Dev)",
+      "name": "Covia Venue 4 (Test)",
       "hostname": "venue-4.covia.ai",
       "store": "/data/venue.etch",
       "trustedProxies": ["loopback", "172.16.0.0/12"],
@@ -53,12 +53,12 @@ path = Path("/home/azureuser/covia-data/config.json")
 config = json.loads(path.read_text(encoding="utf-8"))
 config.setdefault("operations", {}).setdefault("log-format", "json")
 for venue in config.get("venues", []):
-    # venue-3 and venue-4 are QA venues, not production (security#53,
-    # decision D3), so their status name gives their number and tier as
-    # venue-1 and venue-2 do. Only the old default is replaced: a name set
-    # by an operator is kept.
-    if venue.get("name") == "Covia Venue (Azure)":
-        venue["name"] = "Covia Venue 4 (Dev)"
+    # venue-3 and venue-4 are test venues, not production (security#53,
+    # decision D3): they take develop by pull request through qa. Their
+    # status name gives their number and tier as venue-1 and venue-2 do.
+    # Only the old defaults are replaced: a name set by an operator is kept.
+    if venue.get("name") in ("Covia Venue (Azure)", "Covia Venue 4 (Dev)"):
+        venue["name"] = "Covia Venue 4 (Test)"
     venue.setdefault("trustedProxies", ["loopback", "172.16.0.0/12"])
     logging = venue.setdefault("logging", {})
     logging.setdefault("audit", True)
