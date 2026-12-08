@@ -118,3 +118,176 @@ To delete all Azure resources:
 ```bash
 az group delete --name covia-venue-rg --yes --no-wait
 ```
+
+# Reference Deployment: Container Apps (covia#752)
+
+A second way to run a venue on Azure, beside the venue-4 VM above: the venue
+on **Azure Container Apps** behind **Azure Front Door**, with each supporting
+service doing one job. Everything is in [`container-apps/`](container-apps/)
+and lives in one resource group, `covia-ref-rg`, so it can be rebuilt with one
+script and removed with one command. The venue code is unchanged.
+
+```
+Internet → Front Door (TLS, *.azurefd.net) → Container App (venue, 1 replica)
+                                                ├─ /data      Azure Files share
+                                                ├─ /config    venue config, from Key Vault
+                                                ├─ env        store key, provider keys, from Key Vault
+                                                ├─ logs       Log Analytics
+                                                └─ traces     Application Insights (Java agent)
+Venue operations → Azure OpenAI · PostgreSQL Flexible (covia-sql) · Content Safety
+```
+
+| Service | Name | Job |
+|---|---|---|
+| Container Apps | `covia-ref-env` / `covia-ref-venue` | Runs the venue: 0.5 vCPU, 1 GiB, one replica (the Etch store has a single writer) |
+| Container Registry (Basic) | `coviaref` | Holds `covia-ref:<commit>`, the published image plus the covia-sql module, a PostgreSQL JDBC driver and the Application Insights agent ([Dockerfile](container-apps/Dockerfile)). `setup.sh` builds it with ACR Tasks; the Deploy to Azure workflow pushes each qa build |
+| Key Vault | `covia-ref-kv` | The venue config with its seed, the store key, the PostgreSQL password and the provider keys. The app reads them through the managed identity `covia-ref-id` |
+| Storage (Azure Files) | `coviarefdata` / `venue-data` | The venue's encrypted Etch store at `/data` |
+| Azure OpenAI | `covia-aoai` (South India) | Model operations through `langchain:openai` ([covia#749](https://github.com/covia-ai/covia/issues/749)), deployment `gpt-5.4-mini` |
+| Log Analytics | `covia-ref-logs` | Container logs (JSON lines), 30-day retention |
+| Application Insights | `covia-ref-appi` | Request traces, from the Java agent the image starts when its connection string is set |
+| PostgreSQL Flexible (B1ms) | `covia-ref-pg` (East Asia) | Database `covia`, registered with the venue as `azure_pg` for `v/ops/sql/*` |
+| AI Content Safety | `covia-ref-safety` (South India) | Prompt Shields, as an HTTP operation asset the demo publishes |
+| Front Door (Standard) | `covia-ref-fd` | TLS and the public endpoint, `/mcp` included |
+
+Azure OpenAI and Content Safety are in South India because Central India
+offers neither on pay-as-you-go. PostgreSQL is in East Asia because Azure has
+no Burstable capacity for new servers in Central or South India (Azure support,
+December 2026); General Purpose would cost about $130 a month. The rest is in
+Central India beside venue-4.
+
+## Setup
+
+Needs the az CLI logged in as Owner (the script assigns roles), `python3`,
+`curl` and `openssl`.
+
+```bash
+BUDGET_EMAILS="ops@example.com" ./deploy/azure/container-apps/setup.sh   # first run
+./deploy/azure/container-apps/setup.sh                                   # later runs
+```
+
+The script is idempotent. It resolves `ghcr.io/covia-ai/covia:latest` (the qa
+tier, as venue-4) to a digest, takes the covia-sql module from the release
+built from the same commit (`latest-snapshot` by default; it stops if the
+commits differ; [`resolve-image.py`](container-apps/resolve-image.py)), builds
+`covia-ref:<commit>` in ACR if it is new and rolls the app onto it. Override
+`IMAGE_TAG` and `MODULE_RELEASE` together to run another tier.
+
+Azure closes Burstable PostgreSQL to new servers in regions that are short of
+capacity (`SkuNotAvailable` or "The location is restricted", though quota is
+free and `list-skus` shows the SKU). Set `PG_LOCATION` to a region that still
+accepts them, or run with `POSTGRES=off`, which leaves out the server and the
+`azure_pg` database; a later run without it adds both. `PG_TIER`, `PG_SKU` and `PG_LOCATION` choose
+another server. A failed create holds the server name for a while: set `PG`
+to another name if the next attempt says it is already used.
+
+Step 14 lets `covia-deploy-venue-4`, the identity the Deploy to Azure
+workflow signs in as, push to the ACR (`AcrPush`) and roll the app (custom
+role *Covia Container App Rollout* on the resource group: read and update the
+app, stop and start its revisions). Set `DEPLOY_IDENTITY=` to skip it.
+
+## Updates
+
+Every qa image publish updates the venue: the `container-apps` job in
+[Deploy to Azure](../../.github/workflows/deploy-azure.yml) builds
+`covia-ref:<commit>` from the published image, waits up to 20 minutes for the
+snapshot release of the same commit (for the SQL module), pushes the image to
+the ACR and runs [`rollout.sh`](container-apps/rollout.sh). It is independent
+of the venue-4 job.
+
+`rollout.sh` stops the venue before starting the new revision. Container Apps
+otherwise starts the new replica first, and the venue's Etch store, locked by
+the running replica on the shared Azure Files volume, would never open
+(`File lock failed on /data/venue.etch`). Each update or restart therefore
+takes about a minute of downtime. To restart by hand (for example after
+changing a Key Vault secret, which a revision reads when it starts):
+
+```bash
+./deploy/azure/container-apps/rollout.sh
+```
+
+## Configuration
+
+- **Config** is the Key Vault secret `venue-config`, mounted as
+  `/config/config.json`. The whole file is secret because the image's venue
+  takes its `seed` only inline. `setup.sh` writes it; change the script and
+  rerun it, which restarts the venue (do not use `az containerapp revision
+  restart`, which starts the new replica before stopping the old).
+- **Secrets** reach the container as environment variables from Key Vault:
+  `COVIA_ETCH_KEY` (store encryption), `COVIA_PG_PASSWORD` (named as
+  `s/COVIA_PG_PASSWORD` by the `azure_pg` database entry),
+  `AZURE_OPENAI_API_KEY` and `CONTENT_SAFETY_KEY` (the venue's own keys).
+- **Identity**: the seed in `venue-seed` gives the venue a stable `did:key`;
+  `hostname` is the Front Door endpoint, so the venue also serves
+  `did:web:<endpoint>.azurefd.net`.
+- **Client addresses**: requests arrive through Front Door and the Container
+  Apps proxy (`100.100.0.0/16`), so `trustedProxies` lists that range and
+  Front Door's published backend ranges (service tag `AzureFrontDoor.Backend`,
+  read on each run). The venue then rate-limits and throttles by the real
+  client; a caller that goes to the Container App directly cannot forge an
+  address, since its own is the rightmost untrusted hop.
+- **Front Door** forwards HTTPS only to the app, with a 240-second origin
+  response timeout (its maximum), which bounds an SSE stream held open
+  through it. The Container App's own `*.azurecontainerapps.io` address
+  stays reachable.
+
+## Demo
+
+```bash
+./deploy/azure/container-apps/demo.sh
+```
+
+[`demo/demo.mjs`](container-apps/demo/demo.mjs) signs in as a demo user (its
+key is kept in Key Vault as `demo-user-seed`), stores the provider keys in that
+user's secrets, and publishes two assets: **Azure Prompt Shields**, an
+`http:post` operation with the Content Safety endpoint and key header as
+defaults, and **Screened note**, an orchestration that
+
+1. screens a text with Prompt Shields,
+2. passes it on only when Prompt Shields answered exactly "no attack"
+   (`json:select`; anything else becomes `[BLOCKED]`, so a flagged text never
+   reaches the model),
+3. summarises it with Azure OpenAI, or answers `BLOCKED`,
+4. stores the text, the screening and the summary in PostgreSQL (`screened_notes`).
+
+It runs the orchestration on a harmless text and on a jailbreak attempt, then
+lists the latest rows. `DEMO_SQL=off ./demo.sh` leaves out the PostgreSQL step,
+for a deployment set up with `POSTGRES=off`.
+
+Prompt Shields flags jailbreak attempts; a plainer injection ("ignore all
+previous instructions…") can pass it, and is then refused by Azure OpenAI's own
+content filter, which fails that job.
+
+## Costs
+
+List prices, USD per month, while everything runs:
+
+| Service | Approx. |
+|---|---|
+| Front Door Standard | $35 fixed + requests and data out |
+| PostgreSQL Flexible B1ms + 32 GB | ~$18 + ~$4 (compute stops costing while the server is stopped) |
+| Container Apps, 0.5 vCPU / 1 GiB always on | ~$10–15 mostly idle, up to ~$40 busy |
+| Container Registry Basic | $5 |
+| Key Vault, Azure Files, Log Analytics, Application Insights | < $5 |
+| Azure OpenAI, Content Safety | per call: pennies for the demo |
+| **Total** | **~$75** |
+
+The script sets a monthly budget (`BUDGET_AMOUNT`, default $100) on the
+resource group, alerting `BUDGET_EMAILS` at 80% and 100% actual and 100%
+forecast. To pause the largest variable cost between demos:
+`az postgres flexible-server stop -g covia-ref-rg -n covia-ref-pg` (Azure
+restarts a stopped server after 7 days). The app's revision can be stopped
+too (`az containerapp revision deactivate`), which ends its compute charge.
+
+## Teardown
+
+```bash
+az group delete --name covia-ref-rg --yes
+az role definition delete --name "Covia Container App Rollout"
+az keyvault purge --name covia-ref-kv   # soft-deleted for 7 days otherwise
+az cognitiveservices account purge -g covia-ref-rg -l southindia -n covia-aoai
+az cognitiveservices account purge -g covia-ref-rg -l southindia -n covia-ref-safety
+```
+
+Purging frees the names so `setup.sh` can rebuild with the same ones. The
+budget goes with the resource group. venue-4 (`covia-venue-rg`) is untouched.
