@@ -78,11 +78,16 @@
 	<build>
 		<plugins>
 			<plugin>
-				<!-- The SQLite test driver loads its native library. -->
+				<!-- The SQLite test driver loads its native library, extracted
+				     to target/: a loaded library cannot be deleted at exit on
+				     Windows, so in the system temp folder it would outlive the run. -->
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
 					<argLine>${covia.test.jvmflags} --enable-native-access=ALL-UNNAMED</argLine>
+					<systemPropertyVariables>
+						<org.sqlite.tmpdir>${project.build.directory}</org.sqlite.tmpdir>
+					</systemPropertyVariables>
 				</configuration>
 			</plugin>
 			<plugin>
