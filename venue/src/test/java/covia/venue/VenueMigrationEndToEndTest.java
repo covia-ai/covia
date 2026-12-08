@@ -46,7 +46,7 @@ class VenueMigrationEndToEndTest {
 	 * The venue version this test seeds shapes for. A new venue version needs
 	 * the shapes its step converts seeded here, and fails until it has them.
 	 */
-	private static final long SEEDED_THROUGH = 4;
+	private static final long SEEDED_THROUGH = 5;
 
 	private static final AString USER = Strings.create("did:test:migration-e2e");
 	private static final Path OLD_DELETIONS =CoviaPath.parse("w/user-deletions");
@@ -95,6 +95,10 @@ class VenueMigrationEndToEndTest {
 	private static final Blob DELEGATE_EVENT = Blob.fromHex("7fffffffffffffffe2d2e2d2e2d2e2d2");
 	/** A request the other user asked of the user. */
 	private static final Blob OTHER_ASK = Blob.fromHex("e2d3e2d3e2d3e2d3e2d3e2d3e2d3e2d3");
+	/** Unfinished jobs whose records held, through version 4, what recovers them: a mirror and a Claude Code session. */
+	private static final Blob MIRROR_JOB = Blob.fromHex("e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0");
+	private static final Blob MIRRORED_CALL = Blob.fromHex("e2c1e2c1e2c1e2c1e2c1e2c1e2c1e2c1");
+	private static final Blob CODE_SESSION = Blob.fromHex("e2c2e2c2e2c2e2c2e2c2e2c2e2c2e2c2");
 
 	private static AString hex(Blob id) {
 		return Strings.create(id.toHexString());
@@ -163,8 +167,9 @@ class VenueMigrationEndToEndTest {
 			// before the requester's namespace was recorded, and a task's output
 			// snapshot on a suspended agent, which does not run.
 			AString agentDID = Principals.agentDID(USER, Strings.create(AGENT));
+			// Scratch written through t/ was kept on the record through version 4
 			AMap<AString, ACell> agentJob = Maps.of(Fields.ID, AGENT_JOB, Fields.STATUS, Status.COMPLETE,
-				Fields.CALLER, USER, Strings.create("actor"), agentDID);
+				Fields.CALLER, USER, Strings.create("actor"), agentDID, Strings.create("temp"), Maps.of("draft", "done"));
 			user.cursor().path(Namespace.J).updateAndGet(jobs -> ((Index<Blob, ACell>) jobs).assoc(AGENT_JOB, agentJob));
 			AMap<AString, ACell> running = Maps.of(Fields.ID, RUNNING_JOB, Fields.STATUS, Status.STARTED,
 				Fields.CALLER, USER, Fields.OP, "v/test/ops/never", Fields.ADAPTER, "test");
@@ -196,6 +201,15 @@ class VenueMigrationEndToEndTest {
 			user.cursor().path(Namespace.J).updateAndGet(jobs -> ((Index<Blob, ACell>) jobs).assoc(LOCAL_CALL, localCall));
 			host.secrets().store(localRef, Strings.create("{\"operationMetadata\":{\"operation\":{\"adapter\":\"remoteagent:request\"}}}"),
 				SecretStore.keys(key));
+			// What recovers a job, kept on its record through version 4: the call a mirror stands for,
+			// and a Claude Code session's kind and project, beside the session its caller reads
+			user.cursor().path(Namespace.J).updateAndGet(jobs -> ((Index<Blob, ACell>) jobs).assoc(MIRROR_JOB, Maps.of(
+				Fields.ID, MIRROR_JOB, Fields.STATUS, Status.STARTED, Fields.CALLER, USER, Fields.OP, "v/test/ops/never",
+				Fields.ADAPTER, "test", Strings.create("mirrorOf"), hex(MIRRORED_CALL))));
+			user.cursor().path(Namespace.J).updateAndGet(jobs -> ((Index<Blob, ACell>) jobs).assoc(CODE_SESSION, Maps.of(
+				Fields.ID, CODE_SESSION, Fields.STATUS, Status.INPUT_REQUIRED, Fields.CALLER, USER, Fields.OP, "v/ops/claudecode/session",
+				Fields.ADAPTER, "claudecode", Strings.create("kind"), "session", Strings.create("project"), "alpha",
+				Strings.create("session"), "claude-1", Strings.create("temp"), Maps.of("note", "kept"))));
 			AString parkedDID = Principals.agentDID(USER, Strings.create(PARKED));
 			Covia.entry(user.cursor(), Namespace.H).set(Maps.of(Covia.WORKSPACE_DATA, Maps.of(hex(ASK), Maps.of(
 				Hitl.ID, hex(ASK), Strings.create("from"), parkedDID, Hitl.STATUS, Hitl.OPEN,
@@ -258,7 +272,8 @@ class VenueMigrationEndToEndTest {
 			assertEquals(versions, venue.adapterVersions());
 			User migrated = venue.users().user(USER);
 			assertEquals(Maps.of(Fields.ID, AGENT_JOB, Fields.STATUS, Status.COMPLETE, Fields.CALLER, agentDID),
-				migrated.jobs().getRecord(AGENT_JOB).dissoc(Fields.UPDATED), "an agent's job names the agent alone");
+				migrated.jobs().getRecord(AGENT_JOB).dissoc(Fields.UPDATED),
+				"an agent's job names the agent alone, and a finished job's scratch ended with it");
 			assertEquals(Maps.of(Fields.ID, DELEGATE_JOB, Fields.STATUS, Status.FAILED, Fields.CALLER, DELEGATE,
 					Fields.ERROR, covia.venue.migration.OneCaller.DELEGATE_WORK_ENDED, Fields.OP, "v/test/ops/never", Fields.ADAPTER, "test"),
 				migrated.jobs().getRecord(DELEGATE_JOB).dissoc(Fields.UPDATED), "a delegate's unfinished job ends, naming the delegate");
@@ -299,12 +314,24 @@ class VenueMigrationEndToEndTest {
 			assertEquals(Maps.of(JobIndex.OWNER, USER, JobIndex.ADAPTER_DATA, Maps.of(RemoteJobs.PROTOCOL, "covia",
 				RemoteJobs.TARGET, REMOTE_TARGET, RemoteJobs.OWNS_REMOTE, true)), venue.jobIndex().entry(LOST_REMOTE_JOB), "no connection to carry");
 			assertEquals(Maps.of(JobIndex.OWNER, USER, JobIndex.ADAPTER_DATA, Maps.of(RemoteJobs.PROTOCOL, "covia-agent-local",
-				RemoteJobs.TARGET, venueDID, RemoteJobs.OWNS_REMOTE, true)), venue.jobIndex().entry(LOCAL_CALL),
-				"a local call keeps no connection, and no caller context");
+				RemoteJobs.TARGET, venueDID, RemoteJobs.OWNS_REMOTE, true, Strings.create("remoteAgent"), "helper")),
+				venue.jobIndex().entry(LOCAL_CALL), "a local call keeps no connection, and no caller context, beside the agent it asked");
 			assertEquals(Maps.of(RemoteJobs.REMOTE_ID, LOCAL_TASK, RemoteJobs.REMOTE_STATUS, Status.STARTED),
 				RT.getIn(migrated.jobs().getRecord(LOCAL_CALL), RemoteJobs.DELEGATION));
+			assertFalse(migrated.jobs().getRecord(LOCAL_CALL).containsKey(Strings.create("remoteAgent")),
+				"what recovers a job is not on its record");
+			assertEquals(Maps.of(JobIndex.OWNER, USER, JobIndex.MIRROR_OF, MIRRORED_CALL), venue.jobIndex().entry(MIRROR_JOB),
+				"a mirror's entry names its call");
+			assertEquals(Maps.of(Fields.ID, MIRROR_JOB, Fields.STATUS, Status.STARTED, Fields.OP, "v/test/ops/never", Fields.ADAPTER, "test"),
+				migrated.jobs().getRecord(MIRROR_JOB).dissoc(Fields.UPDATED));
+			assertEquals(Maps.of(JobIndex.OWNER, USER, JobIndex.ADAPTER_DATA, Maps.of("kind", "session", "project", "alpha"),
+					JobIndex.SCRATCH, Maps.of("note", "kept")),
+				venue.jobIndex().entry(CODE_SESSION), "a Claude Code session's adapter keeps what restores it, and the entry the job's scratch");
+			assertEquals(Maps.of(Fields.ID, CODE_SESSION, Fields.STATUS, Status.INPUT_REQUIRED, Fields.OP, "v/ops/claudecode/session",
+					Fields.ADAPTER, "claudecode", Strings.create("session"), "claude-1"),
+				migrated.jobs().getRecord(CODE_SESSION).dissoc(Fields.UPDATED), "and its record the session its caller continues");
 			assertFalse(venue.users().user(venueDID).secrets().exists(remoteRef));
-			assertEquals(6, venue.jobIndex().all().count(), "only the unfinished jobs have entries");
+			assertEquals(8, venue.jobIndex().all().count(), "only the unfinished jobs have entries");
 			assertEquals(job.dissoc(Fields.CALLER), venue.users().user(USER).cursor().path(Namespace.J, JOB).get(),
 				"the history chain is gone, and a caller that is the account is left out");
 			ReleasedAgents.assertUntouched(venue, USER, releasedAgents);
@@ -329,6 +356,13 @@ class VenueMigrationEndToEndTest {
 			// A local call that kept no caller context keeps no state, so is not followed again; its task is untouched
 			assertEquals(covia.adapter.RemoteAgentAdapter.CALLER_CANNOT_ACT.formatted(JobManager.NO_STATE + LOCAL_CALL,
 				Blob.fromHex(LOCAL_TASK)), engine.jobs().getJob(LOCAL_CALL, ctx).getErrorMessage());
+			// A mirror's call was lost with the venue that ran it, so it fails as interrupted
+			assertEquals(Status.FAILED, RT.getIn(engine.jobs().getJobData(MIRROR_JOB, ctx), Fields.STATUS));
+			// A waiting session is kept, with what restores it, until its adapter is loaded again
+			assertEquals(Status.INPUT_REQUIRED, engine.jobs().getJob(CODE_SESSION, ctx).getStatus());
+			assertEquals(Maps.of("kind", "session", "project", "alpha"), engine.jobs().adapterData(engine.jobs().getJob(CODE_SESSION, ctx)));
+			// Its scratch is still its work's to read, as t/
+			assertEquals(Strings.create("kept"), engine.resolvePath(Strings.create("t/note"), ctx.withJobId(CODE_SESSION)));
 			// The queued chat is still waiting for the cycle that takes its message
 			assertEquals(Status.PENDING, engine.jobs().getJob(PARKED_CHAT, ctx).getStatus());
 			// The open request still waits, and its answer reaches the session that asked

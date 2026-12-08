@@ -278,17 +278,42 @@ public final class RemoteJobs implements AutoCloseable {
 
 	/** Bind a known ID before observing. Never call this by resubmitting on timeout. */
 	public void accepted(Job job, String id) {
-		if (id == null || id.isBlank()) throw new ResponseException("Remote response has no job ID");
-		job.update(data -> {
-			AMap<AString, ACell> record = shown(data);
-			ACell old = record.get(REMOTE_ID);
-			if (old != null && !old.equals(Strings.create(id))) {
-				throw new ResponseException("Remote job identity changed");
-			}
-			return data.assoc(DELEGATION, record.assoc(REMOTE_ID, Strings.create(id)).dissoc(NOT_FOLLOWED));
-		});
+		requireId(id);
+		job.update(data -> data.assoc(DELEGATION, sameRemote(data, id).assoc(REMOTE_ID, Strings.create(id)).dissoc(NOT_FOLLOWED)));
 		health(job, HEALTHY, null);
 		if (job.isRecorded()) engine.flush();
+	}
+
+	/**
+	 * As {@link #accepted(Job, String)}, for an adapter whose job owns the
+	 * remote job. {@code bind} makes cancelling {@code job} reach the remote
+	 * job, cancelling it at once when {@code job} is already cancelled. It runs
+	 * before the record shows the id, so whoever can see a job's remote id can
+	 * cancel the remote job: a cancellation never finds nothing to tell and
+	 * leaves the telling to a later step, which a venue shutting down would
+	 * refuse. An id the record refuses binds nothing.
+	 */
+	public void accepted(Job job, String id, Runnable bind) {
+		requireId(id);
+		sameRemote(job.getData(), id);
+		bind.run();
+		accepted(job, id);
+	}
+
+	private static void requireId(String id) {
+		if (id == null || id.isBlank()) throw new ResponseException("Remote response has no job ID");
+	}
+
+	/**
+	 * What a record shows of its remote work, which may come to name remote job {@code id}.
+	 *
+	 * @throws ResponseException if the record names another remote job
+	 */
+	private static AMap<AString, ACell> sameRemote(AMap<AString, ACell> data, String id) {
+		AMap<AString, ACell> record = shown(data);
+		ACell old = record.get(REMOTE_ID);
+		if (old != null && !old.equals(Strings.create(id))) throw new ResponseException("Remote job identity changed");
+		return record;
 	}
 
 	/**

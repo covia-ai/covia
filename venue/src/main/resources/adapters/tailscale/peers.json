@@ -1,0 +1,43 @@
+{
+  "name": "Tailscale peers",
+  "description": "The other devices on the venue host's tailnet, as its Tailscale daemon knows them, ordered by name. Each device has its stable id, name (the first label of its MagicDNS name), dnsName (the full MagicDNS name, usable as a host name on the tailnet), addresses (its tailnet IPv4 and IPv6 addresses), os, online, and either tags (a tagged device) or user (the owner's login and display name). Fails as unavailable when the daemon cannot be reached. Venue-owned: requires tailscale/read on <venue DID>/tailscale.",
+  "operation": {
+    "adapter": "tailscale:peers",
+    "readOnly": true,
+    "activityLabel": "Listing tailnet devices",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "dnsName": { "type": "string" },
+              "addresses": { "type": "array", "items": { "type": "string" } },
+              "os": { "type": "string" },
+              "online": { "type": "boolean" },
+              "tags": { "type": "array", "items": { "type": "string" } },
+              "user": {
+                "type": "object",
+                "properties": {
+                  "login": { "type": "string" },
+                  "displayName": { "type": "string" }
+                }
+              }
+            },
+            "required": ["addresses", "online"]
+          }
+        }
+      },
+      "required": ["peers"]
+    }
+  }
+}

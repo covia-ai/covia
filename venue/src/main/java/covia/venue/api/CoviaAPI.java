@@ -1027,7 +1027,7 @@ public class CoviaAPI extends ACoviaAPI {
 					+ "the window the finished record is returned directly (200); otherwise the "
 					+ "current record is returned (201) and the caller "
 					+ "continues polling. This contract applies uniformly, including to "
-					+ "meta-operations: e.g. grid:job-result itself returns a local job that "
+					+ "meta-operations: e.g. grid:jobResult itself returns a local job that "
 					+ "completes with the remote job's result (it supports an op-level timeout "
 					+ "input for bounded waits). Invoke always creates a durable Job; callers "
 					+ "that only want an operation result should use POST /api/v1/run.",
@@ -1052,7 +1052,7 @@ public class CoviaAPI extends ACoviaAPI {
 			responses = {
 					@OpenApiResponse(
 							status = "201",
-							description = "Operation invoked asynchronously: a job status record is returned and the Location header names the job to poll. Job ID can be any string, but by convention 32 characters hex.",
+							description = "Operation invoked asynchronously: a job status record is returned and the Location header names the job to poll. A Job ID is 16 bytes, written in hex.",
 							content = {
 								@OpenApiContent(
 										type = "application/json",
@@ -1389,6 +1389,9 @@ public class CoviaAPI extends ACoviaAPI {
 			buildError(ctx, 403, e.getMessage());
 		} catch (InvalidStateException | UnsupportedException e) {
 			buildError(ctx, 409, e.getMessage());
+		} catch (UnavailableException e) {
+			// The job's adapter is not running here now, and may be again
+			buildError(ctx, 503, e.getMessage());
 		}
 	}
 
@@ -1425,6 +1428,9 @@ public class CoviaAPI extends ACoviaAPI {
 			buildError(ctx, 403, e.getMessage());
 		} catch (InvalidStateException | UnsupportedException e) {
 			buildError(ctx, 409, e.getMessage());
+		} catch (UnavailableException e) {
+			// The job's adapter is not running here now, and may be again
+			buildError(ctx, 503, e.getMessage());
 		}
 	}
 
@@ -1432,6 +1438,8 @@ public class CoviaAPI extends ACoviaAPI {
 			methods = HttpMethod.PUT,
 			tags = { "Covia"},
 			summary = "Deletes a job.",
+			description = "Removes the job's record for good. A job that has not finished is cancelled first, "
+				+ "as PUT /jobs/{id}/cancel cancels it, so its work stops.",
 			operationId = CoviaAPI.DELETE_JOB,
 			pathParams = {
 					@OpenApiParam(
@@ -1974,8 +1982,9 @@ public class CoviaAPI extends ACoviaAPI {
 			case "t" -> {
 				rejectParam(ctx, "session", "t/");
 				Blob taskId = parseBlobParam(ctx, "task", "t/");
-				// A task is its agent:request Job. Its durable scratch belongs on
-				// that Job record, while the agent task index remains a queue view.
+				// A task is its agent:request Job, and its scratch is that Job's, named
+				// by the Job's address while the task is open; the agent's task index
+				// is a queue view.
 				yield agent.owner() + "/j/" + taskId.toHexString() + "/temp" + suffix;
 			}
 			case "c" -> {

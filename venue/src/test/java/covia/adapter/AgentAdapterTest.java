@@ -3651,6 +3651,7 @@ public class AgentAdapterTest {
 		assertThrows(covia.exception.JobFailedException.class, () -> job.awaitResult(5000));
 		assertTrue(job.getErrorMessage().contains("config.operation"), job.getErrorMessage());
 		assertTrue(job.getErrorMessage().contains("agent:update"), job.getErrorMessage());
+		assertFalse(unconfigured.hasDueWake(Long.MAX_VALUE), "a refused trigger leaves no wake behind");
 	}
 
 	/**
@@ -4768,6 +4769,30 @@ public class AgentAdapterTest {
 		} finally {
 			parent.cancel();
 		}
+	}
+
+	@Test
+	public void testOutputPathInTheRequestsOwnScratchIsRefused() {
+		String agentId = "own-scratch-agent";
+		engine.jobs().invokeOperation(
+			"v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, agentId,
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true)),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+
+		// Made in no other job's scope, the request has only its own scratch for
+		// t/, and that ends with the request: the result could never be read
+		Job request = engine.jobs().invokeOperation(
+			"v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, agentId,
+				Fields.INPUT, Maps.of("q", "nowhere"),
+				Fields.OUTPUT_PATH, "t/handoff"),
+			RequestContext.of(ALICE_DID));
+
+		assertThrows(covia.exception.JobFailedException.class, () -> request.awaitResult(5000));
+		assertEquals(AgentAdapter.OUTPUT_PATH_OWN_SCRATCH, request.getErrorMessage());
+		var tasks = engine.getVenueState().users().user(ALICE_DID).agent(agentId).getTasks();
+		assertTrue(tasks == null || !tasks.containsKey(request.getID()), "the agent was given no task");
 	}
 
 	@Test

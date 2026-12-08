@@ -140,6 +140,10 @@ public final class Abilities {
 	/** Connect the venue's P2P node to a peer (covia#587) — guarded on
 	 *  {@code <venue DID>/p2p}. */
 	public static final AString P2P_MANAGE = Strings.intern("p2p/manage");
+	/** Read the venue host's Tailscale daemon: its state, the tailnet's
+	 *  devices and who is behind an address — guarded on
+	 *  {@code <venue DID>/tailscale}. */
+	public static final AString TAILSCALE_READ = Strings.intern("tailscale/read");
 	/** Have the venue dial any outbound target, unchecked by its outbound
 	 *  guard — held by the venue itself, delegable on {@code <venue DID>/outbound}. */
 	public static final AString ADMIN_OUTBOUND_BYPASS = Strings.intern("admin/outbound/bypass");

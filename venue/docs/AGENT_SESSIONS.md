@@ -56,7 +56,17 @@ replace this public Covia ID.
 
 Each turn sent to an external agent is recorded in its Covia session with its
 `caller` and the request's `route`, from the request context only, as a native
-agent's user turn is. The backend itself receives only the turn's content.
+agent's user turn is. Claude Code is also told who sent the turn: its prompt is
+the `From` line a native agent would see before the turn
+([AGENT_CONTEXT.md §1.2](./AGENT_CONTEXT.md#12-instruction-labels-and-data-boundaries),
+in the `bracket` dialect), a blank line, then the turn's content. Where a
+native agent would see no line, the prompt is the content alone. Continuity is
+measured against what the backend has answered: a backend conversation not yet
+begun is the start of the conversation, and the previous turn counts only when
+the backend replied to it, so the owner's turn after one it did not answer is
+named. The session keeps the content as sent. A2A endpoints and Covia venue
+proxies receive the content alone: the line names the venue's users and
+routes, which are not for a service outside the venue.
 
 | Implementation | Provider conversation identity |
 |---|---|
@@ -153,11 +163,11 @@ this document does not repeat them.
 
 Other framework-managed fields on the agent record (status, scheduling, error, caps, timeline entries) are documented where they are authoritative — see [GRID_LATTICE_DESIGN.md §4.3](./GRID_LATTICE_DESIGN.md) for the top-level shape, and [AGENT_LOOP.md](./AGENT_LOOP.md) for wake state (§4.6) and timeline entry structure.
 
-**User scratch space** for the agent, session, and task lives in the virtual namespaces `n/`, `c/`, and `t/` respectively — see [GRID_LATTICE_DESIGN.md §4.5](./GRID_LATTICE_DESIGN.md). Task scratch is stored once on the task Job at `j/<taskId>/temp/`; it is not duplicated on the transient `g/<agent>/tasks` queue row. These are for arbitrary user data; framework-managed state (status, `wakeTime`, task input/result, etc.) is accessed through dedicated APIs, not via these shortcuts.
+**User scratch space** for the agent, session, and task lives in the virtual namespaces `n/`, `c/`, and `t/` respectively — see [GRID_LATTICE_DESIGN.md §4.5](./GRID_LATTICE_DESIGN.md). Task scratch is the task Job's own, kept once with that Job while the task is open ([JOBS.md](./JOBS.md#scratch)); it is not duplicated on the transient `g/<agent>/tasks` queue row. These are for arbitrary user data; framework-managed state (status, `wakeTime`, task input/result, etc.) is accessed through dedicated APIs, not via these shortcuts.
 
 Tasks and sessions are **orthogonal**. A task is a Covia job assigned to the agent; a session is a conversational scope. A task MAY reference a session it was spawned from (via `sessionId` inside its taskdata) but does not live under it. A session MAY reference the tasks it spawned, but its history doesn't require one.
 
-**Data persists forever** (subject to user deletion). The scope lifecycle only governs *where writes are directed based on the current context*, not when data is removed. Task completion, session archive, and agent termination do not wipe the corresponding scratch — it remains at the full lattice path as audit data.
+**Agent and session scratch persist** (subject to user deletion). For `n/` and `c/` the scope lifecycle only governs *where writes are directed based on the current context*, not when data is removed: session archive and agent termination do not wipe the corresponding scratch, which remains at the full lattice path as audit data. **Task scratch does not**: `t/` is the working state of the task's Job and goes when the task ends, so whatever is to outlast the task belongs in its result or in `c/`, `n/` or `w/`.
 
 ### 4.1 User-scratch shorthands
 

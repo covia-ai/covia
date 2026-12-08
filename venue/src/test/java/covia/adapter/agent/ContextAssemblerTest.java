@@ -232,8 +232,13 @@ public class ContextAssemblerTest {
 		assertNull(RT.getIn(p.toL3Input(null), "cacheMarks"));
 	}
 
+	/**
+	 * A band ending in system messages, such as a loaded skill's body, is
+	 * marked at its last message: the provider edge decides how a mark on a
+	 * system message is carried (#726).
+	 */
 	@Test
-	public void testCacheBoundaryEndingInSystemUsesPrecedingConversationMessage() {
+	public void testCacheBoundaryEndingInSystemMarksTheBandsLastMessage() {
 		Prompt p = new Prompt(10_000);
 		p.add(Maps.of("role", "user", "content", "request"));
 		p.add(Maps.of("role", "assistant", "content", "answer"));
@@ -241,7 +246,7 @@ public class ContextAssemblerTest {
 		p.add(Maps.of("role", "system", "content", "second event"));
 		p.mark(ContextAssembler.Band.CONVERSATION);
 
-		assertEquals(Vectors.of(CVMLong.create(1)), p.cacheMarks());
+		assertEquals(Vectors.of(CVMLong.create(3)), p.cacheMarks());
 	}
 
 	@Test
@@ -825,13 +830,17 @@ public class ContextAssemblerTest {
 
 	@Test
 	public void testJobTemporaryPathLoadsThroughVirtualNamespace() {
-		Job scope = engine.jobs().invokeOperation("v/test/ops/echo", Maps.of("scope", "temp-load"), ctx);
-		scope.awaitResult(5000);
-		RequestContext jobCtx = ctx.withJobId(scope.getID());
-		engine.jobs().invokeOperation("v/ops/covia/write",
-			Maps.of("path", "t/live-note", "value", "TEMP_LOAD_VISIBLE"), jobCtx).awaitResult(5000);
-		AMap<AString, ACell> loads = Maps.of(Strings.create("t/live-note"), Maps.of("budget", 500L));
-		assertTrue(allContent(Loads.elements(engine, jobCtx, loads, Labels.BRACKET)).contains("TEMP_LOAD_VISIBLE"));
+		// Held open: a job's scratch lasts while the job is unfinished
+		Job scope = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), ctx);
+		try {
+			RequestContext jobCtx = ctx.withJobId(scope.getID());
+			engine.jobs().invokeOperation("v/ops/covia/write",
+				Maps.of("path", "t/live-note", "value", "TEMP_LOAD_VISIBLE"), jobCtx).awaitResult(5000);
+			AMap<AString, ACell> loads = Maps.of(Strings.create("t/live-note"), Maps.of("budget", 500L));
+			assertTrue(allContent(Loads.elements(engine, jobCtx, loads, Labels.BRACKET)).contains("TEMP_LOAD_VISIBLE"));
+		} finally {
+			scope.cancel();
+		}
 	}
 
 	@Test

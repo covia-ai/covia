@@ -188,7 +188,7 @@ public class Orchestrator extends AAdapter {
 							t = completionQueue.poll(10,TimeUnit.SECONDS);
 						} catch (InterruptedException e) {
 							Thread.currentThread().interrupt();
-							job.setStatus(Status.CANCELLED);
+							job.cancel();
 							return;
 						}
 						if (t==null) {

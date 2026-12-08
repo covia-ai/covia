@@ -29,6 +29,12 @@
 							<version>${javalin.version}</version>
 						</annotationProcessorPath>
 					</annotationProcessorPaths>
+					<!-- The Tailscale adapter's Windows pipe client calls kernel32 through
+					     FFM; the profile below builds it on Java 25+, and the venue stays
+					     loadable on 21 without it. -->
+					<excludes>
+						<exclude>covia/adapter/tailscale/WindowsPipe.java</exclude>
+					</excludes>
 				</configuration>
 			</plugin>
 			<!-- venue-<version>-tests.jar, so module tests share the venue's test
@@ -276,4 +282,33 @@
 			<version>${javalin.version}</version>
 		</dependency>
 	</dependencies>
+
+	<profiles>
+		<profile>
+			<id>tailscale-pipe</id>
+			<activation><jdk>[25,)</jdk></activation>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-compiler-plugin</artifactId>
+						<version>3.16.0</version>
+						<executions>
+							<execution>
+								<id>compile-tailscale-pipe</id>
+								<phase>compile</phase>
+								<goals><goal>compile</goal></goals>
+								<configuration combine.self="override">
+									<release>25</release>
+									<includes>
+										<include>covia/adapter/tailscale/WindowsPipe.java</include>
+									</includes>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 </project>

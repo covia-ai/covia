@@ -52,7 +52,7 @@ Release the history-aware SDK (1.24.1 or later) and update clients before deploy
 the venue's version-1 agent history format. Clients should use the SDK session
 transcript accessor, not read a frame's storage fields directly.
 
-The Azure and EC2 dev-venue deploy scripts take a one-time stopped-store backup
+The Azure and EC2 QA-venue deploy scripts take a one-time stopped-store backup
 under `/home/azureuser/covia-before-history-v1/data` or
 `/home/ec2-user/covia-before-history-v1/data` before starting the upgraded venue.
 The private backup includes the complete data directory and identity/encryption
@@ -68,10 +68,11 @@ taken. Prefer fixing forward when possible. See
 
 ### Host prerequisites
 
-Have a VM instance with a modern Linux distribution, such as Ubuntu 25, from any
+Have a VM instance with a supported Linux distribution, such as Ubuntu 24.04 LTS, from any
 provider (an EC2 instance, an Azure VM or a DigitalOcean Droplet all work). To
 run the container image `ghcr.io/covia-ai/covia` instead, see the
-[GCP guide](gcp/README.md), whose `docker run` works on any host with Docker.
+[GCP guide](gcp/README.md), whose `deploy.sh` works on any host with Docker.
+To run a venue on a Kubernetes cluster, see [Venues on Kubernetes](kubernetes/README.md).
 
 ```
 sudo apt update
@@ -140,7 +141,7 @@ curl -fLo covia.jar https://github.com/covia-ai/covia/releases/download/${COVIA_
 # Latest stable release
 curl -fLo covia.jar https://github.com/covia-ai/covia/releases/download/latest/covia.jar
 
-# Or the latest snapshot (the build the dev venues run)
+# Or the latest snapshot (the build the QA venues run)
 curl -fLo covia.jar https://github.com/covia-ai/covia/releases/download/latest-snapshot/covia.jar
 ```
 

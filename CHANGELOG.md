@@ -10,18 +10,46 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
+- Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).
+- `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
 - `covia-kubernetes` module: agents get, list, apply and delete objects, read pod logs, and write Secrets whose values are generated in the venue, on Kubernetes clusters the operator declares (`adapters.kubernetes.clusters`, abilities `kubernetes/read` and `kubernetes/write`); its own licence, not the EPL.
+- An agent on Claude Code is told who sent each message: the `[From …]` line a native agent sees comes first in the prompt, when a native agent would see it (#713).
+- `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
+- Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
+- `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
 
 ### Changed
 
 - An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
 - A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
+- Refusals of an unknown setting or input field in the Convex, P2P, preferences, Python, Discord, Slack and WhatsApp adapters name the one most likely meant, when one is close.
+- An agent calling a tool name it cannot call gets one hint: the skill to load when an advertised skill binds that name, otherwise the callable tool it most likely misspelt, typing slips now included as well as case and separators.
+- Deleting a job that has not finished (`PUT /jobs/{id}/delete`) cancels it first, with the reason "Job deleted": its work stops, its waiters and SSE stream see the cancellation, and then the record is removed. It used to remove the record and leave the work running.
+- Job records no longer carry what the venue kept on them only to carry a job on after a restart, and older records lose it too (venue version 5): `mirrorOf` on the job a caller is given when it stops waiting on a tool call, `remoteAgent` on a `remoteagent` job, and `project` and `kind` on a Claude Code job. A Claude Code job's `session` stays, and its project is in its `input`.
+- A job's scratch (`t/`) lasts until the job finishes and is not part of its record: a read of a job shows no `temp`, a finished job or task has no scratch to read, and a `t/` write no longer changes the job's `updated`. Older records lose `temp` too (venue version 5), and only an unfinished job's scratch is kept.
+- `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
+
+### Fixed
+
+- `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
+- `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
+- A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
+
+## [0.12.1] - 2026-11-23
+
+### Added
+
+- Claude models through OpenRouter (`anthropic/…` ids) are prompt-cached with OpenRouter's automatic caching, honouring `cache` and `modelOptions.cacheTtl` (#648).
 
 ### Fixed
 
 - `skill_load` reports only what a load newly makes discoverable: `revealed` no longer repeats skills an earlier load revealed, and `skillIndex` holds just their index lines instead of every discoverable skill, and is left out when nothing is new.
+- A system message that ends an agent's Anthropic call, such as a loaded skill's body, is written to the prompt cache when it is first sent instead of being sent uncached and written on the next call (#726).
+- `skill_load` results no longer repeat the loaded skill's `skills` and `skillsets` refs; `revealed` and `skillIndex` say what they made loadable.
+- A forced `agent:trigger` always gets a cycle that begins after it: one that arrived as a run was ending ran no cycle, and one that arrived during a cycle was absorbed by it. The trigger records a wake on the agent, and its `wait` covers that cycle; an agent's trigger of itself from its own cycle still asks for none.
 
 ## [0.12.0] - 2026-11-20
 
@@ -1136,7 +1164,8 @@ Initial public release: venue server with the adapter framework, lattice-backed
 content-addressed assets, the async job model with SSE, multi-protocol surface
 (REST / MCP / A2A / DID), and strategy-based authentication.
 
-[Unreleased]: https://github.com/covia-ai/covia/compare/0.12.0...HEAD
+[Unreleased]: https://github.com/covia-ai/covia/compare/0.12.1...HEAD
+[0.12.1]: https://github.com/covia-ai/covia/compare/0.12.0...0.12.1
 [0.12.0]: https://github.com/covia-ai/covia/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/covia-ai/covia/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/covia-ai/covia/compare/0.9.11...0.10.0

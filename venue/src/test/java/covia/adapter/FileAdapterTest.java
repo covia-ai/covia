@@ -28,6 +28,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Engine;
@@ -1485,5 +1486,87 @@ public class FileAdapterTest {
 		} finally {
 			tempEng.close();
 		}
+	}
+
+	// ==================== Reconfiguring roots ====================
+
+	@Test
+	public void testReconfigureChangesRootsWithoutRestart() {
+		Engine eng = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			"file", Maps.of("roots", Maps.of("work", workspace.toAbsolutePath().toString()))
+		));
+		Engine.addDemoAssets(eng);
+		try {
+			eng.configureAdapter("file", Maps.of("roots", Maps.of(
+				"work", workspace.toAbsolutePath().toString(),
+				"extra", Maps.of("path", other.toAbsolutePath().toString(), "readOnly", true))));
+			AMap<AString, ACell> extra = listedRoot(eng, "extra");
+			assertNotNull(extra, "an added root is listed at once");
+			assertTrue(RT.bool(extra.get(Strings.create("readOnly"))));
+
+			eng.configureAdapter("file", Maps.of("roots", Maps.of(
+				"extra", other.toAbsolutePath().toString())));
+			assertNull(listedRoot(eng, "work"), "a removed root is gone at once");
+			assertFalse(RT.bool(listedRoot(eng, "extra").get(Strings.create("readOnly"))),
+				"a changed root takes its new settings");
+
+			Job write = eng.jobs().callOperation("v/ops/file/write",
+				Maps.of("root", "work", "path", "gone.txt", "content", "x"),
+				RequestContext.of(Strings.create(DID)));
+			try { write.awaitResult(2000); } catch (RuntimeException expected) { }
+			assertEquals(Status.FAILED, write.getStatus(), "a removed root can no longer be used");
+		} finally {
+			eng.close();
+		}
+	}
+
+	@Test
+	public void testReconfigureKeepsUnchangedTempRoot() {
+		Engine eng = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			"file", Maps.of("roots", Maps.of("scratch", Maps.of("temp", true)))
+		));
+		Engine.addDemoAssets(eng);
+		try {
+			ACell before = listedRoot(eng, "scratch").get(Strings.create("path"));
+			eng.configureAdapter("file", Maps.of("roots", Maps.of(
+				"scratch", Maps.of("temp", true),
+				"work", workspace.toAbsolutePath().toString())));
+			assertEquals(before, listedRoot(eng, "scratch").get(Strings.create("path")),
+				"an unchanged temp root keeps its directory and so its files");
+			assertNotNull(listedRoot(eng, "work"));
+		} finally {
+			eng.close();
+		}
+	}
+
+	@Test
+	public void testReconfigureRefusesRootsThatAreNotAnObject() {
+		Engine eng = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			"file", Maps.of("roots", Maps.of("work", workspace.toAbsolutePath().toString()))
+		));
+		Engine.addDemoAssets(eng);
+		try {
+			ConfigurationException refused = assertThrows(ConfigurationException.class,
+				() -> eng.configureAdapter("file", Maps.of("roots", "not an object")));
+			assertEquals(FileAdapter.ROOTS_NOT_A_MAP, refused.getMessage());
+			assertNotNull(listedRoot(eng, "work"), "a refused change leaves the roots as they were");
+		} finally {
+			eng.close();
+		}
+	}
+
+	/** The named root as {@code file:roots} lists it, or null when it is not listed. */
+	private static AMap<AString, ACell> listedRoot(Engine eng, String name) {
+		Job job = eng.jobs().callOperation("v/ops/file/roots", Maps.empty(),
+			RequestContext.of(Strings.create(DID)));
+		AVector<?> listed = RT.ensureVector(RT.getIn(job.awaitResult(2000), "roots"));
+		for (long i = 0; i < listed.count(); i++) {
+			AMap<AString, ACell> root = RT.ensureMap(listed.get(i));
+			if (name.equals(RT.getIn(root, "name").toString())) return root;
+		}
+		return null;
 	}
 }

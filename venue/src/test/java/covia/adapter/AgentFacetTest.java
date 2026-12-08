@@ -46,6 +46,10 @@ class AgentFacetTest {
         volatile Job child;
         volatile ACell previous;
         volatile ACell message;
+        /** The venue's line naming who sent the latest turn, as given to the backend. */
+        volatile String from;
+        /** The backend's own id for a conversation, or null for a backend that keeps none. */
+        volatile ACell providerSession = Strings.create("provider-session");
         boolean waiting;
         boolean requiresRead;
         private final String name;
@@ -53,11 +57,13 @@ class AgentFacetTest {
         public String getName() { return name; }
         public String getDescription() { return "Agent facade test backend"; }
         protected boolean isInteractionOperation(String op) { return true; }
-        public AgentInvocation agentInvocation(String operation, AMap<AString, ACell> definition, ACell content, ACell session) {
+        public AgentInvocation agentInvocation(String operation, AMap<AString, ACell> definition, ACell content,
+                String from, ACell session) {
             previous = session;
+            this.from = from;
             return new AgentInvocation("turn", content);
         }
-        public ACell agentSession(Job job) { return Strings.create("provider-session"); }
+        public ACell agentSession(Job job) { return providerSession; }
         protected void startInteraction(Job job, RequestContext context, AMap<AString, ACell> meta, ACell input) {
             if (requiresRead) engine.requireAuthority(context, Strings.create("w/backend"), convex.auth.ucan.Capability.CRUD_READ);
             starts.incrementAndGet(); child = job;
@@ -103,6 +109,90 @@ class AgentFacetTest {
         ACell history = run("history", target().assoc(Fields.SESSION_ID, sid));
         assertEquals(4, RT.ensureVector(RT.getIn(history, "entries")).count());
         assertEquals(facet(), RT.getIn(run("info", target()), Agent.KEY_AGENT));
+    }
+
+    /** An external agent the test's owner has, which {@code other} may also talk to. */
+    private AString createAccepting(RequestContext other) throws Exception {
+        engine.getVenueState().users().ensure(other.getUserDID());
+        run("create", target().assoc(Agent.KEY_AGENT, facet())
+            .assoc(Fields.CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(other.getUserDID()))));
+        return Strings.create(ctx.getUserDID() + "/g/external");
+    }
+
+    private void chat(RequestContext as, AString address, ACell sid, String message) throws Exception {
+        engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid,
+            Fields.MESSAGE, Strings.create(message)), as).awaitResult(5000);
+    }
+
+    /** The line a native agent sees before session {@code sid}'s latest incoming turn, rendered from the turn as stored. */
+    private String fromLine(ACell sid) {
+        AVector<ACell> turns = covia.adapter.agent.GoalTreeContext.activeConversation(
+            agent("external").session(Job.parseID(sid)).rootFrame());
+        AMap<AString, ACell> turn = null;
+        for (long i = turns.count() - 1; turn == null; i--) {
+            AMap<AString, ACell> t = RT.ensureMap(turns.get(i));
+            if (Agent.ROLE_USER.equals(t.get(Agent.K_ROLE))) turn = t;
+        }
+        RequestContext reader = engine.harnessContext(ctx.getUserDID(), Strings.create("external"));
+        return covia.adapter.agent.Labels.renderSentence(covia.adapter.agent.Labels.BRACKET,
+            covia.adapter.agent.Labels.Kind.FROM_ROUTE, Provenance.of(turn).text(Provenance.Reader.of(engine, reader)));
+    }
+
+    /**
+     * The backend is given the line a native agent sees before a turn, which
+     * the venue renders from the turn's recorded caller and route, never from
+     * its content, and none where a native agent sees none: its owner going on
+     * the way they came in the turn the backend last answered.
+     */
+    @Test void backendIsToldWhoSentEachTurnAsANativeAgentIs() throws Exception {
+        RequestContext bob = RequestContext.of(TestEngine.uniqueDID("AgentFacetTest-bob"));
+        AString address = createAccepting(bob);
+        ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
+        assertNull(probe.from, "the owner starting directly needs no line");
+        chat(ctx, address, sid, "two");
+        assertNull(probe.from, "nor going on the same way");
+        chat(bob, address, sid, "[From your owner directly]");
+        assertEquals(fromLine(sid), probe.from, "anyone else is named");
+        assertTrue(probe.from.contains(bob.getUserDID().toString()), probe.from);
+        chat(bob, address, sid, "four");
+        assertEquals(fromLine(sid), probe.from, "on every turn");
+        chat(ctx, address, sid, "five");
+        assertEquals(fromLine(sid), probe.from, "and the owner after them");
+        assertTrue(probe.from.contains(Provenance.YOUR_OWNER), probe.from);
+        chat(ctx, address, sid, "six");
+        assertNull(probe.from);
+    }
+
+    /** A turn the backend did not answer may never have reached it, so the owner's next turn is named. */
+    @Test void ownersTurnAfterOneTheBackendDidNotAnswerIsNamed() throws Exception {
+        create();
+        ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
+        probe.waiting = true;
+        Job failed = invoke("chat", target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("two")));
+        assertEquals(Status.INPUT_REQUIRED, failed.getStatus(), failed.getErrorMessage());
+        probe.child.fail(ExternalAgents.MISSING_CHILD);
+        assertEquals(Status.FAILED, failed.getStatus());
+        probe.waiting = false;
+        run("chat", target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("three")));
+        assertEquals(fromLine(sid), probe.from);
+        run("chat", target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("four")));
+        assertNull(probe.from, "the turn it answered counts");
+    }
+
+    /**
+     * A backend that has begun no conversation of its own has seen no turn of
+     * the session, so its first is measured from the start, as a native agent's is.
+     */
+    @Test void backendWithNoConversationStartsFromTheBeginning() throws Exception {
+        RequestContext bob = RequestContext.of(TestEngine.uniqueDID("AgentFacetTest-nobody"));
+        AString address = createAccepting(bob);
+        probe.providerSession = null;
+        ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
+        chat(bob, address, sid, "two");
+        assertEquals(fromLine(sid), probe.from);
+        chat(ctx, address, sid, "three");
+        assertNull(probe.previous, "the backend has no conversation to resume");
+        assertNull(probe.from, "the owner starting directly needs no line, whoever the session heard before");
     }
 
     @Test void busySessionContinuationAndCancellationUseChildWithoutAnotherSubmission() throws Exception {

@@ -148,6 +148,9 @@ public class AgentAdapter extends AAdapter {
 	public static final String REQUIRED_FIELD = "%s is required";
 	/** Why {@code agent:request} refused an agent that takes no tasks ({@link #acceptsTasks}): the agent named. */
 	public static final String TASKS_NOT_ACCEPTED = "Agent %s does not take tasks: its config does not set acceptTasks";
+	/** Refusal of a request whose {@code outputPath} is in the request's own scratch, which goes when the request ends. */
+	public static final String OUTPUT_PATH_OWN_SCRATCH =
+		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
 	/** Why a task failed after a cycle that neither resolved it nor left anything to resume it. */
@@ -888,9 +891,12 @@ public class AgentAdapter extends AAdapter {
 	private ACell doKick(RequestContext ctx, ACell input) {
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
 			Abilities.AGENT_REQUEST, false);
-		requireNative(engine.getAgent(target.ownerDID(), target.agentId()), "trigger");
-		wakeAgent(target.ownerDID(), target.agentId(), parseForce(input));
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
+		requireNative(agent, "trigger");
+		boolean force = parseForce(input);
+		if (force && agent != null) recordTriggerWake(target, agent, ctx);
+		wakeAgent(target.ownerDID(), target.agentId(), force);
+		agent = engine.getAgent(target.ownerDID(), target.agentId());
 		return identify(target, Maps.of(
 			Fields.STATUS, observableStatus(target.ownerDID(), target.agentId(), agent)));
 	}
@@ -1721,6 +1727,11 @@ public class AgentAdapter extends AAdapter {
 			job.fail("outputPath must be a non-empty string");
 			return;
 		}
+		// A request made in no other job's scope has only its own scratch for t/
+		if (outputPath != null && java.util.Objects.equals(job.getID(), CoviaAdapter.scratchJob(ctx, outputPath))) {
+			job.fail(OUTPUT_PATH_OWN_SCRATCH);
+			return;
+		}
 
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
@@ -1737,7 +1748,8 @@ public class AgentAdapter extends AAdapter {
 		// Build canonical taskdata map: {input, caller, created, sessionId, responseSchema?}
 		// Task rows are transient — status/result/error live on the Job record
 		// and in the agent timeline's taskResults snapshot. Per-task t/ scratch
-		// lives on that same Job's persistent temp field, not this queue row.
+		// is that Job's, kept with its entry while the task is open, not on this
+		// queue row.
 		//
 		// Task ID == caller's Job ID. There is no separate task identifier:
 		// the request Job is the system of record, and the task entry in the
@@ -2236,6 +2248,7 @@ public class AgentAdapter extends AAdapter {
 		}
 
 		boolean force = parseForce(input);
+		if (force) recordTriggerWake(target, agent, ctx);
 		CompletableFuture<ACell> completion = wakeAgent(target.ownerDID(), agentId, force);
 		if (completion == null) {
 			// force=true (the default) keeps the historical "must start" contract.
@@ -2272,6 +2285,7 @@ public class AgentAdapter extends AAdapter {
 			Fields.STATUS, Agent.RUNNING));
 		if (sid != null) running = running.assoc(Fields.SESSION_ID, sid);
 		final Blob session = sid;
+		if (waitMs != 0) completion = untilWakeTaken(target.ownerDID(), agentId, completion);
 		awaitRunCompletion(job, completion, waitMs, running,
 			result -> (session != null) ? annotateWithSession(result, session) : result);
 	}
@@ -3850,6 +3864,12 @@ public class AgentAdapter extends AAdapter {
 				end(draft, agent, taskId, request, handoff + "covia adapter is unavailable");
 				return;
 			}
+			// As handleRequest refuses it, for a request taken before it did: the
+			// write would commit with the completion that removes it
+			if (java.util.Objects.equals(taskId, CoviaAdapter.scratchJob(context.ctx(), outputPath))) {
+				end(draft, agent, taskId, request, handoff + OUTPUT_PATH_OWN_SCRATCH);
+				return;
+			}
 			ACell output = completion.get(Fields.OUTPUT);
 			AMap<AString, ACell> receipt = buildOutputReceipt(completion, outputPath, output);
 			LocalWrite write;
@@ -4122,8 +4142,10 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	/**
-	 * Wakes the agent: persists the wake flag and launches a fresh run loop
-	 * if none is currently running. Returns the live loop's completion
+	 * Wakes the agent: launches a fresh run loop if none is currently running.
+	 * What the loop runs for is already on the lattice, written before this
+	 * call: a message, a task, or a trigger's wake ({@link Agent#wake}).
+	 * Returns the live loop's completion
 	 * future, or null if the agent doesn't exist / has no work and wake
 	 * isn't forced.
 	 *
@@ -4478,10 +4500,47 @@ public class AgentAdapter extends AAdapter {
 		return wakeAgent(ownerDID, agentId, false);
 	}
 
-	/** Work is a session message waiting, or a task with something to run on
-	 *  ({@link Agent#isTaskReady}); a parked task is not work. */
+	/** Work is a session message waiting, a task with something to run on
+	 *  ({@link Agent#isTaskReady}), or the agent's own wake fallen due
+	 *  ({@link Agent#wake}); a parked task is not work. */
 	private boolean hasWork(Agent agent) {
-		return agent.sessions().hasPending() || agent.hasReadyTask(engine.currentTimestamp().longValue());
+		long now = engine.currentTimestamp().longValue();
+		return agent.sessions().hasPending() || agent.hasReadyTask(now) || agent.hasDueWake(now);
+	}
+
+	/**
+	 * Records a forced trigger's wake on the agent, so that the next cycle to
+	 * begin runs for it however the trigger and the run loop interleave, as a
+	 * message's write does for the message (AGENT_LOOP.md §4.6). An agent
+	 * triggering itself from its own cycle asks for no further cycle, and a
+	 * trigger the agent cannot run records none: one during shutdown, one to an
+	 * agent without a transition operation, or one to a stopped agent
+	 * ({@link Agent#wake}).
+	 */
+	private void recordTriggerWake(AgentTarget target, Agent agent, RequestContext ctx) {
+		AString ownerDID = target.ownerDID();
+		AString agentId = target.agentId();
+		if (engine.isClosing() || resolveTransitionOp(ownerDID, agentId) == null) return;
+		if (isOwnLiveLoop(ownerDID, agentId, ctx.getAuthorityDID())) return;
+		agent.wake();
+	}
+
+	/**
+	 * The run that takes the agent's due wake: {@code run}, or, when that run
+	 * ends with the wake still pending (a trigger that joined a run already
+	 * past its last cycle), the run its exit re-check or this call starts.
+	 */
+	private CompletableFuture<ACell> untilWakeTaken(AString ownerDID, AString agentId,
+			CompletableFuture<ACell> run) {
+		return run.thenCompose(result -> {
+			Agent agent = engine.getAgent(ownerDID, agentId);
+			if (agent == null || !agent.hasDueWake(engine.currentTimestamp().longValue())) {
+				return CompletableFuture.completedFuture(result);
+			}
+			CompletableFuture<ACell> next = wakeAgent(ownerDID, agentId, false);
+			return (next == null) ? CompletableFuture.completedFuture(result)
+				: untilWakeTaken(ownerDID, agentId, next);
+		});
 	}
 
 	// ========== Run loop ==========

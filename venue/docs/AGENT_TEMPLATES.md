@@ -425,7 +425,9 @@ A `manager` agent decides the pipeline at runtime by calling `agent_request` on 
   async task to completion) rather than firing them in parallel.
 
 `outputPath` uses normal Covia path resolution. Relative and execution-scoped paths
-(`w/`, `t/`, `c/`, `n/`) resolve in the requesting manager's captured context;
+(`w/`, `t/`, `c/`, `n/`) resolve in the requesting manager's captured context,
+so `t/` is the scratch of the job or task the manager is working in and lasts
+until that ends ([AGENT_TASKS.md](AGENT_TASKS.md));
 authorised owner-scoped DID URLs use the same cross-user checks as `covia:write`;
 and foreign `did:web` paths dispatch the write to the destination venue. Both
 venues enforce the requester's authority at write time, as the requester

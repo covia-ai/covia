@@ -6,7 +6,23 @@ implementation companion: what the code guarantees, where, and why.
 The REST surface is tabulated in `venue/CLAUDE.md` (API Endpoints) and is
 not duplicated here.
 
-## Core contract
+## Who relies on what
+
+A job has four kinds of reader, and each may rely on a different part of what
+is described here. The first three are contracts; the last is the venue's own
+and can change without notice to anyone outside it.
+
+| Reader | May rely on | Sections here |
+|---|---|---|
+| A remote caller (REST, MCP, A2A, the `job:*` operations) | The job record, its statuses and fields, the six operations and the job abilities, as COG-8 and COG-21 specify them | [Operations and tools](#canonical-operation-and-tool-surface), [capabilities](#job-capabilities), [lifecycle](#lifecycle-and-status-semantics), [ids](#job-ids), [record fields](#record-fields-caller-op-adapter-and-parent), [progress](#progress--the-work-in-flight-in-the-record), [waiting](#waiting-and-polling--no-framework-timeout), [cancellation](#cancellation), [deletion](#deletion), [pause and resume](#pause-and-resume--job-verbs-adapter-opt-in), [message delivery](#message-delivery--no-per-job-queue), what a record shows of [remote delegation](#remote-delegation) and of [mirrors](#mirrors) |
+| A Java client (covia-core) | `covia.grid.Venue` and the `covia.grid.Job` handle it returns | [The Java handle](#the-java-handle) |
+| An adapter author | `AAdapter`'s job hooks and the `Job` verbs | [ADAPTERS.md](ADAPTERS.md#ending-a-job); here, [recovery](#recovery-on-restart) and [shutdown](#shutdown) |
+| The venue | Everything else: how a job is admitted, kept, updated, recovered and dispatched | [Entries](#the-venues-job-entries), [state](#a-jobs-state), [the update path](#the-update-path--cas-committed-terminal-sticky), [persistence](#persistence-redaction-validation), [admission](#admission), [dispatch paths](#invokeoperation-runoperation-and-invokeinternal) |
+
+A section written for callers names the class that implements a rule where
+that helps a maintainer find it. The rule is the contract; the class is not.
+
+## The Java handle
 
 A `Job` (covia-core, `covia.grid.Job`) is a handle to a request for an
 operation:
@@ -19,33 +35,16 @@ String getErrorCode();                     // optional producer-specific code, o
 CompletableFuture<ACell> future();         // lazy result future
 ACell awaitResult();                       // block until terminal
 ACell awaitResult(long timeoutMs);         // bounded caller-side wait
-void cancel();                             // request cancellation
 boolean isFinished();                      // terminal?
 boolean isPaused();                        // paused family?
 ```
 
-`Job` is concrete and serves as the remote/read-only handle (constructed
-from a record snapshot). `VenueJob` is the execution handle for a recorded venue
-job; its data comes directly from the job's `JobRecord` lattice component, which
-admission (`Jobs.create`) or recovery hands it.
-`JobManager` owns execution, recovery and admission. Transient handles and remote
-client snapshots retain local backing records.
-
-Admission is three steps. The operation is resolved, its adapter found and its
-caller admitted; then one venue transaction takes the job's id and writes its
-row and entry; then, once that transaction has committed, the live handle is
-registered and the adapter runs. The transaction is the job's own, or a
-caller's that commits its own record of the job with it: a scheduled fire
-commits with its claim, and a remote agent turn's backend job with the turn's
-pointer to it (`JobManager.Prepared`). A transaction that runs again takes a
-new id, and only the one that commits becomes the job's. A lookup by id that
-arrives between the commit and the handle waits for that job's acceptance
-alone, so a job a caller has just listed is always reachable by cancel, pause,
-resume and message delivery. The transaction refuses a deleted account and
-notes the account's generation; the handle is registered only while the
-account is that one, and it is checked again once the handle is registered, so
-a job accepted across a deletion is cancelled and refused. Once registered, a
-failure to start the job fails it.
+A handle a client gets from `VenueHTTP` is a local copy of the record, kept
+current by polling. To act on the job at its venue a client calls the
+`Venue` (`cancelJob`, `pauseJob`, `resumeJob`, `deleteJob`, `sendMessage`).
+The verbs on the handle itself (`cancel()`, `pause()`, `update` and the rest)
+are for the venue and the adapter running the job: on a client's copy
+`cancel()` marks only that copy cancelled and the job runs on.
 
 ## Canonical operation and tool surface
 
@@ -82,7 +81,9 @@ submit it again. The wait remains STARTED while the target needs input; its
 `delegation.remoteStatus` reports that state. Send input to the target Job,
 not to the result waiter. Unbounded remote waits reattach after restart when
 their saved connection permits it; bounded waits end on restart rather than
-starting a fresh timeout budget. Local waits are process-bound.
+starting a fresh timeout budget. Local waits are process-bound. A wait on a
+job that is recorded as unfinished but is not running on this venue is
+refused, as a control of it is: nothing here would finish it.
 
 `message` requires a map `message`, forwarded unchanged in the receiving
 operation's format, for example `{content: "continue"}`. An acknowledgement
@@ -215,22 +216,21 @@ is not reconstructed as remote authority. Every remote status request is
 independently authorized at the host. Local Job reads and result delivery still
 require the caller's current local Job permissions.
 
-### Migration
+### Job abilities and lattice CRUD
 
-There is no CRUD fallback. Replace Job API grants of `crud/read` with `job/read`,
-and assign `job/manage` and/or `job/message` deliberately in place of old write
-rights. Raw lattice reads continue to require CRUD, and framework-managed Job
-state remains unwritable by raw CRUD. Public read-only defaults grant no Job API
-access; explicitly grant the public principal `job/read` to expose shared Jobs.
-Existing agents and tokens are not silently widened. The reader template includes
-explicit Job read permission; full/manager templates start with empty caps and
-need task-specific grants. The explicitly unrestricted admin template is unchanged.
+The Job API has no CRUD fallback: `crud/read` grants no Job API read, and no
+CRUD write ability grants `job/manage` or `job/message`. A raw lattice read of
+`j/` needs CRUD, and no raw CRUD write changes framework-managed Job state.
+Public read-only defaults grant no Job API access; grant the public principal
+`job/read` to expose shared Jobs. The reader agent template includes Job read
+permission; the full and manager templates start with empty caps and need
+task-specific grants; the admin template is unrestricted.
 
 ## Lifecycle and status semantics
 
 `PENDING → STARTED → COMPLETE | FAILED | CANCELLED | REJECTED` (terminal,
 **sticky**), plus the paused family `PAUSED`, `INPUT_REQUIRED`,
-`AUTH_REQUIRED` (each resumes to `STARTED`). `Status.TIMEOUT` exists as a
+`AUTH_REQUIRED` (each returns to `STARTED`). `Status.TIMEOUT` exists as a
 constant for protocol interop but is emitted by no code path — there is no
 timeout status, by design (see Waiting below).
 
@@ -245,10 +245,10 @@ What each terminal status means, as the venue actually emits them:
 |--------|---------|
 | `COMPLETE` | The op succeeded; `output` carries the result. |
 | `FAILED` | The op failed — the `error` message carries the reason. This is the **single failure status** the invoke / agent dispatch path emits: execution errors, schema / invalid-input errors, **and authorisation/capability denials** (`"Capability denied: requires <ability> on <resource>. …"`). An adapter may additionally supply an optional `errorCode` for programmatic handling; the status alone does not classify failures. |
-| `CANCELLED` | The caller cancelled the job (`cancel()` / `jobs/{id}/cancel`). |
+| `CANCELLED` | The job was cancelled before it finished: by a caller (`jobs/{id}/cancel`), by its deletion, or at shutdown when its work cannot pause. `error` says why. |
 | `REJECTED` | Reserved for a policy/protocol rejection distinct from an execution failure. Core invoke/agent dispatch **does not emit it today** — it is defined in the lifecycle and used by the A2A protocol mapping (`TASK_STATE_REJECTED` ↔ `REJECTED`). A capability denial is a `FAILED` job with a detailed error string, **not** a `REJECTED` job. |
 
-This is **ruled, not open** (covia#209, closed): denials stay `FAILED` because
+Denials stay `FAILED` because
 nested jobs make a status-level distinction impossible — a child sub-job's
 denial surfaces as a `FAILED` parent, so a partial denial status would be wrong
 at exactly that boundary. The error message names the withheld resource and
@@ -260,7 +260,7 @@ total}` when the cycle's LLM calls reported usage (#217) — provider-measured
 counts, stamped before completion so they ride the persisted record. Absence
 means "not measured", never zero.
 
-### Optional adapter-specific error codes (#462)
+### Optional adapter-specific error codes
 
 `error` remains the human-readable explanation. `errorCode` is an optional
 string whose meaning is defined by the producing adapter, not a universal
@@ -331,8 +331,8 @@ observed id does not reveal the next.
 - **`op`** is the reference that was invoked, verbatim: `v/ops/json/merge`,
   `o/my-tool`, a DID URL, or a bare hash when the caller pinned a definition
   explicitly (#499). Only an inline definition has no reference, in which
-  case the metadata's own hash stands in. Records written before 0.9.9
-  always carry the resolved hash; readers must accept both forms. A path is
+  case the metadata's own hash stands in. An old record may carry the
+  resolved hash instead; readers must accept both forms. A path is
   a mutable binding. What a job in flight needs from its definition is kept
   when the job is admitted ([The venue's job entries](#the-venues-job-entries)),
   so a later change to the binding does not reach it. Invoke by hash when the
@@ -342,7 +342,7 @@ observed id does not reveal the next.
   fact a client cannot derive from a hash-valued `op` without resolving each
   record's definition, and it survives that definition becoming unavailable.
   The venue routes a job's messages, shutdown and recovery to this adapter.
-  Absent on records written before 0.9.9, whose operation names it instead.
+  A record without it is routed to the adapter its operation names.
 - **`parent`** is the id of the nearest *recorded* job inside whose execution
   this job was dispatched (#500); absent on top-level jobs. Transient
   wrappers never appear in a record, so a recorded grandchild dispatched
@@ -352,11 +352,34 @@ observed id does not reveal the next.
   job it holds. Links are venue- and user-local: a job run on another venue
   through the grid adapter carries none.
 
+### What an adapter adds
+
+A record may hold more than the fields COG-8 defines and the venue's own that
+the sections here describe (`adapter`, `parent`, `progress`, `history`,
+`errorCode`): an adapter adds what the callers of its operations are told.
+What it keeps only for itself goes in the job's entry
+([The venue's job entries](#the-venues-job-entries)). The bundled adapters and
+the Claude Code module add these, among others an operation documents as its
+own:
+
+| Field | Added by | What it tells the caller |
+|---|---|---|
+| `delegation`, `cancellation` | An adapter that hands the work to another venue or agent | What the caller can follow of that work ([Remote delegation](#remote-delegation)) |
+| `agentId`, `address`, `sessionId` | `agent`, and an external agent's adapter | The agent a request or chat reached, its address, and the session the job belongs to ([AGENT_SESSIONS.md](AGENT_SESSIONS.md)) |
+| `tokens` | `agent` | The token usage the model reported for the agent's work on the job |
+| `steps` | `orchestrator` | Each step's job record as it stands, without that step's own `steps` |
+| `session` | `claudecode` | The Claude Code session the job's conversation is in, which a later call or the agent's next turn resumes |
+| `a2aAgentAsset` | `a2a` | The asset id of the agent profile a send used, when it named one |
+
 ## The venue's job entries
 
-A job's record is what its caller sees. What the venue needs to carry an
+A job's record is what its caller sees: the fields COG-8 defines, and those an
+adapter adds for the callers of its operations
+([What an adapter adds](#what-an-adapter-adds)). It is not the place for what
+the venue or an adapter keeps only for its own use. What the venue needs to carry an
 unfinished job to its end is its own, kept in the venue's `:jobs` region by
-job id (`JobIndex`), and no route reads it. Each entry holds:
+job id (`JobIndex`). No route reads an entry, except that the job's scratch
+in it is reached by path ([Scratch](#scratch)). Each entry holds:
 
 - **`owner`**: the account whose `j/` holds the record.
 - **`rules`**: what the job's operation declared about its data when the job
@@ -368,16 +391,51 @@ job id (`JobIndex`), and no route reads it. Each entry holds:
 - **`context`**: the state the job runs in ([A job's state](#a-jobs-state)).
 - **`adapterData`**: what the job's adapter keeps to carry it to its end
   (`JobManager.adapterData`), read only by that adapter: how a remote job is
-  followed and reached again ([Remote delegation](#remote-delegation)), or
-  which backend job serves an external agent's turn. A job held only in
-  memory keeps it with its handle instead.
+  followed and reached again ([Remote delegation](#remote-delegation)),
+  which backend job serves an external agent's turn, or what restores a
+  conversation after a restart. A job held only in memory keeps it with its
+  handle instead.
+- **`mirrorOf`**: on a mirror's entry, the id of the transient call it stands
+  for ([Mirrors](#mirrors)).
+- **`scratch`**: what the job's work has written to `t/`
+  ([Scratch](#scratch)).
 
 An entry is written with its record when the job is admitted, in one
 transaction, and removed in the same transaction as the update that finishes
-the job. Deleting the job removes it with the record, and deleting a user
-removes the entries of that user's jobs with the account. So an entry exists
-exactly while its record is unfinished, and nothing is left to sweep. A job
-held only in memory has neither.
+the job. Deleting an unfinished job cancels it first ([Deletion](#deletion)),
+so its entry goes with that update, and removing a record removes any entry
+still there with it; deleting a user removes the entries of that user's jobs
+with the account. So an entry exists exactly while its record is unfinished,
+and nothing is left to sweep. A job held only in memory has neither.
+
+### Scratch
+
+Work running in a job keeps working data for itself in the job's scratch,
+which it reads and writes as `t/<path>`
+([GRID_LATTICE_DESIGN.md §4.5](GRID_LATTICE_DESIGN.md)). Scratch is the
+working state of the run, not part of the job's record: a read of the job
+never shows it, and a write to it changes nothing in the record, its `updated`
+stamp included.
+
+It is kept in the job's entry, so it lasts exactly as long as the job is
+unfinished: it survives a restart with the job, and it goes in the
+transaction that finishes the job, whether the job completes, fails or is
+cancelled. Nothing reads a finished job's scratch, and a write to it is
+refused (`JobIndex.NO_SCRATCH`); whatever is to outlast the job belongs in
+its output or in `w/`, `n/` or `c/`. A job held only in memory has no entry
+and so no scratch.
+
+The entry is found by job id alone, so the scratch is the job's only for the
+account that holds the job's record: a request of any other account that
+carries the id finds none and can make none. Nothing else in the entry is
+reached through it.
+
+Work running in the job reaches its scratch of right. Reading it from outside
+the job is no part of what a job promises its caller. For now a principal
+with CRUD authority over the scratch, which a grant names
+`<owner>/j/<id>/temp/<path>`, can read it by that path, and through the task
+read of the values routes ([READ_API.md](READ_API.md)); the path may go,
+leaving `t/` inside the job and that task read. No path changes it but `t/`.
 
 ## A job's state
 
@@ -422,6 +480,13 @@ holds the state, and it goes with the entry when the job ends (UCAN.md §4.3).
 
 ## The update path — CAS-committed, terminal-sticky
 
+`Job` is concrete and serves as the remote/read-only handle (constructed
+from a record snapshot). `VenueJob` is the execution handle for a recorded venue
+job; its data comes directly from the job's `JobRecord` lattice component, which
+admission (`Jobs.create`) or recovery hands it.
+`JobManager` owns execution, recovery and admission. Transient handles and remote
+client snapshots retain local backing records.
+
 Lifecycle mutations funnel through `Job.commitUpdate` and its atomic backing-record
 update. For recorded venue jobs this edits `JobRecord`, not an in-memory copy:
 
@@ -436,8 +501,8 @@ update. For recorded venue jobs this edits `JobRecord`, not an in-memory copy:
   race for one winner. History and cancellation diagnostics remain independently
   editable after completion, without replaying terminal hooks.
 - Each update replaces the current state. A job never embeds or links earlier
-  versions under `prev`. Message `history` and scratch data remain ordinary
-  fields; version retention and audit are separate concerns.
+  versions under `prev`. Message `history` remains an ordinary field; version
+  retention and audit are separate concerns.
 - Original outputs and typed failures are runtime outcomes. The primary record
   is redacted; `awaitResult()` and `getOutput()` on the executing handle retain
   the original result. Reading `getData()` always reads the primary record while
@@ -508,6 +573,27 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   one key explains every way a job can end short of completion.
 - Best-effort: side effects already produced are not undone.
 
+## Deletion
+
+`PUT /jobs/{id}/delete` removes a job's record for good. It needs
+`job/manage` on the job, as cancelling it does, and no other ability.
+
+- **An unfinished job is cancelled first**, exactly as
+  [a cancel](#cancellation) with the reason "Job deleted" cancels it: its
+  adapter ends what it linked to the job and stops the work, a waiter on its
+  result fails with that reason, and its SSE stream ends with the `CANCELLED`
+  record. Then the record is removed. So a deleted job never leaves work
+  running that no caller can reach.
+- The cancellation and the removal are two commits. A reader between them
+  sees the job `CANCELLED`; a venue that stops between them keeps the
+  cancelled record, and the delete can be asked again.
+- Deleting a finished job only removes its record. Nothing the job produced
+  elsewhere is touched.
+- A job recorded as unfinished that is not running on this venue has no work
+  here to stop: its record and entry are removed as they are, without it
+  becoming `CANCELLED`.
+- Once the record is gone the job reads as not found on every route.
+
 ## Pause and resume — Job verbs, adapter opt-in
 
 - Pause/resume are **`Job` verbs**: `job.pause()` / `job.resume()`. The job's
@@ -518,16 +604,16 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   → HTTP 409): changing only the status while work continues underneath is not
   a pause. A job not in a state that allows it is refused with
   `InvalidStateException`, also 409.
-- `Job.pause()` is `STARTED`-only; `resume()` accepts the whole paused family.
+- `Job.pause()` is `STARTED`-only and `resume()` is `PAUSED`-only (COG-8).
 - While the job's adapter is not running, pause and resume are refused with
-  `UnavailableException`, as messages to the job are, and the job is
-  unchanged: a stopped adapter takes no new work for its jobs
+  `UnavailableException` (HTTP 503), as messages to the job are, and the job
+  is unchanged: a stopped adapter takes no new work for its jobs
   ([ADAPTERS.md](ADAPTERS.md#an-adapter-that-is-not-running)).
 - Resume **never re-invokes the operation from its stored input** — that would
   duplicate non-idempotent side effects and lose request authority. Resumption
   continues from the suspended state the adapter holds.
 - `INPUT_REQUIRED`/`AUTH_REQUIRED` jobs are advanced by **message delivery**,
-  not the resume endpoint, unless their adapter can restart them.
+  never by resume, whatever their adapter can restart.
 
 ## Message delivery — no per-job queue
 
@@ -538,6 +624,13 @@ cannot take it throws rather than dropping it. Delivery to a terminal job is
 rejected (409). The base `Job` holds **no message queue**;
 buffering, when needed, is the receiving operation's concern (agents queue
 inbound messages durably in `session.pending` — see AGENT_SESSIONS.md).
+
+The route answers 202 with `{"status": "queued"}` (COG-21), and the
+`job:message` operation with `{id, delivered: true}`: both say the job's
+adapter took the message, and neither that it has been processed. COG-9
+describes delivery as a queue each job keeps; here the keeping is the
+operation's, so a job whose operation takes no messages, or none in its
+current state, refuses one with 409 (COG-21) where that model would hold it.
 
 ## Persistence, redaction, validation
 
@@ -550,12 +643,12 @@ inbound messages durably in `session.pending` — see AGENT_SESSIONS.md).
   activity.
 - History appends use one component operation for both active and completed
   jobs. Late cancellation evidence edits the latest record and cannot overwrite
-  independent history or scratch updates.
+  independent history updates.
 - Removal cannot be undone by a retained handle. If its row or owning account is
-  erased, that handle detaches permanently and may settle outstanding work in
-  local memory, preserving the existing deletion behaviour. It never recreates
-  storage; public job queries do not expose this detached record. Account
-  generation guards also prevent writes into a recreated account.
+  erased, that handle detaches permanently and settles in local memory. It
+  never recreates storage; public job queries do not expose this detached
+  record. Account generation guards also prevent writes into a recreated
+  account.
 - Transient Job wrappers used by result-oriented read-only runs, explicit
   private runs, and ordinary internal composition are never persisted:
   memory-only, no recovery, gone when terminal or on restart. A caller that
@@ -563,12 +656,14 @@ inbound messages durably in `session.pending` — see AGENT_SESSIONS.md).
   ([Mirrors](#mirrors)). Public invoke always persists. Explicit private runs
   require the operator's `enablePrivateJobs` opt-in and omit only the Job
   record, not operation side effects.
-- `VenueJob.completeWith` first checks the output against the schema the
-  job's operation declared when it was admitted; in strict mode a violation
-  fails the job instead of completing it. This covers every completion path,
-  including job-aware adapter overrides.
+- Completing a job (`completeWith`, or `completeIn` and `updateIn` inside a
+  venue transaction) first checks the output against the schema the job's
+  operation declared when it was admitted; in strict mode a violation fails
+  the job instead of completing it. The check is on those verbs, so an
+  adapter completes a job through them: a raw record update that sets
+  `COMPLETE` is not checked.
 
-## Recovery on restart (#214)
+## Recovery on restart
 
 A durable Job is a durable record of an invocation, not a guarantee that its
 adapter's execution survives restart. Rebuilding the record and observing its
@@ -657,6 +752,22 @@ ends ([Remote delegation](#remote-delegation)), and the final flush runs,
 carrying the suspended states.
 
 ## Admission
+
+Admission is three steps. The operation is resolved, its adapter found and its
+caller admitted; then one venue transaction takes the job's id and writes its
+row and entry; then, once that transaction has committed, the live handle is
+registered and the adapter runs. The transaction is the job's own, or a
+caller's that commits its own record of the job with it: a scheduled fire
+commits with its claim, and a remote agent turn's backend job with the turn's
+pointer to it (`JobManager.Prepared`). A transaction that runs again takes a
+new id, and only the one that commits becomes the job's. A lookup by id that
+arrives between the commit and the handle waits for that job's acceptance
+alone, so a job a caller has just listed is always reachable by cancel, pause,
+resume and message delivery. The transaction refuses a deleted account and
+notes the account's generation; the handle is registered only while the
+account is that one, and it is checked again once the handle is registered, so
+a job accepted across a deletion is cancelled and refused. Once registered, a
+failure to start the job fails it.
 
 - **Shutdown gate**: admission closes first in the [shutdown
   sequence](#shutdown), before anything else is stopped.
@@ -756,7 +867,10 @@ Cancellation commits locally and propagates through owned local child hooks
 without waiting for network IO. Grid runs, A2A sends and remote-agent calls
 then attempt backend cancellation once, asynchronously, with their captured
 transport authority. A handle arriving after local cancellation still triggers
-the attempt. A `grid:jobResult` observer does not own the remote execution:
+the attempt. The adapter binds the remote job to the local one before the
+record shows `delegation.remoteId` (`RemoteJobs.accepted`), so a cancellation
+by anyone who can see the remote id is told to the remote venue by the
+cancelling job itself, and shutdown waits for it. A `grid:jobResult` observer does not own the remote execution:
 cancelling that local wait never cancels the remote job. The job's entry
 keeps this distinction (`ownsRemote`) for recovery; a job whose entry does
 not say it owns the remote job gains no cancellation authority.
@@ -848,8 +962,11 @@ and `grid_job_result` find, and that outlasts a restart. A call that is
 already recorded is its own job and needs none.
 
 - The mirror looks like the call. Its record copies `op`, `input` (secrets
-  hidden), `name`, `adapter`, `caller`, `parent` and `created`, and
-  `mirrorOf` names the transient call. It is kept in the call's account.
+  hidden), `name`, `adapter`, `caller`, `parent` and `created`, and is kept
+  in the call's account. Which transient call it stands for is the venue's
+  to know, in the mirror's entry
+  ([The venue's job entries](#the-venues-job-entries)): the record does not
+  say that it is a mirror.
 - It is `STARTED` until the call ends, then takes the call's `status`,
   `output` and `error`. Cancelling the mirror cancels the call with the same
   reason, and cancelling the call settles the mirror.
@@ -874,7 +991,7 @@ pass as an authorization refusal.
 | Direct remote Job rights | `RemoteJobSecurityTest`, `JobAdapterRemoteTest`: every control requires its destination right; grants cannot be retargeted to siblings; owner selection does not impersonate; anonymous mode never borrows a supplied login; venue identity cannot be borrowed; host constraints hold; manage-only acknowledgements expose no records. |
 | Generic invocation | `RemoteJobSecurityTest`, `InvocationAuthorityTest`, `CrossVenueTest`: direct and nested Grid calls cannot turn a read grant into cancellation; dynamic operation references and input constraints still require source invoke authority. |
 | Proxy lifecycle and recovery | `JobAdapterRemoteTest`, `RemoteDelegationTest`, `VenueIdentityProofTest`: one proxy's grant cannot cancel a sibling; result waiters never cancel their targets; late acceptance, refused/unconfirmed cancellation and restart preserve ownership; caller credentials are neither persisted nor invented on recovery. |
-| Streaming disclosure | `JobSseSubscriptionTest`, `JobRoutesTest`: completion during subscription cannot be lost; revoked access or deletion closes the stream without disclosing subsequent results. |
+| Streaming disclosure | `JobSseSubscriptionTest`, `JobRoutesTest`: completion during subscription cannot be lost; revoked access closes the stream without disclosing subsequent results, and deleting an unfinished job ends its stream with the cancellation. |
 
 The default suite runs with `mvn -pl venue -am test`. Cross-component tests marked
 `@IntegrationTest`, including `RemoteJobSecurityTest` and `JobAdapterRemoteTest`,

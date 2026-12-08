@@ -943,6 +943,22 @@ public class HITLAdapterTest {
 			Hitl.answer(id).answer("ok", true).build()));
 	}
 
+	/** Deleting a request's job cancels it first, so the request is not left open with no job to answer. */
+	@Test
+	public void testDeletingAnOpenRequestsJobCancelsTheRequest() {
+		Job job = request(ALICE, Hitl.request("d")
+			.ask(Hitl.approval("ok", "OK?")).build());
+		String id = job.getID().toHexString();
+
+		assertTrue(engine.jobs().deleteJob(job.getID(), ALICE));
+		assertEquals(Status.CANCELLED, job.getStatus());
+		assertNull(engine.jobs().getJobData(job.getID(), ALICE), "the job's record is gone");
+		assertEquals(Hitl.CANCELLED, readRecord(ALICE, id).get(Hitl.STATUS),
+			"the inbox record is cancelled as a cancelled job's is");
+		assertThrows(Exception.class, () -> respond(ALICE,
+			Hitl.answer(id).answer("ok", true).build()));
+	}
+
 	@Test
 	public void testRecoveryRestoresAgentPendingAndCancellationCleanup() {
 		Engine isolated = Engine.createTemp(null);

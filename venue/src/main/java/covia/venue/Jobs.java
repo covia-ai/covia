@@ -15,7 +15,6 @@ import covia.lattice.AccessPolicy;
 import covia.lattice.Namespace;
 import covia.lattice.Owner;
 import covia.lattice.ValuePath;
-import covia.lattice.Workspace;
 
 /**
  * A user's jobs ({@code j/}): job records keyed by job id, each the
@@ -96,17 +95,6 @@ public final class Jobs extends IndexComponent<Blob, ACell>
 	JobRecord create(Blob id, AMap<AString, ACell> record) {
 		ACell before = path(id).getAndUpdate(current -> (current == null) ? record : current);
 		return (before == null) ? at(id) : null;
-	}
-
-	/**
-	 * A job's scratch area ({@code temp}), which reads as absent and refuses
-	 * changes while the job does not exist.
-	 *
-	 * @param id Job id
-	 * @return The job's scratch area
-	 */
-	public Workspace scratch(Blob id) {
-		return at(id).workspace();
 	}
 
 	/**

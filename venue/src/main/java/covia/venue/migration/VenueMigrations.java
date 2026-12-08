@@ -17,7 +17,7 @@ public final class VenueMigrations {
 	private VenueMigrations() {}
 
 	/** The current venue version: the number of {@link #steps}. */
-	public static final long VERSION = 4;
+	public static final long VERSION = 5;
 
 	/**
 	 * The steps, built with the venue's secret store keys, which a part that
@@ -36,6 +36,7 @@ public final class VenueMigrations {
 			new BlobIds(),					// 2 → 3
 			MigrationStep.of(				// 3 → 4
 				new OneCaller(),
-				new JobStates()));
+				new JobStates()),
+			new RecoveryData());			// 4 → 5
 	}
 }
