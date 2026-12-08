@@ -40,7 +40,8 @@ const expires = Date.now() + Number(env('TOKEN_DAYS', '30')) * 86_400_000;
 const venue = await Venue.connect(env('VENUE_URL'), new Ed25519Auth(hexToPrivateKey(env('DEMO_SEED'))));
 const run = (op, input) => venue.operations.run(op, input);
 // The venue returns a bearer once, in the answer to /api/v1/run; a job record
-// read later holds it hidden. SDK 1.30's run() reads the job record, so this
+// read later holds it hidden. SDK 1.30's run() reads the job record
+// (covia-sdk#150), so this
 // calls the route itself.
 const runWaiting = async (operation, input) => {
   const headers = { 'Content-Type': 'application/json' };
