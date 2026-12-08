@@ -306,9 +306,8 @@ jar (`venue-<version>-tests.jar`), which module tests take as a test-scoped
 dependency for shared test support such as `TestTemp`: the Central plugin
 leaves out only whole artifacts. `covia-python`, `covia-python-adapter`,
 `covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents` and
-`covia-kubernetes` (which has its own licence) are not published; the root
-pom's `excludeArtifacts` lists them, and a module is published by taking it off
-that list.
+`covia-kubernetes` are not published; the root pom's `excludeArtifacts` lists
+them, and a module is published by taking it off that list.
 
 The venue modules are loadable modules rather than dependencies of the
 standard venue. Their shaded `-module.jar`s are GitHub Releases artifacts only

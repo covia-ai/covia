@@ -1,12 +1,13 @@
 # Kubernetes adapter
 
-The optional `kubernetes` adapter (module `covia-kubernetes`, under its own
-[licence](../../../covia-kubernetes/LICENSE), not the EPL) lets agents inspect
-and manage workloads on Kubernetes clusters the operator declares. Its
+The optional `kubernetes` adapter (module `covia-kubernetes`) lets agents
+inspect and manage workloads on Kubernetes clusters the operator declares. Its
 settings, operations, authority and refusals are in
 [CONFIG.md](../CONFIG.md#kubernetes-covia-kubernetes), and its abilities in
-[UCAN.md](../UCAN.md). This document is its design: the choices behind those,
-and what it leaves out.
+[UCAN.md](../UCAN.md). Running a venue itself on a cluster, which an agent can
+do with these operations, is in
+[deploy/kubernetes](../../../deploy/kubernetes/README.md). This document is the
+adapter's design: the choices behind those, and what it leaves out.
 
 ## What it does
 
@@ -62,8 +63,10 @@ not the whole Kubernetes API: most other changes are a manifest given to
 - **Secret values never pass through a model.** `secret` generates values in
   the venue, or copies the caller's own Covia secrets, straight into a Secret,
   and reports only each key's size and source. For an Ed25519 seed it also
-  reports the DID the seed gives; the seed is in the form a venue's `seed`
-  setting takes, so an agent can give a new venue an identity it never sees.
+  reports the DID the seed gives. A venue can read its `seed` from a mounted
+  Secret
+  ([deploy/kubernetes](../../../deploy/kubernetes/README.md#where-the-venues-identity-lives)),
+  so an agent can deploy a venue whose identity it never sees.
   - The cluster is the only store. Nothing is kept in the venue, so there is
     one copy to rotate or revoke.
   - A caller may copy only their own secrets, because a value written to a
