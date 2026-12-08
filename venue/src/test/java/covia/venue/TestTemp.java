@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 
+import convex.core.util.Shutdown;
 import convex.etch.EtchStore;
 
 /**
@@ -35,10 +36,14 @@ import convex.etch.EtchStore;
  * beside a store.
  *
  * <p>Everything lives under one directory per test JVM,
- * {@code <java.io.tmpdir>/covia-tests/run-<pid>-<start>}. The JVM deletes it
- * at exit as far as it can. Whatever survives, a still-mapped file or a killed
- * JVM's run, is removed by the next test JVM, which deletes the run
- * directories of processes no longer running.
+ * {@code <java.io.tmpdir>/covia-tests/run-<pid>-<start>}, deleted at exit in
+ * Convex's shutdown sequence at {@link Shutdown#TEMP_FILES}: after the shared
+ * servers close ({@link Shutdown#SERVICE}) and Convex closes their Etch stores
+ * ({@link Shutdown#ETCH}), since Windows cannot delete a file that is still
+ * open. A JVM hook of its own would run concurrently with that sequence and
+ * find stores still open. What a JVM cannot delete, a killed JVM's run or a
+ * store Java 21 still has mapped, is removed by the next test JVM, which
+ * deletes the run directories of processes no longer running.
  */
 public final class TestTemp {
 
@@ -100,7 +105,7 @@ public final class TestTemp {
 				}
 			}
 			Path run = Files.createDirectory(ROOT.resolve(runName(ProcessHandle.current())));
-			Runtime.getRuntime().addShutdownHook(new Thread(() -> delete(run), "TestTemp-cleanup"));
+			Shutdown.addHook(Shutdown.TEMP_FILES, () -> delete(run));
 			return run;
 		} catch (IOException e) {
 			throw new ExceptionInInitializerError(e);
