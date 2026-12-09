@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
 - Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
 - Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).
 - `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
