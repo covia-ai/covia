@@ -51,9 +51,25 @@ public class RequestContext {
 	}
 	private final SessionDelivery sessionDelivery;
 	public SessionDelivery getSessionDelivery() { return sessionDelivery; }
+
+	/**
+	 * Whether the venue itself chose the session this request names, rather
+	 * than its caller: a channel binding naming the session it keeps for a
+	 * conversation, whose members it has authenticated. Such a request may add
+	 * to that session whoever its sender is; any other caller must be one of
+	 * the session's parties (AGENT_SESSIONS.md §2.1, security#52). Set only
+	 * in-process, never from a request. A call into another principal's
+	 * authority does not keep it.
+	 */
+	private final boolean venueSession;
+	public boolean isVenueSession() { return venueSession; }
+	public RequestContext withVenueSession() {
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation,
+			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, true, carried, origin, caller, scopeSource);
+	}
 	public RequestContext withSessionDelivery(SessionDelivery delivery) {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation,
-			invocationInput, gate, gateEvaluation, job, cycle, delivery, carried, origin, caller, scopeSource);
+			invocationInput, gate, gateEvaluation, job, cycle, delivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/** The request's origin: the principal it authenticated as where it
@@ -88,7 +104,7 @@ public class RequestContext {
 	RequestContext withoutOrigin() {
 		if (origin == null) return this;
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation,
-			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, null, caller, scopeSource);
+			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, null, caller, scopeSource);
 	}
 
 	/** This context with the principal that acts in it as its origin: a
@@ -98,7 +114,7 @@ public class RequestContext {
 		AString did = authority.getDID();
 		if (did == null || did.equals(origin)) return this;
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation,
-			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, did, caller, scopeSource);
+			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, did, caller, scopeSource);
 	}
 
 	/**
@@ -122,7 +138,7 @@ public class RequestContext {
 	public AMap<AString, ACell> getAuthentication() { return (carried == null) ? null : carried.authentication(); }
 	RequestContext withAuthentication(AMap<AString, ACell> authentication) {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation,
-			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, Carried.of(authentication, getRoute()), origin, caller, scopeSource);
+			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, Carried.of(authentication, getRoute()), origin, caller, scopeSource);
 	}
 
 	/** Most entries a route holds; past it, steps after the first {@link #ROUTE_HEAD} fold into one {@link #ROUTE_ELIDED} entry. */
@@ -193,7 +209,7 @@ public class RequestContext {
 	/** This context with {@code route} as its route, or none for null: work that carries a request on keeps its route. */
 	RequestContext withRoute(AVector<ACell> route) {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation,
-			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, Carried.of(getAuthentication(), route), origin, caller, scopeSource);
+			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, Carried.of(getAuthentication(), route), origin, caller, scopeSource);
 	}
 
 	/** {@code route} with {@code step} added, folded to {@link #ROUTE_MAX} entries. */
@@ -301,7 +317,7 @@ public class RequestContext {
 	 */
 	private RequestContext(Authority authority, AString origin) {
 		this(authority, new ExecutionScope(authority.getUserDID(), null, null, null, null, -1L, null),
-			null, null, null, null, null, false, null, null, null,
+			null, null, null, null, null, false, null, null, null, false,
 			(origin == null) ? null : Carried.of(null, Vectors.of(directRecord(origin))),
 			origin, null, null);
 	}
@@ -337,11 +353,12 @@ public class RequestContext {
 			AVector<ACell> rawUcans, AString op,
 			java.util.concurrent.atomic.AtomicBoolean cancellation,
 			ACell invocationInput, CapabilityGate gate, boolean gateEvaluation, Job job,
-			AgentEvents.Cycle cycle, SessionDelivery sessionDelivery, Carried carried,
+			AgentEvents.Cycle cycle, SessionDelivery sessionDelivery, boolean venueSession, Carried carried,
 			AString origin, AString caller, ScopeSource scopeSource) {
 		this.caller = caller;
 		this.scopeSource = scopeSource;
 		this.sessionDelivery = sessionDelivery;
+		this.venueSession = venueSession;
 		this.carried = carried;
 		this.origin = origin;
 		this.authority = authority;
@@ -374,7 +391,7 @@ public class RequestContext {
 
 	private RequestContext withExecutionScope(ExecutionScope scope) {
 		return new RequestContext(authority, scope, rawUcans, op, cancellation,
-			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+			invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -456,7 +473,7 @@ public class RequestContext {
 	 * CAD3-signed tokens directly are implicitly trusted by construction.</p>
 	 */
 	public RequestContext withProofs(AVector<ACell> proofs) {
-		return new RequestContext(authority.withProofs(proofs), executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority.withProofs(proofs), executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -469,7 +486,7 @@ public class RequestContext {
 	 * authority's frame this way.
 	 */
 	RequestContext actingAs(RequestContext principal) {
-		return new RequestContext(principal.authority, executionScope, null, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, null, origin, caller, principal.scopeSource);
+		return new RequestContext(principal.authority, executionScope, null, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, null, origin, caller, principal.scopeSource);
 	}
 
 	/**
@@ -489,7 +506,7 @@ public class RequestContext {
 	 */
 	RequestContext calledFrom(RequestContext invoker) {
 		return new RequestContext(authority, executionScope, null, null, invoker.cancellation, null, null,
-			invoker.gateEvaluation, invoker.job, null, null, Carried.of(null, invoker.getRoute()),
+			invoker.gateEvaluation, invoker.job, null, null, false, Carried.of(null, invoker.getRoute()),
 			invoker.origin, invoker.getAuthorityDID(), scopeSource);
 	}
 
@@ -497,7 +514,7 @@ public class RequestContext {
 	 * in it kept ({@link Engine#stateOf(RequestContext)}): nobody is present in it. */
 	RequestContext calledBy(AString caller) {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate,
-			gateEvaluation, job, cycle, sessionDelivery, carried, null, caller, scopeSource);
+			gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, null, caller, scopeSource);
 	}
 
 	/**
@@ -523,7 +540,7 @@ public class RequestContext {
 	 * that reads them directly finds an unrestricted scope.
 	 */
 	RequestContext readingScope(ScopeSource source) {
-		return new RequestContext(authority.withGrantScope(Vectors.empty()), executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, source);
+		return new RequestContext(authority.withGrantScope(Vectors.empty()), executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, source);
 	}
 
 	/**
@@ -648,7 +665,7 @@ public class RequestContext {
 	 * context may do, use {@link #narrowedTo}.</p>
 	 */
 	public RequestContext withCaps(AVector<ACell> caps) {
-		return new RequestContext(authority.withGrantScope(CapabilityChecker.inAgent(caps, getAgentId())), executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, null);
+		return new RequestContext(authority.withGrantScope(CapabilityChecker.inAgent(caps, getAgentId())), executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, null);
 	}
 
 	/**
@@ -678,7 +695,7 @@ public class RequestContext {
 	 * durable Job id may remain the temp scope of an internal sub-invocation.
 	 */
 	public RequestContext withJob(Job job) {
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -734,7 +751,7 @@ public class RequestContext {
 	 * (#211): {@code {"with": "v/ops/getmine", "can": "invoke"}}.
 	 */
 	public RequestContext withOp(AString op) {
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -755,7 +772,7 @@ public class RequestContext {
 	 * evaluator treat gated grants as unable to authorise (fail-closed).
 	 */
 	public RequestContext withInvocation(ACell invocationInput, CapabilityGate gate) {
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/** A gate evaluator that runs no gate and counts each as passing ({@link #withGatesPending}). */
@@ -769,7 +786,7 @@ public class RequestContext {
 	 */
 	RequestContext withGatesPending() {
 		if (gateEvaluation) return this;
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, GATES_PENDING, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, GATES_PENDING, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -789,7 +806,7 @@ public class RequestContext {
 		}
 		Authority gateAuthority = authority.withGrantScope(grants).withProofs(null);
 		return new RequestContext(gateAuthority, executionScope,
-			null, gateOp, cancellation, null, null, true, job, cycle, null, null, null, null, null);
+			null, gateOp, cancellation, null, null, true, job, cycle, null, false, null, null, null, null);
 	}
 
 	/**
@@ -800,7 +817,7 @@ public class RequestContext {
 	 */
 	RequestContext asGateEvaluation(AString gateOp) {
 		return new RequestContext(authority, executionScope, null, gateOp, cancellation, null, null, true, job, null,
-			null, null, null, null, scopeSource);
+			null, false, null, null, null, scopeSource);
 	}
 
 	boolean isGateEvaluation() {
@@ -814,7 +831,7 @@ public class RequestContext {
 	 * stop the running transition thread by itself.
 	 */
 	public RequestContext withCancellation(java.util.concurrent.atomic.AtomicBoolean cancellation) {
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -832,7 +849,7 @@ public class RequestContext {
 	 * signal; the transition adapter opens its {@code CycleRecord} on it.
 	 */
 	public RequestContext withCycle(AgentEvents.Cycle cycle) {
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
@@ -962,7 +979,7 @@ public class RequestContext {
 	 * forwarding — the parsed {@link #getProofs() proofs} cannot be re-signed.
 	 */
 	public RequestContext withRawUcans(AVector<ACell> rawUcans) {
-		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, carried, origin, caller, scopeSource);
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**

@@ -159,7 +159,12 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 *  Selects which index {@link #setThreadWakeTime} writes the wakeTime into. */
 	public enum ThreadKind { SESSION, TASK }
 	/** Result of an atomic session intake mutation; MISSING when the agent, or the session, is not there to take it. */
-	public enum SessionIntake { APPLIED, MISSING, LOADS_ON_EXISTING }
+	/**
+	 * What a session intake did. {@code NOT_A_PARTY}: the session exists, but
+	 * the caller who named it may not add to it ({@link #mayAddTo}); a caller
+	 * is told only that the session is unknown, as for one that does not exist.
+	 */
+	public enum SessionIntake { APPLIED, MISSING, LOADS_ON_EXISTING, NOT_A_PARTY }
 
 	private final AString owner;
 	private final AString agentId;
@@ -457,15 +462,50 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * record changes.
 	 */
 	public SessionIntake addTaskInSession(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, Blob taskId, ACell taskData) {
-		return intakeSession(sid, caller, initialLoads, true, draft -> draft.tasks().add(taskId, taskData));
+			AMap<AString, ACell> initialLoads, Blob taskId, ACell taskData,
+			boolean createIfMissing, java.util.function.Predicate<AString> actsFor) {
+		return intakeSession(sid, caller, initialLoads, createIfMissing, actsFor,
+			draft -> draft.tasks().add(taskId, taskData));
 	}
 
-	/** Atomically creates/reuses a session and appends one pending envelope. */
+	/**
+	 * Atomically creates/reuses a session and appends one pending envelope.
+	 *
+	 * @param actsFor for a caller that named the session, whether it acts for a
+	 *        given principal ({@code Engine.actsFor}), which decides whether it
+	 *        may add to an existing session ({@link #mayAddTo}); null where the
+	 *        venue chose the session, such as a binding's conversation or the
+	 *        delivery of an answer to the session that asked
+	 */
 	public SessionIntake appendSessionPending(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, ACell envelope, boolean createIfMissing) {
-		return intakeSession(sid, caller, initialLoads, createIfMissing,
+			AMap<AString, ACell> initialLoads, ACell envelope, boolean createIfMissing,
+			java.util.function.Predicate<AString> actsFor) {
+		return intakeSession(sid, caller, initialLoads, createIfMissing, actsFor,
 			draft -> draft.session(sid).appendPending(envelope));
+	}
+
+	/**
+	 * Whether a caller that named session {@code sid} may add to it
+	 * (security#52): it acts for one of the session's {@code parties}, who
+	 * started it, for the agent's owner or controller, or for the agent itself,
+	 * acting for as admission means it ({@code Engine.actsFor}: a principal
+	 * itself, or an agent whose controller chain leads to it). Admission to the
+	 * agent decides who may ask it at all; this decides whose conversation a
+	 * request joins. False for a session that does not exist.
+	 *
+	 * @param actsFor whether the caller acts for a given principal
+	 */
+	public boolean mayAddTo(Blob sid, java.util.function.Predicate<AString> actsFor) {
+		return mayAddToSession(sessions().get(sid), actsFor);
+	}
+
+	/** As {@link #mayAddTo(Blob, java.util.function.Predicate)}, for a stored session value. */
+	private boolean mayAddToSession(ACell session, java.util.function.Predicate<AString> actsFor) {
+		if (!(session instanceof AMap<?, ?>)) return false;
+		if (actsFor.test(owner) || actsFor.test(getController())) return true;
+		if (owner != null && agentId != null
+				&& actsFor.test(covia.grid.Principals.agentDID(owner, agentId))) return true;
+		return Session.anyParty(session, actsFor);
 	}
 
 	/**
@@ -475,11 +515,12 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 */
 	private SessionIntake intakeSession(Blob sid, AString caller,
 			AMap<AString, ACell> initialLoads, boolean create,
-			java.util.function.Consumer<Agent> change) {
+			java.util.function.Predicate<AString> actsFor, java.util.function.Consumer<Agent> change) {
 		return Records.ifPresent(this, () -> transact(draft -> {
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return SessionIntake.MISSING;
 			Sessions sessions = draft.sessions();
 			ACell raw = sessions.get(sid);
+			if (raw != null && actsFor != null && !draft.mayAddToSession(raw, actsFor)) return SessionIntake.NOT_A_PARTY;
 			if (raw != null && initialLoads != null) return SessionIntake.LOADS_ON_EXISTING;
 			if (raw == null) {
 				if (!create) return SessionIntake.MISSING;

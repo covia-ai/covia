@@ -299,6 +299,98 @@ public class AgentAdapterTest {
 		assertRequestDenied(bob, address);
 	}
 
+	/** Starts a request in a new session as {@code caller} and returns the session's id. */
+	private Blob sessionStartedBy(RequestContext caller, AString address) {
+		Job started = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "mine")), caller);
+		started.awaitResult(5000);
+		Blob sid = Ids.stored(started.getData().get(Fields.SESSION_ID));
+		assertNotNull(sid, "the request names the session it started");
+		return sid;
+	}
+
+	/** Runs {@code op} in session {@code sid} as {@code caller}; returns the Job, finished. */
+	private Job inSession(String op, RequestContext caller, AString address, Blob sid) {
+		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, address,
+			Fields.SESSION_ID, Strings.create(sid.toHexString()));
+		input = op.equals("request") ? input.assoc(Fields.INPUT, Maps.of("ask", "join"))
+			: input.assoc(Fields.MESSAGE, Strings.create("join"));
+		Job job = engine.jobs().invokeOperation("v/ops/agent/" + op, input, caller);
+		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	private void assertUnknownSession(Job job, String what) {
+		assertEquals(Status.FAILED, job.getStatus(), what);
+		assertEquals(AgentAdapter.UNKNOWN_SESSION_CODE, job.getErrorCode(), what + ": " + job.getErrorMessage());
+	}
+
+	/**
+	 * security#52: admission decides who may ask the agent; a session belongs to
+	 * the principal who started it. Another admitted caller who knows the id
+	 * cannot add to it by request or message, and is told only that the session
+	 * is unknown, as for one that does not exist. Its starter, the agent's owner
+	 * and the agent itself may.
+	 */
+	@Test
+	public void testAdmittedCallerCannotJoinAnotherAskersSession() {
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString carolDID = Strings.create(ALICE_DID + "-carol");
+		RequestContext carol = RequestContext.of(carolDID);
+		AString address = createTaskAgentAs(RequestContext.of(ALICE_DID), "two-askers",
+			Vectors.of(BOB_DID, carolDID));
+		Blob bobs = sessionStartedBy(bob, address);
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("two-askers"));
+		long turns = RT.ensureLong(RT.getIn(agent.session(bobs).getRecord(), "meta", "turns")).longValue();
+
+		for (String op : new String[] {"request", "message"}) {
+			assertUnknownSession(inSession(op, carol, address, bobs), "carol " + op);
+		}
+		assertFalse(agent.mayAddTo(bobs, named -> engine.actsFor(carolDID, named)));
+		assertEquals(turns, RT.ensureLong(RT.getIn(agent.session(bobs).getRecord(), "meta", "turns")).longValue(),
+			"nothing of carol's reached bob's conversation");
+		// The refusal reads as chat's for a session that does not exist.
+		Blob unknown = Blob.createRandom(new java.util.Random(52), 16);
+		assertEquals(inSession("chat", carol, address, unknown).getErrorMessage().replace(unknown.toHexString(), "ID"),
+			inSession("request", carol, address, bobs).getErrorMessage().replace(bobs.toHexString(), "ID"));
+
+		assertEquals(Status.COMPLETE, inSession("request", bob, address, bobs).getStatus(), "bob continues his own");
+		assertEquals(Status.COMPLETE, inSession("request", RequestContext.of(ALICE_DID), address, bobs).getStatus(),
+			"the owner may add to any of its agent's sessions");
+		AString itself = covia.grid.Principals.agentDID(ALICE_DID, Strings.create("two-askers"));
+		assertTrue(agent.mayAddTo(bobs, named -> engine.actsFor(itself, named)), "so may the agent itself");
+
+		// What acts for a party may, as admission means it: bob's own agent, not an agent-shaped DID with no record.
+		AString helper = Strings.create("session-helper");
+		engine.getVenueState().users().ensure(BOB_DID).agents().create(helper, null, null, null, BOB_DID);
+		assertEquals(Status.COMPLETE, inSession("request",
+			engine.context(BOB_DID, covia.grid.Principals.agentDID(BOB_DID, helper)), address, bobs).getStatus(),
+			"bob's agent acts for bob");
+		assertFalse(agent.mayAddTo(bobs, named -> engine.actsFor(
+			covia.grid.Principals.agentDID(BOB_DID, Strings.create("unrecorded")), named)),
+			"an agent-shaped DID with no record acts for no one");
+		assertEquals(Status.COMPLETE, inSession("message", carol, address, sessionStartedBy(carol, address)).getStatus(),
+			"carol has sessions of her own");
+	}
+
+	/**
+	 * A channel binding chooses the session from its own conversation map, so
+	 * whoever in the conversation sent a message may add to it, not only who
+	 * started it (an open binding's unlisted senders are the public principal).
+	 */
+	@Test
+	public void testVenueChosenSessionTakesAnySender() {
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString carolDID = Strings.create(ALICE_DID + "-carol");
+		AString address = createTaskAgentAs(RequestContext.of(ALICE_DID), "shared-chat",
+			Vectors.of(BOB_DID, carolDID));
+		Blob bobs = sessionStartedBy(bob, address);
+		assertUnknownSession(inSession("request", RequestContext.of(carolDID), address, bobs), "as a caller");
+		assertEquals(Status.COMPLETE,
+			inSession("request", RequestContext.of(carolDID).withVenueSession(), address, bobs).getStatus(),
+			"as the binding's conversation");
+	}
+
 	@Test
 	public void testAdmissionAllowlistAdmitsWhatActsForEachPrincipal() {
 		RequestContext bob = RequestContext.of(BOB_DID);

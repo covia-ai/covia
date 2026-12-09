@@ -22,6 +22,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- **Breaking:** an agent session belongs to who started it. A caller that names a session (`sessionId`, A2A `contextId`) must act for one of its `parties`, the agent's owner or controller, or the agent itself, as admission means acting for; any other admitted caller gets `agent:unknown-session`, as for a session that does not exist (security#52). A channel binding's conversation still takes every sender it admits.
 - An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
 - A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
