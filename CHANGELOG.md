@@ -34,6 +34,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.
 - `skill_load` or `context_load` of a key declared when the session was created leaves the declared entry in place, answering that it is pinned, so `context_unload` can no longer remove it afterwards.
 - `user:list` (and `GET /users`) no longer fails as a whole when a user is deleted while it runs, and `user:info` on a user deleted during the call answers not found (#756).
 - `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
