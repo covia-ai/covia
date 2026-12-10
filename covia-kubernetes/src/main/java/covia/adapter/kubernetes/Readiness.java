@@ -3,6 +3,7 @@ package covia.adapter.kubernetes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import convex.core.data.ACell;
 import convex.core.data.AString;
@@ -266,6 +267,30 @@ final class Readiness {
 		return "phase " + (phase == null ? "unknown" : phase);
 	}
 
+	/**
+	 * Container waiting reasons that do not clear by themselves: a crash loop,
+	 * an image that cannot be pulled, or a container that cannot be created.
+	 */
+	static final Set<String> STUCK_WAITING = Set.of("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull",
+		"ErrImageNeverPull", "InvalidImageName", "CreateContainerConfigError", "CreateContainerError", "RunContainerError");
+
+	/**
+	 * Why a pod is failing outright, as {@link #podProblem} says it, or null
+	 * when it is not: a container, init containers included, waiting for a
+	 * reason that does not clear by itself. A pod still being scheduled or
+	 * started is not failing outright, however long it takes.
+	 */
+	static String failingOutright(ACell pod) {
+		for (AString field : List.of(INIT_CONTAINER_STATUSES, KubeFields.CONTAINER_STATUSES)) {
+			AVector<ACell> statuses = RT.ensureVector(RT.getIn(pod, KubeFields.STATUS, field));
+			if (statuses != null) for (long i = 0; i < statuses.count(); i++) {
+				String waiting = str(statuses.get(i), "state", "waiting", "reason");
+				if (waiting != null && STUCK_WAITING.contains(waiting)) return podProblem(pod);
+			}
+		}
+		return null;
+	}
+
 	/** A container that is waiting, or ended other than by completing, in a few words; else null. */
 	private static String containerProblem(String what, ACell s) {
 		String container = str(s, "name");
@@ -296,7 +321,7 @@ final class Readiness {
 	}
 
 	/** {@code " (Reason: message)"} from a condition, or as much of it as it has. */
-	private static String reasonOf(ACell condition) {
+	static String reasonOf(ACell condition) {
 		String reason = str(condition, "reason");
 		String message = str(condition, "message");
 		if (reason == null && message == null) return "";
@@ -310,7 +335,7 @@ final class Readiness {
 
 	static final int MAX_MESSAGE = 200;
 
-	private static String clip(String message) {
+	static String clip(String message) {
 		String m = message.strip();
 		return m.length() > MAX_MESSAGE ? m.substring(0, MAX_MESSAGE) + "…" : m;
 	}
@@ -334,7 +359,7 @@ final class Readiness {
 	private static final AString STATE = Strings.intern("state");
 	private static final AString RUNNING = Strings.intern("running");
 
-	private static ACell at(ACell cell, String... path) {
+	static ACell at(ACell cell, String... path) {
 		ACell v = cell;
 		for (String p : path) {
 			if (v == null) return null;
@@ -343,11 +368,11 @@ final class Readiness {
 		return v;
 	}
 
-	private static String str(ACell cell, String... path) {
+	static String str(ACell cell, String... path) {
 		return Manifests.str(at(cell, path));
 	}
 
-	private static long num(ACell cell, long absent, String... path) {
+	static long num(ACell cell, long absent, String... path) {
 		ACell v = at(cell, path);
 		return v instanceof CVMLong n ? n.longValue() : absent;
 	}

@@ -1,0 +1,16 @@
+{
+	"name": "kubernetes-monitoring",
+	"description": "Review a cluster's health, on a schedule or when asked: how to read the findings, raise each once, and decide what to fix or report. Load to watch over a cluster.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Watching over a Kubernetes cluster\nOn first meeting a cluster, call overview once and note its extensions and `managers`: they tell you what tooling runs there and who else changes it.\n\nA review is one call: health. It judges every object you may read from its state, as Kubernetes' own controllers do, so a fault is listed in every review until it is fixed. `since` bounds only the past: restarts and Warning events. Set it to the time since your last review, such as `since: \"15m\"` for reviews every 15 minutes.\n- problems: act on these.\n- inProgress: rolling out or starting. Each becomes a problem after 10 minutes, so leave it unless the next review still lists it.\n- warnings: what the cluster recorded going wrong lately. Most repeat a listed problem; one with no problem behind it is history, worth raising only if it keeps recurring.\n- unchecked: what could not be read. Never call it healthy; say it was not checked.\n- checked: how much was covered. A clean review says so.\n\nRaise each problem once. Compare with what you have already reported in this conversation, and report what is new, what is resolved, and what has grown worse.\n\nFind the cause with the troubleshooting skill before changing anything. Fix it yourself only when the fix is within what you look after and loses nothing, such as re-applying a known-good manifest; otherwise report what you found and recommend, and ask. Never delete a claim or scale a StatefulSet to zero to clear a finding.\n\nCommon findings:\n- A node not ready or under pressure: list `{kind: \"pods\", allNamespaces: true, fieldSelector: \"spec.nodeName=<node>\"}` shows what ran there. Cordoned is often deliberate maintenance: report it, do not undo it.\n- Restarts: the reason says why. OOMKilled is a memory limit too low or a leak; for Error, logs `{pod, previous: true}` shows the run that died.\n- A Service with no ready endpoints is an outage for whatever uses it: report it first.\n- A failed Job of a CronJob: the next run may succeed; report repeated failures.\n- A claim waiting for a volume: its storage class's provisioner is failing; list events for the claim."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/kubernetes/health",
+			"v/ops/kubernetes/overview",
+			"v/ops/kubernetes/list",
+			"v/ops/kubernetes/logs"
+		]
+	}
+}

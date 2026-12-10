@@ -146,6 +146,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	/** Inside an agent's default tool-call limit (five minutes), so a default wait answers within the call. */
 	static final long DEFAULT_WAIT_SECONDS = 240;
 	static final long MAX_WAIT_SECONDS = 3600;
+	/** How far back health looks for restarts and Warning events by default: the cluster's default event lifetime. */
+	static final long DEFAULT_SINCE_SECONDS = 3600;
 	/** Most pods a failed or timed-out wait describes. */
 	static final int MAX_PODS_DESCRIBED = 5;
 
@@ -163,6 +165,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	static final List<String> SCALE_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion", "replicas");
 	static final List<String> RESTART_FIELDS = List.of("cluster", "kind", "name", "namespace");
 	static final List<String> WAIT_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion", "for", "timeout");
+	static final List<String> OVERVIEW_FIELDS = List.of("cluster", "namespace", "allNamespaces");
+	static final List<String> HEALTH_FIELDS = List.of("cluster", "namespace", "allNamespaces", "since");
 	/** Kinds {@code restart} replaces the pods of, all in the {@code apps} group. */
 	private static final Set<String> RESTARTABLE = Set.of("Deployment", "StatefulSet", "DaemonSet");
 
@@ -172,7 +176,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		"Job", "ReplicationController", "Service");
 
 	/** The skill family under {@code v/skills/kubernetes}: the entry skill first, which opens the rest. */
-	static final List<String> SKILLS = List.of("kubernetes", "kubernetes-deploy", "kubernetes-troubleshoot",
+	static final List<String> SKILLS = List.of("kubernetes", "kubernetes-deploy", "kubernetes-troubleshoot", "kubernetes-monitoring",
 		"kubernetes-operations", "kubernetes-secrets", "kubernetes-networking", "kubernetes-venue");
 	static final String SKILLSET = "kubernetes";
 	private static final String SKILL_RESOURCES = "/adapters/kubernetes/skills/";
@@ -188,13 +192,13 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	public String getDescription() {
 		return "Inspects and manages workloads on the Kubernetes clusters the venue operator has declared: "
 			+ "discover kinds, get and list objects, read pod logs, apply manifests, delete objects, "
-			+ "scale and restart workloads, and wait until they are ready.";
+			+ "scale and restart workloads, wait until they are ready, and survey a cluster for what it runs and what is wrong.";
 	}
 
 	@Override
 	protected void installAssets() {
 		for (String op : List.of("clusters", "resources", "get", "list", "logs", "apply", "delete", "secret",
-				"scale", "restart", "wait")) {
+				"scale", "restart", "wait", "overview", "health")) {
 			installAsset("kubernetes/" + op, "/adapters/kubernetes/" + op + ".json");
 		}
 		// The entry skill is installed at its family path and the root/ mirror from the same
@@ -264,6 +268,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			case "scale" -> in -> scale(ctx, in);
 			case "restart" -> in -> restart(ctx, in);
 			case "wait" -> in -> waitUntil(ctx, in);
+			case "overview" -> in -> overview(ctx, in);
+			case "health" -> in -> health(ctx, in);
 			default -> throw new UnsupportedException("Unsupported Kubernetes operation: " + op);
 		};
 		return CompletableFuture.supplyAsync(() -> work.apply(input), VIRTUAL_EXECUTOR);
@@ -997,6 +1003,152 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		if (problems.isEmpty()) return "";
 		String more = notReady > problems.size() ? "; and " + (notReady - problems.size()) + " more" : "";
 		return PODS_NOT_READY.formatted(String.join("; ", problems) + more);
+	}
+
+	/**
+	 * What a cluster looks like to the caller: its nodes, what each namespace
+	 * runs, the API groups installed beyond Kubernetes' own, which tools write
+	 * its workloads, its storage classes and how many problems it has.
+	 */
+	ACell overview(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:overview", input, OVERVIEW_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		Survey.Scope scope = surveyScope(ctx, c, in);
+		ResourceCatalog catalog = c.catalog(ctx, false);
+		Survey survey = Survey.read(ctx, c, catalog, scope);
+		Health.Report report = Health.judge(survey, engine.currentTimestamp().longValue(), DEFAULT_SINCE_SECONDS);
+		AMap<AString, ACell> result = Maps.of(KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.SERVER, Strings.create(c.serverOrigin()));
+		try {
+			String version = c.version(ctx);
+			if (version != null) result = result.assoc(KubeFields.VERSION, Strings.create(version));
+		} catch (CoviaException e) {
+			// The version is an aid: the survey's own reads say whether the cluster answers
+		}
+		// The namespaces read are the rows of the overview's namespace table, so the scope adds only the rest
+		if (scope.wholeCluster()) result = result.assoc(KubeFields.ALL_NAMESPACES, CVMBool.TRUE);
+		if (scope.requested()) result = result.assoc(KubeFields.NAMESPACE, Strings.create(scope.namespaces().get(0)));
+		AMap<AString, ACell> rendered = Overview.render(survey, report, catalog);
+		for (long i = 0; i < rendered.count(); i++) result = result.assoc(rendered.entryAt(i).getKey(), rendered.entryAt(i).getValue());
+		return withUnchecked(result, survey);
+	}
+
+	/**
+	 * What is wrong in a cluster, as far as the caller may see it: problems,
+	 * things still in progress, and Warning events within {@code since}. It
+	 * reports state, so a fault appears on every call until it is fixed.
+	 */
+	ACell health(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:health", input, HEALTH_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		long since = in.has("since") ? seconds(in.raw("since"), BAD_SINCE, 1, Long.MAX_VALUE) : DEFAULT_SINCE_SECONDS;
+		Survey.Scope scope = surveyScope(ctx, c, in);
+		Survey survey = Survey.read(ctx, c, c.catalog(ctx, false), scope);
+		long now = engine.currentTimestamp().longValue();
+		Health.Report report = Health.judge(survey, now, since);
+
+		AMap<AString, ACell> result = withScope(Maps.of(KubeFields.CLUSTER, Strings.create(c.spec.name())), scope);
+		AMap<AString, ACell> checked = Maps.empty();
+		List<String> counted = new ArrayList<>();
+		for (var e : report.checked().entrySet()) {
+			checked = checked.assoc(Strings.create(e.getKey()), CVMLong.create(e.getValue()));
+			counted.add(e.getValue() + " " + e.getKey());
+		}
+		AVector<ACell> problems = Vectors.empty();
+		for (Health.Finding f : report.at(Health.Level.PROBLEM)) problems = problems.conj(f.toCell());
+		AVector<ACell> inProgress = Vectors.empty();
+		for (Health.Finding f : report.at(Health.Level.IN_PROGRESS)) inProgress = inProgress.conj(f.toCell());
+		AVector<ACell> warnings = Vectors.empty();
+		for (Health.Warning w : report.warnings()) warnings = warnings.conj(w.toCell());
+		result = result.assoc(KubeFields.CHECKED_AT, Strings.create(Instant.ofEpochMilli(now).toString()))
+			.assoc(KubeFields.SINCE, Strings.create(duration(since)))
+			.assoc(KubeFields.CHECKED, checked)
+			.assoc(KubeFields.PROBLEMS, problems)
+			.assoc(KubeFields.IN_PROGRESS, inProgress)
+			.assoc(KubeFields.WARNINGS, warnings);
+		StringBuilder note = new StringBuilder();
+		if (problems.isEmpty() && inProgress.isEmpty()) {
+			String last = counted.remove(counted.size() - 1);
+			note.append(Health.NOTE_NONE.formatted(String.join(", ", counted) + " and " + last));
+		}
+		if (report.warningTotal() > report.warnings().size()) {
+			note.append(Health.NOTE_MORE_WARNINGS.formatted(report.warnings().size(), report.warningTotal()));
+		}
+		if (!survey.unchecked().isEmpty()) note.append(Health.NOTE_UNCHECKED);
+		if (!note.isEmpty()) result = result.assoc(KubeFields.NOTE, Strings.create(note.toString().strip()));
+		return withUnchecked(result, survey);
+	}
+
+	/**
+	 * Where a survey reads, once the caller may read there: the namespace
+	 * asked for; else the whole cluster for a caller who may read it all;
+	 * else every namespace the caller may read within the allow-list.
+	 */
+	private Survey.Scope surveyScope(RequestContext ctx, KubeClient c, KubeInput in) {
+		String requested = in.string("namespace");
+		boolean all = in.flag("allNamespaces") || "*".equals(requested) || "all".equalsIgnoreCase(String.valueOf(requested));
+		boolean clusterRead = c.spec.reachesClusterScope() && may(ctx, c, null, ABILITY_READ);
+		String refusal = clusterRead ? null : !c.spec.reachesClusterScope()
+			? Survey.CLUSTER_LIMITED.formatted(c.spec.name(), c.spec.namespaces())
+			: Survey.NO_CLUSTER_GRANT.formatted(c.spec.name());
+		if (requested != null && !all) {
+			checkNamespace(requested);
+			require(ctx, c, requested, ABILITY_READ);
+			if (!c.spec.allows(requested)) {
+				throw new ForbiddenException(NAMESPACE_OUT_OF_REACH.formatted(c.spec.name(), c.spec.namespaces(), requested));
+			}
+			return Survey.Scope.namespace(requested, refusal);
+		}
+		if (clusterRead) return Survey.Scope.cluster();
+		List<String> candidates = c.spec.namespaces().isEmpty() ? clusterNamespaces(ctx, c) : c.spec.namespaces();
+		List<String> readable = new ArrayList<>();
+		for (String ns : candidates) {
+			if (c.spec.allows(ns) && may(ctx, c, ns, ABILITY_READ)) readable.add(ns);
+		}
+		if (readable.isEmpty()) require(ctx, c, null, ABILITY_READ);
+		return Survey.Scope.namespaces(readable, refusal);
+	}
+
+	/**
+	 * The names of the cluster's namespaces, read with the venue's account to
+	 * find those a caller may read; the default namespace alone when the
+	 * cluster does not let the venue list them.
+	 */
+	private static List<String> clusterNamespaces(RequestContext ctx, KubeClient c) {
+		ResourceType type = c.resolve(ctx, "Namespace", "v1");
+		List<String> names = new ArrayList<>();
+		String next = null;
+		try {
+			do {
+				ACell page = c.getJson(ctx, type.collectionPath(null),
+					KubeClient.query("limit", Integer.toString(Survey.PAGE), "continue", next), Survey.METADATA_TYPE, "list namespaces");
+				AVector<ACell> items = RT.ensureVector(RT.getIn(page, KubeFields.ITEMS));
+				if (items != null) for (long i = 0; i < items.count(); i++) {
+					String name = Manifests.str(RT.getIn(items.get(i), KubeFields.METADATA, KubeFields.NAME));
+					if (name != null) names.add(name);
+				}
+				next = Manifests.str(RT.getIn(page, KubeFields.METADATA, KubeFields.CONTINUE));
+			} while (next != null);
+		} catch (ForbiddenException refused) {
+			return List.of(c.spec.defaultNamespace());
+		}
+		return names;
+	}
+
+	/** {@code namespace}, {@code namespaces} or {@code allNamespaces: true}, as {@code kubernetes:list} reports where it looked. */
+	private static AMap<AString, ACell> withScope(AMap<AString, ACell> result, Survey.Scope scope) {
+		if (scope.wholeCluster()) return result.assoc(KubeFields.ALL_NAMESPACES, CVMBool.TRUE);
+		if (scope.requested()) return result.assoc(KubeFields.NAMESPACE, Strings.create(scope.namespaces().get(0)));
+		return result.assoc(KubeFields.NAMESPACES, strings(scope.namespaces()));
+	}
+
+	private static AMap<AString, ACell> withUnchecked(AMap<AString, ACell> result, Survey survey) {
+		if (survey.unchecked().isEmpty()) return result;
+		AVector<ACell> v = Vectors.empty();
+		for (Survey.Unchecked u : survey.unchecked()) {
+			v = v.conj(Maps.of(KubeFields.WHAT, Strings.create(u.what()), KubeFields.WHY, Strings.create(u.why())));
+		}
+		return result.assoc(KubeFields.UNCHECKED, v);
 	}
 
 	/**

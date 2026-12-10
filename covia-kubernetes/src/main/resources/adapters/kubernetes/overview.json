@@ -1,0 +1,37 @@
+{
+	"name": "Overview of a Kubernetes cluster",
+	"description": "What a cluster looks like, in one call: its version, its nodes (how many are ready or cordoned, roles, CPU and memory available to pods, kubelet versions), a table of what each namespace runs, the API groups installed beyond Kubernetes' own with their kinds (such as cert-manager, Prometheus Operator, Argo CD or Flux), which tools write its workloads (field managers such as helm, argocd-controller or kubectl, with how many workloads each), its storage classes, and how many problems kubernetes:health finds. Covers everything you may read unless you name a namespace; anything it could not read is listed under unchecked. Start here on a cluster you have not seen.",
+	"operation": {
+		"adapter": "kubernetes:overview",
+		"readOnly": true,
+		"activityLabel": "Surveying a Kubernetes cluster",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"namespace": { "type": "string", "description": "Only this namespace; by default, every namespace you may read" },
+				"allNamespaces": { "type": "boolean", "description": "Every namespace you may read, which is the default" }
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"server": { "type": "string" },
+				"version": { "type": "string" },
+				"allNamespaces": { "type": "boolean", "description": "Present when the whole cluster was read" },
+				"namespaces": { "type": "object", "description": "A table (columns, rows) with one row per namespace read: how many of each kind it holds, and its problems" },
+				"namespace": { "type": "string", "description": "The one namespace read, when you named it" },
+				"nodes": { "type": "object", "description": "count, ready, cordoned, roles, cpu, memory, kubeletVersions" },
+				"extensions": { "type": "array", "description": "API groups beyond Kubernetes' own: group, kinds" },
+				"managers": { "type": "object", "description": "Field manager -> how many workloads it writes" },
+				"storageClasses": { "type": "array" },
+				"problems": { "type": "integer" },
+				"inProgress": { "type": "integer" },
+				"unchecked": { "type": "array", "description": "What could not be read, and why" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

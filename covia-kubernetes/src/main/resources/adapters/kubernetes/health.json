@@ -1,0 +1,36 @@
+{
+	"name": "Health of a Kubernetes cluster",
+	"description": "What is wrong in a cluster, in one call, judged from each object's state: workloads short of their desired state (with the pods that explain it), pods failing outright (crash loops, images that cannot be pulled) or stuck terminating, failed Jobs, claims whose volume is lost or not provisioned, Services with no ready endpoints, nodes not ready, under pressure or cordoned, and pods restarted within since. Something still rolling out or starting is inProgress for its first 10 minutes, then a problem. Also returns the Warning events within since (default 1h), newest first. It reports state, not changes: a fault appears on every call until it is fixed. Covers everything you may read unless you name a namespace; anything it could not read is listed under unchecked, never counted as healthy. Custom resources are not judged.",
+	"operation": {
+		"adapter": "kubernetes:health",
+		"readOnly": true,
+		"activityLabel": "Checking a Kubernetes cluster",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"namespace": { "type": "string", "description": "Only this namespace; by default, every namespace you may read" },
+				"allNamespaces": { "type": "boolean", "description": "Every namespace you may read, which is the default" },
+				"since": { "description": "How far back to report restarts and Warning events: 15m, 1h, 1d, or seconds; default 1h" }
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"allNamespaces": { "type": "boolean", "description": "Present when the whole cluster was read" },
+				"namespaces": { "type": "array", "items": { "type": "string" }, "description": "The namespaces read, when not the whole cluster" },
+				"namespace": { "type": "string", "description": "The one namespace read, when you named it" },
+				"checkedAt": { "type": "string" },
+				"since": { "type": "string" },
+				"checked": { "type": "object", "description": "How many workloads, jobs, pods, nodes, claims and services were judged" },
+				"problems": { "type": "array", "description": "kind, namespace, name, owner, problem, for, pods" },
+				"inProgress": { "type": "array", "description": "As problems, for what is still heading towards its desired state" },
+				"warnings": { "type": "array", "description": "Warning events: object, reason, message, count, last" },
+				"unchecked": { "type": "array", "description": "What could not be read, and why" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

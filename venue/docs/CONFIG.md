@@ -3209,7 +3209,7 @@ A call names no namespace to use the cluster's default: the kubeconfig
 context's namespace (or the pod's, in-cluster) when the allow-list admits it,
 else the first allowed namespace, else `default`.
 
-**Authority.** `kubernetes/read` (get, list, logs, kinds, wait) and
+**Authority.** `kubernetes/read` (get, list, logs, kinds, wait, overview, health) and
 `kubernetes/write` (apply, delete, secret, scale, restart) on `<owner>/kubernetes/<cluster>/<namespace>`
 for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
 cluster-wide objects, which also covers every namespace; `kubernetes` covers
@@ -3352,6 +3352,71 @@ can use only one):
   or Pod, a Pod that has run to completion. An object deleted while awaited is
   `NotFoundException`. Each watch lasts at most 50 seconds, within the
   client's read timeout, and a longer wait watches again from where it was.
+- `overview {namespace?, allNamespaces?}` — what a cluster looks like, from
+  one survey of what the caller may read. Without a `namespace` that is the
+  whole cluster for a caller who may read all of it (on a cluster without an
+  allow-list), otherwise each namespace the caller may read within the
+  allow-list; on a cluster without one, those namespaces are found by
+  listing the cluster's with the venue's account. The survey reads nodes,
+  namespaces, storage classes, pods, Services, claims, Warning events,
+  Deployments, StatefulSets, DaemonSets, ReplicaSets (their metadata only),
+  Jobs, CronJobs, EndpointSlices and Ingresses, never Secrets. It reads every
+  list to its end, in pages of 500, up to 5000 objects of a kind in a
+  namespace, eight lists at a time. What it cannot read is listed in
+  `unchecked` as `{what, why}`: a kind the cluster does not serve, a list its
+  RBAC refuses, the cluster-wide kinds when the caller may not read the whole
+  cluster, or a list cut at 5000. The call fails only when nothing could be
+  read. The result has `server`, `version`, the scope (`allNamespaces` or
+  `namespace`), `nodes` (`count`, `ready`, `cordoned`, `roles`, allocatable
+  `cpu` and `memory`, `kubeletVersions`), `namespaces` (a table with a row
+  per namespace counting its Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, pods, Services, Ingresses, claims and problems, null where a kind
+  could not be read), `extensions` (each API group beyond Kubernetes' own,
+  with up to ten of its kinds), `managers` (each field manager that writes
+  Deployments, StatefulSets, DaemonSets or CronJobs, with how many; Kubernetes'
+  own controllers and status or scale writers are left out),
+  `storageClasses`, and the `problems` and `inProgress` counts that `health`
+  gives.
+- `health {namespace?, allNamespaces?, since?}` — what is wrong, from the
+  same survey and scope as `overview`, judged from each object's state, so a
+  fault is reported on every call until it is fixed. `problems` and
+  `inProgress` list `{kind, namespace, name, owner?, problem, for?, pods?}`.
+  Pods are judged with the Deployment (through its ReplicaSets, or their
+  template hash when those were not read), StatefulSet, DaemonSet or Job that
+  owns them, with up to five that explain the finding; `owner` names a
+  controller that was not judged instead. Problems are:
+  - a workload past its progress deadline, or with a pod whose container
+    waits for a reason that does not clear by itself (`CrashLoopBackOff`,
+    `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`,
+    `InvalidImageName`, `CreateContainerConfigError`,
+    `CreateContainerError`, `RunContainerError`);
+  - a pod stuck terminating more than 10 minutes past its grace period;
+  - a failed Job, named with its CronJob, or a running one whose pods cannot
+    run;
+  - a pod of its own that failed (an eviction says why) or fails as above;
+  - a claim whose volume is lost;
+  - a Service whose selector has no ready endpoint;
+  - a node that is not Ready, is under memory, disk or PID pressure, has its
+    network unavailable, or is cordoned;
+  - pods restarted within `since`.
+
+  These are `inProgress` for 10 minutes (Kubernetes' default progress
+  deadline), then problems:
+  - a workload rolling out;
+  - a pod starting or waiting to be scheduled;
+  - a claim waiting for a volume from a storage class that binds at once or
+    does not exist (a class that binds on first use waits for a pod, which is
+    judged itself);
+  - a LoadBalancer waiting for an address.
+
+  The 10 minutes count from the longest-unready pod, a Deployment's last
+  progress, or the object's creation. `warnings` are the newest 50 Warning
+  events last seen within `since` (from `series.lastObservedTime`,
+  `lastTimestamp` or `eventTime`), each `{object, reason, message, count,
+  last}`. `since` is a duration or seconds, default 1 hour, the cluster's
+  default event lifetime. `checked` counts the workloads, jobs, pods, nodes,
+  claims and services judged, and `checkedAt` is the venue's time. Custom
+  resources are not judged.
 
 Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
 `deploy`, `deployments`, `deployments.apps`) and a name may carry its kind
@@ -3369,8 +3434,8 @@ apply), 400 and 422 `InvalidInputException`, 429 and 5xx or an unreachable
 server `UnavailableException`. The module ships a family of agent skills at
 `v/skills/kubernetes`: `kubernetes`, also at `v/skills/root/kubernetes` so
 general agents see it, which opens `kubernetes-deploy`,
-`kubernetes-troubleshoot`, `kubernetes-operations`, `kubernetes-secrets`,
-`kubernetes-networking` and `kubernetes-venue`.
+`kubernetes-troubleshoot`, `kubernetes-monitoring`, `kubernetes-operations`,
+`kubernetes-secrets`, `kubernetes-networking` and `kubernetes-venue`.
 
 ## Agent-visible effective configuration
 

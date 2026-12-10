@@ -11,11 +11,12 @@ adapter's design: the choices behind those, and what it leaves out.
 
 ## What it does
 
-Agents do kubectl's everyday work through eleven operations: find what a
-cluster serves (`clusters`, `resources`), read it (`get`, `list`, `logs`),
-change it (`apply`, `delete`), run workloads (`scale`, `restart`), wait for
-a change to take effect (`wait`) and put credentials into it (`secret`). It
-is not the whole Kubernetes API: most other changes are a manifest given to
+Agents do kubectl's everyday work through thirteen operations: find what a
+cluster serves (`clusters`, `resources`), survey what it runs and what is
+wrong in it (`overview`, `health`), read it (`get`, `list`, `logs`), change
+it (`apply`, `delete`), run workloads (`scale`, `restart`), wait for a
+change to take effect (`wait`) and put credentials into it (`secret`). It is
+not the whole Kubernetes API: most other changes are a manifest given to
 `apply`.
 
 ## Design
@@ -77,11 +78,29 @@ is not the whole Kubernetes API: most other changes are a manifest given to
   timeout and a longer wait watches again. A wait that fails or times out says
   which of a workload's pods are not ready and why, because "not ready" alone
   would leave an agent three more calls to make.
+- **Review reads state, as Kubernetes' controllers do.** `overview` and
+  `health` share one survey: every list the caller may read, read to its end
+  and judged object by object. Controllers work from state rather than from
+  a stream of changes, because events are best-effort: rate-limited, merged
+  and kept for about an hour. So `health` reports a fault on every call until
+  it is fixed, and an agent reviewing on a schedule compares the findings
+  with what it has already reported; `since` bounds only what is past,
+  restarts and Warning events.
+  - Something on its way to its desired state is in progress, not a problem,
+    until Kubernetes' default progress deadline has passed.
+  - Pods are judged with the workload that owns them, so one broken
+    Deployment is one finding, with the pods that explain it.
+  - A survey never reports what it could not read as healthy: each gap is
+    named, with its reason.
+  - `overview` adds what tells an agent new to a cluster how it is run: the
+    API groups installed beyond Kubernetes' own, from the discovery the
+    adapter already holds, and the field managers that write its workloads,
+    from the cluster's own record of who owns each field.
 - **Skills carry the judgement; operations stay plain.** An operation's
   description says what it does and how it fails. The skill family says when
   to use which, in what order, and what a failure means for the next step:
-  deploying, troubleshooting, day-to-day operations, Secrets, networking and
-  running a venue. General agents see one index line for the entry skill, a
+  deploying, troubleshooting, monitoring, day-to-day operations, Secrets,
+  networking and running a venue. General agents see one index line for the entry skill, a
   topic skill costs nothing until it is loaded, and each declares exactly the
   operations its body teaches, so loading it brings them in.
 - **Secret values never pass through a model.** `secret` generates values in
@@ -117,6 +136,12 @@ is not the whole Kubernetes API: most other changes are a manifest given to
   it (`kubectl auth can-i`) have no operations. An agent re-applies an
   earlier manifest to roll back; the other two need requests that `apply`
   cannot make.
+- **Review is a call.** Nothing watches a cluster or receives its alerts
+  between calls, so an agent learns of a fault at its next review. `health`
+  judges built-in kinds only, since each custom kind would cost another list;
+  `overview` shows which are installed, and `list` and `wait` read them. Nor
+  does it see usage: CPU and memory use, latency and error rates are metrics,
+  which no operation reads.
 - **No exec, attach or port-forward.** An operation is one request with one
   answer, so there is no interactive session or tunnel into a pod, and `logs`
   returns a snapshot rather than a stream.

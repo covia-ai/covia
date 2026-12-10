@@ -29,6 +29,16 @@ final class Text {
 		return sb.toString();
 	}
 
+	/** A length of time as kubectl shows an age, to its largest whole unit: {@code 45s}, {@code 25m}, {@code 3h}, {@code 5d}. */
+	static String age(long seconds) {
+		if (seconds < 120) return seconds + "s";
+		long minutes = seconds / 60;
+		if (minutes < 120) return minutes + "m";
+		long hours = minutes / 60;
+		if (hours < 48) return hours + "h";
+		return hours / 24 + "d";
+	}
+
 	/** The root cause's message, or its type when it has none. */
 	static String rootMessage(Throwable error) {
 		Throwable current = error;

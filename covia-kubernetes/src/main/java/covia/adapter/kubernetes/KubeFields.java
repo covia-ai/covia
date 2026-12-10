@@ -95,4 +95,38 @@ final class KubeFields {
 	static final AString FOR = Strings.intern("for");
 	static final AString MET = Strings.intern("met");
 	static final AString STATE = Strings.intern("state");
+
+	// Overview and health
+	static final AString CHECKED_AT = Strings.intern("checkedAt");
+	static final AString SINCE = Strings.intern("since");
+	static final AString CHECKED = Strings.intern("checked");
+	static final AString PROBLEMS = Strings.intern("problems");
+	static final AString IN_PROGRESS = Strings.intern("inProgress");
+	static final AString WARNINGS = Strings.intern("warnings");
+	static final AString UNCHECKED = Strings.intern("unchecked");
+	static final AString WHAT = Strings.intern("what");
+	static final AString WHY = Strings.intern("why");
+	static final AString OWNER = Strings.intern("owner");
+	static final AString PROBLEM = Strings.intern("problem");
+	static final AString PODS = Strings.intern("pods");
+	static final AString LAST = Strings.intern("last");
+	static final AString NODES = Strings.intern("nodes");
+	static final AString CORDONED = Strings.intern("cordoned");
+	static final AString ROLES = Strings.intern("roles");
+	static final AString CPU = Strings.intern("cpu");
+	static final AString MEMORY = Strings.intern("memory");
+	static final AString KUBELET_VERSIONS = Strings.intern("kubeletVersions");
+	static final AString EXTENSIONS = Strings.intern("extensions");
+	static final AString GROUP = Strings.intern("group");
+	static final AString KINDS = Strings.intern("kinds");
+	static final AString MORE = Strings.intern("more");
+	static final AString MANAGERS = Strings.intern("managers");
+	static final AString STORAGE_CLASSES = Strings.intern("storageClasses");
+	static final AString PROVISIONER = Strings.intern("provisioner");
+	static final AString DEFAULT = Strings.intern("default");
+	static final AString BINDING_MODE = Strings.intern("bindingMode");
+	static final AString WORKLOADS = Strings.intern("workloads");
+	static final AString CLAIMS = Strings.intern("claims");
+	static final AString SERVICES = Strings.intern("services");
+	static final AString JOBS = Strings.intern("jobs");
 }

@@ -124,6 +124,11 @@ final class ResourceCatalog {
 		return version == null ? found : found.atVersion(version);
 	}
 
+	/** The kind named {@code kind} in {@code group} at the version the cluster prefers, or null when it serves none. */
+	ResourceType served(String kind, String group) {
+		return match(kind, group);
+	}
+
 	/** The best type named {@code name} in {@code group} (any group when null): core first, then discovery order. */
 	private ResourceType match(String name, String group) {
 		String n = name.toLowerCase(Locale.ROOT);

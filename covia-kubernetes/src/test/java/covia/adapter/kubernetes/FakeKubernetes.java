@@ -69,8 +69,17 @@ public final class FakeKubernetes implements AutoCloseable {
 		new Kind("", "v1", "events", "Event", true, "ev"),
 		new Kind("", "v1", "namespaces", "Namespace", false, "ns"),
 		new Kind("", "v1", "nodes", "Node", false, "no"),
+		new Kind("", "v1", "persistentvolumeclaims", "PersistentVolumeClaim", true, "pvc"),
 		new Kind("apps", "v1", "deployments", "Deployment", true, "deploy"),
-		new Kind("apps", "v1", "statefulsets", "StatefulSet", true, "sts"));
+		new Kind("apps", "v1", "statefulsets", "StatefulSet", true, "sts"),
+		new Kind("apps", "v1", "daemonsets", "DaemonSet", true, "ds"),
+		new Kind("apps", "v1", "replicasets", "ReplicaSet", true, "rs"),
+		new Kind("batch", "v1", "jobs", "Job", true),
+		new Kind("batch", "v1", "cronjobs", "CronJob", true, "cj"),
+		new Kind("discovery.k8s.io", "v1", "endpointslices", "EndpointSlice", true),
+		new Kind("networking.k8s.io", "v1", "ingresses", "Ingress", true, "ing"),
+		new Kind("storage.k8s.io", "v1", "storageclasses", "StorageClass", false, "sc"),
+		new Kind("cert-manager.io", "v1", "certificates", "Certificate", true, "cert"));
 
 	private final HttpServer server;
 	private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -232,11 +241,12 @@ public final class FakeKubernetes implements AutoCloseable {
 			switch (rawPath) {
 				case "/version" -> json(ex, 200, "{\"major\":\"1\",\"minor\":\"35\",\"gitVersion\":\"" + VERSION + "\"}");
 				case "/api/v1" -> json(ex, 200, discovery("", "v1"));
-				case "/apis" -> json(ex, 200, "{\"kind\":\"APIGroupList\",\"groups\":[{\"name\":\"apps\","
-					+ "\"versions\":[{\"groupVersion\":\"apps/v1\",\"version\":\"v1\"}],"
-					+ "\"preferredVersion\":{\"groupVersion\":\"apps/v1\",\"version\":\"v1\"}}]}");
-				case "/apis/apps/v1" -> json(ex, 200, discovery("apps", "v1"));
-				default -> resource(ex, method, rawPath, query, body);
+				case "/apis" -> json(ex, 200, groups());
+				default -> {
+					String group = discoveryGroup(rawPath);
+					if (group != null) json(ex, 200, discovery(group, "v1"));
+					else resource(ex, method, rawPath, query, body);
+				}
 			}
 		}
 	}
@@ -256,6 +266,34 @@ public final class FakeKubernetes implements AutoCloseable {
 			}
 		}
 		return false;
+	}
+
+	/** The API groups beyond the core one, each served at v1. */
+	private static String groups() {
+		JsonArray groups = new JsonArray();
+		for (String g : KINDS.stream().map(Kind::group).filter(g -> !g.isEmpty()).distinct().toList()) {
+			JsonObject v = new JsonObject();
+			v.addProperty("groupVersion", g + "/v1");
+			v.addProperty("version", "v1");
+			JsonArray versions = new JsonArray();
+			versions.add(v);
+			JsonObject group = new JsonObject();
+			group.addProperty("name", g);
+			group.add("versions", versions);
+			group.add("preferredVersion", v.deepCopy());
+			groups.add(group);
+		}
+		JsonObject list = new JsonObject();
+		list.addProperty("kind", "APIGroupList");
+		list.add("groups", groups);
+		return list.toString();
+	}
+
+	/** The group whose discovery document {@code path} asks for ({@code /apis/<group>/v1}), or null. */
+	private static String discoveryGroup(String path) {
+		String[] parts = path.split("/");
+		if (parts.length != 4 || !parts[1].equals("apis") || !parts[3].equals("v1")) return null;
+		return KINDS.stream().anyMatch(k -> k.group().equals(parts[2])) ? parts[2] : null;
 	}
 
 	private static String discovery(String group, String version) {
@@ -592,9 +630,10 @@ public final class FakeKubernetes implements AutoCloseable {
 		}
 	}
 
-	/** The object as a real server returns it, with its field-ownership bookkeeping. */
+	/** The object as a real server returns it, with its field-ownership bookkeeping: its own, or covia's apply. */
 	private static JsonObject withManagedFields(JsonObject o) {
 		JsonObject copy = o.deepCopy();
+		if (copy.getAsJsonObject("metadata").has("managedFields")) return copy;
 		JsonArray managed = new JsonArray();
 		JsonObject entry = new JsonObject();
 		entry.addProperty("manager", "covia");
@@ -612,6 +651,13 @@ public final class FakeKubernetes implements AutoCloseable {
 			String[] kv = term.split("=", 2);
 			selector.put(kv[0], kv[1]);
 		}
+		// Field selectors on top-level fields, such as an event's type=Warning
+		Map<String, String> fields = new LinkedHashMap<>();
+		String fsel = query.get("fieldSelector");
+		if (fsel != null) for (String term : fsel.split(",")) {
+			String[] kv = term.split("=", 2);
+			if (!kv[0].contains(".")) fields.put(kv[0], kv[1]);
+		}
 		List<JsonObject> found = new ArrayList<>();
 		List<String> keys = new ArrayList<>(objects.keySet());
 		Collections.sort(keys);
@@ -620,14 +666,23 @@ public final class FakeKubernetes implements AutoCloseable {
 			if (!o.get("kind").getAsString().equals(kind.kind())) continue;
 			if (prefix != null && !key.startsWith(prefix)) continue;
 			if (!matches(o, selector)) continue;
+			if (fields.entrySet().stream().anyMatch(f -> !o.has(f.getKey()) || !o.get(f.getKey()).getAsString().equals(f.getValue()))) continue;
 			found.add(o);
+		}
+		// Pages of limit objects, the continue token being where the next page starts
+		String next = null;
+		int from = query.containsKey("continue") ? Integer.parseInt(query.get("continue")) : 0;
+		if (query.containsKey("limit")) {
+			int to = Math.min(found.size(), from + Integer.parseInt(query.get("limit")));
+			if (to < found.size()) next = Integer.toString(to);
+			found = found.subList(Math.min(from, found.size()), to);
 		}
 		String accept = ex.getRequestHeaders().getFirst("Accept");
 		if (accept != null && accept.contains("as=Table")) {
 			JsonObject table = new JsonObject();
 			table.addProperty("kind", "Table");
 			table.addProperty("apiVersion", "meta.k8s.io/v1");
-			table.add("metadata", new JsonObject());
+			table.add("metadata", listMeta(next));
 			JsonArray defs = new JsonArray();
 			defs.add(column("Name", 0));
 			if (kind.kind().equals("Pod")) defs.add(column("Status", 0));
@@ -661,7 +716,7 @@ public final class FakeKubernetes implements AutoCloseable {
 		JsonObject list = new JsonObject();
 		list.addProperty("kind", kind.kind() + "List");
 		list.addProperty("apiVersion", kind.group().isEmpty() ? kind.version() : kind.group() + "/" + kind.version());
-		list.add("metadata", new JsonObject());
+		list.add("metadata", listMeta(next));
 		JsonArray items = new JsonArray();
 		for (JsonObject o : found) {
 			JsonObject item = withManagedFields(o);
@@ -671,6 +726,12 @@ public final class FakeKubernetes implements AutoCloseable {
 		}
 		list.add("items", items);
 		json(ex, 200, list.toString());
+	}
+
+	private static JsonObject listMeta(String next) {
+		JsonObject meta = new JsonObject();
+		if (next != null) meta.addProperty("continue", next);
+		return meta;
 	}
 
 	private static JsonObject column(String name, int priority) {
