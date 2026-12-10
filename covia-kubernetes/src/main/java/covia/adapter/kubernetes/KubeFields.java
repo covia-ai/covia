@@ -51,6 +51,12 @@ final class KubeFields {
 	static final AString CELLS = Strings.intern("cells");
 	static final AString OBJECT = Strings.intern("object");
 	static final AString PRIORITY = Strings.intern("priority");
+	static final AString REPLICAS = Strings.intern("replicas");
+	static final AString TEMPLATE = Strings.intern("template");
+	static final AString PAUSED = Strings.intern("paused");
+
+	/** The pod-template annotation a rollout restart stamps, as {@code kubectl rollout restart} does. */
+	static final AString RESTARTED_AT_ANNOTATION = Strings.intern("kubectl.kubernetes.io/restartedAt");
 
 	/** The annotation kubectl's client-side apply keeps a whole copy of the object in. */
 	static final AString LAST_APPLIED = Strings.intern("kubectl.kubernetes.io/last-applied-configuration");
@@ -84,4 +90,9 @@ final class KubeFields {
 	static final AString TRUNCATED = Strings.intern("truncated");
 	static final AString OTHER_PODS = Strings.intern("otherPods");
 	static final AString KEYS = Strings.intern("keys");
+	static final AString PREVIOUS = Strings.intern("previous");
+	static final AString RESTARTED_AT = Strings.intern("restartedAt");
+	static final AString FOR = Strings.intern("for");
+	static final AString MET = Strings.intern("met");
+	static final AString STATE = Strings.intern("state");
 }

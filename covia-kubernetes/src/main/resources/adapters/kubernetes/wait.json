@@ -1,0 +1,35 @@
+{
+	"name": "Wait for a Kubernetes object",
+	"description": "Waits until one object is ready, deleted or has a condition, as kubectl rollout status and kubectl wait do, watching it rather than polling, and answers once. Ready means a Deployment, StatefulSet or DaemonSet whose rollout is complete, a ReplicaSet with its replicas ready, a Pod whose Ready condition is True, a complete Job, a bound PersistentVolumeClaim, a Service with an address (a LoadBalancer's external one), or for any other kind a Ready condition that is True. On timeout (default 5m) it fails saying where the object stands and, for a workload, which pods are not ready and why; a state that will not change by itself, such as a rollout past its progress deadline or a failed Job or Pod, fails at once. timeout 0 looks once.",
+	"operation": {
+		"adapter": "kubernetes:wait",
+		"readOnly": true,
+		"activityLabel": "Waiting for a Kubernetes object",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"kind": { "type": "string", "description": "Kind of object" },
+				"name": { "type": "string", "description": "Object name, or kind/name such as deployment/web" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace" },
+				"apiVersion": { "type": "string", "description": "Only to pick a version or group other than the cluster's preferred one" },
+				"for": { "type": "string", "description": "ready (default), deleted, or condition=<Type> such as condition=Available (condition=<Type>=<Status> for a status other than True)" },
+				"timeout": { "description": "How long to wait: 30s, 5m, 1h (at most), or seconds; default 5m; 0 looks once" }
+			},
+			"required": ["name"],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"kind": { "type": "string" },
+				"name": { "type": "string" },
+				"namespace": { "type": "string" },
+				"for": { "type": "string" },
+				"met": { "type": "boolean" },
+				"state": { "type": "string" }
+			}
+		}
+	}
+}

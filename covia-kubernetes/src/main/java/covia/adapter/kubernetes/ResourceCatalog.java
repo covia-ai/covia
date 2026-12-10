@@ -2,8 +2,10 @@ package covia.adapter.kubernetes;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import convex.core.data.ACell;
@@ -29,6 +31,8 @@ final class ResourceCatalog {
 	static final AString K_NAMESPACED = Strings.intern("namespaced");
 	static final AString K_SINGULAR = Strings.intern("singularName");
 	static final AString K_SHORT_NAMES = Strings.intern("shortNames");
+	/** The discovery name of a kind's scale subresource, after its resource name. */
+	static final String SCALE_SUFFIX = "/scale";
 
 	public static final String UNKNOWN_KIND = "Cluster '%s' serves no kind named \"%s\"%s.%s Use kubernetes:resources to list the kinds it serves.";
 	public static final String KIND_REQUIRED = "kind is required: the kind of object, such as Deployment, Pod, Service or a custom resource's kind";
@@ -52,11 +56,16 @@ final class ResourceCatalog {
 	/**
 	 * Adds the kinds in one discovery document ({@code /api/v1} or
 	 * {@code /apis/<group>/<version>}), leaving out subresources such as
-	 * {@code pods/log}.
+	 * {@code pods/log} but noting which kinds have a {@code scale} one.
 	 */
 	static void addDiscovered(List<ResourceType> out, String group, String version, ACell resourceList) {
 		AVector<ACell> resources = RT.ensureVector(RT.getIn(resourceList, K_RESOURCES));
 		if (resources == null) return;
+		Set<String> scalable = new HashSet<>();
+		for (long i = 0; i < resources.count(); i++) {
+			String name = str(RT.getIn(resources.get(i), K_NAME));
+			if (name != null && name.endsWith(SCALE_SUFFIX)) scalable.add(name.substring(0, name.length() - SCALE_SUFFIX.length()));
+		}
 		for (long i = 0; i < resources.count(); i++) {
 			ACell r = resources.get(i);
 			String name = str(RT.getIn(r, K_NAME));
@@ -71,7 +80,7 @@ final class ResourceCatalog {
 			String singular = str(RT.getIn(r, K_SINGULAR));
 			boolean namespaced = RT.getIn(r, K_NAMESPACED) instanceof CVMBool b && b.booleanValue();
 			out.add(new ResourceType(group, version, kind, name, singular == null ? "" : singular,
-				List.copyOf(shortNames), namespaced));
+				List.copyOf(shortNames), namespaced, scalable.contains(name)));
 		}
 	}
 

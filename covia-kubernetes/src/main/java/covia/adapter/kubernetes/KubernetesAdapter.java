@@ -1,6 +1,7 @@
 package covia.adapter.kubernetes;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -11,7 +12,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,6 +38,7 @@ import covia.exception.ConflictException;
 import covia.exception.CoviaException;
 import covia.exception.ForbiddenException;
 import covia.exception.InvalidInputException;
+import covia.exception.InvalidStateException;
 import covia.exception.NotFoundException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
@@ -66,9 +70,9 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 
 	public static final String NAME = "kubernetes";
 
-	/** Read objects, lists, kinds and logs. */
+	/** Read objects, lists, kinds and logs, and wait on objects. */
 	public static final AString ABILITY_READ = Strings.intern("kubernetes/read");
-	/** Apply and delete objects. */
+	/** Apply, delete, scale and restart objects, and write Secrets. */
 	public static final AString ABILITY_WRITE = Strings.intern("kubernetes/write");
 
 	static final AString K_CLUSTERS = Strings.intern("clusters");
@@ -108,6 +112,15 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	public static final String TYPE_FIXED = "%s is of type %s, and a Secret's type cannot change (asked for %s)";
 	public static final String APPLIED_BEFORE = " Applied before the failure: %s.";
 	public static final String NOT_ATTEMPTED = " Not attempted: %s.";
+	public static final String REPLICAS_REQUIRED = "replicas is required: how many pods %s should run";
+	public static final String NOT_SCALABLE = "%s cannot be scaled: cluster '%s' serves no scale subresource for %s. Kinds that scale there: %s";
+	public static final String NOT_RESTARTABLE = "%s cannot be restarted: restart replaces the pods of a Deployment, StatefulSet or DaemonSet. To replace one pod, delete it and its controller makes another";
+	public static final String BAD_TIMEOUT = "timeout must be a duration such as 30s, 5m or 1h, or a number of seconds, at most 1h; 0 looks once without waiting";
+	public static final String GAVE_UP = "Gave up after %s waiting for %s to be %s: %s.";
+	public static final String NOT_YET = "%s is not %s: %s.";
+	public static final String WILL_NOT_BE = "%s will not be %s: %s.";
+	public static final String GONE_WHILE_WAITING = "%s was deleted while waiting for it to be %s";
+	public static final String PODS_NOT_READY = " Pods not ready: %s.";
 
 	/** Notes in results. */
 	public static final String NOTE_EMPTY = "No %s %s.";
@@ -119,12 +132,21 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOTE_EMPTY_LOG = "The container has written nothing%s.";
 	public static final String NOTE_TRUNCATED = "The log was cut at %d bytes; use tail or since to read less.";
 	public static final String NOTE_CHOSEN_POD = "Read pod %s of %s; its other pods are in otherPods.";
+	public static final String NOTE_SCALED = "Pods start or stop in the background; use kubernetes:wait to wait until it is ready.";
+	public static final String NOTE_SCALE_UNCHANGED = "It already had %d replicas, so nothing was changed.";
+	public static final String NOTE_RESTARTED = "Its pods are replaced in the background, as its update strategy says; use kubernetes:wait to wait until it is ready.";
+	public static final String NOTE_PAUSED = "The Deployment is paused, so its pods are replaced only once it is resumed (spec.paused: false).";
 
 	static final int DEFAULT_LIST_LIMIT = 100;
 	static final int MAX_LIST_LIMIT = 500;
 	static final int DEFAULT_TAIL = 200;
 	static final int MAX_TAIL = 10_000;
 	static final int LOG_LIMIT_BYTES = 256 * 1024;
+	static final int MAX_REPLICAS = 100_000;
+	static final long DEFAULT_WAIT_SECONDS = 300;
+	static final long MAX_WAIT_SECONDS = 3600;
+	/** Most pods a failed or timed-out wait describes. */
+	static final int MAX_PODS_DESCRIBED = 5;
 
 	static final List<String> RESOURCES_FIELDS = List.of("cluster", "filter", "refresh");
 	static final List<String> GET_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion");
@@ -137,6 +159,11 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		"propagation", "dryRun");
 	static final List<String> SECRET_FIELDS = List.of("cluster", "name", "namespace", "type", "generate", "values",
 		"from", "rotate");
+	static final List<String> SCALE_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion", "replicas");
+	static final List<String> RESTART_FIELDS = List.of("cluster", "kind", "name", "namespace");
+	static final List<String> WAIT_FIELDS = List.of("cluster", "kind", "name", "namespace", "apiVersion", "for", "timeout");
+	/** Kinds {@code restart} replaces the pods of, all in the {@code apps} group. */
+	private static final Set<String> RESTARTABLE = Set.of("Deployment", "StatefulSet", "DaemonSet");
 
 	private static final Pattern DURATION = Pattern.compile("(\\d{1,9})\\s*([smhd]?)");
 	/** Kinds whose pods {@code logs} finds through {@code spec.selector}. */
@@ -153,12 +180,14 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	@Override
 	public String getDescription() {
 		return "Inspects and manages workloads on the Kubernetes clusters the venue operator has declared: "
-			+ "discover kinds, get and list objects, read pod logs, apply manifests and delete objects.";
+			+ "discover kinds, get and list objects, read pod logs, apply manifests, delete objects, "
+			+ "scale and restart workloads, and wait until they are ready.";
 	}
 
 	@Override
 	protected void installAssets() {
-		for (String op : List.of("clusters", "resources", "get", "list", "logs", "apply", "delete", "secret")) {
+		for (String op : List.of("clusters", "resources", "get", "list", "logs", "apply", "delete", "secret",
+				"scale", "restart", "wait")) {
 			installAsset("kubernetes/" + op, "/adapters/kubernetes/" + op + ".json");
 		}
 		installSkill("adapters/kubernetes", "/adapters/kubernetes/skill.json");
@@ -220,6 +249,9 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			case "apply" -> in -> apply(ctx, in);
 			case "delete" -> in -> delete(ctx, in);
 			case "secret" -> in -> secret(ctx, in);
+			case "scale" -> in -> scale(ctx, in);
+			case "restart" -> in -> restart(ctx, in);
+			case "wait" -> in -> waitUntil(ctx, in);
 			default -> throw new UnsupportedException("Unsupported Kubernetes operation: " + op);
 		};
 		return CompletableFuture.supplyAsync(() -> work.apply(input), VIRTUAL_EXECUTOR);
@@ -541,19 +573,9 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			throw new InvalidInputException(NO_SELECTOR.formatted(described));
 		}
 		ACell object = c.getJson(ctx, type.objectPath(ns, name), null, null, "get " + described);
-		AMap<AString, ACell> labels = "Service".equals(type.kind())
-			? RT.castMap(RT.getIn(object, KubeFields.SPEC, KubeFields.SELECTOR))
-			: RT.castMap(RT.getIn(object, KubeFields.SPEC, KubeFields.SELECTOR, KubeFields.MATCH_LABELS));
-		if (labels == null || labels.isEmpty()) throw new InvalidInputException(NO_SELECTOR.formatted(described));
-		List<String> terms = new ArrayList<>();
-		for (long i = 0; i < labels.count(); i++) {
-			var e = labels.entryAt(i);
-			terms.add(e.getKey() + "=" + e.getValue());
-		}
-		String selector = String.join(",", terms);
-		ACell list = c.getJson(ctx, "/api/v1/namespaces/" + ns + "/pods", KubeClient.query("labelSelector", selector),
-			null, "list the pods of " + described);
-		AVector<ACell> items = RT.ensureVector(RT.getIn(list, KubeFields.ITEMS));
+		String selector = selectorOf(type, object);
+		if (selector == null) throw new InvalidInputException(NO_SELECTOR.formatted(described));
+		AVector<ACell> items = podsMatching(ctx, c, ns, selector, described);
 		record Candidate(String name, boolean ready, String created) {}
 		List<Candidate> candidates = new ArrayList<>();
 		if (items != null) for (long i = 0; i < items.count(); i++) {
@@ -570,6 +592,31 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		return out;
 	}
 
+	/**
+	 * The label selector, as {@code k=v,…}, by which a workload of {@code type}
+	 * finds its pods: a Service's {@code spec.selector}, another kind's
+	 * {@code spec.selector.matchLabels}. Null when it has none.
+	 */
+	private static String selectorOf(ResourceType type, ACell object) {
+		AMap<AString, ACell> labels = "Service".equals(type.kind())
+			? RT.castMap(RT.getIn(object, KubeFields.SPEC, KubeFields.SELECTOR))
+			: RT.castMap(RT.getIn(object, KubeFields.SPEC, KubeFields.SELECTOR, KubeFields.MATCH_LABELS));
+		if (labels == null || labels.isEmpty()) return null;
+		List<String> terms = new ArrayList<>();
+		for (long i = 0; i < labels.count(); i++) {
+			var e = labels.entryAt(i);
+			terms.add(e.getKey() + "=" + e.getValue());
+		}
+		return String.join(",", terms);
+	}
+
+	/** The pods in {@code ns} that {@code selector} matches, as full objects. */
+	private static AVector<ACell> podsMatching(RequestContext ctx, KubeClient c, String ns, String selector, String described) {
+		ACell list = c.getJson(ctx, "/api/v1/namespaces/" + ns + "/pods", KubeClient.query("labelSelector", selector),
+			null, "list the pods of " + described);
+		return RT.ensureVector(RT.getIn(list, KubeFields.ITEMS));
+	}
+
 	/** Whether a pod is running with every container ready. */
 	private static boolean running(ACell pod) {
 		if (!"Running".equals(Manifests.str(RT.getIn(pod, KubeFields.STATUS, KubeFields.PHASE)))) return false;
@@ -584,10 +631,21 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	/** {@code since} as seconds: a number, or a duration such as {@code 10m}. */
 	static String since(ACell cell) {
 		if (cell == null) return null;
+		return Long.toString(seconds(cell, BAD_SINCE, 1, Long.MAX_VALUE));
+	}
+
+	/** A wait's {@code timeout} in seconds: five minutes when absent, zero to look once. */
+	static long timeout(ACell cell) {
+		if (cell == null) return DEFAULT_WAIT_SECONDS;
+		return seconds(cell, BAD_TIMEOUT, 0, MAX_WAIT_SECONDS);
+	}
+
+	/** A number of seconds, or a duration such as {@code 10m}, within bounds; else refused with {@code refusal}. */
+	private static long seconds(ACell cell, String refusal, long min, long max) {
 		String text = cell instanceof CVMLong n ? n.toString() : cell instanceof AString s ? s.toString().trim() : null;
-		if (text == null) throw new InvalidInputException(BAD_SINCE);
+		if (text == null) throw new InvalidInputException(refusal);
 		Matcher m = DURATION.matcher(text.toLowerCase(Locale.ROOT));
-		if (!m.matches()) throw new InvalidInputException(BAD_SINCE);
+		if (!m.matches()) throw new InvalidInputException(refusal);
 		long n = Long.parseLong(m.group(1));
 		long seconds = switch (m.group(2)) {
 			case "m" -> n * 60;
@@ -595,8 +653,15 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			case "d" -> n * 86400;
 			default -> n;
 		};
-		if (seconds < 1) throw new InvalidInputException(BAD_SINCE);
-		return Long.toString(seconds);
+		if (seconds < min || seconds > max) throw new InvalidInputException(refusal);
+		return seconds;
+	}
+
+	/** Seconds as a caller would write them: {@code 1h}, {@code 5m}, {@code 90s}. */
+	static String duration(long seconds) {
+		if (seconds > 0 && seconds % 3600 == 0) return seconds / 3600 + "h";
+		if (seconds > 0 && seconds % 60 == 0) return seconds / 60 + "m";
+		return seconds + "s";
 	}
 
 	ACell apply(RequestContext ctx, ACell input) {
@@ -701,6 +766,225 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		}
 		return result.assoc(KubeFields.DELETED, CVMBool.create(!dryRun))
 			.assoc(KubeFields.NOTE, Strings.create(dryRun ? NOTE_DRY_RUN : NOTE_DELETING));
+	}
+
+	/**
+	 * Sets how many replicas a workload runs, through its {@code scale}
+	 * subresource as {@code kubectl scale} does: an update recorded under its
+	 * own field manager, so the count never becomes part of what {@code apply}
+	 * owns. Nothing is written when the count is already right.
+	 */
+	ACell scale(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:scale", input, SCALE_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		Named named = Named.of(in.string("kind"), in.string("name"));
+		ResourceType type = c.resolve(ctx, named.kind(), in.string("apiVersion"));
+		String ns = target(ctx, c, type, in.string("namespace"), ABILITY_WRITE);
+		if (named.name() == null) throw new InvalidInputException(NAME_REQUIRED.formatted(type.kind(), "scale", type.plural()));
+		checkName(named.name());
+		String described = Text.object(type.kind(), named.name(), ns);
+		Integer replicas = in.integer("replicas", 0, MAX_REPLICAS);
+		if (replicas == null) throw new InvalidInputException(REPLICAS_REQUIRED.formatted(described));
+		if (!type.scalable()) {
+			Set<String> kinds = new TreeSet<>();
+			for (ResourceType t : c.catalog(ctx, false).types()) if (t.scalable()) kinds.add(t.kind());
+			throw new InvalidInputException(NOT_SCALABLE.formatted(described, c.spec.name(), type.plural(),
+				kinds.isEmpty() ? "none" : String.join(", ", kinds)));
+		}
+		String path = type.objectPath(ns, named.name()) + "/scale";
+		ACell current = c.getJson(ctx, path, null, null, "get " + described);
+		long previous = RT.getIn(current, KubeFields.SPEC, KubeFields.REPLICAS) instanceof CVMLong n ? n.longValue() : 0;
+		AMap<AString, ACell> result = Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.KIND, Strings.create(type.kind()),
+			KubeFields.NAME, Strings.create(named.name()),
+			KubeFields.NAMESPACE, Strings.create(ns),
+			KubeFields.REPLICAS, CVMLong.create(replicas),
+			KubeFields.PREVIOUS, CVMLong.create(previous));
+		if (previous == replicas) {
+			return result.assoc(KubeFields.RESULT, Strings.create("unchanged"))
+				.assoc(KubeFields.NOTE, Strings.create(NOTE_SCALE_UNCHANGED.formatted(replicas)));
+		}
+		AMap<AString, ACell> patch = Maps.of(KubeFields.SPEC, Maps.of(KubeFields.REPLICAS, CVMLong.create(replicas)));
+		c.send(ctx, "PATCH", path, KubeClient.query("fieldManager", KubeClient.SCALE_FIELD_MANAGER),
+			JSON.toString(patch).getBytes(StandardCharsets.UTF_8), KubeClient.MERGE_PATCH_TYPE, KubeClient.JSON_TYPE,
+			"scale " + described);
+		return result.assoc(KubeFields.RESULT, Strings.create("scaled")).assoc(KubeFields.NOTE, Strings.create(NOTE_SCALED));
+	}
+
+	/**
+	 * Replaces a workload's pods, as {@code kubectl rollout restart} does: its
+	 * pod template is stamped with the time, under its own field manager, and
+	 * the controller rolls the pods out again by its update strategy.
+	 */
+	ACell restart(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:restart", input, RESTART_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		Named named = Named.of(in.string("kind"), in.string("name"));
+		ResourceType type = c.resolve(ctx, named.kind(), null);
+		String ns = target(ctx, c, type, in.string("namespace"), ABILITY_WRITE);
+		if (named.name() == null) throw new InvalidInputException(NAME_REQUIRED.formatted(type.kind(), "restart", type.plural()));
+		checkName(named.name());
+		String described = Text.object(type.kind(), named.name(), ns);
+		if (!type.group().equals("apps") || !RESTARTABLE.contains(type.kind())) {
+			throw new InvalidInputException(NOT_RESTARTABLE.formatted(described));
+		}
+		String at = Instant.ofEpochMilli(engine.currentTimestamp().longValue()).toString();
+		AMap<AString, ACell> patch = Maps.of(KubeFields.SPEC, Maps.of(KubeFields.TEMPLATE, Maps.of(KubeFields.METADATA,
+			Maps.of(KubeFields.ANNOTATIONS, Maps.of(KubeFields.RESTARTED_AT_ANNOTATION, Strings.create(at))))));
+		String action = "restart " + described;
+		KubeClient.Answer answer = c.send(ctx, "PATCH", type.objectPath(ns, named.name()),
+			KubeClient.query("fieldManager", KubeClient.RESTART_FIELD_MANAGER),
+			JSON.toString(patch).getBytes(StandardCharsets.UTF_8), KubeClient.MERGE_PATCH_TYPE, KubeClient.JSON_TYPE, action);
+		boolean paused = RT.getIn(c.json(answer, action), KubeFields.SPEC, KubeFields.PAUSED) == CVMBool.TRUE;
+		return Maps.of(
+			KubeFields.CLUSTER, Strings.create(c.spec.name()),
+			KubeFields.KIND, Strings.create(type.kind()),
+			KubeFields.NAME, Strings.create(named.name()),
+			KubeFields.NAMESPACE, Strings.create(ns),
+			KubeFields.RESTARTED_AT, Strings.create(at),
+			KubeFields.NOTE, Strings.create(paused ? NOTE_PAUSED : NOTE_RESTARTED));
+	}
+
+	/**
+	 * Waits until an object is ready, deleted or has a condition, by watching
+	 * it, as {@code kubectl rollout status} and {@code kubectl wait} do. The
+	 * job runs until then, or until the timeout, when it fails saying where the
+	 * object stands and, for a workload, which of its pods are not ready and
+	 * why. A state that will not change by itself, such as a rollout past its
+	 * progress deadline or a failed Job, fails at once.
+	 */
+	ACell waitUntil(RequestContext ctx, ACell input) {
+		KubeInput in = KubeInput.read("kubernetes:wait", input, WAIT_FIELDS);
+		KubeClient c = cluster(ctx, in.string("cluster"));
+		Named named = Named.of(in.string("kind"), in.string("name"));
+		ResourceType type = c.resolve(ctx, named.kind(), in.string("apiVersion"));
+		String ns = target(ctx, c, type, in.string("namespace"), ABILITY_READ);
+		if (named.name() == null) throw new InvalidInputException(NAME_REQUIRED.formatted(type.kind(), "wait for", type.plural()));
+		checkName(named.name());
+		Readiness.Goal goal = Readiness.Goal.parse(in.string("for"));
+		long timeout = timeout(in.raw("timeout"));
+		String described = Text.object(type.kind(), named.name(), ns);
+		String path = type.objectPath(ns, named.name());
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
+
+		// Where the object stands, updated by each event of the watch
+		final class Watched {
+			ACell object;
+			String version;
+			Readiness.Verdict verdict;
+			boolean expired;
+
+			void see(ACell o) {
+				object = o;
+				if (o != null) version = Manifests.str(RT.getIn(o, KubeFields.METADATA, KubeFields.RESOURCE_VERSION));
+				verdict = Readiness.judge(goal, type, o);
+			}
+		}
+		Watched w = new Watched();
+		w.see(look(ctx, c, path, goal, described));
+		String action = "watch " + described;
+		while (w.verdict.state() == Readiness.State.WAITING) {
+			long remaining = deadline - System.nanoTime();
+			if (remaining <= 0) break;
+			long round = Math.max(1, Math.min(KubeClient.WATCH_ROUND_SECONDS, TimeUnit.NANOSECONDS.toSeconds(remaining) + 1));
+			List<Pair> query = KubeClient.query(
+				"watch", "true",
+				"fieldSelector", "metadata.name=" + named.name(),
+				"resourceVersion", w.version,
+				"allowWatchBookmarks", "true",
+				"timeoutSeconds", Long.toString(round));
+			w.expired = false;
+			c.watch(ctx, type.collectionPath(ns), query, action, event -> {
+				String kind = Manifests.str(RT.getIn(event, KubeFields.TYPE));
+				ACell object = RT.getIn(event, KubeFields.OBJECT);
+				switch (kind == null ? "" : kind) {
+					case "ADDED", "MODIFIED" -> w.see(object);
+					case "DELETED" -> {
+						if (goal.kind() != Readiness.Kind.DELETED) {
+							throw new NotFoundException(GONE_WHILE_WAITING.formatted(described, goal.describe()), described);
+						}
+						w.see(null);
+					}
+					case "BOOKMARK" -> {
+						String version = Manifests.str(RT.getIn(object, KubeFields.METADATA, KubeFields.RESOURCE_VERSION));
+						if (version != null) w.version = version;
+					}
+					case "ERROR" -> {
+						// 410 Gone: the version watched from is too old to resume from, so look again
+						long code = RT.getIn(object, KubeFields.CODE) instanceof CVMLong n ? n.longValue() : 0;
+						if (code == 410) {
+							w.expired = true;
+							return true;
+						}
+						throw c.failure((int) code, JSON.toString(object), action, null);
+					}
+					default -> { }
+				}
+				return w.verdict.state() != Readiness.State.WAITING;
+			});
+			if (w.expired) w.see(look(ctx, c, path, goal, described));
+		}
+
+		Readiness.Verdict v = w.verdict;
+		if (v.state() == Readiness.State.MET) {
+			AMap<AString, ACell> result = Maps.of(
+				KubeFields.CLUSTER, Strings.create(c.spec.name()),
+				KubeFields.KIND, Strings.create(type.kind()),
+				KubeFields.NAME, Strings.create(named.name()),
+				KubeFields.FOR, Strings.create(goal.describe()),
+				KubeFields.MET, CVMBool.TRUE,
+				KubeFields.STATE, Strings.create(v.detail()));
+			if (ns != null) result = result.assoc(KubeFields.NAMESPACE, Strings.create(ns));
+			return result;
+		}
+		String pods = goal.kind() == Readiness.Kind.DELETED ? "" : podsNotReady(ctx, c, type, ns, w.object, described);
+		if (v.state() == Readiness.State.FAILED) {
+			throw new InvalidStateException(WILL_NOT_BE.formatted(described, goal.describe(), v.detail()) + pods);
+		}
+		if (timeout == 0) throw new UnavailableException(NOT_YET.formatted(described, goal.describe(), v.detail()) + pods);
+		throw new UnavailableException(GAVE_UP.formatted(duration(timeout), described, goal.describe(), v.detail()) + pods);
+	}
+
+	/** The object at {@code path}, or null when it is not there and that is what a wait for deletion wants. */
+	private static ACell look(RequestContext ctx, KubeClient c, String path, Readiness.Goal goal, String described) {
+		try {
+			return c.getJson(ctx, path, null, null, "get " + described);
+		} catch (NotFoundException absent) {
+			if (goal.kind() == Readiness.Kind.DELETED) return null;
+			throw absent;
+		}
+	}
+
+	/**
+	 * {@code " Pods not ready: …."} naming up to a few of a workload's pods that
+	 * are not running and ready, and why; empty for a kind with no pods of its
+	 * own or when none is found. Describing the pods is an aid to the wait's
+	 * own answer, so a failure to list them leaves it out.
+	 */
+	private String podsNotReady(RequestContext ctx, KubeClient c, ResourceType type, String ns, ACell object, String described) {
+		if (object == null || ns == null || type.kind().equals("Pod") || !SELECTOR_KINDS.contains(type.kind())) return "";
+		String selector = selectorOf(type, object);
+		if (selector == null) return "";
+		AVector<ACell> pods;
+		try {
+			pods = podsMatching(ctx, c, ns, selector, described);
+		} catch (CoviaException e) {
+			return "";
+		}
+		List<String> problems = new ArrayList<>();
+		int notReady = 0;
+		if (pods != null) for (long i = 0; i < pods.count(); i++) {
+			String problem = Readiness.podProblem(pods.get(i));
+			if (problem == null) continue;
+			notReady++;
+			if (problems.size() < MAX_PODS_DESCRIBED) {
+				problems.add(Manifests.str(RT.getIn(pods.get(i), KubeFields.METADATA, KubeFields.NAME)) + " (" + problem + ")");
+			}
+		}
+		if (problems.isEmpty()) return "";
+		String more = notReady > problems.size() ? "; and " + (notReady - problems.size()) + " more" : "";
+		return PODS_NOT_READY.formatted(String.join("; ", problems) + more);
 	}
 
 	/**

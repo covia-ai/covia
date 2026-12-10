@@ -12,6 +12,7 @@ import java.util.List;
  * @param singular   Singular resource name, possibly empty
  * @param shortNames kubectl short names ({@code deploy})
  * @param namespaced Whether objects of this kind live in a namespace
+ * @param scalable   Whether the kind has a {@code scale} subresource
  */
 record ResourceType(
 		String group,
@@ -20,7 +21,8 @@ record ResourceType(
 		String plural,
 		String singular,
 		List<String> shortNames,
-		boolean namespaced) {
+		boolean namespaced,
+		boolean scalable) {
 
 	/** {@code apps/v1}, or {@code v1} for the core group. */
 	String apiVersion() {
@@ -30,7 +32,7 @@ record ResourceType(
 	/** The same kind at another version of its group. */
 	ResourceType atVersion(String otherVersion) {
 		return otherVersion.equals(version) ? this
-			: new ResourceType(group, otherVersion, kind, plural, singular, shortNames, namespaced);
+			: new ResourceType(group, otherVersion, kind, plural, singular, shortNames, namespaced, scalable);
 	}
 
 	/** The collection path, in {@code namespace} or across all namespaces when null. */

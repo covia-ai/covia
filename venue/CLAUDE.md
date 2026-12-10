@@ -132,7 +132,7 @@ Module adapters (shaded module jars, not in covia.jar — `docs/CONFIG.md` "Venu
 | `documents` | covia-documents | Readable text from PDF and Office documents (PDFBox, POI) behind `mode: "extract"` on file/vault/dlfs reads; page ranges and a character cap | `extract` |
 | `speech` | covia-speech | Speech to text and text to speech over an OpenAI-compatible audio API (a cloud provider, or a local server so audio stays on the machine), or transcription in-process with sherpa-onnx (`engine: "local"`); `transcribe` doubles as a messaging `mediaOperation`, `speak` stores Ogg/Opus voice notes | `transcribe`, `speak`, `engines`, `prepare`, `listen`, `hear` |
 | `claudecode` | covia-claude-code | Drives the Claude Code CLI in venue-authorised project directories: one-shot runs and long-lived resumable sessions over a bounded warm-process pool | `run`, `session`, `sessions`, `stop`, `projects`, `create`, `delete` |
-| `kubernetes` | covia-kubernetes | Workloads on operator-declared Kubernetes clusters through the official client, for agents: kubectl-style kind names, kubectl's list table, server-side apply, logs from a pod or a workload, Secrets whose values are generated in the venue | `clusters`, `resources`, `get`, `list`, `logs`, `apply`, `delete`, `secret` |
+| `kubernetes` | covia-kubernetes | Workloads on operator-declared Kubernetes clusters through the official client, for agents: kubectl-style kind names, kubectl's list table, server-side apply, logs from a pod or a workload, scale and rollout restart, waiting on a watch until an object is ready, Secrets whose values are generated in the venue | `clusters`, `resources`, `get`, `list`, `logs`, `apply`, `delete`, `secret`, `scale`, `restart`, `wait` |
 
 ## API Endpoints
 

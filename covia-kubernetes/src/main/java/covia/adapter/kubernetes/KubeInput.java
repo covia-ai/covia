@@ -37,6 +37,8 @@ final class KubeInput {
 		Map.entry("tailLines", "tail"),
 		Map.entry("lines", "tail"),
 		Map.entry("sinceSeconds", "since"),
+		Map.entry("timeoutSeconds", "timeout"),
+		Map.entry("until", "for"),
 		Map.entry("podName", "pod"),
 		Map.entry("manifests", "manifest"),
 		Map.entry("yaml", "manifest"),

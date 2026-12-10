@@ -11,10 +11,11 @@ adapter's design: the choices behind those, and what it leaves out.
 
 ## What it does
 
-Agents do kubectl's everyday work through eight operations: find what a
+Agents do kubectl's everyday work through eleven operations: find what a
 cluster serves (`clusters`, `resources`), read it (`get`, `list`, `logs`),
-change it (`apply`, `delete`) and put credentials into it (`secret`). It is
-not the whole Kubernetes API: most other changes are a manifest given to
+change it (`apply`, `delete`), run workloads (`scale`, `restart`), wait for
+a change to take effect (`wait`) and put credentials into it (`secret`). It
+is not the whole Kubernetes API: most other changes are a manifest given to
 `apply`.
 
 ## Design
@@ -60,6 +61,22 @@ not the whole Kubernetes API: most other changes are a manifest given to
   with `get` can be edited and applied back. Every object in a manifest is
   resolved and authorised before any is sent. Kubernetes has no transactions,
   so a failure part-way reports what was applied and what was not.
+- **A manifest is everything `apply` declares.** A field `covia` applied
+  before and a later manifest leaves out is removed, unless another manager
+  also owns it. Changing one field therefore means editing what `get`
+  returned and applying it back, never applying a fragment. That is why
+  scaling and restarting are operations of their own: each is an update
+  under its own field manager (`covia-scale`, `covia-restart`), so a replica
+  count or restart stamp is never part of what `apply` owns. A manifest that
+  leaves `replicas` out keeps the scaled count, and one that sets it to
+  something else is a conflict, as it would be with `kubectl scale`.
+- **Waiting is a watch, not polling.** `wait` reads the object, then watches
+  it from that version and judges each change as `kubectl rollout status`
+  does, so the caller makes one request and gets one answer when the rollout
+  completes, however long it takes. Each watch lasts under the client's read
+  timeout and a longer wait watches again. A wait that fails or times out says
+  which of a workload's pods are not ready and why, because "not ready" alone
+  would leave an agent three more calls to make.
 - **Secret values never pass through a model.** `secret` generates values in
   the venue, or copies the caller's own Covia secrets, straight into a Secret,
   and reports only each key's size and source. For an Ed25519 seed it also
@@ -87,9 +104,12 @@ not the whole Kubernetes API: most other changes are a manifest given to
 - **Writing to a namespace reaches its Secrets.** A caller who may create pods
   in a namespace may mount any Secret there. Grants cannot narrow that; only a
   narrower account can ([CONFIG.md](../CONFIG.md#kubernetes-covia-kubernetes)).
-- **No lifecycle verbs.** Scaling and restarting have no operation of their
-  own: an agent applies a changed replica count, or deletes a pod for its
-  controller to replace.
-- **Nothing streams.** An operation is one request with one answer, so there
-  is no exec, attach, port-forward or watch, and `logs` returns a snapshot. An
-  agent waits for a rollout by polling `get` or `list`.
+- **No rollback, node maintenance or access check.** Rolling a Deployment
+  back to an earlier revision, draining a node within its
+  PodDisruptionBudgets, and asking whether an action is allowed before trying
+  it (`kubectl auth can-i`) have no operations. An agent re-applies an
+  earlier manifest to roll back; the other two need requests that `apply`
+  cannot make.
+- **No exec, attach or port-forward.** Each would hand a model a shell or a
+  socket inside a pod, where mounted Secrets can be read, so they are left
+  out. `logs` returns a snapshot, not a stream.

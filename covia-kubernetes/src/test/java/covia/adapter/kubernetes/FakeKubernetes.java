@@ -13,9 +13,13 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.google.gson.JsonArray;
@@ -29,11 +33,13 @@ import com.sun.net.httpserver.HttpServer;
  * An in-process stand-in for a Kubernetes API server on a loopback port:
  * discovery for a few core and apps kinds, objects kept in memory, list as
  * a plain list or a server-side Table, server-side apply (create or merge,
- * dry run), create, delete, pod logs, and the error statuses a real server
- * returns (401 for a wrong token, 403 for namespace {@code locked}, 404, 409
- * for an object annotated {@code fake/conflict}, a stale
- * {@code resourceVersion} or a create of an object that exists, 422 for a
- * Deployment without a selector). Requests are recorded for assertions.
+ * dry run), JSON merge patch, create, delete, the scale subresource of
+ * Deployments and StatefulSets, pod logs, watches of one object, and the
+ * error statuses a real server returns (401 for a wrong token, 403 for
+ * namespace {@code locked}, 404, 409 for an object annotated
+ * {@code fake/conflict}, a stale {@code resourceVersion} or a create of an
+ * object that exists, 422 for a Deployment without a selector). Requests are
+ * recorded for assertions.
  */
 public final class FakeKubernetes implements AutoCloseable {
 
@@ -46,7 +52,14 @@ public final class FakeKubernetes implements AutoCloseable {
 		String prefix() {
 			return group.isEmpty() ? "/api/" + version : "/apis/" + group + "/" + version;
 		}
+
+		boolean scalable() {
+			return kind.equals("Deployment") || kind.equals("StatefulSet");
+		}
 	}
+
+	/** An open watch of one object: the events still to send on it. */
+	private record Watcher(String path, BlockingQueue<String> events) {}
 
 	static final List<Kind> KINDS = List.of(
 		new Kind("", "v1", "pods", "Pod", true, "po"),
@@ -70,6 +83,9 @@ public final class FakeKubernetes implements AutoCloseable {
 	private final Map<String, String> applied = new ConcurrentHashMap<>();
 	/** What happens once, after the next read of an object path is answered and before the reply is sent. */
 	private final Map<String, Runnable> afterRead = new ConcurrentHashMap<>();
+	/** What happens once, when the next watch of an object path has started. */
+	private final Map<String, Runnable> onWatch = new ConcurrentHashMap<>();
+	private final List<Watcher> watchers = new CopyOnWriteArrayList<>();
 
 	public FakeKubernetes() throws IOException {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -125,7 +141,15 @@ public final class FakeKubernetes implements AutoCloseable {
 		meta.addProperty("uid", "uid-" + meta.get("name").getAsString());
 		meta.addProperty("resourceVersion", Long.toString(versions.incrementAndGet()));
 		if (!meta.has("creationTimestamp")) meta.addProperty("creationTimestamp", CREATED);
-		objects.put(path(kind, ns, meta.get("name").getAsString()), o);
+		String path = path(kind, ns, meta.get("name").getAsString());
+		JsonObject before = objects.put(path, o);
+		changed(path, before == null ? "ADDED" : "MODIFIED", o);
+	}
+
+	/** Removes the object at {@code path}, as a deletion that has finished. */
+	public void remove(String path) {
+		JsonObject gone = objects.remove(path);
+		if (gone != null) changed(path, "DELETED", gone);
 	}
 
 	public void putLog(String namespace, String pod, String text) {
@@ -154,6 +178,27 @@ public final class FakeKubernetes implements AutoCloseable {
 	 */
 	public void afterNextRead(String path, Runnable action) {
 		afterRead.put(path, action);
+	}
+
+	/**
+	 * Runs {@code action} once, when a watch of the object at {@code path} has
+	 * started, so what it changes reaches the watcher as an event.
+	 */
+	public void onNextWatch(String path, Runnable action) {
+		onWatch.put(path, action);
+	}
+
+	/** Queues an event for every open watch of {@code path}. */
+	private void changed(String path, String type, JsonObject o) {
+		String event = event(type, o);
+		for (Watcher w : watchers) if (w.path().equals(path)) w.events().add(event);
+	}
+
+	private static String event(String type, JsonObject o) {
+		JsonObject e = new JsonObject();
+		e.addProperty("type", type);
+		e.add("object", withManagedFields(o));
+		return e.toString();
 	}
 
 	static Kind kindOf(String kind) {
@@ -226,6 +271,15 @@ public final class FakeKubernetes implements AutoCloseable {
 			for (String s : k.shortNames()) sn.add(s);
 			if (!sn.isEmpty()) r.add("shortNames", sn);
 			resources.add(r);
+			if (k.scalable()) {
+				JsonObject scale = new JsonObject();
+				scale.addProperty("name", k.plural() + "/scale");
+				scale.addProperty("kind", "Scale");
+				scale.addProperty("group", "autoscaling");
+				scale.addProperty("version", "v1");
+				scale.addProperty("namespaced", true);
+				resources.add(scale);
+			}
 			if (k.plural().equals("pods")) {
 				JsonObject log = new JsonObject();
 				log.addProperty("name", "pods/log");
@@ -285,9 +339,14 @@ public final class FakeKubernetes implements AutoCloseable {
 			return;
 		}
 		boolean dryRun = "All".equals(query.get("dryRun"));
+		String contentType = ex.getRequestHeaders().getFirst("Content-Type");
+		boolean mergePatch = contentType != null && contentType.startsWith("application/merge-patch+json");
 		if (name == null) {
 			switch (method) {
-				case "GET" -> list(ex, kind, ns, query);
+				case "GET" -> {
+					if ("true".equals(query.get("watch"))) watch(ex, kind, ns, query);
+					else list(ex, kind, ns, query);
+				}
 				case "POST" -> create(ex, kind, ns, body, dryRun);
 				default -> status(ex, 405, "MethodNotAllowed", "the server does not allow this method on the requested resource");
 			}
@@ -308,6 +367,29 @@ public final class FakeKubernetes implements AutoCloseable {
 			send(ex, 200, "text/plain", text);
 			return;
 		}
+		if ("scale".equals(sub)) {
+			scale(ex, kind, method, name, objectPath, body, mergePatch);
+			return;
+		}
+		if (sub != null) {
+			status(ex, 404, "NotFound", "the server could not find the requested resource");
+			return;
+		}
+		if ("PATCH".equals(method) && mergePatch) {
+			JsonObject o = objects.get(objectPath);
+			if (o == null) {
+				notFound(ex, kind, name);
+				return;
+			}
+			applied.put(objectPath, body);
+			JsonObject result = o.deepCopy();
+			mergePatch(result, JsonParser.parseString(body).getAsJsonObject());
+			result.getAsJsonObject("metadata").addProperty("resourceVersion", Long.toString(versions.incrementAndGet()));
+			objects.put(objectPath, result);
+			changed(objectPath, "MODIFIED", result);
+			json(ex, 200, withManagedFields(result).toString());
+			return;
+		}
 		switch (method) {
 			case "GET" -> {
 				JsonObject o = objects.get(objectPath);
@@ -324,7 +406,7 @@ public final class FakeKubernetes implements AutoCloseable {
 					notFound(ex, kind, name);
 					return;
 				}
-				if (!dryRun) objects.remove(objectPath);
+				if (!dryRun) remove(objectPath);
 				json(ex, 200, "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"status\":\"Success\",\"details\":{\"name\":\"" + name + "\"}}");
 			}
 			default -> status(ex, 405, "MethodNotAllowed", "the server does not allow this method on the requested resource");
@@ -359,8 +441,120 @@ public final class FakeKubernetes implements AutoCloseable {
 		rm.addProperty("uid", "uid-" + name);
 		rm.addProperty("resourceVersion", Long.toString(versions.incrementAndGet()));
 		if (!rm.has("creationTimestamp")) rm.addProperty("creationTimestamp", CREATED);
-		if (!dryRun) objects.put(objectPath, result);
+		if (!dryRun) {
+			objects.put(objectPath, result);
+			changed(objectPath, existing == null ? "ADDED" : "MODIFIED", result);
+		}
 		json(ex, existing == null ? 201 : 200, withManagedFields(result).toString());
+	}
+
+	/** The scale subresource: read, or set by merge patch. */
+	private void scale(HttpExchange ex, Kind kind, String method, String name, String objectPath, String body,
+			boolean mergePatch) throws IOException {
+		if (!kind.scalable()) {
+			status(ex, 404, "NotFound", "the server could not find the requested resource");
+			return;
+		}
+		JsonObject o = objects.get(objectPath);
+		if (o == null) {
+			notFound(ex, kind, name);
+			return;
+		}
+		switch (method) {
+			case "GET" -> json(ex, 200, scaleOf(o).toString());
+			case "PATCH" -> {
+				if (!mergePatch) {
+					status(ex, 415, "UnsupportedMediaType", "the fake takes only merge patches on scale");
+					return;
+				}
+				applied.put(objectPath + "/scale", body);
+				JsonObject patch = JsonParser.parseString(body).getAsJsonObject();
+				JsonObject result = o.deepCopy();
+				if (!result.has("spec")) result.add("spec", new JsonObject());
+				result.getAsJsonObject("spec").add("replicas", patch.getAsJsonObject("spec").get("replicas"));
+				result.getAsJsonObject("metadata").addProperty("resourceVersion", Long.toString(versions.incrementAndGet()));
+				objects.put(objectPath, result);
+				changed(objectPath, "MODIFIED", result);
+				json(ex, 200, scaleOf(result).toString());
+			}
+			default -> status(ex, 405, "MethodNotAllowed", "the server does not allow this method on the requested resource");
+		}
+	}
+
+	private static JsonObject scaleOf(JsonObject o) {
+		JsonObject s = new JsonObject();
+		s.addProperty("kind", "Scale");
+		s.addProperty("apiVersion", "autoscaling/v1");
+		JsonObject meta = new JsonObject();
+		meta.add("name", o.getAsJsonObject("metadata").get("name"));
+		meta.add("namespace", o.getAsJsonObject("metadata").get("namespace"));
+		s.add("metadata", meta);
+		JsonObject spec = new JsonObject();
+		JsonObject os = o.getAsJsonObject("spec");
+		if (os != null && os.has("replicas")) spec.add("replicas", os.get("replicas"));
+		s.add("spec", spec);
+		return s;
+	}
+
+	/**
+	 * A watch of the one object a {@code metadata.name} field selector names:
+	 * the object as it is now when it changed after the version watched from,
+	 * then each change, until {@code timeoutSeconds} pass or the watcher goes.
+	 */
+	private void watch(HttpExchange ex, Kind kind, String ns, Map<String, String> query) throws IOException {
+		String selector = query.getOrDefault("fieldSelector", "");
+		if (!selector.startsWith("metadata.name=")) {
+			status(ex, 400, "BadRequest", "the fake watches one object, named by a metadata.name field selector");
+			return;
+		}
+		String objectPath = path(kind, ns, selector.substring("metadata.name=".length()));
+		long from = Long.parseLong(query.getOrDefault("resourceVersion", "0"));
+		long seconds = Long.parseLong(query.getOrDefault("timeoutSeconds", "1800"));
+		Watcher w = new Watcher(objectPath, new LinkedBlockingQueue<>());
+		watchers.add(w);
+		try {
+			JsonObject now = objects.get(objectPath);
+			if (now != null && Long.parseLong(now.getAsJsonObject("metadata").get("resourceVersion").getAsString()) > from) {
+				w.events().add(event("MODIFIED", now));
+			}
+			ex.getResponseHeaders().set("Content-Type", "application/json");
+			ex.sendResponseHeaders(200, 0);
+			OutputStream out = ex.getResponseBody();
+			Runnable started = onWatch.remove(objectPath);
+			if (started != null) started.run();
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+			for (long left; (left = deadline - System.nanoTime()) > 0;) {
+				String e = w.events().poll(left, TimeUnit.NANOSECONDS);
+				if (e == null) break;
+				out.write((e + "\n").getBytes(StandardCharsets.UTF_8));
+				out.flush();
+			}
+			out.close();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (IOException watcherGone) {
+			// The client stopped watching
+		} finally {
+			watchers.remove(w);
+		}
+	}
+
+	/** RFC 7386 merge: objects merge, null removes, anything else replaces. */
+	private static void mergePatch(JsonObject into, JsonObject patch) {
+		for (Map.Entry<String, JsonElement> e : patch.entrySet()) {
+			JsonElement v = e.getValue();
+			if (v.isJsonNull()) {
+				into.remove(e.getKey());
+			} else if (v.isJsonObject() && into.get(e.getKey()) instanceof JsonObject mine) {
+				mergePatch(mine, v.getAsJsonObject());
+			} else if (v.isJsonObject()) {
+				JsonObject fresh = new JsonObject();
+				mergePatch(fresh, v.getAsJsonObject());
+				into.add(e.getKey(), fresh);
+			} else {
+				into.add(e.getKey(), v.deepCopy());
+			}
+		}
 	}
 
 	/** A create, refused when the object exists or the body names a version. */

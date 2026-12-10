@@ -14,7 +14,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).
 - `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
-- `covia-kubernetes` module: agents get, list, apply and delete objects, read pod logs, and write Secrets whose values are generated in the venue, on Kubernetes clusters the operator declares (`adapters.kubernetes.clusters`, abilities `kubernetes/read` and `kubernetes/write`).
+- `covia-kubernetes` module: agents get, list, apply and delete objects, read pod logs, scale and restart workloads, wait until an object is ready or deleted, and write Secrets whose values are generated in the venue, on Kubernetes clusters the operator declares (`adapters.kubernetes.clusters`, abilities `kubernetes/read` and `kubernetes/write`).
 - An agent on Claude Code is told who sent each message: the `[From …]` line a native agent sees comes first in the prompt, when a native agent would see it (#713).
 - `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import convex.core.data.ACell;
@@ -34,6 +35,7 @@ import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import okio.BufferedSource;
 
 /**
  * The live connection to one cluster: the official client's authentication
@@ -57,8 +59,16 @@ final class KubeClient implements AutoCloseable {
 	 * a key the secret operation set does not remove it.
 	 */
 	static final String SECRET_FIELD_MANAGER = "covia-secret";
+	/**
+	 * The field managers {@code kubernetes:scale} and {@code kubernetes:restart}
+	 * are recorded under: their changes are updates, not applies, so a replica
+	 * count or restart stamp never becomes part of what {@code apply} owns.
+	 */
+	static final String SCALE_FIELD_MANAGER = "covia-scale";
+	static final String RESTART_FIELD_MANAGER = "covia-restart";
 	static final String JSON_TYPE = "application/json";
 	static final String APPLY_TYPE = "application/apply-patch+yaml";
+	static final String MERGE_PATCH_TYPE = "application/merge-patch+json";
 	/** Ask for the table kubectl prints, falling back to a plain list where a server cannot. */
 	static final String TABLE_TYPE = "application/json;as=Table;v=v1;g=meta.k8s.io,application/json";
 	/**
@@ -71,6 +81,12 @@ final class KubeClient implements AutoCloseable {
 	private static final Duration TOKEN_REFRESH = Duration.ofMinutes(10);
 	static final int CONNECT_TIMEOUT_MILLIS = 10_000;
 	static final int READ_TIMEOUT_MILLIS = 60_000;
+	/**
+	 * The longest one watch runs before the server ends it, below the read
+	 * timeout, so a watch on which nothing happens ends at the server rather
+	 * than failing at the client; a longer wait watches again.
+	 */
+	static final int WATCH_ROUND_SECONDS = 50;
 	/** How long discovered kinds are trusted before an unknown kind triggers a fresh discovery. */
 	static final long CATALOG_FRESH_MILLIS = 30_000;
 	static final long CATALOG_MAX_AGE_MILLIS = 300_000;
@@ -179,23 +195,7 @@ final class KubeClient implements AutoCloseable {
 	 */
 	Answer send(RequestContext ctx, String method, String path, List<Pair> query, byte[] body,
 			String contentType, String accept, String action, String conflictHint) {
-		ApiClient client = api();
-		Map<String, String> headers = new HashMap<>();
-		if (accept != null) headers.put("Accept", accept);
-		if (contentType != null) headers.put("Content-Type", contentType);
-		Call call;
-		try {
-			// The client's own request building adds its authentication
-			call = client.buildCall(client.getBasePath(), path, method, query == null ? List.of() : query,
-				List.of(), body, headers, Map.of(), Map.of(), AUTH, null);
-		} catch (ApiException e) {
-			throw new IllegalStateException("Kubernetes request could not be built: " + method + " " + path, e);
-		}
-		// Authority was checked for this path: refuse a request whose URL would reach another one
-		String expected = basePath(client) + path;
-		if (!call.request().url().encodedPath().equals(expected)) {
-			throw new InvalidInputException(PATH_CHANGED.formatted(action));
-		}
+		Call call = call(method, path, query, body, contentType, accept, action);
 		CALLER.set(ctx);
 		try (Response response = call.execute()) {
 			byte[] bytes = response.body().bytes();
@@ -208,6 +208,62 @@ final class KubeClient implements AutoCloseable {
 		} finally {
 			CALLER.remove();
 		}
+	}
+
+	/**
+	 * Watches the collection at {@code path}, narrowed by {@code query}, which
+	 * carries {@code watch=true} and the {@code timeoutSeconds} after which the
+	 * server ends the watch. Each event ({@code {type, object}}) goes to
+	 * {@code event} until it returns true or the server ends the watch.
+	 *
+	 * @return Whether {@code event} ended the watch
+	 */
+	boolean watch(RequestContext ctx, String path, List<Pair> query, String action, Predicate<ACell> event) {
+		Call call = call("GET", path, query, null, null, JSON_TYPE, action);
+		CALLER.set(ctx);
+		try (Response response = call.execute()) {
+			if (!response.isSuccessful()) {
+				throw failure(response.code(), response.body().string(), action, null);
+			}
+			BufferedSource source = response.body().source();
+			String line;
+			while ((line = source.readUtf8Line()) != null) {
+				if (line.isBlank()) continue;
+				ACell parsed;
+				try {
+					parsed = JSON.parse(line);
+				} catch (RuntimeException e) {
+					throw new ResponseException(NOT_JSON.formatted(spec.name(), action), e);
+				}
+				if (event.test(parsed)) return true;
+			}
+			return false;
+		} catch (IOException e) {
+			throw new UnavailableException(UNREACHABLE.formatted(spec.name(), serverOrigin(), Text.rootMessage(e)), e);
+		} finally {
+			CALLER.remove();
+		}
+	}
+
+	/** One request, built by the client so it carries its authentication, refused if its URL would reach another path. */
+	private Call call(String method, String path, List<Pair> query, byte[] body, String contentType, String accept, String action) {
+		ApiClient client = api();
+		Map<String, String> headers = new HashMap<>();
+		if (accept != null) headers.put("Accept", accept);
+		if (contentType != null) headers.put("Content-Type", contentType);
+		Call call;
+		try {
+			call = client.buildCall(client.getBasePath(), path, method, query == null ? List.of() : query,
+				List.of(), body, headers, Map.of(), Map.of(), AUTH, null);
+		} catch (ApiException e) {
+			throw new IllegalStateException("Kubernetes request could not be built: " + method + " " + path, e);
+		}
+		// Authority was checked for this path: refuse a request whose URL would reach another one
+		String expected = basePath(client) + path;
+		if (!call.request().url().encodedPath().equals(expected)) {
+			throw new InvalidInputException(PATH_CHANGED.formatted(action));
+		}
+		return call;
 	}
 
 	/** The full URL of {@code path} on the API server, for checks that need the destination. */

@@ -3209,8 +3209,8 @@ A call names no namespace to use the cluster's default: the kubeconfig
 context's namespace (or the pod's, in-cluster) when the allow-list admits it,
 else the first allowed namespace, else `default`.
 
-**Authority.** `kubernetes/read` (get, list, logs, kinds) and
-`kubernetes/write` (apply, delete, secret) on `<owner>/kubernetes/<cluster>/<namespace>`
+**Authority.** `kubernetes/read` (get, list, logs, kinds, wait) and
+`kubernetes/write` (apply, delete, secret, scale, restart) on `<owner>/kubernetes/<cluster>/<namespace>`
 for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
 cluster-wide objects, which also covers every namespace; `kubernetes` covers
 both abilities. A caller with no grant anywhere on a cluster is refused before
@@ -3320,6 +3320,37 @@ can use only one):
   `accountKey` and `did` its seed makes, reported again whenever the seed is
   kept, or by a `note` when the value kept there is not a seed. No value is
   ever returned.
+- `scale {kind, name, replicas, namespace?}` — sets a workload's replica
+  count (0 to 100 000) through its `scale` subresource, as `kubectl scale`
+  does: a merge patch under field manager `covia-scale`, so the count never
+  becomes part of what `apply` owns. Kinds without a scale subresource are
+  refused with those that have one. Asking for the count it already has
+  writes nothing (`result: unchanged`); otherwise `result: scaled`, with
+  `previous`.
+- `restart {kind, name, namespace?}` — replaces the pods of a Deployment,
+  StatefulSet or DaemonSet, as `kubectl rollout restart` does: the pod
+  template's `kubectl.kubernetes.io/restartedAt` annotation is set to the
+  venue's time by a merge patch under field manager `covia-restart`, and the
+  controller rolls the pods out by its update strategy. A paused Deployment
+  says so in `note`.
+- `wait {kind, name, namespace?, for?, timeout?}` — waits until an object is
+  `ready` (the default), `deleted`, or has `condition=<Type>` (or
+  `condition=<Type>=<Status>`; the type is matched without regard to case),
+  by watching it, and answers `{met: true, for, state}`. Ready is judged as
+  `kubectl rollout status` judges it: a Deployment, StatefulSet or DaemonSet
+  whose rollout is complete, a ReplicaSet with its replicas ready, a Pod whose
+  Ready condition is True, a complete Job, a bound PersistentVolumeClaim, a
+  Service with an address (a LoadBalancer's external one), and any other kind
+  with a Ready condition that is True. `timeout` is a duration (`30s`, `5m`,
+  `1h`) or seconds, default 5 minutes, at most an hour; `0` looks once. On
+  timeout the job fails with `UnavailableException` saying where the object
+  stands and, for a workload, up to five of its pods that are not ready and
+  why (a container waiting and its reason, how its last run ended, a pod that
+  cannot be scheduled). What will not change by itself fails at once with
+  `InvalidStateException`: a rollout past its progress deadline, a failed Job
+  or Pod, a Pod that has run to completion. An object deleted while awaited is
+  `NotFoundException`. Each watch lasts at most 50 seconds, within the
+  client's read timeout, and a longer wait watches again from where it was.
 
 Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
 `deploy`, `deployments`, `deployments.apps`) and a name may carry its kind
