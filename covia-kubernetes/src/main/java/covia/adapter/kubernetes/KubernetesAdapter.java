@@ -1051,7 +1051,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		AMap<AString, ACell> checked = Maps.empty();
 		List<String> counted = new ArrayList<>();
 		for (var e : report.checked().entrySet()) {
-			checked = checked.assoc(Strings.create(e.getKey()), CVMLong.create(e.getValue()));
+			checked = checked.assoc(e.getKey(), CVMLong.create(e.getValue()));
 			counted.add(e.getValue() + " " + e.getKey());
 		}
 		AVector<ACell> problems = Vectors.empty();

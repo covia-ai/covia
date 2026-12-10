@@ -3395,7 +3395,8 @@ can use only one):
     run;
   - a pod of its own that failed (an eviction says why) or fails as above;
   - a claim whose volume is lost;
-  - a Service whose selector has no ready endpoint;
+  - a Service with no ready endpoint whose selector matches no pod, or whose
+    pods could not be read;
   - a node that is not Ready, is under memory, disk or PID pressure, has its
     network unavailable, or is cordoned;
   - pods restarted within `since`.
@@ -3407,10 +3408,15 @@ can use only one):
   - a claim waiting for a volume from a storage class that binds at once or
     does not exist (a class that binds on first use waits for a pod, which is
     judged itself);
-  - a LoadBalancer waiting for an address.
+  - a LoadBalancer waiting for an address;
+  - a Service with no ready endpoint whose matching pods are not ready yet.
 
-  The 10 minutes count from the longest-unready pod, a Deployment's last
-  progress, or the object's creation. `warnings` are the newest 50 Warning
+  For a workload the 10 minutes count from the first of these that is known:
+  its longest-unready pod, a pod of it being replaced, a Deployment's last
+  progress, or the last change recorded on the object (its `managedFields`
+  times); a workload with none of them stays in progress. For a pod they
+  count from when it stopped being ready, for a Service from its pods, and
+  for a claim or LoadBalancer from its creation. `warnings` are the newest 50 Warning
   events last seen within `since` (from `series.lastObservedTime`,
   `lastTimestamp` or `eventTime`), each `{object, reason, message, count,
   last}`. `since` is a duration or seconds, default 1 hour, the cluster's

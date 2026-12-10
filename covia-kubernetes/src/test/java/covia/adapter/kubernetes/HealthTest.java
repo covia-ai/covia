@@ -123,6 +123,25 @@ class HealthTest {
 	}
 
 	@Test
+	void aShortfallNoPodExplainsCountsFromTheLastChangeOrAPodBeingReplaced() {
+		// Pods that cannot be created leave nothing unready to count from, so the object's last change says how long
+		String statefulSet = """
+			{"kind":"StatefulSet","metadata":{"name":"db","namespace":"shop","generation":1,
+			 "managedFields":[{"manager":"kubectl","operation":"Update","time":"%s"}]},
+			 "spec":{"replicas":2},"status":{"observedGeneration":1,"readyReplicas":1}}""";
+		String member = pod("db-0", "StatefulSet", "db", READY);
+		assertEquals(Level.PROBLEM, only(judge(statefulSet.formatted(ago(HOUR)), member)).level());
+		assertEquals(Level.IN_PROGRESS, only(judge(statefulSet.formatted(ago(60)), member)).level());
+
+		String replaced = """
+			{"kind":"Pod","metadata":{"name":"db-1","namespace":"shop","deletionTimestamp":"%s","deletionGracePeriodSeconds":30,
+			 "ownerReferences":[{"kind":"StatefulSet","name":"db","controller":true}]},"status":%s}""".formatted(ago(10), READY);
+		Finding rolling = only(judge(statefulSet.formatted(ago(HOUR)), member, replaced));
+		assertEquals(Level.IN_PROGRESS, rolling.level(), "a pod being replaced is progress");
+		assertEquals(40L, rolling.forSeconds());
+	}
+
+	@Test
 	void aDeploymentPastItsProgressDeadlineIsAProblem() {
 		Finding f = only(judge("""
 			{"kind":"Deployment","metadata":{"name":"stuck","namespace":"shop","generation":2},"spec":{"replicas":1},
@@ -289,9 +308,9 @@ class HealthTest {
 		Report r = judge(deployment("web", 1, 1, 1), replicaSet("web-5d8f", "web"), pod("web-5d8f-a", "ReplicaSet", "web-5d8f", READY),
 			"{\"kind\":\"Node\",\"metadata\":{\"name\":\"node-1\"},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}");
 		assertTrue(r.findings().isEmpty(), r.findings().toString());
-		assertEquals(1L, r.checked().get("workloads"));
-		assertEquals(1L, r.checked().get("pods"));
-		assertEquals(1L, r.checked().get("nodes"));
+		assertEquals(1L, r.checked().get(KubeFields.WORKLOADS));
+		assertEquals(1L, r.checked().get(KubeFields.PODS));
+		assertEquals(1L, r.checked().get(KubeFields.NODES));
 	}
 
 	@Test

@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -26,6 +27,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.api.Abilities;
 import covia.exception.AuthException;
 import covia.exception.ForbiddenException;
 import covia.exception.InvalidInputException;
@@ -210,9 +212,31 @@ class ClusterReviewTest {
 		assertTrue(str(result, "namespaces").contains("shop"));
 		List<String> unchecked = unchecked(result);
 		assertTrue(unchecked.contains("nodes"), unchecked.toString());
-		assertTrue(unchecked.contains("pods in namespace \"" + FakeKubernetes.LOCKED_NAMESPACE + "\""), unchecked.toString());
+		assertTrue(unchecked.contains(Survey.IN_NAMESPACE.formatted("pods", FakeKubernetes.LOCKED_NAMESPACE)), unchecked.toString());
 		assertTrue(named(result, "problems").isEmpty(), "kitchen is outside the allow-list and nodes were not read");
 		assertTrue(str(result, "note").contains(Health.NOTE_UNCHECKED.strip()), str(result, "note"));
+	}
+
+	@Test
+	void aCallerWhoMayReadSomeNamespacesSurveysThoseAlone() {
+		RequestContext twoNamespaces = OWNER_CTX.withCaps(Vectors.of(
+			Capability.create(Abilities.OUTBOUND, Abilities.OUTBOUND_HTTP),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/shop"), KubernetesAdapter.ABILITY_READ),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/kitchen"), KubernetesAdapter.ABILITY_READ)));
+		ACell result = adapter.health(twoNamespaces, in("cluster", "ops"));
+		assertEquals(Vectors.of(Strings.create("kitchen"), Strings.create("shop")), RT.getIn(result, KubeFields.NAMESPACES),
+			"the cluster's namespaces, narrowed to those the caller may read");
+		assertEquals(List.of("Deployment kitchen/cook"), named(result, "problems"), "nodes are beyond its reach");
+		assertEquals("2", str(result, "checked", "pods"));
+		AVector<ACell> unchecked = RT.ensureVector(RT.getIn(result, KubeFields.UNCHECKED));
+		boolean nodes = false;
+		for (long i = 0; i < unchecked.count(); i++) {
+			if ("nodes".equals(str(unchecked.get(i), "what"))) {
+				nodes = true;
+				assertEquals(Survey.NO_CLUSTER_GRANT.formatted("ops"), str(unchecked.get(i), "why"));
+			}
+		}
+		assertTrue(nodes, unchecked.toString());
 	}
 
 	@Test

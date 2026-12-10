@@ -122,7 +122,7 @@ final class Health {
 	 * @param warningTotal How many Warning events there were within {@code since}
 	 * @param checked      How many objects of each sort were judged
 	 */
-	record Report(List<Finding> findings, List<Warning> warnings, int warningTotal, Map<String, Long> checked) {
+	record Report(List<Finding> findings, List<Warning> warnings, int warningTotal, Map<AString, Long> checked) {
 
 		List<Finding> at(Level level) {
 			return findings.stream().filter(f -> f.level() == level).toList();
@@ -200,13 +200,13 @@ final class Health {
 		out.sort(Comparator.comparing((Finding f) -> f.namespace() == null ? "" : f.namespace())
 			.thenComparing(Finding::kind).thenComparing(Finding::name));
 		List<Warning> warnings = warnings();
-		Map<String, Long> checked = new LinkedHashMap<>();
-		checked.put("workloads", (long) (deployments.size() + statefulSets.size() + daemonSets.size()));
-		checked.put("jobs", (long) jobs.size());
-		checked.put("pods", (long) survey.of(Survey.PODS).size());
-		checked.put("nodes", (long) survey.of(Survey.NODES).size());
-		checked.put("claims", (long) survey.of(Survey.CLAIMS).size());
-		checked.put("services", (long) survey.of(Survey.SERVICES).size());
+		Map<AString, Long> checked = new LinkedHashMap<>();
+		checked.put(KubeFields.WORKLOADS, (long) (deployments.size() + statefulSets.size() + daemonSets.size()));
+		checked.put(KubeFields.JOBS, (long) jobs.size());
+		checked.put(KubeFields.PODS, (long) survey.of(Survey.PODS).size());
+		checked.put(KubeFields.NODES, (long) survey.of(Survey.NODES).size());
+		checked.put(KubeFields.CLAIMS, (long) survey.of(Survey.CLAIMS).size());
+		checked.put(KubeFields.SERVICES, (long) survey.of(Survey.SERVICES).size());
 		return new Report(out, warnings.subList(0, Math.min(MAX_WARNINGS, warnings.size())), warnings.size(), checked);
 	}
 
@@ -215,11 +215,13 @@ final class Health {
 	/** A Deployment, StatefulSet or DaemonSet, judged with its pods. */
 	private void workload(List<Finding> out, ResourceType type, AMap<AString, ACell> object, List<ACell> pods) {
 		List<ACell> live = new ArrayList<>();
+		List<ACell> replacing = new ArrayList<>();
 		List<String> stuck = new ArrayList<>();
 		if (pods != null) for (ACell pod : pods) {
 			if (terminating(pod)) {
 				Long s = stuckFor(pod);
 				if (s != null) stuck.add(describe(pod, STUCK_TERMINATING.formatted(Text.age(s))));
+				else replacing.add(pod);
 			} else if (!finished(pod)) {
 				live.add(pod);
 			}
@@ -246,7 +248,7 @@ final class Health {
 			}
 			return;
 		}
-		Long forSeconds = met ? null : waitingFor(type, object, live);
+		Long forSeconds = met ? null : waitingFor(type, object, live, replacing);
 		Level level = verdict.state() == Readiness.State.FAILED || !outright.isEmpty() || !stuck.isEmpty()
 			|| (forSeconds != null && forSeconds > GRACE_SECONDS) ? Level.PROBLEM : Level.IN_PROGRESS;
 		List<String> described = new ArrayList<>(outright);
@@ -256,18 +258,41 @@ final class Health {
 		out.add(finding(level, type.kind(), object, null, met ? PODS_STUCK : verdict.detail(), forSeconds, described));
 	}
 
-	/** How long a workload has been short of its desired state: from its longest-unready pod, else a Deployment's last progress. */
-	private Long waitingFor(ResourceType type, ACell object, List<ACell> live) {
+	/**
+	 * How long a workload has been short of its desired state, counted from
+	 * the first of these that is known: its longest-unready pod; a pod of it
+	 * being replaced; a Deployment's last progress; the last change recorded
+	 * on the object, by anyone, its controller's status updates included.
+	 */
+	private Long waitingFor(ResourceType type, ACell object, List<ACell> live, List<ACell> replacing) {
 		Long since = null;
 		for (ACell pod : live) {
 			if (Readiness.podProblem(pod) == null) continue;
 			Long t = unreadySince(pod);
 			if (t != null && (since == null || t < since)) since = t;
 		}
+		for (ACell pod : since == null ? replacing : List.<ACell>of()) {
+			Long deadline = millis(Readiness.str(pod, "metadata", "deletionTimestamp"));
+			if (deadline == null) continue;
+			long t = deadline - Readiness.num(pod, 0, "metadata", "deletionGracePeriodSeconds") * 1000;
+			if (since == null || t < since) since = t;
+		}
 		if (since == null && type == DEPLOYMENT) {
 			since = millis(Readiness.str(Readiness.conditionOf(object, "Progressing"), "lastUpdateTime"));
 		}
+		if (since == null) since = lastChange(object);
 		return since == null ? null : Math.max(0, (now - since) / 1000);
+	}
+
+	/** The latest time any field manager changed the object, from its managedFields; null when none says. */
+	private static Long lastChange(ACell object) {
+		Long last = null;
+		AVector<ACell> fields = RT.ensureVector(Readiness.at(object, "metadata", "managedFields"));
+		if (fields != null) for (long i = 0; i < fields.count(); i++) {
+			Long t = millis(Readiness.str(fields.get(i), "time"));
+			if (t != null && (last == null || t > last)) last = t;
+		}
+		return last;
 	}
 
 	private void job(List<Finding> out, AMap<AString, ACell> job, List<ACell> pods) {
@@ -384,7 +409,7 @@ final class Health {
 			String service = Readiness.str(slice, "metadata", "labels", SERVICE_NAME_LABEL);
 			if (service == null) continue;
 			int n = 0;
-			AVector<ACell> endpoints = RT.ensureVector(RT.getIn(slice, Strings.create("endpoints")));
+			AVector<ACell> endpoints = RT.ensureVector(RT.getIn(slice, KubeFields.ENDPOINTS));
 			if (endpoints != null) for (long i = 0; i < endpoints.count(); i++) {
 				// An endpoint's ready condition is true unless it says false
 				if (!(Readiness.at(endpoints.get(i), "conditions", "ready") instanceof CVMBool b) || b.booleanValue()) n++;

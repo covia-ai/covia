@@ -129,4 +129,5 @@ final class KubeFields {
 	static final AString CLAIMS = Strings.intern("claims");
 	static final AString SERVICES = Strings.intern("services");
 	static final AString JOBS = Strings.intern("jobs");
+	static final AString ENDPOINTS = Strings.intern("endpoints");
 }
