@@ -3342,7 +3342,8 @@ can use only one):
   Ready condition is True, a complete Job, a bound PersistentVolumeClaim, a
   Service with an address (a LoadBalancer's external one), and any other kind
   with a Ready condition that is True. `timeout` is a duration (`30s`, `5m`,
-  `1h`) or seconds, default 5 minutes, at most an hour; `0` looks once. On
+  `1h`) or seconds, default 4 minutes (inside an agent's default
+  `toolCallTimeoutMs`), at most an hour; `0` looks once. On
   timeout the job fails with `UnavailableException` saying where the object
   stands and, for a workload, up to five of its pods that are not ready and
   why (a container waiting and its reason, how its last run ended, a pod that

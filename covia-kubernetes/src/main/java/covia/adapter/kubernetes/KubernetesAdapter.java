@@ -143,7 +143,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	static final int MAX_TAIL = 10_000;
 	static final int LOG_LIMIT_BYTES = 256 * 1024;
 	static final int MAX_REPLICAS = 100_000;
-	static final long DEFAULT_WAIT_SECONDS = 300;
+	/** Inside an agent's default tool-call limit (five minutes), so a default wait answers within the call. */
+	static final long DEFAULT_WAIT_SECONDS = 240;
 	static final long MAX_WAIT_SECONDS = 3600;
 	/** Most pods a failed or timed-out wait describes. */
 	static final int MAX_PODS_DESCRIBED = 5;
@@ -645,7 +646,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		return Long.toString(seconds(cell, BAD_SINCE, 1, Long.MAX_VALUE));
 	}
 
-	/** A wait's {@code timeout} in seconds: five minutes when absent, zero to look once. */
+	/** A wait's {@code timeout} in seconds: {@link #DEFAULT_WAIT_SECONDS} when absent, zero to look once. */
 	static long timeout(ACell cell) {
 		if (cell == null) return DEFAULT_WAIT_SECONDS;
 		return seconds(cell, BAD_TIMEOUT, 0, MAX_WAIT_SECONDS);

@@ -73,7 +73,7 @@ is not the whole Kubernetes API: most other changes are a manifest given to
 - **Waiting is a watch, not polling.** `wait` reads the object, then watches
   it from that version and judges each change as `kubectl rollout status`
   does, so the caller makes one request and gets one answer when the rollout
-  completes, however long it takes. Each watch lasts under the client's read
+  completes, or when its timeout (at most an hour) runs out. Each watch lasts under the client's read
   timeout and a longer wait watches again. A wait that fails or times out says
   which of a workload's pods are not ready and why, because "not ready" alone
   would leave an agent three more calls to make.
@@ -117,6 +117,6 @@ is not the whole Kubernetes API: most other changes are a manifest given to
   it (`kubectl auth can-i`) have no operations. An agent re-applies an
   earlier manifest to roll back; the other two need requests that `apply`
   cannot make.
-- **No exec, attach or port-forward.** Each would hand a model a shell or a
-  socket inside a pod, where mounted Secrets can be read, so they are left
-  out. `logs` returns a snapshot, not a stream.
+- **No exec, attach or port-forward.** An operation is one request with one
+  answer, so there is no interactive session or tunnel into a pod, and `logs`
+  returns a snapshot rather than a stream.
