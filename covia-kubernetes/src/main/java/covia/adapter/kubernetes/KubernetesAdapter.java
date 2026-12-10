@@ -170,6 +170,12 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	private static final Set<String> SELECTOR_KINDS = Set.of("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet",
 		"Job", "ReplicationController", "Service");
 
+	/** The skill family under {@code v/skills/kubernetes}: the entry skill first, which opens the rest. */
+	static final List<String> SKILLS = List.of("kubernetes", "kubernetes-deploy", "kubernetes-troubleshoot",
+		"kubernetes-operations", "kubernetes-secrets", "kubernetes-networking", "kubernetes-venue");
+	static final String SKILLSET = "kubernetes";
+	private static final String SKILL_RESOURCES = "/adapters/kubernetes/skills/";
+
 	private volatile Map<String, KubeClient> clusters = Map.of();
 
 	@Override
@@ -190,7 +196,12 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 				"scale", "restart", "wait")) {
 			installAsset("kubernetes/" + op, "/adapters/kubernetes/" + op + ".json");
 		}
-		installSkill("adapters/kubernetes", "/adapters/kubernetes/skill.json");
+		// The entry skill is installed at its family path and the root/ mirror from the same
+		// resource, so both hold one asset and general agents see one index line (SKILLS.md)
+		installSkill("root/" + SKILLS.get(0), SKILL_RESOURCES + SKILLS.get(0) + ".json");
+		for (String skill : SKILLS) {
+			installSkill(SKILLSET + "/" + skill, SKILL_RESOURCES + skill + ".json");
+		}
 	}
 
 	// ------------------------------------------------------------ configuration

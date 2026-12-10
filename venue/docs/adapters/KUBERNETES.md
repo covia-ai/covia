@@ -77,6 +77,13 @@ is not the whole Kubernetes API: most other changes are a manifest given to
   timeout and a longer wait watches again. A wait that fails or times out says
   which of a workload's pods are not ready and why, because "not ready" alone
   would leave an agent three more calls to make.
+- **Skills carry the judgement; operations stay plain.** An operation's
+  description says what it does and how it fails. The skill family says when
+  to use which, in what order, and what a failure means for the next step:
+  deploying, troubleshooting, day-to-day operations, Secrets, networking and
+  running a venue. General agents see one index line for the entry skill, a
+  topic skill costs nothing until it is loaded, and each declares exactly the
+  operations its body teaches, so loading it brings them in.
 - **Secret values never pass through a model.** `secret` generates values in
   the venue, or copies the caller's own Covia secrets, straight into a Secret,
   and reports only each key's size and source. For an Ed25519 seed it also

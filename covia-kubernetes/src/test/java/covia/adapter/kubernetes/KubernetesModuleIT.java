@@ -35,7 +35,9 @@ class KubernetesModuleIT {
 		assertFalse(containsPrefix(moduleJar, "org/slf4j/"), "logging must resolve from the venue");
 		assertTrue(containsPrefix(moduleJar, "covia/adapter/kubernetes/"), "the adapter classes must be bundled");
 		assertTrue(containsPrefix(moduleJar, "io/kubernetes/client/"), "the Kubernetes client must be bundled");
-		assertTrue(zipHasEntry(moduleJar, "adapters/kubernetes/skill.json"), "the module's agent skill must be bundled");
+		for (String skill : KubernetesAdapter.SKILLS) {
+			assertTrue(zipHasEntry(moduleJar, "adapters/kubernetes/skills/" + skill + ".json"), "the module's skill " + skill + " must be bundled");
+		}
 		assertEquals("covia.kubernetes", moduleName(moduleJar), "the jar names its Java module");
 		Set<String> shared = packages(moduleJar);
 		shared.retainAll(packages(venueJar));

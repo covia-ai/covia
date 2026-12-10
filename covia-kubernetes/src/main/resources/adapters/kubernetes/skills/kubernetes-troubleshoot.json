@@ -1,0 +1,16 @@
+{
+	"name": "kubernetes-troubleshoot",
+	"description": "Find why a pod, rollout or Job is failing or stuck, from pod status, events and logs. Load when something on a cluster is not working.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Troubleshooting Kubernetes\nStart with one call: wait `{kind, name, timeout: 0}` looks once. It answers met, or fails saying where the object stands and, for a workload, up to five pods that are not ready and why. Then follow the reason:\n- ImagePullBackOff or ErrImagePull: the image name or tag is wrong, or the registry needs credentials (`imagePullSecrets`). The message quotes the registry.\n- CrashLoopBackOff: the container starts and exits. logs `{pod, previous: true}` shows the run that died; how it ended says why (OOMKilled: raise the memory limit; Error with an exit code: read those logs).\n- CreateContainerConfigError: a Secret or ConfigMap key it refers to is missing. get the Secret or ConfigMap and compare the names.\n- Not scheduled: the reason says why, such as Insufficient cpu or memory (the requests fit no node), taints, or an unbound PersistentVolumeClaim (get the claim; a Pending claim names its storage class).\n- Running but not ready: the readinessProbe fails. Read the logs, and check the probe's path and port against the container.\n- Init container still running: read its logs with `container` set to its name.\n- A rollout past its progress deadline fails at once: its new pods never became available. Diagnose them as above.\n\nEvents record what the controllers did and why: list `{kind: \"events\", fieldSelector: \"involvedObject.name=<name>\"}`. The cluster keeps them for about an hour.\n\nA workload's pods: list `{kind: \"pods\", labelSelector: \"<its selector as k=v>\"}`; get one pod for its full `status.containerStatuses`. logs `{pod: \"deployment/web\"}` reads the newest ready pod and names the others.\n\nFind the cause before restarting, deleting or scaling anything: a replaced pod takes its previous logs with it. Then fix the cause in the manifest and apply it with the deploy skill, rather than patching the symptom."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/kubernetes/wait",
+			"v/ops/kubernetes/get",
+			"v/ops/kubernetes/list",
+			"v/ops/kubernetes/logs"
+		]
+	}
+}

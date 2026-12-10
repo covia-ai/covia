@@ -1,0 +1,16 @@
+{
+	"name": "kubernetes-networking",
+	"description": "Services, Ingresses and load balancers, and why a Service does not answer. Load to make a workload reachable or debug connectivity.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Kubernetes networking\nA Service gives pods a stable name, `<service>.<namespace>.svc` inside the cluster. Its `port` forwards to the pods' `targetPort`, a number or a container port's name, and it sends traffic only to pods that match its `selector` and are ready.\n\nService types:\n- ClusterIP, the default: inside the cluster only.\n- NodePort: a port on every node, from 30000 to 32767.\n- LoadBalancer: an external address from the cloud or a load-balancer controller. wait `{kind: \"service\", name, timeout: \"10m\"}` is met once the address is assigned; on a cluster without such a controller it never is.\n\nAn Ingress routes HTTP by host and path to Services, through the cluster's ingress controller. list `{kind: \"ingressclasses\"}` shows the controllers there; set `spec.ingressClassName` unless one is the default. TLS needs a certificate Secret named in `spec.tls`, often issued by cert-manager from an annotation naming an issuer. Long-lived responses, such as event streams, may need the controller's timeout raised by its own annotation.\n\nWhen a Service does not answer:\n1. get the Service; note its `selector` and `targetPort`.\n2. list `{kind: \"pods\", labelSelector: \"<the selector as k=v,...>\"}`. No pods means the selector does not match the pod template's labels; pods that are not ready get no traffic (load the troubleshooting skill).\n3. list `{kind: \"endpointslices\", labelSelector: \"kubernetes.io/service-name=<service>\"}` shows the addresses it actually sends to.\n4. Compare `targetPort` with the container's `ports`.\n5. A NetworkPolicy may block the traffic: list `{kind: \"networkpolicies\"}` in the namespace.\n\nChange Services and Ingresses as any other object: get, edit, and apply the whole object back."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/kubernetes/apply",
+			"v/ops/kubernetes/get",
+			"v/ops/kubernetes/list",
+			"v/ops/kubernetes/wait"
+		]
+	}
+}

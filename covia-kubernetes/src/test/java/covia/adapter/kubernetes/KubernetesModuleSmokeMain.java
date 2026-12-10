@@ -45,7 +45,7 @@ public final class KubernetesModuleSmokeMain {
 			if (!(adapter.getClass().getClassLoader() instanceof ModuleClassLoader)) {
 				throw new AssertionError("Adapter was not loaded as a module: " + adapter.getClass().getClassLoader());
 			}
-			if (engine.resolvePath(Strings.create("v/skills/adapters/kubernetes"), engine.venueContext()) == null) {
+			if (engine.resolvePath(Strings.create("v/skills/root/kubernetes"), engine.venueContext()) == null) {
 				throw new AssertionError("Kubernetes module skill was not installed");
 			}
 			RequestContext user = RequestContext.of(owner);

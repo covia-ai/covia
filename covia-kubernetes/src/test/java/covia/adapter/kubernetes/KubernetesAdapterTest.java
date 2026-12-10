@@ -626,10 +626,11 @@ class KubernetesAdapterTest {
 		ACell gone = adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted"));
 		assertEquals(CVMBool.TRUE, RT.getIn(gone, KubeFields.MET));
 		assertEquals("deleted", str(gone, "for"));
-		int watches = (int) fake.requests().stream().filter(r -> r.contains("watch=true")).count();
+		// Counts only this object's watches: other tests watch the shared fake concurrently
+		java.util.function.Predicate<String> watchingIt = r -> r.contains("watch=true") && r.contains("leaving");
+		long watches = fake.requests().stream().filter(watchingIt).count();
 		adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted"));
-		assertEquals(watches, (int) fake.requests().stream().filter(r -> r.contains("watch=true")).count(),
-			"an object already gone needs no watch");
+		assertEquals(watches, fake.requests().stream().filter(watchingIt).count(), "an object already gone needs no watch");
 	}
 
 	@Test

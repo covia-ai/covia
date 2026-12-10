@@ -1,0 +1,20 @@
+{
+	"name": "kubernetes",
+	"description": "Find, read and change workloads on the Kubernetes clusters this venue reaches. Load for any cluster, pod, deployment or kubectl task.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Kubernetes\nThe venue reaches the clusters its operator declared, with the operator's credentials. The clusters operation lists those you may use, each with its default namespace and the namespaces in reach. Leave out `cluster` when you can use only one, and `namespace` to use the cluster's default.\n\nNaming: kinds as kubectl takes them (`Deployment`, `deploy`, `deployments`, `deployments.apps`, custom resources too), and a name may carry its kind (`statefulset/db`). An unknown kind is refused with the nearest kinds the cluster serves; the resources operation lists them all, with a `filter`.\n\nReading:\n- list gives kubectl's table: a Deployment's READY 3/3, a pod's STATUS and RESTARTS. Narrow with `labelSelector` (`app=web`) or `fieldSelector` (`status.phase=Running`); `allNamespaces: true` spans namespaces; `full: true` returns the objects. Long lists come in pages: call again with `continue`.\n- get returns one object without the server's bookkeeping, ready to edit and apply back. Secret values show only their sizes.\n- logs reads a pod, or a workload's newest ready pod (`pod: \"deployment/web\"`).\n\nLook before you change anything, and confirm the object is the one meant before changing or deleting it.\n\nFailures say what was attempted and why, then what the cluster said (\"Kubernetes says: ...\"):\n- Forbidden: the cluster's RBAC refused the venue's account, or the namespace is outside what this cluster allows here. Retrying will not help; tell the user what was refused.\n- A configuration failure: the operator's credentials for the cluster do not work. Report it.\n- Unavailable: the cluster did not answer or is overloaded. Try again later.\n- NotFound is definite: check the name, kind and namespace.\n\nLoading this skill opens its family: skills for deploying, troubleshooting, day-to-day operations, Secrets, networking, and running a Covia venue on a cluster. Load the one for the task at hand; each assumes this one."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/kubernetes/clusters",
+			"v/ops/kubernetes/resources",
+			"v/ops/kubernetes/get",
+			"v/ops/kubernetes/list",
+			"v/ops/kubernetes/logs"
+		],
+		"skillsets": [
+			"v/skills/kubernetes"
+		]
+	}
+}

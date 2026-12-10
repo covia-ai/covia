@@ -3365,8 +3365,11 @@ then what the cluster said (`Kubernetes says: …`): the cluster's 401 is a
 `ConfigurationException`, 403 a `ForbiddenException` naming its RBAC, 404
 `NotFoundException`, 409 `ConflictException` (suggesting `force: true` on
 apply), 400 and 422 `InvalidInputException`, 429 and 5xx or an unreachable
-server `UnavailableException`. The module ships a `kubernetes` agent skill
-(`v/skills/adapters/kubernetes`).
+server `UnavailableException`. The module ships a family of agent skills at
+`v/skills/kubernetes`: `kubernetes`, also at `v/skills/root/kubernetes` so
+general agents see it, which opens `kubernetes-deploy`,
+`kubernetes-troubleshoot`, `kubernetes-operations`, `kubernetes-secrets`,
+`kubernetes-networking` and `kubernetes-venue`.
 
 ## Agent-visible effective configuration
 
