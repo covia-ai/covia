@@ -64,6 +64,7 @@ public class ConnectionsAdapter extends AAdapter {
 		new Provider("clickup"),
 		new Provider("cloudflare"),
 		new Provider("confluence"),
+		new Provider("datadog"),
 		new Provider("discord"),
 		new Provider("github"),
 		new Provider("gitlab"),

@@ -61,15 +61,16 @@ public class ConnectionsAdapterTest {
 	public void testListIsDerivedFromProviderSkills() throws Exception {
 		ACell result = invoke("v/ops/connections/list", Maps.empty());
 		AVector<ACell> providers = RT.ensureVector(RT.getIn(result, "providers"));
-		assertEquals(26, providers.count());
+		assertEquals(27, providers.count());
 		assertEquals(Strings.create("airtable"), RT.getIn(providers.get(0), "provider"));
 		assertEquals(Strings.create("calendly"), RT.getIn(providers.get(2), "provider"));
 		assertEquals(Strings.create("cloudflare"), RT.getIn(providers.get(4), "provider"));
-		assertEquals(Strings.create("gitlab"), RT.getIn(providers.get(8), "provider"));
-		assertEquals(Strings.create("notion"), RT.getIn(providers.get(14), "provider"));
-		assertEquals(Strings.create("slack"), RT.getIn(providers.get(19), "provider"));
-		assertEquals(Strings.create("twilio"), RT.getIn(providers.get(23), "provider"));
-		assertEquals(Strings.create("zendesk"), RT.getIn(providers.get(25), "provider"));
+		assertEquals(Strings.create("datadog"), RT.getIn(providers.get(6), "provider"));
+		assertEquals(Strings.create("gitlab"), RT.getIn(providers.get(9), "provider"));
+		assertEquals(Strings.create("notion"), RT.getIn(providers.get(15), "provider"));
+		assertEquals(Strings.create("slack"), RT.getIn(providers.get(20), "provider"));
+		assertEquals(Strings.create("twilio"), RT.getIn(providers.get(24), "provider"));
+		assertEquals(Strings.create("zendesk"), RT.getIn(providers.get(26), "provider"));
 
 		AMap<AString, ACell> notion = named(result, "providers", "notion");
 		assertEquals(Strings.create("v/skills/connections/notion"), notion.get(Strings.intern("skill")));
@@ -97,6 +98,53 @@ public class ConnectionsAdapterTest {
 		assertEquals(CVMBool.TRUE, RT.getIn(notion, "credentials", 0L, "configured"));
 		assertEquals(Strings.create("user"), RT.getIn(notion, "credentials", 0L, "source"));
 		assertFalse(after.toString().contains(plaintext), "status must never materialise a secret value");
+	}
+
+	@Test
+	public void testDatadogDescribesItsSites() throws Exception {
+		AMap<AString, ACell> datadog = named(invoke("v/ops/connections/list", Maps.empty()), "providers", "datadog");
+		assertEquals(Strings.create("https://api.datadoghq.com"), RT.getIn(datadog, "connection", "baseUrl"));
+		assertEquals(Strings.create("secret-header"), RT.getIn(datadog, "connection", "auth", "kind"));
+		assertEquals(Strings.create("s/DATADOG_API_KEY"), RT.getIn(datadog, "connection", "auth", "alternatives", 0L));
+		assertEquals(Strings.create("w/connections/datadog"), RT.getIn(datadog, "connection", "siteRecord"));
+		assertEquals(CVMBool.TRUE, datadog.get(Strings.intern("available")));
+
+		String[][] sites = {
+			{"US1", "https://api.datadoghq.com"},
+			{"US3", "https://api.us3.datadoghq.com"},
+			{"US5", "https://api.us5.datadoghq.com"},
+			{"EU1", "https://api.datadoghq.eu"},
+			{"AP1", "https://api.ap1.datadoghq.com"},
+			{"US1-FED", "https://api.ddog-gov.com"},
+		};
+		AMap<AString, ACell> declared = RT.ensureMap(RT.getIn(datadog, "connection", "sites"));
+		assertEquals(sites.length, declared.count());
+		for (String[] site : sites) {
+			assertEquals(Strings.create(site[1]), declared.get(Strings.create(site[0])), site[0]);
+		}
+		assertEquals(declared.get(Strings.create("US1")), RT.getIn(datadog, "connection", "baseUrl"),
+			"the facet's base URL is the US1 site");
+
+		Skills.ResolvedSkill skill = Skills.resolveRef(engine, ctx, Strings.create("v/skills/connections/datadog"));
+		assertTrue(skill.toolOps().contains(Strings.create("v/ops/http/get")));
+		assertTrue(skill.toolOps().contains(Strings.create("v/ops/covia/read")));
+		assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/write")), "only the user sets the site");
+	}
+
+	@Test
+	public void testDatadogStatusChecksTheApiKey() throws Exception {
+		AMap<AString, ACell> before = named(
+			invoke("v/ops/connections/status", Maps.of("provider", "datadog")), "connections", "datadog");
+		assertEquals(CVMBool.FALSE, before.get(Strings.intern("configured")));
+
+		engine.getVenueState().users().ensure(userDID).secrets().store(
+			"DATADOG_API_KEY", "never-return-datadog", SecretStore.keys(engine.getKeyPair()));
+		ACell after = invoke("v/ops/connections/status", Maps.of("provider", "datadog"));
+		AMap<AString, ACell> datadog = named(after, "connections", "datadog");
+		assertEquals(Strings.create("s/DATADOG_API_KEY"), RT.getIn(datadog, "credentials", 0L, "ref"));
+		assertEquals(CVMBool.TRUE, datadog.get(Strings.intern("configured")),
+			"US1 applies without a site record, so the key configures it");
+		assertFalse(after.toString().contains("never-return-datadog"));
 	}
 
 	@Test
