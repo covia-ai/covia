@@ -26,6 +26,7 @@
 								"type": "object",
 								"properties": {
 									"baseUrl": { "type": "string" },
+									"sites": { "type": "object", "additionalProperties": { "type": "string" }, "description": "For a provider with a fixed set of sites: each site's name mapped to its base URL. The site record's baseUrl is one of these; without a record, baseUrl applies." },
 									"auth": {
 										"type": "object",
 										"properties": {

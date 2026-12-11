@@ -1,0 +1,30 @@
+{
+	"name": "datadog",
+	"description": "Read Datadog monitors, dashboards, events and logs on the user's Datadog site (US1, US3, US5, EU1, AP1 or US1-FED) using an API key and an application key (two secretHeaders). Load for Datadog, monitors, alerts or dashboards.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Datadog\n### Your site\nDatadog runs separate sites, each with its own API host; an organisation's keys work only on its own site. The connection facet's `sites` lists the hosts this skill uses, and its `baseUrl` is US1. The user's site is kept in their workspace at `w/connections/datadog` as `{site, baseUrl}` (such as `{site: \"EU1\", baseUrl: \"https://api.datadoghq.eu\"}`). Before the first call, read it with `v/ops/covia/read`; every call goes to that `baseUrl`. The site decides where the keys are sent, so only the user sets it: in their app, or by writing `{site, baseUrl}` to `w/connections/datadog` themselves, with the baseUrl one of the hosts below. The address they sign in at shows their site: `app.datadoghq.com` is US1, `us3.datadoghq.com` US3, `us5.datadoghq.com` US5, `app.datadoghq.eu` EU1, `ap1.datadoghq.com` AP1, `app.ddog-gov.com` US1-FED. Without a record, calls go to US1; if they fail with 403 and the user's site may be another, stop and ask the user to set it. Never write the record, and never use a host that is not listed:\n- US1: `https://api.datadoghq.com`\n- US3: `https://api.us3.datadoghq.com`\n- US5: `https://api.us5.datadoghq.com`\n- EU1: `https://api.datadoghq.eu`\n- AP1: `https://api.ap1.datadoghq.com`\n- US1-FED: `https://api.ddog-gov.com`\n\n### Calls\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `<baseUrl>` with `secretHeaders: {\"DD-API-KEY\": \"s/DATADOG_API_KEY\", \"DD-APPLICATION-KEY\": \"s/DATADOG_APP_KEY\"}`. The API key comes from Organization Settings -> API Keys; the application key from Organization Settings -> Application Keys, ideally limited to read scopes such as `monitors_read` and `dashboards_read`. Only the secret references go in the request.\n\nCommon calls:\n- Check the API key: `GET /api/v1/validate` (needs only `DD-API-KEY`)\n- Alerting monitors: `GET /api/v1/monitor?group_states=alert`\n- One monitor: `GET /api/v1/monitor/{id}`\n- Dashboards: `GET /api/v1/dashboard`\n- Events: `GET /api/v2/events?filter[from]=now-1h`\n- Log search: `POST /api/v2/logs/events/search` body `{filter: {query, from, to}}` (a read, despite the POST)\n\nRules:\n- Check `status`; errors are `{errors: [\"...\"]}`. 403 usually means a missing or unscoped application key, or a key from another site.\n- Both keys are needed for most calls. `v/ops/connections/status` lists `s/DATADOG_API_KEY` as the connection's credential.\n- Muting monitors, changing dashboards or creating anything changes what the user's team is alerted to: confirm first.\n"
+	},
+	"connection": {
+		"baseUrl": "https://api.datadoghq.com",
+		"auth": { "kind": "secret-header", "alternatives": ["s/DATADOG_API_KEY"] },
+		"siteRecord": "w/connections/datadog",
+		"sites": {
+			"US1": "https://api.datadoghq.com",
+			"US3": "https://api.us3.datadoghq.com",
+			"US5": "https://api.us5.datadoghq.com",
+			"EU1": "https://api.datadoghq.eu",
+			"AP1": "https://api.ap1.datadoghq.com",
+			"US1-FED": "https://api.ddog-gov.com"
+		}
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/covia/read",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}
