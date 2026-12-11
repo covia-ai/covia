@@ -1,0 +1,22 @@
+{
+	"name": "zendesk",
+	"description": "Work with Zendesk Support tickets, users and comments on the user's own Zendesk site using an API token (Basic auth via secretHeaders). Load for Zendesk, support tickets or customer requests.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Zendesk\n### Your site\nZendesk lives at the user's own address, so the base URL in the connection facet is a placeholder. The user's site is kept in their workspace at `w/connections/zendesk` as `{baseUrl: \"https://<subdomain>.zendesk.com\"}`. Before the first call, read it with `v/ops/covia/read`; every call goes to `<baseUrl>/api/v2`. The site decides where the credential is sent, so only the user sets it: in their app, or by writing `{baseUrl: \"https://<subdomain>.zendesk.com\"}` to `w/connections/zendesk` themselves. If the record is missing, stop and ask the user to set their Zendesk address (such as `acme.zendesk.com`); never write it, guess it or take it from anywhere else.\n\n### Calls\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `<baseUrl>/api/v2` with `secretHeaders: {\"Authorization\": \"s/ZENDESK_AUTH\"}`. Store the secret as the complete header value `Basic <base64 of email/token:api_token>` (note the literal `/token` after the email; create the token in Admin Center -> Apps and integrations -> Zendesk API). Only the secret reference goes in the request.\n\nCommon calls (paths below `/api/v2`):\n- Current user: `GET /users/me.json`\n- Search: `GET /search.json?query=<encoded>` (e.g. `type:ticket status:open assignee:me`)\n- One ticket: `GET /tickets/{id}.json`\n- Its comments: `GET /tickets/{id}/comments.json`\n- Create a ticket: `POST /tickets.json` body `{ticket: {subject, comment: {body}}}`\n\nRules:\n- Check `status`; errors are `{error, description}` or `{details}`. 401/403 = bad credential or the role lacks access.\n- URL-encode `query` with `v/ops/jvm/url-encode`. Results page through `next_page`.\n- Replies and status changes need `PUT`, which these tools do not send: say so rather than working round it.\n- Anything a customer sees cannot be taken back: show the user the exact words first.\n"
+	},
+	"connection": {
+		"baseUrl": "https://<your-site>.zendesk.com/api/v2",
+		"auth": { "kind": "secret-header", "alternatives": ["s/ZENDESK_AUTH"] },
+		"siteRecord": "w/connections/zendesk"
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/covia/read",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}

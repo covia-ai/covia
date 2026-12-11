@@ -1,0 +1,22 @@
+{
+	"name": "shopify",
+	"description": "Work with the user's Shopify shop through the Admin API: orders, products, inventory and customers. Load for Shopify, the shop, orders, products or stock.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Shopify\n### Your site\nShopify lives at the user's own address, so the base URL in the connection facet is a placeholder. The user's site is kept in their workspace at `w/connections/shopify` as `{baseUrl: \"https://<shop>.myshopify.com\"}`. Before the first call, read it with `v/ops/covia/read`; every call goes to `<baseUrl>/admin/api/2024-10`. The site decides where the credential is sent, so only the user sets it: in their app, or by writing `{baseUrl: \"https://<shop>.myshopify.com\"}` to `w/connections/shopify` themselves. If the record is missing, stop and ask the user to set their shop address (such as `acme.myshopify.com`); never write it, guess it or take it from anywhere else.\n\n### Calls\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `<baseUrl>/admin/api/2024-10` with `secretHeaders: {\"X-Shopify-Access-Token\": \"s/SHOPIFY_TOKEN\"}`. The secret is a custom app's Admin API access token (`shpat_...`), ideally with read scopes only (`read_orders`, `read_products`, `read_customers`). Only the secret reference goes in the request.\n\nCommon calls (paths below `/admin/api/2024-10`):\n- The shop: `GET /shop.json`\n- Orders: `GET /orders.json?status=any&limit=50`\n- Products: `GET /products.json?limit=50`\n- Customers: `GET /customers/search.json?query=<encoded>`\n- Anything else through GraphQL: `POST /graphql.json` body `{query}`\n\nRules:\n- Check `status`; errors are `{errors}`. 401 = bad token; 403 = the app lacks that scope.\n- Results page through the `Link` header `rel=\"next\"`.\n- GraphQL mutations change prices, stock, orders and refunds: never refund, cancel or change a price without the user's explicit word for that exact change.\n"
+	},
+	"connection": {
+		"baseUrl": "https://<your-shop>.myshopify.com/admin/api/2024-10",
+		"auth": { "kind": "secret-header", "alternatives": ["s/SHOPIFY_TOKEN"] },
+		"siteRecord": "w/connections/shopify"
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/covia/read",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}
