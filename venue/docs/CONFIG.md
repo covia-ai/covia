@@ -2945,7 +2945,9 @@ uses Discord channel snowflakes and Discord's 2000-character message limit.
 Create the application and bot in the Discord Developer Portal, enable the
 **Message Content Intent**, invite it with permissions to view channels, read
 message history, and send messages, then store its token as a venue/user
-secret. `MESSAGE_CONTENT` is required for ordinary guild message content;
+secret. The module accepts the token bare or as `Bot <token>`. The venue's
+Discord connection skill sends the secret whole as its `Authorization` header
+and so needs `Bot <token>`; stored that way, one secret serves both. `MESSAGE_CONTENT` is required for ordinary guild message content;
 DMs and direct mentions alone are not a substitute for enabling it when the
 bot is expected to process guild text.
 
