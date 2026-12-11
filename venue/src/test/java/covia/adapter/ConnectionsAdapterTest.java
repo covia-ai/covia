@@ -61,13 +61,15 @@ public class ConnectionsAdapterTest {
 	public void testListIsDerivedFromProviderSkills() throws Exception {
 		ACell result = invoke("v/ops/connections/list", Maps.empty());
 		AVector<ACell> providers = RT.ensureVector(RT.getIn(result, "providers"));
-		assertEquals(20, providers.count());
+		assertEquals(26, providers.count());
 		assertEquals(Strings.create("airtable"), RT.getIn(providers.get(0), "provider"));
 		assertEquals(Strings.create("calendly"), RT.getIn(providers.get(2), "provider"));
-		assertEquals(Strings.create("gitlab"), RT.getIn(providers.get(6), "provider"));
-		assertEquals(Strings.create("notion"), RT.getIn(providers.get(12), "provider"));
-		assertEquals(Strings.create("slack"), RT.getIn(providers.get(16), "provider"));
-		assertEquals(Strings.create("twilio"), RT.getIn(providers.get(19), "provider"));
+		assertEquals(Strings.create("cloudflare"), RT.getIn(providers.get(4), "provider"));
+		assertEquals(Strings.create("gitlab"), RT.getIn(providers.get(8), "provider"));
+		assertEquals(Strings.create("notion"), RT.getIn(providers.get(14), "provider"));
+		assertEquals(Strings.create("slack"), RT.getIn(providers.get(19), "provider"));
+		assertEquals(Strings.create("twilio"), RT.getIn(providers.get(23), "provider"));
+		assertEquals(Strings.create("zendesk"), RT.getIn(providers.get(25), "provider"));
 
 		AMap<AString, ACell> notion = named(result, "providers", "notion");
 		assertEquals(Strings.create("v/skills/connections/notion"), notion.get(Strings.intern("skill")));
@@ -109,6 +111,59 @@ public class ConnectionsAdapterTest {
 		assertEquals(2, credentials.count());
 		assertEquals(CVMBool.FALSE, RT.getIn(credentials.get(0), "configured"));
 		assertEquals(CVMBool.TRUE, RT.getIn(credentials.get(1), "configured"));
+	}
+
+	/** provider, baseUrl, auth kind, credential ref, siteRecord (null when the base URL is fixed). */
+	private static final String[][] PLATFORMS = {
+		{"cloudflare", "https://api.cloudflare.com/client/v4", "bearer-secret", "s/CLOUDFLARE_API_TOKEN", null},
+		{"vercel", "https://api.vercel.com", "bearer-secret", "s/VERCEL_TOKEN", null},
+		{"trello", "https://api.trello.com/1", "secret-header", "s/TRELLO_AUTH", null},
+		{"confluence", "https://<your-site>.atlassian.net/wiki", "secret-header", "s/CONFLUENCE_AUTH", "w/connections/confluence"},
+		{"zendesk", "https://<your-site>.zendesk.com/api/v2", "secret-header", "s/ZENDESK_AUTH", "w/connections/zendesk"},
+		{"shopify", "https://<your-shop>.myshopify.com/admin/api/2024-10", "secret-header", "s/SHOPIFY_TOKEN", "w/connections/shopify"},
+	};
+
+	@Test
+	public void testPlatformProvidersDescribeTheirConnections() throws Exception {
+		ACell result = invoke("v/ops/connections/list", Maps.empty());
+		for (String[] p : PLATFORMS) {
+			AMap<AString, ACell> listed = named(result, "providers", p[0]);
+			assertEquals(Strings.create("v/skills/connections/" + p[0]), listed.get(Strings.intern("skill")));
+			assertEquals(Strings.create(p[1]), RT.getIn(listed, "connection", "baseUrl"), p[0]);
+			assertEquals(Strings.create(p[2]), RT.getIn(listed, "connection", "auth", "kind"), p[0]);
+			AVector<ACell> alternatives = RT.ensureVector(RT.getIn(listed, "connection", "auth", "alternatives"));
+			assertEquals(1, alternatives.count(), p[0]);
+			assertEquals(Strings.create(p[3]), alternatives.get(0), p[0]);
+			assertEquals(p[4] == null ? null : Strings.create(p[4]), RT.getIn(listed, "connection", "siteRecord"), p[0]);
+			assertEquals(CVMBool.TRUE, listed.get(Strings.intern("available")), p[0]);
+
+			Skills.ResolvedSkill skill = Skills.resolveRef(
+				engine, ctx, Strings.create("v/skills/connections/" + p[0]));
+			assertTrue(skill.toolOps().contains(Strings.create("v/ops/http/get")), p[0]);
+			assertTrue(skill.toolOps().contains(Strings.create("v/ops/connections/status")), p[0]);
+			assertEquals(p[4] != null, skill.toolOps().contains(Strings.create("v/ops/covia/read")),
+				p[0] + ": a site-based skill reads the user's site record");
+			assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/write")),
+				p[0] + ": only the user sets the site");
+		}
+	}
+
+	@Test
+	public void testPlatformStatusFollowsTheNamedCredential() throws Exception {
+		for (String[] p : PLATFORMS) {
+			AMap<AString, ACell> before = named(
+				invoke("v/ops/connections/status", Maps.of("provider", p[0])), "connections", p[0]);
+			assertEquals(CVMBool.FALSE, RT.getIn(before, "credentials", 0L, "configured"), p[0]);
+
+			String plaintext = "never-return-" + p[0];
+			engine.getVenueState().users().ensure(userDID).secrets().store(
+				p[3].substring(2), plaintext, SecretStore.keys(engine.getKeyPair()));
+			ACell after = invoke("v/ops/connections/status", Maps.of("provider", p[0]));
+			AMap<AString, ACell> entry = named(after, "connections", p[0]);
+			assertEquals(Strings.create(p[3]), RT.getIn(entry, "credentials", 0L, "ref"), p[0]);
+			assertEquals(CVMBool.TRUE, RT.getIn(entry, "credentials", 0L, "configured"), p[0]);
+			assertFalse(after.toString().contains(plaintext), p[0]);
+		}
 	}
 
 	@Test

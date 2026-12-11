@@ -19,6 +19,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
+- Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify and Trello, listed by `connections:list` and checked by `connections:status`. Confluence, Zendesk and Shopify take the user's site from a `siteRecord` in their workspace (`w/connections/<provider>`).
 
 ### Changed
 
