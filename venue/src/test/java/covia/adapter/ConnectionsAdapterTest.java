@@ -3,6 +3,7 @@ package covia.adapter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -152,5 +153,49 @@ public class ConnectionsAdapterTest {
 		} finally {
 			isolated.close();
 		}
+	}
+
+	@Test
+	public void testJiraSiteComesFromTheUsersSiteRecord() throws Exception {
+		AMap<AString, ACell> listed = named(invoke("v/ops/connections/list", Maps.empty()), "providers", "jira");
+		assertEquals(Strings.create("w/connections/jira"), RT.getIn(listed, "connection", "siteRecord"));
+		Skills.ResolvedSkill skill = Skills.resolveRef(engine, ctx, Strings.create("v/skills/connections/jira"));
+		assertTrue(skill.toolOps().contains(Strings.create("v/ops/covia/read")), "the skill reads the site record");
+		assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/write")), "only the user sets the site");
+
+		engine.getVenueState().users().ensure(userDID).secrets().store(
+			"ATLASSIAN_AUTH", "Basic never-return", SecretStore.keys(engine.getKeyPair()));
+		AMap<AString, ACell> noSite = named(
+			invoke("v/ops/connections/status", Maps.of("provider", "jira")), "connections", "jira");
+		assertEquals(CVMBool.TRUE, RT.getIn(noSite, "credentials", 0L, "configured"));
+		assertEquals(Strings.create("w/connections/jira"), RT.getIn(noSite, "site", "record"));
+		assertEquals(CVMBool.FALSE, RT.getIn(noSite, "site", "configured"));
+		assertEquals(CVMBool.FALSE, noSite.get(Strings.intern("configured")),
+			"a credential without the user's site does not configure Jira");
+
+		// The user sets the site; the test writes it as the user would.
+		invoke("v/ops/covia/write", Maps.of("path", "w/connections/jira",
+			"value", Maps.of("baseUrl", "https://acme.atlassian.net")));
+		AMap<AString, ACell> withSite = named(
+			invoke("v/ops/connections/status", Maps.of("provider", "jira")), "connections", "jira");
+		assertEquals(CVMBool.TRUE, RT.getIn(withSite, "site", "configured"));
+		assertEquals(CVMBool.TRUE, withSite.get(Strings.intern("configured")));
+	}
+
+	@Test
+	public void testSiteRecordAloneDoesNotConfigureJira() throws Exception {
+		invoke("v/ops/covia/write", Maps.of("path", "w/connections/jira",
+			"value", Maps.of("baseUrl", "https://acme.atlassian.net")));
+		AMap<AString, ACell> jira = named(
+			invoke("v/ops/connections/status", Maps.of("provider", "jira")), "connections", "jira");
+		assertEquals(CVMBool.TRUE, RT.getIn(jira, "site", "configured"));
+		assertEquals(CVMBool.FALSE, jira.get(Strings.intern("configured")));
+	}
+
+	@Test
+	public void testProvidersWithoutSiteRecordReportNoSite() throws Exception {
+		AMap<AString, ACell> notion = named(
+			invoke("v/ops/connections/status", Maps.of("provider", "notion")), "connections", "notion");
+		assertNull(notion.get(Strings.intern("site")));
 	}
 }

@@ -40,6 +40,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
 - `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
 - A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
+- The Jira connection skill takes the user's Atlassian site from a `siteRecord` in their workspace (`w/connections/jira`) instead of leaving a placeholder base URL, and `connections:status` reports that record under `site` and counts Jira configured only when both the site and the credential are present.
 
 ## [0.12.1] - 2026-11-23
 

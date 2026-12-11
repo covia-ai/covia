@@ -36,6 +36,13 @@ import covia.venue.User;
  * {@code s/} namespace owns the credentials a user supplies. Status checks
  * only whether a named secret or connection exists; it never resolves or
  * decrypts one.</p>
+ *
+ * <p>A provider served from the user's own site (Jira Cloud, for example)
+ * names a {@code siteRecord} in its facet: a path in the caller's workspace
+ * holding {@code {baseUrl}}. The site is ordinary user data, not a credential.
+ * Status reports whether that record exists, and when the facet's
+ * {@code baseUrl} is only a placeholder the connection is configured only once
+ * the record is present too.</p>
  */
 public class ConnectionsAdapter extends AAdapter {
 
@@ -85,6 +92,15 @@ public class ConnectionsAdapter extends AAdapter {
 			return new CredentialPresence(false, null);
 		}
 	}
+
+	// A provider served from the user's own site: the facet's siteRecord and the record's baseUrl.
+	private static final AString K_BASE_URL = Strings.intern("baseUrl");
+	private static final AString K_SITE_RECORD = Strings.intern("siteRecord");
+	private static final AString K_SITE = Strings.intern("site");
+	private static final AString K_RECORD = Strings.intern("record");
+
+	/** Marks a base URL whose host the user supplies, such as {@code https://<your-site>.atlassian.net}. */
+	private static final String SITE_PLACEHOLDER = "<";
 
 	@Override
 	public String getName() {
@@ -230,15 +246,46 @@ public class ConnectionsAdapter extends AAdapter {
 			credentials = credentials.conj(credential);
 		}
 
+		AMap<AString, ACell> site = null;
+		AString siteRecord = RT.ensureString(connection.get(K_SITE_RECORD));
+		if (siteRecord != null) {
+			boolean present = sitePresent(siteRecord, ctx);
+			site = Maps.of(K_RECORD, siteRecord, K_CONFIGURED, CVMBool.create(present));
+			if (needsSite(connection)) configured &= present;
+		}
+
 		AVector<ACell> tools = requireTools(provider, skill);
 		ToolState toolState = toolState(tools, ctx);
-		return Maps.of(
+		AMap<AString, ACell> out = Maps.of(
 			Fields.PROVIDER, Strings.create(provider.name()),
 			K_SKILL, Strings.create(provider.skillRef()),
 			K_CONFIGURED, CVMBool.create(configured),
 			K_CREDENTIALS, credentials,
 			K_AVAILABLE, CVMBool.create(toolState.available()),
 			Fields.UNAVAILABLE_TOOLS, toolState.unavailable());
+		return (site != null) ? out.assoc(K_SITE, site) : out;
+	}
+
+	/** Whether the facet's base URL is only a placeholder until the user supplies a site. */
+	private static boolean needsSite(AMap<AString, ACell> connection) {
+		AString baseUrl = RT.ensureString(connection.get(K_BASE_URL));
+		return baseUrl == null || baseUrl.toString().contains(SITE_PLACEHOLDER);
+	}
+
+	/**
+	 * Whether the caller's site record holds a base URL. The record is read as
+	 * the caller, like any other read of their workspace; one the caller may
+	 * not read counts as absent.
+	 */
+	private boolean sitePresent(AString record, RequestContext ctx) {
+		ACell value;
+		try {
+			value = engine.resolvePath(record, ctx);
+		} catch (AuthException e) {
+			return false;
+		}
+		AString baseUrl = RT.ensureString(RT.getIn(value, K_BASE_URL));
+		return baseUrl != null && !baseUrl.isEmpty();
 	}
 
 	private AVector<ACell> requireTools(Provider provider, AMap<AString, ACell> skill) {
