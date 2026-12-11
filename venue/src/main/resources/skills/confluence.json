@@ -1,0 +1,22 @@
+{
+	"name": "confluence",
+	"description": "Work with Confluence Cloud pages, spaces and search on the user's own site using an Atlassian API token (Basic auth via secretHeaders). Load for Confluence, wiki pages, spaces or team documentation.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Confluence (Atlassian Cloud)\n### Your site\nConfluence lives at the user's own address, so the base URL in the connection facet is a placeholder. The user's site is kept in their workspace at `w/connections/confluence` as `{baseUrl: \"https://<site>.atlassian.net\"}`. Before the first call, read it with `v/ops/covia/read`; every call goes to `<baseUrl>/wiki`. The site decides where the credential is sent, so only the user sets it: in their app, or by writing `{baseUrl: \"https://<site>.atlassian.net\"}` to `w/connections/confluence` themselves. If the record is missing, stop and ask the user to set their Atlassian site (such as `acme.atlassian.net`); never write it, guess it or take it from anywhere else.\n\n### Calls\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `<baseUrl>/wiki` with `secretHeaders: {\"Authorization\": \"s/CONFLUENCE_AUTH\"}`. Store the secret as the complete header value `Basic <base64 of email:api_token>` (create the token at id.atlassian.com -> Security -> API tokens). Send `Accept: application/json`. Only the secret reference goes in the request.\n\nCommon calls (paths below `/wiki`):\n- Current user: `GET /rest/api/user/current`\n- Search (CQL): `GET /rest/api/search?cql=<encoded>&limit=10` (e.g. `type = page AND text ~ \"onboarding\"`)\n- Spaces: `GET /api/v2/spaces`\n- One page with its body: `GET /api/v2/pages/{id}?body-format=storage`\n- A space's pages: `GET /api/v2/spaces/{id}/pages`\n- Create a page: `POST /api/v2/pages` body `{spaceId, title, body: {representation: \"storage\", value: \"<p>...</p>\"}}`\n- Footer comment: `POST /api/v2/footer-comments` body `{pageId, body: {representation: \"storage\", value}}`\n\nRules:\n- Check `status`; 401 = bad credential; 403 or 404 often means no access to that space.\n- URL-encode CQL with `v/ops/jvm/url-encode`.\n- A new page or comment is visible to the user's team: confirm the space, title and text first.\n"
+	},
+	"connection": {
+		"baseUrl": "https://<your-site>.atlassian.net/wiki",
+		"auth": { "kind": "secret-header", "alternatives": ["s/CONFLUENCE_AUTH"] },
+		"siteRecord": "w/connections/confluence"
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/covia/read",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}

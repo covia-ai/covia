@@ -62,6 +62,8 @@ public class ConnectionsAdapter extends AAdapter {
 		new Provider("asana"),
 		new Provider("calendly"),
 		new Provider("clickup"),
+		new Provider("cloudflare"),
+		new Provider("confluence"),
 		new Provider("discord"),
 		new Provider("github"),
 		new Provider("gitlab"),
@@ -74,10 +76,14 @@ public class ConnectionsAdapter extends AAdapter {
 		new Provider("pagerduty"),
 		new Provider("sendgrid"),
 		new Provider("sentry"),
+		new Provider("shopify"),
 		new Provider("slack"),
 		new Provider("stripe"),
 		new Provider("telegram"),
-		new Provider("twilio"));
+		new Provider("trello"),
+		new Provider("twilio"),
+		new Provider("vercel"),
+		new Provider("zendesk"));
 
 	private record Provider(String name) {
 		String skillRef() {
