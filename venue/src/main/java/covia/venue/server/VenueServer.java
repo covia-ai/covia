@@ -60,6 +60,7 @@ import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.lattice.Covia;
 import covia.venue.Config;
+import covia.venue.TrustedProxies;
 import covia.venue.CoviaApplication;
 import covia.venue.Engine;
 import covia.venue.VenueClock;
@@ -880,10 +881,12 @@ public class VenueServer {
 		start(javalin,port);
 		log.info("Venue server started on port: "+javalin.port());
 		// One line an operator can check a deployment's posture from (#537).
-		log.info("Posture: bind {}, public access {}, CORS {}, security headers {}, rate limit {}, trusted proxies {}",
+		Config.HostPolicy hosts = config.getHostPolicy();
+		log.info("Posture: bind {}, public access {}, CORS {}, hosts {}, security headers {}, rate limit {}, trusted proxies {}",
 			(config.getBindAddress() != null) ? config.getBindAddress() : "0.0.0.0 (all interfaces)",
 			config.isPublicAccess() ? "on" : "off",
 			describe(config.getCorsPolicy()),
+			hosts.enforced() ? "IP literals, localhost, " + String.join(", ", hosts.names()) : "any",
 			config.isSecurityHeaders() ? "on" : "off",
 			config.isRateLimitEnabled() ? "on" : "off",
 			config.getTrustedProxies());
@@ -1201,9 +1204,15 @@ public class VenueServer {
 	private void addHandlers(RoutesConfig routes) {
 		final Config.CorsPolicy corsPolicy = this.config.getCorsPolicy();
 		final boolean allowPrivateNetwork = this.config.isAllowPrivateNetwork();
+		final Config.HostPolicy hostPolicy = this.config.getHostPolicy();
 
 		// First, so every later handler and log line sees the request's id.
 		routes.before(requestLog::begin);
+
+		// Before CORS and every route: a DNS-rebinding page's requests are
+		// same-origin, so CORS never sees them; only the name they carry
+		// gives them away (security#60).
+		routes.before(ctx -> applyHostPolicy(ctx, hostPolicy));
 
 		routes.exception(HttpResponseException.class, (e, ctx) -> {
 			// A status a route raised itself, such as BadRequestResponse
@@ -1332,6 +1341,28 @@ public class VenueServer {
 
 	/** Reason given to an origin the CORS policy refuses. */
 	public static final String CORS_ORIGIN_DENIED = "CORS origin denied";
+	/** Reason given to a request naming a host the venue does not answer to (security#60). */
+	public static final String HOST_DENIED = "Host not served by this venue";
+
+	/**
+	 * Refuses a request whose {@code Host}, or {@code X-Forwarded-Host} from a
+	 * trusted proxy, is not a name this venue answers to, with 421 Misdirected
+	 * Request, before any handler or CORS header.
+	 */
+	private void applyHostPolicy(Context ctx, Config.HostPolicy policy) {
+		if (!policy.enforced()) return;
+		String host = ctx.header("Host");
+		String forwarded = null;
+		TrustedProxies proxies = config.getTrustedProxies();
+		if (proxies != null && proxies.trusts(ctx.ip())) {
+			forwarded = ctx.header("X-Forwarded-Host");
+		}
+		if (policy.allows(host) && policy.allows(forwarded)) return;
+		log.warn("Refused a request for host {} (forwarded {}) from {}: not a name this venue answers to; "
+			+ "list it in allowedHosts if it should be", host, forwarded, ctx.ip());
+		ApiErrors.write(ctx, 421, HOST_DENIED);
+		ctx.skipRemainingHandlers();
+	}
 
 	/** What failed, when the venue fails handling a request: its method, path and id ({@link RequestLog}) follow. */
 	public static final String REQUEST = "Request %s %s (id %s)";

@@ -278,7 +278,9 @@ should set at least:
 - `trustedProxies` naming that proxy, so rate limiting and the
   authentication throttle see the real client (*Trusted proxies*). A venue
   that receives `X-Forwarded-For` without this set logs one warning.
-- `corsOrigins`: the default `"*"` is right for a public venue — the venue
+- `hostname`: the public name the proxy forwards in `Host`. A loopback venue
+  checks that name when `allowedHosts` is set (*Host names*).
+- `corsOrigins`: `"*"` (the default once `trustedProxies` is set) is right for a public venue — the venue
   never allows credentialed cross-origin requests, so a page on another site
   can only make a visitor's browser do what an anonymous caller could. Set an
   explicit list for a venue whose anonymous reads are not meant for the whole
@@ -295,7 +297,7 @@ should set at least:
 - Rate limiting is on by default for a non-loopback bind; leave it on.
 
 At startup the venue logs its posture in one line (`Posture: bind …, public
-access …, CORS …, security headers …, rate limit …, trusted proxies …`), so a
+access …, CORS …, hosts …, security headers …, rate limit …, trusted proxies …`), so a
 deployment can be checked from its log.
 
 ## Logging
@@ -402,8 +404,14 @@ frontend explicitly:
 
 Supported forms:
 
-- Omitted or `"*"` — allow every valid HTTP(S) origin. This remains the
-  compatibility default, but is permissive for venues holding private data.
+- Omitted — `"loopback"` for a **local venue** (a loopback `bindAddress`
+  and no `trustedProxies`), otherwise `"*"`. Any web page the person visits
+  can make their browser call a venue on their own machine, so by default only
+  pages served from that machine may read its responses (security#60). A
+  hosted page that should reach a local venue must be listed, e.g.
+  `["loopback", "https://app.covia.ai"]`.
+- `"*"` — allow every valid HTTP(S) origin. The default for a LAN or public
+  venue, but permissive for venues holding private data.
 - One origin string — allow exactly that browser origin.
 - An array of origin strings — allow any listed origin.
 - `"loopback"` — allow literal `localhost`, `127.0.0.1`, or `::1` on any
@@ -436,10 +444,41 @@ dev venue (accepting that a public origin may then reach it across the private
 network), or `false` to refuse them even on loopback. The checked-in
 `local-dev.json` binds loopback, so the demo flow works without setting it.
 
+A preflight from an origin the CORS policy refuses gets no PNA header either,
+so on a local venue with the default CORS policy only loopback pages get it.
+
 > **Safari caveat:** Safari has no PNA opt-in and blocks localhost-from-https
 > regardless of this header. The universal answer for a hosted page reaching a
 > local venue is an https venue (or a tunnel); the header unblocks the
 > Chrome/Edge/Firefox majority only.
+
+## Host names (`allowedHosts`)
+
+CORS stops another site reading responses, but a DNS-rebinding page
+(`attacker.example` re-pointed at `127.0.0.1`) makes same-origin requests that
+CORS never sees. They still carry the attacker's name in `Host`, so the venue
+refuses a request naming a host it does not answer to with **421 Misdirected
+Request**, before any route or CORS header (security#60).
+
+```json
+{
+  "allowedHosts": ["venue.lan", "venue-alias.example.com"]
+}
+```
+
+- Omitted — checked for a local venue (loopback `bindAddress`, no
+  `trustedProxies`), not checked otherwise, since a LAN or public venue's
+  names cannot be known in advance.
+- An array of host names (no scheme, port optional and ignored) — checked on
+  any bind. `[]` turns the check on with no extra names.
+- `"*"` — never checked.
+
+When checked, the venue always accepts an IP literal (rebinding needs a
+name), `localhost` and `*.localhost` (browsers resolve these to loopback
+themselves), its `hostname`, and the host of `baseUrl`, plus the listed
+names. From a trusted proxy (`trustedProxies`) `X-Forwarded-Host` must pass
+too. A refused request is logged with the name it carried, so a missing
+entry shows up in the log.
 
 ## Browser security headers (`securityHeaders`)
 
