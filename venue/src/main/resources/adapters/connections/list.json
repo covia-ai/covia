@@ -34,7 +34,8 @@
 										},
 										"required": ["kind", "alternatives"],
 										"additionalProperties": false
-									}
+									},
+									"siteRecord": { "type": "string", "description": "For a provider served from the user's own site: the workspace path holding {baseUrl}, the site every call goes to. A placeholder in baseUrl stands for it." }
 								},
 								"required": ["baseUrl", "auth"],
 								"additionalProperties": false
