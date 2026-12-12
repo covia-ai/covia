@@ -29,9 +29,12 @@ import covia.grid.Grid;
  * informational cross-references, never a canonical identity to re-bind to
  * (covia#343). Venues accept tokens audienced to either published form.</p>
  *
- * <p>Results are cached <b>on success only</b> (a venue's DID is stable for its
- * lifetime); failures are never cached, so a venue that was briefly unreachable
- * is retried on the next call.</p>
+ * <p>A discovered DID is kept only when its address proves it ({@link #provenAt}):
+ * a did:web DID at its own address names that address, so no other venue can
+ * answer there with another DID. Any other DID is fetched again on each
+ * discovery, since a different venue may come to answer at the same address
+ * (a local venue restarted with a new key, a reused port). Failures are never
+ * kept, so a venue that was briefly unreachable is tried again.</p>
  */
 public final class VenueDID {
 
@@ -170,7 +173,7 @@ public final class VenueDID {
 		return discover(baseUrl, request -> {});
 	}
 
-	/** Authorizes the actual discovery send; cached identities need no network request. */
+	/** Authorizes the actual discovery send; a kept identity needs no network request. */
 	public static String discover(String baseUrl, java.util.function.Consumer<HttpRequest> authorizer) {
 		if (baseUrl == null) throw new IllegalArgumentException("baseUrl is required");
 		String key = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
@@ -178,7 +181,7 @@ public final class VenueDID {
 		if (cached != null) return cached;
 
 		String did = fetch(key, authorizer);
-		CACHE.put(key, did); // success only — failures threw above
+		if (provenAt(key, did)) CACHE.put(key, did); // failures threw above
 		return did;
 	}
 
