@@ -3567,6 +3567,25 @@ public class Engine {
 		return a;
 	}
 
+	private volatile JobLog jobLog;
+
+	/**
+	 * This venue's job lifecycle log (covia#754). Records nothing unless the
+	 * venue's config sets {@code logging.jobs: true}; events are tagged as the
+	 * audit trail's are ({@link #audit()}).
+	 */
+	public JobLog jobLog() {
+		JobLog j = jobLog;
+		if (j == null) {
+			String name = config().getHostname();
+			j = config().isJobLogging()
+				? new JobLog(true, (name != null) ? name : String.valueOf(getDIDString()))
+				: JobLog.OFF;
+			jobLog = j;
+		}
+		return j;
+	}
+
 	private volatile covia.venue.auth.VenueDIDVerifier didVerifier;
 
 	/**

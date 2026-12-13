@@ -6,6 +6,7 @@ import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
+import convex.core.lang.RT;
 import java.util.function.UnaryOperator;
 import java.util.concurrent.atomic.AtomicReference;
 import covia.exception.AuthException;
@@ -39,6 +40,8 @@ public class VenueJob extends Job {
 	private final boolean directRun;
 	/** What the adapter keeps for a memory-only Job, which has no entry ({@link JobManager#adapterData}). */
 	private final AtomicReference<AMap<AString, ACell>> heldData = new AtomicReference<>();
+	/** The status this handle last saw committed, so the job log records each transition once (covia#754). */
+	private final AtomicReference<AString> loggedStatus = new AtomicReference<>();
 
 	/** An observable recorded Job over its existing record. */
 	VenueJob(JobRecord record, AMap<AString, ACell> data, OutputRules rules,
@@ -64,6 +67,7 @@ public class VenueJob extends Job {
 		this.lastKnown = data;
 		this.observable = observable;
 		this.directRun = directRun;
+		this.loggedStatus.set((data == null) ? null : RT.ensureString(data.get(Fields.STATUS)));
 	}
 
 	/** The adapter that runs this Job, or null when none does. */
@@ -173,7 +177,36 @@ public class VenueJob extends Job {
 	}
 
 	@Override public void onUpdate(AMap<AString, ACell> newData) {
-		if (observable) manager.notifyGlobalListeners(this);
+		try {
+			if (observable) manager.notifyGlobalListeners(this);
+		} finally {
+			logTransition(newData);
+		}
+	}
+
+	/**
+	 * Logs a committed status change of this recorded Job once; updates that
+	 * leave the status as it was, such as progress, log nothing. A terminal
+	 * status is the last one logged, so a late notification of an earlier
+	 * update never follows it.
+	 */
+	private void logTransition(AMap<AString, ACell> newData) {
+		if (isMemoryOnly()) return;
+		JobLog jobLog = manager.jobLog();
+		if (!jobLog.enabled()) return;
+		AString status = RT.ensureString(newData.get(Fields.STATUS));
+		if (status == null) return;
+		AString from;
+		while (true) {
+			from = loggedStatus.get();
+			if (status.equals(from) || isTerminal(from)) return;
+			if (loggedStatus.compareAndSet(from, status)) break;
+		}
+		jobLog.transition(this, newData, from);
+	}
+
+	private static boolean isTerminal(AString status) {
+		return status != null && Job.isFinished(convex.core.data.Maps.of(Fields.STATUS, status));
 	}
 
 	/**
