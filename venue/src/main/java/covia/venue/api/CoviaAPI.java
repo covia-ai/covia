@@ -277,9 +277,16 @@ public class CoviaAPI extends ACoviaAPI {
 		            @OpenApiParam(
 		                name = "expand",
 		                type = String.class,
-		                description = "Set to 'metadata' to return each venue asset as {id, metadata} instead of an id string.",
+		                description = "Set to 'metadata' to return each venue asset as {id, metadata} instead of an id string. With scope=own, each item also carries its metadata.",
 		                required = false,
 		                example = "metadata"
+		            ),
+		            @OpenApiParam(
+		                name = "scope",
+		                type = String.class,
+		                description = "Set to 'own' to list the authenticated caller's own a/ assets instead of the venue catalogue: each item is {id, ref, name, type, description}, where ref is <caller DID>/a/<hash>.",
+		                required = false,
+		                example = "own"
 		            ),
 		            @OpenApiParam(
 		                name = "kind",
@@ -450,8 +457,14 @@ public class CoviaAPI extends ACoviaAPI {
 		}
 		String type = ctx.queryParam("type");
 		if (type != null) input = input.assoc(Fields.TYPE, Strings.create(type));
+		String expand = ctx.queryParam("expand");
+		boolean expandMetadata = "metadata".equals(expand);
+		if (expand != null && !expandMetadata) {
+			buildError(ctx, 400, "Unsupported asset expansion: " + expand);
+			return;
+		}
 		AssetAdapter asset = (AssetAdapter) engine().getAdapter("asset");
-		buildResult(ctx, 200, asset.listOwnAssets(rctx, input));
+		buildResult(ctx, 200, asset.listOwnAssets(rctx, input, expandMetadata));
 	}
 
 	@OpenApi(path = ROUTE + "assets",
