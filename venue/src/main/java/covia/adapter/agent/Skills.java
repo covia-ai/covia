@@ -93,6 +93,9 @@ public final class Skills {
 	private static final AString K_BUDGET  = Strings.intern("budget");
 	private static final AString K_LABEL   = Strings.intern("label");
 	private static final AString K_TS      = Strings.intern("ts");
+	private static final AString K_CONTENT_ID = Strings.intern("contentId");
+	private static final AString K_LOADED  = Strings.intern("loaded");
+	private static final AString K_EXISTING = Strings.intern("existing");
 	private static final AString K_ROLE    = Strings.intern("role");
 	private static final AString K_CONTENT = Strings.intern("content");
 	private static final AString ROLE_SYSTEM = Strings.intern("system");
@@ -1066,6 +1069,9 @@ public final class Skills {
 			Fields.TOOLS, skill.toolOps(),
 			K_SKILLS, skill.skills(),
 			K_SKILLSETS, skill.skillsets());
+		if (skill.id() != null) {
+			meta = meta.assoc(K_CONTENT_ID, skill.id());
+		}
 		return meta;
 	}
 
@@ -1712,11 +1718,31 @@ public final class Skills {
 		long budget = AbstractLLMAdapter.clampLoadBudget(
 			RT.getIn(toolInput, K_BUDGET), defaultBudget);
 
-		AMap<AString, ACell> entryMeta = buildSkillLoadMeta(budget, skill, engine.currentTimestamp());
 		ACell volatileCell = RT.getIn(toolInput, Loads.K_VOLATILE);
 		if (volatileCell != null && !(volatileCell instanceof CVMBool)) {
 			throw new InvalidInputException("skill_load volatile must be a boolean");
 		}
+
+		// Same path and unchanged content → no-op notice instead of re-appending the body (#760).
+		ACell priorEntry = (effectiveLoads != null) ? effectiveLoads.get(skill.path()) : null;
+		if (priorEntry instanceof AMap<?, ?> prior && isSkillEntry(prior)
+				&& skill.id() != null && skill.id().equals(prior.get(K_CONTENT_ID))) {
+			boolean budgetChanged = RT.getIn(toolInput, K_BUDGET) != null
+				&& !CVMLong.create(budget).equals(prior.get(K_BUDGET));
+			boolean volatileChanged = volatileCell != null
+				&& !volatileCell.equals(prior.get(Loads.K_VOLATILE));
+			if (!budgetChanged && !volatileChanged) {
+				return new LoadOutcome(skill.path(), null, Maps.of(
+					K_LOADED, CVMBool.TRUE,
+					K_SKILL, Strings.create(skill.name()),
+					Fields.PATH, skill.path(),
+					K_EXISTING, skill.path(),
+					Fields.MESSAGE, Strings.create(
+						skill.name() + " is already loaded, unchanged: its instructions are above.")));
+			}
+		}
+
+		AMap<AString, ACell> entryMeta = buildSkillLoadMeta(budget, skill, engine.currentTimestamp());
 		if (volatileCell != null) entryMeta = entryMeta.assoc(Loads.K_VOLATILE, volatileCell);
 
 		// Resolve the declared operation refs for an honest result (available

@@ -999,6 +999,42 @@ public class LLMAgentAdapterTest {
 			.toString().contains("ghost"));
 	}
 
+	@Test public void testSkillLoadUnchangedRepeatSkipsBodyReappend() throws Exception {
+		writeAlphaSkill();
+		FrameTools tools = skillFrameTools();
+
+		// First load writes the entry and appends the skill body.
+		ToolCycleEngine.ToolOutcome first = tools.registry().dispatch(
+			new ToolCycleEngine.ToolCall(Strings.create("call_1"), HarnessTools.SKILL_LOAD,
+				Maps.of("name", "alpha"), 0), tools);
+		assertTrue(first.events().count() > 0, "first load appends the skill body");
+
+		// Second load of the same unchanged skill returns a short notice and appends nothing (#760).
+		ToolCycleEngine.ToolOutcome second = tools.registry().dispatch(
+			new ToolCycleEngine.ToolCall(Strings.create("call_2"), HarnessTools.SKILL_LOAD,
+				Maps.of("name", "alpha"), 1), tools);
+		assertEquals(0L, second.events().count(),
+			"unchanged repeat load must not re-append the skill body");
+		assertNotNull(RT.getIn(second.result(), "loaded"), second.result().toString());
+		assertEquals("w/skills/alpha", RT.getIn(second.result(), "existing").toString());
+		assertTrue(RT.getIn(second.result(), Fields.MESSAGE).toString().contains("already loaded, unchanged"),
+			second.result().toString());
+
+		// After the stored skill changes, reloading appends the updated body.
+		engine.jobs().invokeOperation("v/ops/covia/write",
+			Maps.of("path", "w/skills/alpha",
+				"value", Maps.of(
+					"description", "Alpha skill updated",
+					"content", Maps.of("inline", "Updated alpha body"),
+					"skill", Maps.of("tools", Vectors.of(Strings.create("v/ops/covia/read"))))),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+		ToolCycleEngine.ToolOutcome third = tools.registry().dispatch(
+			new ToolCycleEngine.ToolCall(Strings.create("call_3"), HarnessTools.SKILL_LOAD,
+				Maps.of("name", "alpha"), 2), tools);
+		assertTrue(third.events().count() > 0,
+			"reload after skill content changes must append the updated body");
+	}
+
 	@Test public void testSkillLoadBudgetPrecedence() throws Exception {
 		writeAlphaSkill();
 
