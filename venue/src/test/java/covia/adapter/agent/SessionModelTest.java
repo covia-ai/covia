@@ -15,6 +15,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
 import covia.adapter.AgentAdapter;
+import covia.adapter.TestAdapter;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
@@ -164,32 +165,33 @@ public class SessionModelTest {
 		assertEquals(Agent.SUSPENDED, agent().getStatus(), "the agent is suspended before its caller hears");
 	}
 
-	/** The model the agent's next cycle would call, as {@code agent:context} resolves it. */
-	private ACell contextModel() {
-		return RT.getIn(engine.jobs().invokeOperation("v/ops/agent/context", Maps.of(
-			Fields.AGENT_ID, AGENT, Fields.MESSAGE, "hello"), owner).awaitResult(5000), Models.K_MODEL);
+	/** The call the agent's model received for a chat in a new session, as the test LLM reports it. */
+	private AMap<AString, ACell> reportedCall() {
+		ACell reply = engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.MESSAGE, TestAdapter.LLM_REPORT), owner).awaitResult(10_000);
+		AString content = RT.ensureString(RT.getIn(reply, Fields.RESPONSE));
+		assertNotNull(content, "the chat replied: " + reply);
+		return RT.ensureMap(convex.core.util.JSON.parse(content.toString()));
 	}
 
 	/**
-	 * The agent's own config takes what its owner gives, as given: changing
-	 * only the operation keeps the model it names, so a change of provider
-	 * names both, or clears the model with a null, and an operation without a
-	 * model calls its provider's default.
+	 * The agent's own config takes what its owner gives, as given: the model
+	 * it names is called, a null clears it so the operation's default model is
+	 * called, and one update can name the operation and the model together.
 	 */
 	@Test
-	public void testAgentUpdateTakesProviderAndModelAsGiven() {
-		AString openai = Strings.create("v/ops/langchain/openai");
-		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
-			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, openai)), owner).awaitResult(5000);
-		assertEquals(Strings.create("agent-model"), contextModel(), "the model named before is kept");
+	public void testAgentUpdateTakesOperationAndModelAsGiven() {
+		assertEquals(Strings.create("agent-model"), reportedCall().get(Models.K_MODEL));
 
 		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
 			Fields.CONFIG, Maps.of(Models.K_MODEL, null)), owner).awaitResult(5000);
-		assertEquals(Strings.create("gpt-5.6-terra"), contextModel(), "cleared, the provider's default applies");
+		assertEquals(Strings.create("test-default"), reportedCall().get(Models.K_MODEL),
+			"cleared, the operation's default applies");
 
 		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
-			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, "v/models/anthropic/claude-opus-5-5")), owner).awaitResult(5000);
-		assertEquals(Strings.create("claude-opus-5-5"), contextModel(), "a model operation brings its own");
+			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, "v/test/ops/llm", Models.K_MODEL, "named")), owner)
+			.awaitResult(5000);
+		assertEquals(Strings.create("named"), reportedCall().get(Models.K_MODEL));
 	}
 
 	@Test

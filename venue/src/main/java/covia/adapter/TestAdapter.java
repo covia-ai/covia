@@ -642,6 +642,14 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
     }
 
     /**
+     * A user message containing this makes the test LLM reply with a report of
+     * the call it received: its input as JSON, without the messages and tools.
+     * The model, with the operation's default when the caller names none, and
+     * any endpoint, key or options the caller passed are in it.
+     */
+    public static final String LLM_REPORT = "report the call you received";
+
+    /**
      * Test LLM operation: reads the messages array, echoes the last user message
      * as a response. Returns an assistant message map matching the level 3 contract.
      */
@@ -650,6 +658,13 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 		AString model = RT.ensureString(RT.getIn(input, "model"));
 		AVector<ACell> modelMessages = (RT.getIn(input, "messages") instanceof AVector<?> v)
 			? (AVector<ACell>) v : Vectors.empty();
+		String lastUser = lastUserText(modelMessages);
+		if (lastUser != null && lastUser.contains(LLM_REPORT)) {
+			AMap<AString, ACell> call = RT.ensureMap(input);
+			call = call.dissoc(Strings.create("messages")).dissoc(Strings.create("tools"));
+			return Maps.of("role", Strings.create("assistant"),
+				"content", convex.core.util.JSON.print(call));
+		}
 		boolean hasToolResult = false;
 		boolean sameSessionFollowup = false;
 		for (long i = 0; i < modelMessages.count(); i++) {
@@ -785,24 +800,23 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			// Ends the turn having said nothing, as a model may.
 			return Maps.of("role", Strings.create("assistant"));
 		}
-        String text = "(no user message)";
-        ACell messagesCell = RT.getIn(input, "messages");
-        if (messagesCell instanceof AVector) {
-            AVector<ACell> messages = (AVector<ACell>) messagesCell;
-            for (long i = messages.count() - 1; i >= 0; i--) {
-                ACell entry = messages.get(i);
-                AString role = RT.ensureString(RT.getIn(entry, "role"));
-                if (role != null && "user".equals(role.toString())) {
-                    AString content = RT.ensureString(RT.getIn(entry, "content"));
-                    text = (content != null) ? content.toString() : "(empty)";
-                    break;
-                }
-            }
-        }
         return Maps.of(
             "role", Strings.create("assistant"),
-            "content", Strings.create(text)
+            "content", Strings.create(lastUser != null ? lastUser : "(no user message)")
         );
+    }
+
+    /** The text of the last user message, {@code "(empty)"} if it has none, or null if there is none. */
+    private static String lastUserText(AVector<ACell> messages) {
+        for (long i = messages.count() - 1; i >= 0; i--) {
+            ACell entry = messages.get(i);
+            AString role = RT.ensureString(RT.getIn(entry, "role"));
+            if (role != null && "user".equals(role.toString())) {
+                AString content = RT.ensureString(RT.getIn(entry, "content"));
+                return (content != null) ? content.toString() : "(empty)";
+            }
+        }
+        return null;
     }
 
     /**
