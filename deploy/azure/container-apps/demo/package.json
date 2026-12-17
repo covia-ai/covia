@@ -1,0 +1,9 @@
+{
+  "name": "covia-azure-reference-demo",
+  "private": true,
+  "type": "module",
+  "description": "Demo workflow for the Azure reference deployment (covia#752)",
+  "dependencies": {
+    "@covia/covia-sdk": "^1.30.0"
+  }
+}

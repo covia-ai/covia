@@ -5,9 +5,15 @@ name: Deploy to Azure
 # (re)starts the container, after a successful publish from qa or on manual
 # dispatch.
 #
+# The same publish also updates the Azure reference deployment (covia#752,
+# deploy/azure/container-apps): the container-apps job builds its image from
+# the published one, pushes it to the deployment's ACR and rolls the Container
+# App onto it. The two jobs are independent.
+#
 # No SSH (security#12): the job signs in as the covia-deploy-venue-4 managed
 # identity over GitHub OIDC (federated for covia-ai/covia on develop only,
-# allowed only to read covia-venue-vm and run commands on it) and runs
+# allowed to read covia-venue-vm and run commands on it, and, for the
+# reference deployment, to push to its ACR and roll its app) and runs
 # deploy/azure/deploy.sh on the VM through az vm run-command. The job itself
 # runs on develop, the default branch, as every workflow_run job does, so a
 # manual dispatch must be run from develop too.
@@ -89,3 +95,68 @@ jobs:
           echo "::error::venue-4 deploy failed (deploy ${DEPLOY_SHA:0:8})"
           exit 1
         fi
+
+  container-apps:
+    runs-on: ubuntu-latest
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event.workflow_run.conclusion == 'success' &&
+          endsWith(github.event.workflow_run.display_title, '[qa]')
+        )
+      }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    concurrency:
+      group: deploy-azure-container-apps
+      cancel-in-progress: false
+    env:
+      ACR: coviaref
+      MODULE_RELEASE: latest-snapshot
+
+    steps:
+    # The deployment tooling comes from develop, with this workflow: the qa
+    # commit being deployed need not contain deploy/azure/container-apps.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Resolve the published QA image
+      id: deployment
+      uses: ./.github/actions/deployment
+      with:
+        run-id: ${{ inputs.publish_run_id || github.event.workflow_run.id }}
+        branch: qa
+
+    - name: Sign in as the venue-4 deploy identity (OIDC)
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      with:
+        client-id: 703489f7-5392-4c0c-ac29-14c12cb227d5
+        tenant-id: 2b3e3ae4-33a0-473e-9283-73e450dcb8fa
+        subscription-id: 4b38d6c0-d585-4c94-ba56-9605ef329acb
+
+    - name: Build and push the reference deployment image
+      id: image
+      env:
+        DEPLOY_IMAGE: ${{ steps.deployment.outputs.image }}
+      run: |
+        # The SQL module must come from the release built from the same
+        # commit; the qa snapshot release is published beside the image, so
+        # wait for it for up to 20 minutes.
+        read -r base commit module_url module_sha256 < <(python3 -I \
+          deploy/azure/container-apps/resolve-image.py covia-ai/covia "${DEPLOY_IMAGE##*@}" "$MODULE_RELEASE" --wait 1200)
+        image="$ACR.azurecr.io/covia-ref:${commit:0:12}"
+        az acr login --name "$ACR"
+        docker build \
+          --build-arg "BASE_IMAGE=$base" \
+          --build-arg "SQL_MODULE_URL=$module_url" \
+          --build-arg "SQL_MODULE_SHA256=$module_sha256" \
+          -t "$image" deploy/azure/container-apps
+        docker push "$image"
+        echo "image=$image" >> "$GITHUB_OUTPUT"
+
+    - name: Roll the Container App onto it
+      env:
+        IMAGE: ${{ steps.image.outputs.image }}
+      run: deploy/azure/container-apps/rollout.sh "$IMAGE"

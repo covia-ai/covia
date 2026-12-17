@@ -1,5 +1,6 @@
 package covia.lattice;
 
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import convex.core.data.ACell;
@@ -161,26 +162,55 @@ public final class Covia {
 	 */
 	public static <T extends ACell> AForkableCursor<T> field(AForkableCursor<? extends ACell> record, AString key,
 			Supplier<? extends RuntimeException> missing) {
-		return new Field<>(record, key, missing);
+		return new Field<>(record, key, any -> true, missing);
+	}
+
+	/**
+	 * As {@link #field(AForkableCursor, AString, Supplier)}, of a record that
+	 * must also be the one meant: a record {@code meant} refuses counts as
+	 * missing, so its field reads as absent and takes no change. Both are
+	 * decided on the record each read and each write finds.
+	 */
+	public static <T extends ACell> AForkableCursor<T> field(AForkableCursor<? extends ACell> record, AString key,
+			Predicate<ACell> meant, Supplier<? extends RuntimeException> missing) {
+		return new Field<>(record, key, meant, missing);
 	}
 
 	private static final class Field<T extends ACell> extends PathCursor<T> {
+		private final Predicate<ACell> meant;
 		private final Supplier<? extends RuntimeException> missing;
 
-		Field(AForkableCursor<? extends ACell> record, AString key, Supplier<? extends RuntimeException> missing) {
+		Field(AForkableCursor<? extends ACell> record, AString key, Predicate<ACell> meant,
+				Supplier<? extends RuntimeException> missing) {
 			super(record, key);
+			this.meant = meant;
 			this.missing = missing;
+		}
+
+		/** The record when it exists and is the one meant, else null. */
+		private ACell held(ACell record) {
+			return (record != null && meant.test(record)) ? record : null;
+		}
+
+		@Override
+		protected Object viewValue(ACell record) {
+			return super.viewValue(held(record));
+		}
+
+		@Override
+		protected T view(ACell record) {
+			return super.view(held(record));
 		}
 
 		/** Only a record that cannot hold the field refuses here; a missing one refuses a change in {@link #write}. */
 		@Override
 		protected void requireWritable(ACell record) {
-			if (record != null) super.write(record, view(record));
+			if (held(record) != null) super.write(record, view(record));
 		}
 
 		@Override
 		protected ACell write(ACell record, T value) {
-			if (record == null) throw missing.get();
+			if (held(record) == null) throw missing.get();
 			return super.write(record, value);
 		}
 	}

@@ -830,13 +830,17 @@ public class ContextAssemblerTest {
 
 	@Test
 	public void testJobTemporaryPathLoadsThroughVirtualNamespace() {
-		Job scope = engine.jobs().invokeOperation("v/test/ops/echo", Maps.of("scope", "temp-load"), ctx);
-		scope.awaitResult(5000);
-		RequestContext jobCtx = ctx.withJobId(scope.getID());
-		engine.jobs().invokeOperation("v/ops/covia/write",
-			Maps.of("path", "t/live-note", "value", "TEMP_LOAD_VISIBLE"), jobCtx).awaitResult(5000);
-		AMap<AString, ACell> loads = Maps.of(Strings.create("t/live-note"), Maps.of("budget", 500L));
-		assertTrue(allContent(Loads.elements(engine, jobCtx, loads, Labels.BRACKET)).contains("TEMP_LOAD_VISIBLE"));
+		// Held open: a job's scratch lasts while the job is unfinished
+		Job scope = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), ctx);
+		try {
+			RequestContext jobCtx = ctx.withJobId(scope.getID());
+			engine.jobs().invokeOperation("v/ops/covia/write",
+				Maps.of("path", "t/live-note", "value", "TEMP_LOAD_VISIBLE"), jobCtx).awaitResult(5000);
+			AMap<AString, ACell> loads = Maps.of(Strings.create("t/live-note"), Maps.of("budget", 500L));
+			assertTrue(allContent(Loads.elements(engine, jobCtx, loads, Labels.BRACKET)).contains("TEMP_LOAD_VISIBLE"));
+		} finally {
+			scope.cancel();
+		}
 	}
 
 	@Test

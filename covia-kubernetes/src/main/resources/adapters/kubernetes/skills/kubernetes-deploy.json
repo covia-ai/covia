@@ -1,0 +1,16 @@
+{
+	"name": "kubernetes-deploy",
+	"description": "Deploy or change workloads with manifests by server-side apply, and see them through rollout. Load before creating or changing objects.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Deploying to Kubernetes\napply sends the state you declare by server-side apply, under field manager `covia`. The cluster merges it with what kubectl, Helm and controllers own, rather than replacing their objects.\n\nSteps:\n1. Look first: list or get what is there, so you change it rather than duplicate it.\n2. Write the manifest as YAML or JSON, several documents separated by `---`. Label every object (`app.kubernetes.io/name: <app>`), and give a Deployment's `spec.selector.matchLabels` the labels of its pod template. Set resource requests, and a readinessProbe so that ready means serving.\n3. Check a new or risky manifest with `dryRun: true`: the cluster validates it and changes nothing.\n4. apply. Each object reports created or configured. Namespaces and CRDs go first; objects without a namespace go to `namespace` or the cluster's default. There are no transactions: a failure part-way says which objects were applied, so fix the cause and apply the whole manifest again, which is safe to repeat.\n5. wait `{kind, name}` until the workload is ready, its default goal; give a rollout that takes minutes `timeout: \"10m\"`. When it fails, its message names the pods that are not ready and why: load the troubleshooting skill.\n\nA manifest is everything you declare. A field you applied before and leave out is removed, so to change one field, get the object, edit it, and apply the whole object back (the server's own fields are already stripped). Never apply a fragment.\n\nThe replica count belongs to the scale operation once a workload has been scaled or is autoscaled: leave `replicas` out of its manifest. A manifest setting a different count conflicts.\n\nA conflict means another manager owns a field you set. Take it over with `force: true` only when you mean to: if Helm or an operator owns it, it will set it back, so change it there instead.\n\nNever write a secret value into a manifest; create the Secret with the Secrets skill and refer to it by name."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/kubernetes/apply",
+			"v/ops/kubernetes/get",
+			"v/ops/kubernetes/list",
+			"v/ops/kubernetes/wait"
+		]
+	}
+}

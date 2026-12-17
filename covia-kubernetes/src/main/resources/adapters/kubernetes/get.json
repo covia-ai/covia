@@ -1,0 +1,22 @@
+{
+	"name": "Get a Kubernetes object",
+	"description": "One object in full: spec, status and metadata, without the server's field-ownership bookkeeping. Secret values are hidden (only their sizes show). The kind may be written as kubectl accepts it (Deployment, deploy, deployments, deployments.apps), and name may carry it as kind/name (\"deployment/web\"). The result can be edited and passed to kubernetes:apply.",
+	"operation": {
+		"adapter": "kubernetes:get",
+		"readOnly": true,
+		"activityLabel": "Reading a Kubernetes object",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"kind": { "type": "string", "description": "Kind of object: Deployment, Pod, Service, ConfigMap, a custom resource's kind…" },
+				"name": { "type": "string", "description": "Object name, or kind/name" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace. Ignored for cluster-wide kinds" },
+				"apiVersion": { "type": "string", "description": "Only to pick a version or group other than the cluster's preferred one, such as apps/v1" }
+			},
+			"required": ["name"],
+			"additionalProperties": false
+		},
+		"output": { "type": "object" }
+	}
+}

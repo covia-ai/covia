@@ -15,7 +15,10 @@ pair (security#6):
 
 Both run Ubuntu 24.04 LTS with OS Login, Shielded VM (Secure Boot) and the
 `daily-35d` snapshot schedule on the boot disk. SSH is reachable from Google's
-IAP range only (`ssh-iap-only` network tag).
+IAP range (`35.235.240.0/20`) only: through the `ssh-iap-only` network tag on
+both hosts, and through `default-allow-ssh` for any other VM in the network.
+sshd also reads `/etc/ssh/sshd_config.d/01-covia-baseline.conf`
+(`PermitRootLogin no`, `X11Forwarding no`, `MaxAuthTries 3`).
 
 `venue-test.covia.ai` is intentionally open for authenticated first-use
 registration (`users.autoCreate: true`). Any caller that proves control of a
@@ -73,10 +76,19 @@ venue-2.covia.ai {
   `covia-venue-test` has the same shape with `venue-test.covia.ai` →
   `127.0.0.1:8080`.
 - **Packages:** Docker CE from Docker's repository. Unattended upgrades cover
-  Ubuntu security, Docker and Caddy, with no automatic reboot.
+  Ubuntu security, Docker and Caddy, with no automatic reboot. When
+  `/var/run/reboot-required` appears (a kernel or libc update), reboot the
+  host by hand within 14 days, one host at a time; each is down for about a
+  minute. Shutdown can wait a minute for unattended-upgrades to finish, during
+  which the venues still answer, so confirm the reboot by the new boot time
+  (`uptime -s`), not by the venues responding.
 - **Monitoring:** the Ops Agent sends memory and disk metrics. Alert policies
   "GCP venue hosts unavailable / high CPU / high memory / disk filling" cover
-  both hosts; uptime checks are by hostname.
+  both hosts; uptime checks are by hostname. The disk alert watches real disks
+  only (`/dev/sd*`): snap's read-only loop devices always read 100% and would
+  set it off. The agent listens on 20201 and 20202 for its own use over
+  loopback; the VPC rule `deny-ops-agent-ports-internal` keeps other VMs off
+  them.
 
 ## Deploy identity (no SSH key)
 
@@ -159,5 +171,6 @@ writes made since are lost.
   2 GB at `-Xmx768m`. All three together used about 660 MB of heap before
   the split. Raise a heap only if its machine type grows.
 - Until 2026-11-24 all three venues ran in one JVM (one `covia-venue`
-  container on a single Ubuntu 25.04 host). That host is kept stopped for
-  rollback until it is retired.
+  container on a single Ubuntu 25.04 host). That host was retired on
+  2026-12-01; a final snapshot of its disk, `old-vm-final-20261201`, is kept
+  until 2027-01-05.

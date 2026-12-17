@@ -1,0 +1,41 @@
+{
+	"name": "Apply Kubernetes objects",
+	"description": "Creates or updates objects by server-side apply, as kubectl apply --server-side does. manifest is YAML or JSON text (several documents separated by ---), an object, or an array of objects; an object read with kubernetes:get may be edited and applied back as it is. Namespaces and CRDs go first; objects without a namespace go to namespace (or the cluster's default). Use dryRun: true to have the cluster check the objects without changing anything. If another manager owns a field you set, the apply is refused: pass force: true to take it over. Each object reports created or configured.",
+	"operation": {
+		"adapter": "kubernetes:apply",
+		"readOnly": false,
+		"activityLabel": "Applying Kubernetes objects",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"manifest": { "description": "YAML or JSON text, an object, or an array of objects" },
+				"namespace": { "type": "string", "description": "Namespace for objects that name none" },
+				"dryRun": { "type": "boolean", "description": "Check without changing anything" },
+				"force": { "type": "boolean", "description": "Take over fields other managers own" }
+			},
+			"required": ["manifest"],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"applied": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"kind": { "type": "string" },
+							"name": { "type": "string" },
+							"namespace": { "type": "string" },
+							"result": { "type": "string", "description": "created or configured, with (dry run) on a dry run" }
+						}
+					}
+				},
+				"dryRun": { "type": "boolean" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

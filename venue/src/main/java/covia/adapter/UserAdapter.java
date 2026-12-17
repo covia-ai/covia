@@ -307,11 +307,29 @@ public class UserAdapter extends AAdapter {
 		if (!operator && !(did.equals(ctx.getAuthorityDID()) && engine.holdsAuthorityOf(ctx, did))) {
 			requireVenueUserAuthority(ctx, Abilities.ADMIN_USER_READ);
 		}
-		User user = engine.getVenueState().users().user(did);
-		if (user == null) {
+		ACell summary = currentSummary(engine.getVenueState().users(), did, operator);
+		if (summary == null) {
 			throw new NotFoundException(VenueState.UNKNOWN_USER + ": " + did, did.toString());
 		}
-		return summary(user, operator);
+		return summary;
+	}
+
+	/**
+	 * The summary of the account {@code did} has now, or null if it has none.
+	 * An account deleted while it is read has none; one deleted and made again
+	 * meanwhile is read afresh. A failure with the account still there is not
+	 * a deletion, so it propagates (#756).
+	 */
+	private ACell currentSummary(Users store, AString did, boolean operator) {
+		User user = store.user(did);
+		if (user == null) return null;
+		try {
+			return summary(user, operator);
+		} catch (AuthException e) {
+			User current = store.user(did);
+			if (current == null) return null;
+			return summary(current, operator);
+		}
 	}
 
 	/** Job-free REST reads (#255) call this directly, reusing the same
@@ -323,8 +341,8 @@ public class UserAdapter extends AAdapter {
 		AVector<ACell> result = Vectors.empty();
 		if (all != null) {
 			for (var entry : all.entrySet()) {
-				User user = store.user(entry.getKey());
-				if (user != null) result = result.conj(summary(user, true));
+				ACell summary = currentSummary(store, entry.getKey(), true);
+				if (summary != null) result = result.conj(summary);
 			}
 		}
 		return Maps.of(USERS, result, TOTAL, CVMLong.create(result.count()));

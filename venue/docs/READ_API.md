@@ -359,8 +359,9 @@ since a values request carries no agent, task or session of its own:
   `g/<id>` under the authenticated caller's user namespace, `<ownerDID>/g/<id>`,
   or a full agent DID.
 - `t/<path>&agent=<agent>&task=<taskId>` — task scratch. A task is its
-  `agent:request` Job, so this reads the single durable
-  `j/<taskId>/temp/<path>` backing value.
+  `agent:request` Job, so this reads that Job's scratch, which lasts while
+  the task is open ([JOBS.md](JOBS.md#scratch)): an ended task has none.
+  The resource checked is `<owner>/j/<taskId>/temp/<path>`.
 - `c/<path>&agent=<agent>&session=<sessionId>` — session scratch at
   `g/<agent>/sessions/<sessionId>/c/<path>`.
 

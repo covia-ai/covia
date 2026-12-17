@@ -2154,6 +2154,80 @@ public class LangChainAdapterTest {
 		}
 	}
 
+	@Test
+	public void testCleanKeyDropsWhatAnEditorAdds() {
+		assertEquals("sk-abc", LangChainAdapter.cleanKey("\uFEFFsk-abc\r\n"));
+		assertEquals("sk-abc", LangChainAdapter.cleanKey("  sk-abc\t"));
+		assertEquals("", LangChainAdapter.cleanKey("\uFEFF\n"));
+		assertNull(LangChainAdapter.cleanKey(null));
+		assertEquals("sk-abc", new LangChainAdapter.ApiKey("\uFEFFsk-abc\n", false).value());
+	}
+
+	/**
+	 * A key with a stray byte-order mark and newline is sent cleaned. A key
+	 * that still can't go in a header fails once, as a configuration error,
+	 * and neither the failure nor any log line holds the key (security#65).
+	 */
+	@Test
+	public void testAKeyThatCantBeAHeaderIsNeverLogged() throws Exception {
+		java.util.List<String> authorizations = new java.util.concurrent.CopyOnWriteArrayList<>();
+		HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		provider.createContext("/v1/chat/completions", exchange -> {
+			authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
+			exchange.getRequestBody().readAllBytes();
+			byte[] body = ("{\"id\":\"c1\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"gpt-x\","
+				+ "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+				+ "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}")
+				.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("content-type", "application/json");
+			exchange.sendResponseHeaders(200, body.length);
+			try (var out = exchange.getResponseBody()) {
+				out.write(body);
+			}
+		});
+		provider.start();
+		ch.qos.logback.classic.Logger root = (ch.qos.logback.classic.Logger)
+			org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logged =
+			new ch.qos.logback.core.read.ListAppender<>();
+		logged.start();
+		root.addAppender(logged);
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		try {
+			LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
+			AMap<AString, ACell> meta = Maps.of(Strings.create("operation"), Maps.of(
+				Strings.create("adapter"), Strings.create("langchain:openai")));
+			AMap<AString, ACell> input = Maps.of(
+				Strings.create("prompt"), Strings.create("hi"),
+				Strings.create("model"), Strings.create("gpt-x"),
+				Strings.create("url"), Strings.create("http://127.0.0.1:" + provider.getAddress().getPort() + "/v1"));
+			RequestContext venue = engine.venueContext();
+
+			adapter.invokeFuture(venue, meta,
+				input.assoc(Strings.create("apiKey"), Strings.create("\uFEFFsk-padded-key-0001\n"))).get(10, TimeUnit.SECONDS);
+			assertEquals(java.util.List.of("Bearer sk-padded-key-0001"), authorizations);
+
+			String broken = "sk-broken-key-0002\nsk-broken-key-0003";
+			Throwable failure = failureOf(adapter.invokeFuture(venue, meta,
+				input.assoc(Strings.create("apiKey"), Strings.create(broken))));
+			assertInstanceOf(ConfigurationException.class, failure);
+			assertEquals(ModelHttpClientBuilder.UNSENDABLE_REQUEST, failure.getMessage());
+			assertEquals(1, authorizations.size(), "nothing sent with the broken key");
+			for (Throwable t = failure; t != null; t = t.getCause()) {
+				assertFalse(String.valueOf(t.getMessage()).contains("broken-key"), String.valueOf(t.getMessage()));
+			}
+			for (var event : logged.list) {
+				String text = event.getFormattedMessage()
+					+ (event.getThrowableProxy() == null ? "" : ch.qos.logback.classic.spi.ThrowableProxyUtil.asString(event.getThrowableProxy()));
+				assertFalse(text.contains("broken-key"), "logged: " + text);
+				assertFalse(text.contains("padded-key"), "logged: " + text);
+			}
+		} finally {
+			root.detachAppender(logged);
+			provider.stop(0);
+		}
+	}
+
 	private static Throwable failureOf(java.util.concurrent.CompletableFuture<ACell> future) {
 		var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
 		return e.getCause();

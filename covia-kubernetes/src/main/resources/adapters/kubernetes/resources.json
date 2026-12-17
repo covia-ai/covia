@@ -1,0 +1,38 @@
+{
+	"name": "List Kubernetes kinds",
+	"description": "The kinds of object a cluster serves, including custom resources: kind, apiVersion, resource name, short names and whether objects live in a namespace. Use filter to narrow a long list (\"cert\", \"apps\", \"ingress\").",
+	"operation": {
+		"adapter": "kubernetes:resources",
+		"readOnly": true,
+		"activityLabel": "Listing Kubernetes kinds",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"filter": { "type": "string", "description": "Keep only kinds whose kind, resource name, group or short name contains this text" },
+				"refresh": { "type": "boolean", "description": "Discover again now, for kinds installed in the last few minutes" }
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"count": { "type": "integer" },
+				"resources": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"kind": { "type": "string" },
+							"apiVersion": { "type": "string" },
+							"name": { "type": "string" },
+							"shortNames": { "type": "array", "items": { "type": "string" } },
+							"namespaced": { "type": "boolean" }
+						}
+					}
+				}
+			}
+		}
+	}
+}

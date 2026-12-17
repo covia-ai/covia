@@ -60,7 +60,7 @@ and `job.fail(exception)` produce no `errorCode`. An adapter may opt in with
 and supports as a stable machine-readable contract. The human-readable `error`
 remains available. There is no mandatory taxonomy or inference from prose;
 consumers must handle missing and unfamiliar codes as generic failures. See
-[JOBS.md](JOBS.md#optional-adapter-specific-error-codes-462) for the job surface
+[JOBS.md](JOBS.md#optional-adapter-specific-error-codes) for the job surface
 and the agent adapter's `agent:unknown-session` example.
 
 Cancellation hooks run after cancellation commits, including when registered
@@ -242,7 +242,7 @@ The significant lifecycle is:
    non-terminal durable Job the adapter's operations own, whether or not
    the adapter will start. The default stabilises and never re-executes;
    override to re-attach or retry
-   (see [JOBS.md § Recovery](JOBS.md#recovery-on-restart-214)). An
+   (see [JOBS.md § Recovery](JOBS.md#recovery-on-restart)). An
    adapter's jobs are recovered once per venue run: enable and restart do
    not recover them again.
 5. `start()` is the second phase: only an enabled adapter is started, and
@@ -368,7 +368,9 @@ semantics and authority requirements are in
 ### Ending a job
 
 Every job is run by one adapter, fixed when the job is created, and that
-adapter ends what it started when the job is cancelled. The job calls it once:
+adapter ends what it started when the job is cancelled. Deleting a job that
+has not finished cancels it first, so the same holds then. The job calls it
+once:
 
 - `cancelIn(draft, job, adapterData)` runs inside the transaction that cancels
   the job. It ends what the adapter linked to the job (a request it opened, a
@@ -389,11 +391,18 @@ nothing.
 
 What `cancelIn` needs to find its links goes in the job's **adapter data**
 (`JobManager.updateAdapterData`), kept with the unfinished job outside its
-status record. Only the job's adapter reads it, callers never see it, and it
-goes when the job finishes. Keep it before the link exists, or check
-`job.isFinished()` after making the link, so a cancel in between leaves nothing
-behind. Adapters hold work and data this way, never callbacks: a job has no
-mutable hooks.
+status record. So does anything else the adapter keeps only to carry the job
+on, such as what `recoverJob` needs after a restart. Only the job's adapter
+reads it, callers never see it, and it goes when the job finishes. Keep it
+before the link exists, or check `job.isFinished()` after making the link, so
+a cancel in between leaves nothing behind. Adapters hold work and data this
+way, never callbacks: a job has no mutable hooks.
+
+The job's record is for its caller. An adapter writes there only what the
+callers of its operations are told, and documents each field it adds
+([JOBS.md](JOBS.md#what-an-adapter-adds)); a field a finished job's caller
+still reads, such as the session a later call continues, belongs there, and
+the adapter's own bookkeeping never does.
 
 An adapter whose work can be suspended answers `canPause(job)` and implements
 `pause(job)`, and likewise `canResume(job)` and `resume(job)`. Both default to
@@ -894,7 +903,10 @@ Providers validate their target, credentials, options and resource authority
 before effects. Construct a passive `RemoteInteraction` and bind it with
 `bindInteraction` before starting work, or on remote acceptance when its handle
 first becomes known. Late acceptance after local cancellation still cancels
-the interaction.
+the interaction. An adapter that records the remote job with `RemoteJobs`
+binds through `accepted(job, id, bind)`, which runs the binding before the
+record shows the remote id: whoever can see the id can then cancel the remote
+work.
 
 An interaction implements `deliver(messageRecord)` and `cancel()`. Delivery
 receives the original structured Job message; it must throw on unsupported or
@@ -951,6 +963,10 @@ its venue.
 Adapters implement `validateAgent`, `agentInvocation`, `agentSession` and,
 when needed, `agentOutput` on the shared base. `agentInvocation` is a pure
 translation into a backend operation and input; it must not submit work. The
+venue calls the form that is also given the line naming who sent the turn, or
+null where a native agent would see none (AGENT_SESSIONS.md §2.2); by default
+it drops the line and calls the form without it. An adapter whose backend
+shows the line to its model overrides it, as Claude Code does. The
 base's existing interaction lifecycle handles that backend Job. `agentSession`
 must work for failed and cancelled Jobs too. Parent recovery attaches to the
 saved child; child recovery belongs to its provider. Neither path resubmits an

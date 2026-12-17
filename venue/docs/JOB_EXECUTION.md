@@ -2,7 +2,7 @@
 
 **Status:** current. What happens to an adapter's jobs whether
 or not it is started is in [ADAPTERS.md](ADAPTERS.md#an-adapter-that-is-not-running)
-and [JOBS.md](JOBS.md#recovery-on-restart-214).
+and [JOBS.md](JOBS.md#recovery-on-restart).
 
 This document settles what limits how much work the venue runs at once. The
 rule: **limit what is scarce, not jobs.** Nothing counts a user's jobs,

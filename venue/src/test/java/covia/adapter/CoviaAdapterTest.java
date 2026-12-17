@@ -2,8 +2,11 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -31,6 +34,7 @@ import covia.lattice.ValuePath;
 import covia.lattice.Workspace;
 import covia.venue.Agent;
 import covia.venue.Engine;
+import covia.venue.JobIndex;
 import covia.venue.RequestContext;
 import covia.venue.User;
 import covia.venue.TestEngine;
@@ -2201,13 +2205,7 @@ public class CoviaAdapterTest {
 
 	@Test
 	public void testTempWriteAndRead() {
-		// Create a job to scope t/ against
-		Job job = engine.jobs().invokeOperation("v/test/ops/echo",
-			Maps.of(Strings.create("message"), Strings.create("hello")),
-			ALICE);
-		job.awaitResult(5000);
-		Blob jobId = job.getID();
-		RequestContext jobCtx = ALICE.withJobId(jobId);
+		RequestContext jobCtx = ALICE.withJobId(newJob());
 
 		// Write to t/
 		engine.jobs().invokeOperation("v/ops/covia/write",
@@ -2228,11 +2226,7 @@ public class CoviaAdapterTest {
 
 	@Test
 	public void testTempDelete() {
-		Job job = engine.jobs().invokeOperation("v/test/ops/echo",
-			Maps.of(Strings.create("message"), Strings.create("hello")),
-			ALICE);
-		job.awaitResult(5000);
-		RequestContext jobCtx = ALICE.withJobId(job.getID());
+		RequestContext jobCtx = ALICE.withJobId(newJob());
 
 		engine.jobs().invokeOperation("v/ops/covia/write",
 			Maps.of(Strings.create("path"), Strings.create("t/ephemeral"),
@@ -2252,11 +2246,7 @@ public class CoviaAdapterTest {
 
 	@Test
 	public void testTempInspect() {
-		Job job = engine.jobs().invokeOperation("v/test/ops/echo",
-			Maps.of(Strings.create("message"), Strings.create("hello")),
-			ALICE);
-		job.awaitResult(5000);
-		RequestContext jobCtx = ALICE.withJobId(job.getID());
+		RequestContext jobCtx = ALICE.withJobId(newJob());
 
 		engine.jobs().invokeOperation("v/ops/covia/write",
 			Maps.of(Strings.create("path"), Strings.create("t/analysis"),
@@ -2277,17 +2267,8 @@ public class CoviaAdapterTest {
 	@Test
 	public void testTempIsolatedPerJob() {
 		// Two different jobs get different t/ spaces
-		Job job1 = engine.jobs().invokeOperation("v/test/ops/echo",
-			Maps.of(Strings.create("message"), Strings.create("one")),
-			ALICE);
-		job1.awaitResult(5000);
-		Job job2 = engine.jobs().invokeOperation("v/test/ops/echo",
-			Maps.of(Strings.create("message"), Strings.create("two")),
-			ALICE);
-		job2.awaitResult(5000);
-
-		RequestContext ctx1 = ALICE.withJobId(job1.getID());
-		RequestContext ctx2 = ALICE.withJobId(job2.getID());
+		RequestContext ctx1 = ALICE.withJobId(newJob());
+		RequestContext ctx2 = ALICE.withJobId(newJob());
 
 		// Write to job1's t/
 		engine.jobs().invokeOperation("v/ops/covia/write",
@@ -2305,23 +2286,56 @@ public class CoviaAdapterTest {
 	}
 
 	@Test
-	public void testTempAutoScopedByJob() {
-		// Every operation now auto-gets jobId from JobManager.
-		// A bare write to t/ should work — scoped to that operation's own job.
+	public void testTempIsTheOperationsOwnJobAndEndsWithIt() {
+		// A job with no scope handed down has its own: a bare write to t/ is to
+		// that job's scratch, which goes when the job finishes.
 		Job writeJob = engine.jobs().invokeOperation("v/ops/covia/write",
 			Maps.of(Strings.create("path"), Strings.create("t/auto"),
 				Strings.create("value"), Strings.create("auto-scoped")),
 			ALICE);
-		writeJob.awaitResult(5000);
+		assertEquals(CVMBool.FALSE, RT.getIn(writeJob.awaitResult(5000), "existed"), "the write was made");
 
-		// Reading from the same jobId should see the data
 		RequestContext sameJobCtx = ALICE.withJobId(writeJob.getID());
-		Job readJob = engine.jobs().invokeOperation("v/ops/covia/read",
-			Maps.of(Strings.create("path"), Strings.create("t/auto")),
-			sameJobCtx);
-		ACell result = readJob.awaitResult(5000);
-		assertTrue(RT.bool(RT.getIn(result, "exists")),
-			"Should find data written to t/ in same job scope");
+		assertEquals(CVMBool.FALSE, RT.getIn(read(sameJobCtx, "t/auto"), "exists"),
+			"a finished job has no scratch");
+		assertNull(RT.getIn(engine.jobs().getJobData(writeJob.getID(), ALICE), Fields.TEMP),
+			"and its record never held any");
+	}
+
+	@Test
+	public void testTempIsKeptWithTheJobsEntryNotItsRecord() {
+		Blob jobId = newJob();
+		User user = engine.getVenueState().users().user(ALICE.getUserDID());
+		AMap<AString, ACell> before = user.jobs().getRecord(jobId);
+
+		engine.jobs().invokeOperation("v/ops/covia/write",
+			Maps.of(Fields.PATH, "t/probe", Fields.VALUE, Strings.create("written")),
+			ALICE.withJobId(jobId)).awaitResult(5000);
+
+		assertEquals(before, user.jobs().getRecord(jobId),
+			"a scratch write changes nothing in the record, its updated stamp included");
+		assertNull(engine.jobs().getJobData(jobId, ALICE).get(Fields.TEMP), "so a read of the job shows none");
+		assertEquals(Strings.create("written"),
+			RT.getIn(engine.getVenueState().jobIndex().entry(jobId), JobIndex.SCRATCH, "probe"));
+	}
+
+	@Test
+	public void testTempEndsWithItsJobAndAWriteAfterwardsMakesNoEntry() {
+		Blob jobId = newJob();
+		RequestContext jobCtx = ALICE.withJobId(jobId);
+		engine.jobs().invokeOperation("v/ops/covia/write",
+			Maps.of(Fields.PATH, "t/draft", Fields.VALUE, Strings.create("working")), jobCtx).awaitResult(5000);
+		assertEquals(CVMBool.TRUE, RT.getIn(read(jobCtx, "t/draft"), "exists"));
+
+		engine.jobs().cancelJob(jobId);
+		assertEquals(CVMBool.FALSE, RT.getIn(read(jobCtx, "t/draft"), "exists"), "the scratch went with the job");
+
+		Job late = engine.jobs().invokeOperation("v/ops/covia/write",
+			Maps.of(Fields.PATH, "t/draft", Fields.VALUE, Strings.create("too late")), jobCtx);
+		var refusal = assertThrows(covia.exception.JobFailedException.class, () -> late.awaitResult(5000));
+		assertTrue(refusal.getMessage().contains(String.format(JobIndex.NO_SCRATCH, jobId.toHexString())),
+			refusal.getMessage());
+		assertNull(engine.getVenueState().jobIndex().entry(jobId), "a refused write makes no entry");
 	}
 
 	// ========== t/ behaves like w/ — same shape semantics, job lifecycle (#176) ==========
@@ -2464,32 +2478,21 @@ public class CoviaAdapterTest {
 		assertEquals(CVMLong.create(1), RT.getIn(read(jobCtx, "t/state/keep"), "value"));
 	}
 
-	/** Creates a completed job to scope t/ against. */
+	/**
+	 * A job to scope t/ against, held open because its scratch lasts only while
+	 * it is unfinished; cancelled after the test.
+	 */
 	private Blob newJob() {
-		Job job = engine.jobs().invokeOperation("v/test/ops/echo",
-			Maps.of(Strings.create("message"), Strings.create("scope")), ALICE);
-		job.awaitResult(5000);
+		Job job = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), ALICE);
+		held.add(job);
 		return job.getID();
 	}
 
-	@Test
-	public void testTempWriteRefreshesJobTimestamp() {
-		Blob jobId = newJob();
-		User user = engine.getVenueState().users().user(ALICE.getUserDID());
-		// No job operation sets a stale stamp, so write it into storage.
-		user.cursor().path(Namespace.J, jobId, Fields.UPDATED).set(CVMLong.ZERO);
-		assertEquals(CVMLong.ZERO, user.jobs().getRecord(jobId).get(Fields.UPDATED));
+	private final List<Job> held = new ArrayList<>();
 
-		engine.jobs().invokeOperation("v/ops/covia/write",
-			Maps.of(Fields.PATH, "t/stamp-probe", Fields.VALUE, Strings.create("written")),
-			ALICE.withJobId(jobId)).awaitResult(5000);
-
-		assertEquals(Strings.create("written"),
-			RT.getIn(user.jobs().getRecord(jobId), "temp", "stamp-probe"),
-			"the stamped component must not add an envelope to the Job record");
-		CVMLong updated = (CVMLong) user.jobs().getRecord(jobId).get(Fields.UPDATED);
-		assertTrue(updated.longValue() > 0,
-			"a deep t/ write should refresh the enclosing Job record's updated field");
+	@AfterEach
+	public void endHeldJobs() {
+		for (Job job : held) job.cancel();
 	}
 
 	private ACell read(RequestContext ctx, String path) {
@@ -2835,7 +2838,7 @@ public class CoviaAdapterTest {
 	@Test
 	public void testTempResolverUsesTaskJobAsSingleStore() {
 		// taskId is the caller-facing Job ID. When the run loop also carries its
-		// own infrastructure jobId, t/ must use the task Job's temp field.
+		// own infrastructure jobId, t/ must be the task Job's scratch.
 		AString agentId = Strings.create("test-agent");
 		Blob taskId = newJob();
 		RequestContext ctx = ALICE.withAgentId(agentId).withTaskId(taskId)
@@ -2846,26 +2849,28 @@ public class CoviaAdapterTest {
 		ALatticeComponent<?> target = covia.locate(ctx, Strings.create("t/draft"));
 		Entry.of(target).write(Strings.create("task note"));
 
-		// The scratch must be the FOCUSED TASK's Job record, not the transition Job's.
-		assertEquals(Strings.create("task note"), RT.getIn(user.jobs().getRecord(taskId), Fields.TEMP, "draft"),
+		// The scratch must be the FOCUSED TASK's Job's, not the transition Job's.
+		assertEquals(Strings.create("task note"),
+			engine.getVenueState().jobIndex().scratch(ALICE_DID, taskId).read(CoviaPath.parse("draft")),
 			"t/ must resolve to the focused task Job");
 		assertNull(user.jobs().job(ctx.getJobId()), "the transition Job is not created");
+		assertNull(engine.getVenueState().jobIndex().entry(ctx.getJobId()), "nor an entry for it");
 	}
 
 	@Test
 	public void testTempResolverFallsBackToJobScope() {
 		// jobId set but no agentId/taskId — ordinary job scope: the resolver
-		// targets that Job record and rewrites the t/ prefix to its temp slot.
+		// targets that Job's scratch.
 		Blob jobId = newJob();
 		RequestContext ctx = ALICE.withJobId(jobId);
-		User user = engine.getVenueState().users().user(ctx.getUserDID());
 
 		CoviaAdapter covia = (CoviaAdapter) engine.getAdapter("covia");
 		ALatticeComponent<?> target = covia.locate(ctx, Strings.create("t/draft"));
 		Entry.of(target).write(Strings.create("job note"));
 
-		assertEquals(Strings.create("job note"), RT.getIn(user.jobs().getRecord(jobId), Fields.TEMP, "draft"),
-			"t/ must resolve to the current Job record");
+		assertEquals(Strings.create("job note"),
+			engine.getVenueState().jobIndex().scratch(ALICE_DID, jobId).read(CoviaPath.parse("draft")),
+			"t/ must resolve to the current Job");
 	}
 
 	@Test
@@ -2879,6 +2884,7 @@ public class CoviaAdapterTest {
 				jobCtx).awaitResult(5000));
 
 		assertNull(engine.getVenueState().users().user(ALICE_DID).jobs().job(missing));
+		assertNull(engine.getVenueState().jobIndex().entry(missing), "nor an entry for a job that does not exist");
 	}
 
 	// Regression: concurrent appends to the same vector path used to lose

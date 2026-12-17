@@ -874,8 +874,9 @@ public class VenueHTTP extends Venue {
 			try {
 				waitForFinish(job);
 			} catch (InterruptedException e) {
+				// The poller stopping says nothing of the Job, which runs on at its venue
 				Thread.currentThread().interrupt();
-				job.cancel();
+				job.pollingFailed(e);
 			} catch (covia.exception.ResponseException e) {
 				// Polling stopped before the Job reached a terminal state
 				// (timeout or transport error). Do NOT mark the Job as
@@ -1181,7 +1182,8 @@ public class VenueHTTP extends Venue {
 	}
 
 	/**
-	 * Deletes a job from the connected venue
+	 * Deletes a job from the connected venue, which cancels it first if it
+	 * has not finished
 	 * @param jobId The job ID to delete
 	 * @return Future that completes when the job is successfully deleted, or completes exceptionally if the job doesn't exist
 	 */

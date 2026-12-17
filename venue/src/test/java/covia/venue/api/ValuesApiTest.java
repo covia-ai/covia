@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -89,8 +90,10 @@ public class ValuesApiTest {
 
 		// Seed known data (each write persists one job under callerDID — the
 		// job-free test captures its baseline afterwards).
-		Job taskJob = write("w/vGreeting", Strings.create("hello"));
-		scopedTaskId = taskJob.getID();
+		write("w/vGreeting", Strings.create("hello"));
+		// The task whose scratch t/ reads: open until the class ends, as its scratch lasts only that long
+		scopedTaskId = TestServer.ENGINE.jobs().invokeOperation("v/test/ops/never", Maps.empty(),
+			RequestContext.of(callerDID)).getID();
 		write("w/vBox", Maps.of(Strings.create("a"), CVMLong.create(1),
 								 Strings.create("b"), CVMLong.create(2)));
 		write("w/vSeq", Vectors.of(CVMLong.create(10), CVMLong.create(20), CVMLong.create(30)));
@@ -109,7 +112,7 @@ public class ValuesApiTest {
 			RequestContext.of(delegatedOwnerDID)).awaitResult(5000);
 
 		// Seed all three execution-scoped stores without creating extra Jobs.
-		// In particular, task scratch is backed by the existing task Job record.
+		// In particular, task scratch is the open task Job's.
 		User scopedUser = TestServer.ENGINE.getVenueState().users().user(callerDID);
 		TestAgents.ensure(scopedUser, scopedAgentId, Maps.empty(), null)
 			.sessions().create(scopedSessionId, callerDID, null);
@@ -129,6 +132,11 @@ public class ValuesApiTest {
 			Strings.create("path"), Strings.create("t/note"),
 			Strings.create("value"), Strings.create("task-note")),
 			base.withTaskId(scopedTaskId)).join();
+	}
+
+	@AfterAll
+	public void endTask() {
+		TestServer.ENGINE.jobs().cancelJob(scopedTaskId);
 	}
 
 	private Job write(String path, ACell value) throws Exception {
@@ -429,8 +437,8 @@ public class ValuesApiTest {
 		assertEquals(200, r.statusCode(), r.body());
 		assertEquals(Strings.create("task-note"), RT.getIn(JSON.parse(r.body()), "value"));
 
-		// The shorthand and physical path are views of one value, not duplicated
-		// task-row and Job-row stores.
+		// The shorthand and the job's address are views of one value, not
+		// duplicated task-row and Job stores.
 		HttpResponse<String> physical = get("read",
 			"j/" + scopedTaskId.toHexString() + "/temp/note");
 		assertEquals(200, physical.statusCode(), physical.body());

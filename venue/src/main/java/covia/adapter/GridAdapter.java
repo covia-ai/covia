@@ -128,8 +128,8 @@ public class GridAdapter extends AAdapter {
 			observer.received(job, () -> {
 			if (error != null) { observer.submissionFailed(job, error); return; }
 			try {
-				observer.accepted(job, accepted.getID().toHexString());
-				bindCancellation(job, remote.venue(), accepted.getID());
+				observer.accepted(job, accepted.getID().toHexString(),
+					() -> bindCancellation(job, remote.venue(), accepted.getID()));
 				if (job.isFinished()) return;
 				applyRemote(job, accepted.getData());
 			} catch (RuntimeException | Error failure) {

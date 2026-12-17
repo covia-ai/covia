@@ -316,7 +316,8 @@ keeps the original route and adds no ingress record. A route recorded before
 routes named where they started establishes no continuity. A legacy turn
 without a recorded caller has no source label and breaks continuity;
 generated notices and tool results have their own labels or roles, not an
-implied owner source.
+implied owner source. An agent on Claude Code receives the same line at the
+front of its prompt ([AGENT_SESSIONS.md §2.2](./AGENT_SESSIONS.md#22-external-agent-sessions)).
 
 **Turns recorded before.** A turn whose route does not name where it started
 keeps its earlier label wording: its
@@ -1265,6 +1266,7 @@ inner child frames. Rules:
 
 - **The effective set is a union down the chain; inner shadows outer** on a path collision. Declarations are folded without resolving their content; stable content is materialised for a missing cached prefix or rendered ephemerally for an uncached inference, while volatile content is observed before inference.
 - **Unload is ownership-safe:** only an agent-managed entry in the innermost writable tier can be removed. Removing a local shadow reveals any pinned outer entry. Pinned entries cannot be hidden with `context_unload`.
+- **A load never takes over a pinned entry:** a `context_load` or `skill_load` whose key holds a pinned entry in the innermost tier, such as a skill declared when the session was minted, leaves that entry as it is and answers `{path, loaded: true, pinned: true}`, so the entry stays out of `context_unload`'s reach. A load whose key is pinned only in an outer tier shadows it, as above.
 - **Frames read config, never mutate it** — one writer per durable frame.
 - **Budgets are advisory** — never a basis for silent eviction.
 - **Loads live in the conversation they were made in.** A run with no stored session has a conversation for the call, so its loads last for that call.

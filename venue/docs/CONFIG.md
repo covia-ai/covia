@@ -3159,6 +3159,290 @@ adapter, never a call): `addDirs`, `mcpConfig`, `strictMcpConfig`,
 (`v/skills/adapters/claudecode`). Jobs have no framework timeout — a Claude Code run
 may take many minutes; clients poll and reconnect by job id.
 
+### Kubernetes (covia-kubernetes)
+
+The **covia-kubernetes** module (`kubernetes` adapter) lets agents inspect and
+manage workloads on Kubernetes clusters the operator declares. It uses the
+official Kubernetes Java client, so a cluster is reached as `kubectl` reaches
+it: through a kubeconfig file (certificates, tokens, or exec credential
+plugins such as `gke-gcloud-auth-plugin`), or, for a venue running in a pod,
+through the pod's own service account. Its design is in
+[adapters/KUBERNETES.md](adapters/KUBERNETES.md).
+
+```json
+{
+  "modules": ["modules/covia-kubernetes-<version>-module.jar"],
+  "adapters": {
+    "kubernetes": {
+      "clusters": {
+        "dev": {
+          "kubeconfig": "/etc/covia/kubeconfig",
+          "context": "gke_covia_dev",
+          "user": "venue",
+          "namespaces": ["covia-test"],
+          "description": "Dev cluster for hosted venues"
+        },
+        "here": { "inCluster": true, "user": "u:ops" }
+      }
+    }
+  }
+}
+```
+
+Per cluster (`adapters.kubernetes.clusters.<name>`, name `[A-Za-z0-9_-]+`):
+
+- `kubeconfig` — a kubeconfig file, read at configuration; relative
+  certificate paths in it are taken from its folder. Or `inCluster: true`.
+  One of the two is required.
+- `context` — the kubeconfig context to use (default: its
+  `current-context`).
+- `user` — the cluster's owner, as for Claude Code projects: a DID, `u:<name>`,
+  `"public"` or `"venue"` (the default). That principal and their agents may
+  use it; anyone else needs a delegation from them.
+- `namespaces` — the only namespaces the venue reaches on this cluster,
+  whatever a caller holds. With a list, cluster-wide objects (nodes,
+  namespaces, CRDs, cluster roles) are out of reach. Without one, everything
+  the venue's credentials allow is.
+- `description` — shown to callers by `kubernetes:clusters`.
+
+A call names no namespace to use the cluster's default: the kubeconfig
+context's namespace (or the pod's, in-cluster) when the allow-list admits it,
+else the first allowed namespace, else `default`.
+
+**Authority.** `kubernetes/read` (get, list, logs, kinds, wait, overview, health) and
+`kubernetes/write` (apply, delete, secret, scale, restart) on `<owner>/kubernetes/<cluster>/<namespace>`
+for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
+cluster-wide objects, which also covers every namespace; `kubernetes` covers
+both abilities. A caller with no grant anywhere on a cluster is refused before
+anything is sent to it. Every request to the API server also needs the
+caller's outbound HTTP authority for its URL (`outbound/http/<method>`, see
+[OUTBOUND.md](OUTBOUND.md)); the API server is the operator's endpoint, so it
+passes the address policy. Redirects are not followed. The venue's own
+Kubernetes credentials are the ceiling: grants divide what that account may
+do. Write access to a namespace lets a caller run any pod the account may
+create there, and so reach that namespace's Secrets, so give the venue an
+account limited to what any granted caller may do.
+
+**A limited account.** A ServiceAccount bound to the `edit` role in one
+namespace may manage workloads there and nothing elsewhere. Its long-lived
+token, and the cluster's CA certificate, come from a Secret the cluster fills
+in:
+
+```bash
+kubectl create namespace covia-test
+kubectl -n covia-test create serviceaccount covia-venue
+kubectl -n covia-test create rolebinding covia-venue-edit --clusterrole=edit --serviceaccount=covia-test:covia-venue
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: covia-venue-token
+  namespace: covia-test
+  annotations:
+    kubernetes.io/service-account.name: covia-venue
+type: kubernetes.io/service-account-token
+EOF
+```
+
+Then build the venue's kubeconfig from that Secret alone, so it holds no
+other credentials:
+
+```bash
+kubectl -n covia-test get secret covia-venue-token -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+kubectl --kubeconfig covia.kubeconfig config set-cluster k8s --embed-certs --certificate-authority=ca.crt \
+  --server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+kubectl --kubeconfig covia.kubeconfig config set-credentials covia-venue \
+  --token="$(kubectl -n covia-test get secret covia-venue-token -o jsonpath='{.data.token}' | base64 -d)"
+kubectl --kubeconfig covia.kubeconfig config set-context covia --cluster=k8s --user=covia-venue --namespace=covia-test
+kubectl --kubeconfig covia.kubeconfig config use-context covia
+```
+
+Name `covia.kubeconfig` as the cluster's `kubeconfig`, with
+`"namespaces": ["covia-test"]`, so the venue asks for nothing the account
+cannot do.
+
+Operations (`v/ops/kubernetes/…`; `cluster` may be left out when the caller
+can use only one):
+
+- `clusters {}` — the clusters the caller may use, with default namespace,
+  allow-list (`"all"` when none), and whether each answers now with its
+  version, or why not.
+- `resources {cluster?, filter?, refresh?}` — the kinds a cluster serves,
+  custom resources included, from its API discovery (cached for five
+  minutes; a kind it does not know is looked for again in a fresh discovery
+  once the cached one is more than 30 seconds old; `refresh: true` forces
+  one).
+- `get {kind, name, namespace?, apiVersion?}` — one object.
+- `list {kind, namespace?, allNamespaces?, labelSelector?, fieldSelector?,
+  limit?, continue?, full?}` — the server's table, the columns `kubectl get`
+  prints (`columns` and `rows`, with a Namespace column when the list spans
+  namespaces), or the objects with `full: true`. At most 500 a page (default
+  100); `continue` fetches the next.
+- `logs {pod, namespace?, container?, tail?, since?, previous?, timestamps?}`
+  — a container's last lines (default 200, at most 10 000, cut at 256 KiB).
+  `pod` may name a workload as `kind/name` (Deployment, StatefulSet,
+  DaemonSet, ReplicaSet, Job, ReplicationController, Service): its newest
+  ready pod is read and the others are listed in `otherPods`.
+- `apply {manifest, namespace?, dryRun?, force?}` — server-side apply under
+  field manager `covia`. `manifest` is YAML or JSON text of one or more
+  documents, an object, an array, or a `List`, at most 100 objects;
+  Namespaces and CRDs are applied first. What the server owns
+  (`status`, `resourceVersion`, `uid`, `managedFields` and the like) is left
+  out, so an object read with `get` can be applied back. Every object is
+  resolved and authorised before any is sent; the first failure stops the
+  apply, and its message names what was applied before it and what was not
+  attempted. Each object reports `created` or `configured`.
+- `delete {kind, name, namespace?, propagation?, dryRun?}` — background
+  propagation by default. Deleting an object that is not there succeeds with
+  `deleted: false`.
+- `secret {name, namespace?, type?, generate?, values?, from?, rotate?}` —
+  creates or updates a Secret without its values passing through the caller.
+  Each of `generate`, `values` and `from` maps Secret keys to what goes in
+  them, and a key may appear in only one. `generate` makes a value in the
+  venue: `password` (32 letters and digits), `token` (32 random bytes as hex)
+  or `ed25519-seed` (a seed as hex, the form of a venue's `seed` setting).
+  `values` stores text the caller gives. `from` copies one of the caller's
+  own secrets (`s/NAME`), resolved with `secret/use` for the API server as
+  destination; another principal's secret is refused, since a value in a
+  Secret can be read back from the cluster. The cluster is the only store:
+  nothing is kept in the venue or written to a secret store. Keys already in
+  the Secret are kept, a generated key is made again only when `rotate` names
+  it (`true` for all), and nothing is written when nothing changes. Writes
+  use the field manager `covia-secret`, apart from `apply`'s `covia`, and
+  never overwrite what another writer did after the Secret was read: a new
+  Secret is a create, refused if it already exists, and an existing one is a
+  server-side apply carrying every key and the `resourceVersion` the keys
+  were read at, refused if the Secret has changed since. Either refusal is a
+  conflict whose message says to call again. A new Secret's `type` defaults to `Opaque`; an existing one's cannot change. The
+  result is `{cluster, namespace, name, type, result: created | updated |
+  unchanged, keys}`, describing each key by `bytes` and `source`
+  (`generated`, `kept`, `value` or `from`), and an `ed25519-seed` key by the
+  `accountKey` and `did` its seed makes, reported again whenever the seed is
+  kept, or by a `note` when the value kept there is not a seed. No value is
+  ever returned.
+- `scale {kind, name, replicas, namespace?}` — sets a workload's replica
+  count (0 to 100 000) through its `scale` subresource, as `kubectl scale`
+  does: a merge patch under field manager `covia-scale`, so the count never
+  becomes part of what `apply` owns. Kinds without a scale subresource are
+  refused with those that have one. Asking for the count it already has
+  writes nothing (`result: unchanged`); otherwise `result: scaled`, with
+  `previous`.
+- `restart {kind, name, namespace?}` — replaces the pods of a Deployment,
+  StatefulSet or DaemonSet, as `kubectl rollout restart` does: the pod
+  template's `kubectl.kubernetes.io/restartedAt` annotation is set to the
+  venue's time by a merge patch under field manager `covia-restart`, and the
+  controller rolls the pods out by its update strategy. A paused Deployment
+  says so in `note`.
+- `wait {kind, name, namespace?, for?, timeout?}` — waits until an object is
+  `ready` (the default), `deleted`, or has `condition=<Type>` (or
+  `condition=<Type>=<Status>`; the type is matched without regard to case),
+  by watching it, and answers `{met: true, for, state}`. Ready is judged as
+  `kubectl rollout status` judges it: a Deployment, StatefulSet or DaemonSet
+  whose rollout is complete, a ReplicaSet with its replicas ready, a Pod whose
+  Ready condition is True, a complete Job, a bound PersistentVolumeClaim, a
+  Service with an address (a LoadBalancer's external one), and any other kind
+  with a Ready condition that is True. `timeout` is a duration (`30s`, `5m`,
+  `1h`) or seconds, default 4 minutes (inside an agent's default
+  `toolCallTimeoutMs`), at most an hour; `0` looks once. On
+  timeout the job fails with `UnavailableException` saying where the object
+  stands and, for a workload, up to five of its pods that are not ready and
+  why (a container waiting and its reason, how its last run ended, a pod that
+  cannot be scheduled). What will not change by itself fails at once with
+  `InvalidStateException`: a rollout past its progress deadline, a failed Job
+  or Pod, a Pod that has run to completion. An object deleted while awaited is
+  `NotFoundException`. Each watch lasts at most 50 seconds, within the
+  client's read timeout, and a longer wait watches again from where it was.
+- `overview {namespace?, allNamespaces?}` — what a cluster looks like, from
+  one survey of what the caller may read. Without a `namespace` that is the
+  whole cluster for a caller who may read all of it (on a cluster without an
+  allow-list), otherwise each namespace the caller may read within the
+  allow-list; on a cluster without one, those namespaces are found by
+  listing the cluster's with the venue's account. The survey reads nodes,
+  namespaces, storage classes, pods, Services, claims, Warning events,
+  Deployments, StatefulSets, DaemonSets, ReplicaSets (their metadata only),
+  Jobs, CronJobs, EndpointSlices and Ingresses, never Secrets. It reads every
+  list to its end, in pages of 500, up to 5000 objects of a kind in a
+  namespace, eight lists at a time. What it cannot read is listed in
+  `unchecked` as `{what, why}`: a kind the cluster does not serve, a list its
+  RBAC refuses, the cluster-wide kinds when the caller may not read the whole
+  cluster, or a list cut at 5000. The call fails only when nothing could be
+  read. The result has `server`, `version`, the scope (`allNamespaces` or
+  `namespace`), `nodes` (`count`, `ready`, `cordoned`, `roles`, allocatable
+  `cpu` and `memory`, `kubeletVersions`), `namespaces` (a table with a row
+  per namespace counting its Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, pods, Services, Ingresses, claims and problems, null where a kind
+  could not be read), `extensions` (each API group beyond Kubernetes' own,
+  with up to ten of its kinds), `managers` (each field manager that writes
+  Deployments, StatefulSets, DaemonSets or CronJobs, with how many; Kubernetes'
+  own controllers and status or scale writers are left out),
+  `storageClasses`, and the `problems` and `inProgress` counts that `health`
+  gives.
+- `health {namespace?, allNamespaces?, since?}` — what is wrong, from the
+  same survey and scope as `overview`, judged from each object's state, so a
+  fault is reported on every call until it is fixed. `problems` and
+  `inProgress` list `{kind, namespace, name, owner?, problem, for?, pods?}`.
+  Pods are judged with the Deployment (through its ReplicaSets, or their
+  template hash when those were not read), StatefulSet, DaemonSet or Job that
+  owns them, with up to five that explain the finding; `owner` names a
+  controller that was not judged instead. Problems are:
+  - a workload past its progress deadline, or with a pod whose container
+    waits for a reason that does not clear by itself (`CrashLoopBackOff`,
+    `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`,
+    `InvalidImageName`, `CreateContainerConfigError`,
+    `CreateContainerError`, `RunContainerError`);
+  - a pod stuck terminating more than 10 minutes past its grace period;
+  - a failed Job, named with its CronJob, or a running one whose pods cannot
+    run;
+  - a pod of its own that failed (an eviction says why) or fails as above;
+  - a claim whose volume is lost;
+  - a Service with no ready endpoint whose selector matches no pod, or whose
+    pods could not be read;
+  - a node that is not Ready, is under memory, disk or PID pressure, has its
+    network unavailable, or is cordoned;
+  - pods restarted within `since`.
+
+  These are `inProgress` for 10 minutes (Kubernetes' default progress
+  deadline), then problems:
+  - a workload rolling out;
+  - a pod starting or waiting to be scheduled;
+  - a claim waiting for a volume from a storage class that binds at once or
+    does not exist (a class that binds on first use waits for a pod, which is
+    judged itself);
+  - a LoadBalancer waiting for an address;
+  - a Service with no ready endpoint whose matching pods are not ready yet.
+
+  For a workload the 10 minutes count from the first of these that is known:
+  its longest-unready pod, a pod of it being replaced, a Deployment's last
+  progress, or the last change recorded on the object (its `managedFields`
+  times); a workload with none of them stays in progress. For a pod they
+  count from when it stopped being ready, for a Service from its pods, and
+  for a claim or LoadBalancer from its creation. `warnings` are the newest 50 Warning
+  events last seen within `since` (from `series.lastObservedTime`,
+  `lastTimestamp` or `eventTime`), each `{object, reason, message, count,
+  last}`. `since` is a duration or seconds, default 1 hour, the cluster's
+  default event lifetime. `checked` counts the workloads, jobs, pods, nodes,
+  claims and services judged, and `checkedAt` is the venue's time. Custom
+  resources are not judged.
+
+Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
+`deploy`, `deployments`, `deployments.apps`) and a name may carry its kind
+(`deployment/web`). Names are letters, digits and `. _ : -`, and an
+`apiVersion`'s version a DNS label, so nothing a caller writes can change the
+request's path; common alternative field names are taken (`ns`,
+`labels`, `tailLines`…) and a field an operation does not take is refused
+with those it does. Objects come back without `managedFields` or kubectl's
+last-applied copy, and a Secret's values are replaced by their sizes, so they
+never reach a model. A refusal says what was attempted in the venue's words,
+then what the cluster said (`Kubernetes says: …`): the cluster's 401 is a
+`ConfigurationException`, 403 a `ForbiddenException` naming its RBAC, 404
+`NotFoundException`, 409 `ConflictException` (suggesting `force: true` on
+apply), 400 and 422 `InvalidInputException`, 429 and 5xx or an unreachable
+server `UnavailableException`. The module ships a family of agent skills at
+`v/skills/kubernetes`: `kubernetes`, also at `v/skills/root/kubernetes` so
+general agents see it, which opens `kubernetes-deploy`,
+`kubernetes-troubleshoot`, `kubernetes-monitoring`, `kubernetes-operations`,
+`kubernetes-secrets`, `kubernetes-networking` and `kubernetes-venue`.
+
 ## Agent-visible effective configuration
 
 `GET /api/v1/status` and `v/ops/venue/show-config` include `access.publicCaps`:
@@ -3428,6 +3712,33 @@ that cannot launch, such as on a port in use, leaves the adapter failed with
 the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
+
+## Tailscale (`adapters.tailscale`)
+
+```json
+{
+  "adapters": {
+    "tailscale": { "socket": "/var/run/tailscale/tailscaled.sock" }
+  }
+}
+```
+
+Reads the Tailscale daemon on the venue's host: `tailscale:status`,
+`tailscale:peers` and `tailscale:whois`, each venue-owned and requiring
+`tailscale/read` on `<venue DID>/tailscale`. The venue does not join a
+tailnet itself: install Tailscale on the host and log it in, and the venue's
+port is reachable from the tailnet unless `bindAddress` keeps it on loopback.
+The operations fail as unavailable while the daemon is not running. Design,
+answer shapes and platform notes are in
+[adapters/TAILSCALE.md](adapters/TAILSCALE.md).
+
+- `socket` — the daemon's LocalAPI socket: a Unix domain socket path, or a
+  Windows named pipe (`\\.\pipe\...`). Defaults to the daemon's standard one
+  for the platform; set it for a daemon run with `--socket`.
+
+On Windows the pipe needs Java 25 or later; run the venue with
+`--enable-native-access=ALL-UNNAMED` (as for the Python adapter) to keep the
+JVM from warning about the native call that opens it.
 
 ## Secrets bootstrap
 

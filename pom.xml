@@ -52,11 +52,14 @@
 		<slf4j.version>2.0.20</slf4j.version>
 		<javalin.version>7.2.4</javalin.version>
 		<langchain.version>1.23.0</langchain.version>
-		<mcp.version>2.1.0</mcp.version>
+		<mcp.version>2.2.0</mcp.version>
 		<a2a.version>1.5.1.Final</a2a.version>
 		<!-- CommonMark: the workbench's Markdown renderer and the Telegram
 		     module's Markdown to Telegram HTML conversion. -->
 		<commonmark.version>0.32.0</commonmark.version>
+		<!-- The official Kubernetes Java client (kubernetes-client/java), for
+		     the covia-kubernetes module. -->
+		<kubernetes.client.version>28.0.0</kubernetes.client.version>
 		<!-- Flags for every forked test JVM (surefire and failsafe; modules with
 		     their own argLine splice this in). JDK 24+ warns once per JVM when a
 		     library touches sun.misc.Unsafe memory access (JEP 471); protobuf-java
@@ -87,6 +90,7 @@
 		<module>covia-documents</module>
 		<module>covia-speech</module>
 		<module>covia-claude-code</module>
+		<module>covia-kubernetes</module>
 	</modules>
 
 	<build>
@@ -237,6 +241,7 @@
 						<excludeArtifact>covia-slack</excludeArtifact>
 						<excludeArtifact>covia-sonnylabs</excludeArtifact>
 						<excludeArtifact>covia-documents</excludeArtifact>
+						<excludeArtifact>covia-kubernetes</excludeArtifact>
 					</excludeArtifacts>
 				</configuration>
 			</plugin>

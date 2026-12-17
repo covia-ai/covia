@@ -10,9 +10,14 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `GET /api/v1/assets?scope=own&expand=metadata` lists the caller's own assets with each one's metadata, as the venue catalogue listing does (#795).
 - Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
+- Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).
 - `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
 - `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
+- `covia-kubernetes` module: agents get, list, apply and delete objects, read pod logs, scale and restart workloads, wait until an object is ready or deleted, survey a cluster for what it runs and what is wrong in it (`overview`, `health`), and write Secrets whose values are generated in the venue, on Kubernetes clusters the operator declares (`adapters.kubernetes.clusters`, abilities `kubernetes/read` and `kubernetes/write`).
+- An agent on Claude Code is told who sent each message: the `[From …]` line a native agent sees comes first in the prompt, when a native agent would see it (#713).
+- `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
 
@@ -24,6 +29,21 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
 - Refusals of an unknown setting or input field in the Convex, P2P, preferences, Python, Discord, Slack and WhatsApp adapters name the one most likely meant, when one is close.
 - An agent calling a tool name it cannot call gets one hint: the skill to load when an advertised skill binds that name, otherwise the callable tool it most likely misspelt, typing slips now included as well as case and separators.
+- Deleting a job that has not finished (`PUT /jobs/{id}/delete`) cancels it first, with the reason "Job deleted": its work stops, its waiters and SSE stream see the cancellation, and then the record is removed. It used to remove the record and leave the work running.
+- Job records no longer carry what the venue kept on them only to carry a job on after a restart, and older records lose it too (venue version 5): `mirrorOf` on the job a caller is given when it stops waiting on a tool call, `remoteAgent` on a `remoteagent` job, and `project` and `kind` on a Claude Code job. A Claude Code job's `session` stays, and its project is in its `input`.
+- A job's scratch (`t/`) lasts until the job finishes and is not part of its record: a read of a job shows no `temp`, a finished job or task has no scratch to read, and a `t/` write no longer changes the job's `updated`. Older records lose `temp` too (venue version 5), and only an unfinished job's scratch is kept.
+- `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
+
+### Fixed
+
+- A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
+- The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
+- A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.
+- `skill_load` or `context_load` of a key declared when the session was created leaves the declared entry in place, answering that it is pinned, so `context_unload` can no longer remove it afterwards.
+- `user:list` (and `GET /users`) no longer fails as a whole when a user is deleted while it runs, and `user:info` on a user deleted during the call answers not found (#756).
+- `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
+- `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
+- A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
 
 ## [0.12.1] - 2026-11-23
 

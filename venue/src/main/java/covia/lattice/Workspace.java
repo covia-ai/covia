@@ -15,7 +15,7 @@ import covia.exception.InvalidInputException;
 /**
  * A data area that holds any value at any depth, reached by path: a user's
  * {@code w} and {@code o}, an agent's {@code n}, a session's {@code c}, a job's
- * {@code temp}. Its owner binds the cursor at the area's root, with the owner's
+ * scratch. Its owner binds the cursor at the area's root, with the owner's
  * stamping, and decides whether the root may be created.
  *
  * <p>A path resolves to the {@link Entry} it names, whose keys are fixed then

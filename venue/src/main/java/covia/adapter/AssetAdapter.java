@@ -389,16 +389,24 @@ public class AssetAdapter extends AAdapter {
 	@SuppressWarnings("unchecked")
 	/**
 	 * The caller's own {@code a/} assets as a job-free listing
-	 * ({@code {items, total, offset, limit}}, each item {@code {id, name, type,
-	 * description}}) — the same read as {@code asset:list}, exposed for the REST
-	 * read surface so a client can list its assets without persisting a Job
+	 * ({@code {items, total, offset, limit}}, each item {@code {id, ref, name,
+	 * type, description}}) — the same read as {@code asset:list}, exposed for the
+	 * REST read surface so a client can list its assets without persisting a Job
 	 * (#382). Honours {@code offset}/{@code limit}/{@code type} in {@code input}.
+	 * With {@code expandMetadata}, each item also carries its full
+	 * {@code metadata}, as {@code GET /assets?expand=metadata} does for the venue
+	 * catalogue, so a client can tell a content artifact from a reference
+	 * without reading each asset.
 	 */
-	public ACell listOwnAssets(RequestContext ctx, ACell input) {
-		return handleList(input, ctx);
+	public ACell listOwnAssets(RequestContext ctx, ACell input, boolean expandMetadata) {
+		return handleList(input, ctx, expandMetadata);
 	}
 
 	private ACell handleList(ACell input, RequestContext ctx) {
+		return handleList(input, ctx, false);
+	}
+
+	private ACell handleList(ACell input, RequestContext ctx, boolean expandMetadata) {
 		engine.requireAuthority(ctx,Strings.create(""), Abilities.ASSET_READ);
 		long offset = 0, limit = 100;
 		ACell offsetCell = RT.getIn(input, Fields.OFFSET);
@@ -448,6 +456,7 @@ public class AssetAdapter extends AAdapter {
 					Fields.NAME, meta.get(Fields.NAME),
 					Fields.TYPE, meta.get(Fields.TYPE),
 					Fields.DESCRIPTION, meta.get(Fields.DESCRIPTION));
+				if (expandMetadata) summary = summary.assoc(Fields.METADATA, meta);
 				items = items.conj(summary);
 				emitted++;
 			}

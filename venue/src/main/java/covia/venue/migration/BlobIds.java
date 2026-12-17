@@ -23,7 +23,6 @@ import covia.lattice.Covia;
 import covia.lattice.Namespace;
 import covia.venue.Agent;
 import covia.venue.JobIndex;
-import covia.venue.JobManager;
 import covia.venue.Task;
 
 /**
@@ -74,7 +73,7 @@ public final class BlobIds implements MigrationStep {
 	static final AString AGENT_ADAPTER = Strings.intern("agent");
 
 	/** On a mirror job's record, the call it follows. */
-	static final AString MIRROR_OF = JobManager.MIRROR_OF;
+	static final AString MIRROR_OF = Strings.intern("mirrorOf");
 
 	/** The scheduled events in the {@code :schedule} region. */
 	static final AString EVENTS = Strings.intern("events");

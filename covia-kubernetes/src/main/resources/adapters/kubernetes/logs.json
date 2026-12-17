@@ -1,0 +1,39 @@
+{
+	"name": "Read Kubernetes pod logs",
+	"description": "The last lines a pod's container wrote (200 by default). pod may be a pod's name or a workload as kind/name (\"deployment/web\", \"statefulset/db\", \"service/api\"): the adapter picks its newest ready pod and names the others. Use previous: true to see why a crashed container failed, and since (\"10m\") to read recent output only. A pod with several containers needs container.",
+	"operation": {
+		"adapter": "kubernetes:logs",
+		"readOnly": true,
+		"activityLabel": "Reading pod logs",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"pod": { "type": "string", "description": "Pod name, or kind/name of a workload" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace" },
+				"container": { "type": "string", "description": "Container, when the pod has more than one" },
+				"tail": { "type": "integer", "minimum": 1, "maximum": 10000, "description": "Lines from the end (default 200)" },
+				"since": { "description": "Only output newer than this: 30s, 10m, 2h, 1d, or seconds" },
+				"previous": { "type": "boolean", "description": "The previous run of the container, after a restart or crash" },
+				"timestamps": { "type": "boolean", "description": "Prefix each line with its time" },
+				"kind": { "type": "string", "description": "With name, the workload's kind instead of writing kind/name in pod" },
+				"name": { "type": "string", "description": "With kind, the workload's name" }
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"namespace": { "type": "string" },
+				"pod": { "type": "string" },
+				"container": { "type": "string" },
+				"lines": { "type": "integer" },
+				"log": { "type": "string" },
+				"truncated": { "type": "boolean" },
+				"otherPods": { "type": "array", "items": { "type": "string" } },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

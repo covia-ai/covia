@@ -811,8 +811,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		ACell rawResultCell = taskCell; // renamed, same semantics below
 
 		String remoteTaskId = remoteTask.id();
-		engine.remoteJobs().accepted(job, remoteTaskId);
-		bind(job, ctx, rpcUrl, remoteTaskId, auth);
+		engine.remoteJobs().accepted(job, remoteTaskId, () -> bind(job, ctx, rpcUrl, remoteTaskId, auth));
 
 		if (remoteTask.status().state().isFinal()) {
 			finishJobWithRemoteTask(job, remoteTask, rawResultCell);

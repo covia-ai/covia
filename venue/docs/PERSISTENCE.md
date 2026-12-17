@@ -395,9 +395,9 @@ This has structural problems on at least three axes:
 |---|---|---|
 | `UserDLFS` (returned by `User.dlfs()`) | `DLFSAdapter` direct `driveCursor.set(null)` and ad-hoc cursor navigation | `createDrive`, `deleteDrive`, `listDrives`; file ops delegate to `DLFSLocal` |
 
-`JobTemp` is no longer needed: the `t/` namespace resolves to the Job record's
-`temp` slot as an ordinary cursor path, so it takes the same deep read/write as
-every other namespace.
+The `t/` namespace needs no component of its own: it resolves to the scratch
+in the venue's entry for the job (`JobIndex.scratch`), a `Workspace` like any
+other, so it takes the same deep read/write as every other namespace.
 
 ### 4.2 Component contract
 
