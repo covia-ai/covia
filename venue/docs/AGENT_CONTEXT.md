@@ -274,7 +274,7 @@ The label renderer therefore handles only blocks that genuinely travel as instru
 | Empty-state signal | `[No pending tasks, messages, or job results. …]` | `<no-input>` | `## No input` |
 | Budget warning | `[Context budget] <pct>% …` | `<context-budget>` | `## Context budget` |
 | Unavailable tools | `[Configured tools unavailable in this session. …]` | `<unavailable-tools>` | `## Unavailable tools` |
-| Current date | `Current date: <date>.` | `Current date: <date>.` | `Current date: <date>.` |
+| Current date | `Current date: <date> (<zone>).` | `Current date: <date> (<zone>).` | `Current date: <date> (<zone>).` |
 
 A block is its label followed by its body; in `xml` the body is followed by the closing tag. A one-line element — the date — is a line in every dialect. Fields interpolated into an instruction label come only from operator configuration or validated runtime metadata and are escaped for the chosen dialect. Labels on untrusted declarations remain data fields in tool results.
 
@@ -1136,7 +1136,7 @@ Assistant and tool messages accumulated *within* this cycle. These are conversat
 The line described in §3.4, present at ≥ 70%, escalating at ≥ 90%. Silence is the normal case, so it costs nothing until it means something.
 
 ### 5.11 Current date
-One line, changing daily, taken from the Spec's clock — never from the system clock inside a section, so assembly stays pure. Kept out of the head precisely so the cacheable prefix contains no changing value; a date change appends a new runtime-state notice, preserving the earlier dates in place.
+One line, changing daily, taken from the Spec's clock — never from the system clock inside a section, so assembly stays pure. The date is the one in the zone the agent's owner sees dates in: their `timezone` setting ([GRID_LATTICE_DESIGN.md](./GRID_LATTICE_DESIGN.md#user-config-record)), else the venue's (`timezone` in [CONFIG.md](./CONFIG.md)), else the host's. The line names that zone and its offset on that date, as `Current date: 2026-12-17 (Australia/Sydney, UTC+11).`, or the offset alone for a zone that is one (`UTC`, `UTC+05:30`). It gives no time of day, so it changes only when the date or the zone's offset does. Kept out of the head precisely so the cacheable prefix contains no changing value; a date change appends a new runtime-state notice, preserving the earlier dates in place.
 
 ### 5.12 Unavailable tools
 Tool resolution failures observed during initialisation or a current append — reported so the agent adapts rather than calling into a void. The adapter registry is not polled by assembly; a restored operation becomes available through an explicit tool-state event or prefix rebuild.

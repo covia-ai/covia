@@ -2,8 +2,7 @@ package covia.adapter.agent;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -273,9 +272,17 @@ public final class ContextAssembler {
 	 * @param task the outstanding task as a user message for runtime observation, or null
 	 * @param unavailable configured tools that did not resolve, as {@code {operation, reason}}
 	 * @param notice a runtime notice to retain when changed, or null
-	 * @param now the current date; null takes it from the venue's clock, in the
-	 *        system time zone
+	 * @param now the current time in the zone the agent's owner sees dates in;
+	 *        null takes it from the venue's clock, in the owner's zone
+	 *        ({@link Engine#timeZoneOf})
 	 */
+	/** The user whose agent a context is for: the execution's owner, else the request's account. */
+	private static AString ownerOf(RequestContext ctx) {
+		if (ctx == null) return null;
+		RequestContext.ExecutionScope scope = ctx.getExecutionScope();
+		return (scope != null && scope.ownerDID() != null) ? scope.ownerDID() : ctx.getUserDID();
+	}
+
 	public record Spec(
 			Engine engine,
 			RequestContext ctx,
@@ -300,7 +307,7 @@ public final class ContextAssembler {
 			ACell task,
 			AVector<ACell> unavailable,
 			String notice,
-			LocalDate now,
+			ZonedDateTime now,
 			AMap<AString, ACell> sourceConfig) {
 
 		public Spec {
@@ -319,7 +326,7 @@ public final class ContextAssembler {
 			toolLoop = orEmpty(toolLoop);
 			unavailable = orEmpty(unavailable);
 			if (now == null) now = Instant.ofEpochMilli(engine.currentTimestamp().longValue())
-				.atZone(ZoneId.systemDefault()).toLocalDate();
+				.atZone(engine.timeZoneOf(ownerOf(ctx)));
 		}
 
 		/** Backwards-compatible construction: when there is no separately
@@ -332,7 +339,7 @@ public final class ContextAssembler {
 				AMap<AString, ACell> effectiveLoads, AVector<ACell> frames,
 				AVector<ACell> pending, AVector<ACell> input, boolean hasInput,
 				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable,
-				String notice, LocalDate now) {
+				String notice, ZonedDateTime now) {
 			this(engine, ctx, capsCtx, config, sessionId, headNotice, budget, labels,
 				toolCalling, true, null, tools, loadElements, loadExchanges,
 				effectiveLoads, frames, pending, input, hasInput, toolLoop, task,
@@ -345,7 +352,7 @@ public final class ContextAssembler {
 				String sessionId, String headNotice, long budget, AString labels, boolean toolCalling,
 				AVector<ACell> tools, AVector<ACell> loadElements, AMap<AString, ACell> effectiveLoads,
 				AVector<ACell> frames, AVector<ACell> pending, AVector<ACell> input, boolean hasInput,
-				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, LocalDate now) {
+				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, ZonedDateTime now) {
 			this(engine, ctx, capsCtx, config, sessionId, headNotice, budget, labels, toolCalling,
 				tools, loadElements, null, effectiveLoads, frames, pending, input, hasInput,
 				toolLoop, task, unavailable, notice, now);
@@ -356,7 +363,7 @@ public final class ContextAssembler {
 				String sessionId, String headNotice, long budget, AString labels,
 				AVector<ACell> tools, AVector<ACell> loadElements, AMap<AString, ACell> effectiveLoads,
 				AVector<ACell> frames, AVector<ACell> pending, AVector<ACell> input, boolean hasInput,
-				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, LocalDate now) {
+				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, ZonedDateTime now) {
 			this(engine, ctx, capsCtx, config, sessionId, headNotice, budget, labels, true,
 				tools, loadElements, null, effectiveLoads, frames, pending, input, hasInput,
 				toolLoop, task, unavailable, notice, now);
@@ -1262,7 +1269,8 @@ public final class ContextAssembler {
 		if (spec.task() == null && ToolPalette.names(spec.tools()).stream().anyMatch(TaskTools.NAMES::contains)) {
 			parts.add(NO_TASK_NOTICE);
 		}
-		parts.add("Current date: " + spec.now() + ".");
+		parts.add("Current date: " + spec.now().toLocalDate() + " ("
+			+ covia.venue.TimeZones.describe(spec.now().getZone(), spec.now().toInstant()) + ").");
 		if (spec.unavailable().count() > 0) {
 			StringBuilder sb = new StringBuilder(
 				"Configured tools unavailable in this session. Do not claim that actions "

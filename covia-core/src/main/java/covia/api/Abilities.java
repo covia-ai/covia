@@ -83,6 +83,9 @@ public final class Abilities {
 	/** Cancel or trigger a scheduled event ({@code <account>/x/schedule/<id>}). */
 	public static final AString SCHEDULE_MANAGE = Strings.intern("schedule/manage");
 	public static final AString HITL_REQUEST  = Strings.intern("hitl/request");
+	/** Change a user's settings ({@code user:update-config}, {@code user:set-config}),
+	 *  on {@code <did>/config}, or on {@code <did>/config/<key>} for one setting. */
+	public static final AString USER_CONFIG = Strings.intern("user/config");
 	public static final AString AGENT_CREATE  = Strings.intern("agent/create");
 	public static final AString AGENT_REQUEST = Strings.intern("agent/request");
 	public static final AString AGENT_MESSAGE = Strings.intern("agent/message");
@@ -114,6 +117,8 @@ public final class Abilities {
 	 *  ({@code user:authentication-revoke}). */
 	public static final AString ADMIN_USER_AUTH_REVOKE =
 		Strings.intern("admin/user/authentication-revoke");
+	/** Change any user's settings ({@code user:update-config}, {@code user:set-config}). */
+	public static final AString ADMIN_USER_CONFIG = Strings.intern("admin/user/config");
 	/** List the venue's adapters and modules ({@code venue:adapters}) — guarded
 	 *  on {@code <venue DID>/adapters}. */
 	public static final AString ADMIN_ADAPTER_READ = Strings.intern("admin/adapter/read");

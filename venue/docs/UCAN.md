@@ -136,6 +136,7 @@ Resources are **DID URLs** — the DID identifies the authority (user/owner), th
 | `did:key:zAlice.../g/helper` | Specific agent |
 | `did:key:zAlice.../g/helper/sessions/<sid>` | Talking to that agent within one session (`agent/request`, `agent/message`); admission there follows the session's own `accepts` ([AGENT_SESSIONS.md](AGENT_SESSIONS.md#44-session-settings)) |
 | `did:key:zAlice.../s/api-key` | Specific secret |
+| `did:key:zAlice.../config/timezone` | One of Alice's settings (`user/config`); `.../config` for all of them. A name, not a path: no path reaches a user's settings |
 | `did:key:zAlice.../x/oauth/google` | Alice's connected Google account (`x/oauth/` for all of them) |
 | `did:key:zAlice.../x/crypto/keys/z6Mk...` | A key in Alice's keyring (`x/crypto/keys/` for all of them) |
 | `did:key:zAlice.../dlfs/docs/` | All files on Alice's `docs` DLFS drive |
@@ -228,6 +229,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `callable/manage` | - | Create, change or delete a callable (`<owner>/x/callable/<name>`); changing one also needs its source authority |
 | `schedule/manage` | - | Cancel or trigger a scheduled event (`<owner>/x/schedule/<id>`); `crud/read` on it lists it ([GRID_SCHEDULER.md](GRID_SCHEDULER.md) §5) |
 | `hitl/request` | - | Deliver a human-in-the-loop question to another user's inbox; asking within one's own user family needs no capability |
+| `user/config` | - | Change a user's settings (`user:update-config`, `user:set-config`) on `<did>/config`, or one setting on `<did>/config/<setting>`; a user holds it for their own ([GRID_LATTICE_DESIGN.md](GRID_LATTICE_DESIGN.md#user-config-record)) |
 | `admin/user/create` | - | Create an account |
 | `admin/user/delete` | - | Delete an account |
 | `admin/user/read` | - | Read account information |
@@ -236,6 +238,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/user/import` | - | Import stored state into an empty account |
 | `admin/user/authentication-add` | - | Add a sign-in key to another account, so its holder can sign in as that account |
 | `admin/user/authentication-revoke` | - | Revoke another account's sign-in key |
+| `admin/user/config` | - | Change any account's settings |
 | `admin/adapter/read` | - | List venue adapters and modules (`<venue>/adapters`) |
 | `admin/adapter/manage` | - | Manage venue adapters and modules (`<venue>/adapters`) |
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |

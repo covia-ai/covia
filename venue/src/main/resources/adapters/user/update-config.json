@@ -1,0 +1,48 @@
+{
+  "name": "Update user settings",
+  "description": "Changes some of a user's settings, keeping the rest: each setting in set replaces that setting, and each named in remove is cleared so the venue's default applies again. Settings: timezone, the zone a user's agents are told today's date in (a zone name such as Europe/London, which keeps its clock changes, or an offset such as +01:00 or UTC). Defaults to the caller. Requires user/config on <did>/config/<setting> for each setting changed, which a user holds for their own, or admin/user/config on <venueDID>/users.",
+  "mcp": {
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  "operation": {
+    "adapter": "user:update-config",
+    "readOnly": false,
+    "input": {
+      "type": "object",
+      "properties": {
+        "did": {
+          "type": "string",
+          "description": "The user whose settings change; defaults to the authenticated caller"
+        },
+        "set": {
+          "type": "object",
+          "description": "Settings to set, each replacing that setting",
+          "properties": {
+            "timezone": {
+              "type": "string",
+              "description": "A zone name such as Europe/London, or an offset such as +01:00 or UTC"
+            }
+          }
+        },
+        "remove": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Settings to clear"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "did": { "type": "string" },
+        "config": { "type": "object", "description": "The user's settings after the change" }
+      },
+      "required": ["did", "config"]
+    }
+  }
+}

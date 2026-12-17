@@ -156,7 +156,7 @@ public class ContextAssemblerTest {
 		assertEquals("user", role(p.messages().get(1)));
 		assertEquals("Do something", content(p.messages().get(1)));
 		assertEquals("system", role(p.messages().get(2)));
-		assertTrue(tail(p).contains("Current date: " + java.time.LocalDate.now()), tail(p));
+		assertTrue(tail(p).contains("Current date: " + today()), tail(p));
 		// Band marks: the head ends after one message; the conversation after two.
 		assertEquals(1, p.marks().get(ContextAssembler.Band.HEAD));
 		assertEquals(1, p.marks().get(ContextAssembler.Band.LIVE));
@@ -378,6 +378,38 @@ public class ContextAssemblerTest {
 		assertFalse(head(p).contains("Covia Lattice"));
 	}
 
+	/** Today on the venue's held clock, in the zone the test user sees dates in. */
+	private java.time.LocalDate today() {
+		return java.time.Instant.ofEpochMilli(engine.currentTimestamp().longValue())
+			.atZone(engine.timeZoneOf(ctx.getUserDID())).toLocalDate();
+	}
+
+	/**
+	 * The date an agent is told is its owner's: in the zone the owner set,
+	 * named with its offset then, else in the venue's zone, named the same way.
+	 */
+	@Test
+	public void testDateIsInTheOwnersZoneAndNamesIt() {
+		java.time.Instant now = java.time.Instant.ofEpochMilli(engine.currentTimestamp().longValue());
+		java.time.ZoneId venue = engine.timeZone();
+		assertTrue(tail(ContextAssembler.assemble(spec(Maps.empty(), null, null, Vectors.empty(), false)))
+			.contains("Current date: " + now.atZone(venue).toLocalDate() + " ("
+				+ covia.venue.TimeZones.describe(venue, now) + ")."), "the venue's zone when the owner set none");
+
+		java.time.ZoneId sydney = java.time.ZoneId.of("Australia/Sydney");
+		engine.getVenueState().users().ensure(ctx.getUserDID())
+			.updateConfig(c -> c.assoc(Fields.TIMEZONE, Strings.create("Australia/Sydney")));
+		try {
+			String line = "Current date: " + now.atZone(sydney).toLocalDate() + " ("
+				+ covia.venue.TimeZones.describe(sydney, now) + ").";
+			assertTrue(tail(ContextAssembler.assemble(spec(Maps.empty(), null, null, Vectors.empty(), false)))
+				.contains(line), line);
+			assertTrue(line.contains("(Australia/Sydney, UTC+1"), line);
+		} finally {
+			engine.getVenueState().users().ensure(ctx.getUserDID()).updateConfig(c -> c.dissoc(Fields.TIMEZONE));
+		}
+	}
+
 	@Test
 	public void testHeadCarriesVenueAndModelWhileSessionAndDateStayInTail() {
 		Spec s = new Spec(engine, ctx, null, Maps.of(Strings.intern("model"), Strings.create("gpt-4.1-mini")),
@@ -389,8 +421,8 @@ public class ContextAssemblerTest {
 		assertFalse(head(p).contains("00aa00aa00aa00aa00aa00aa00aa00aa"), head(p));
 		assertTrue(tail(p).contains("Session: 0x00aa00aa00aa00aa00aa00aa00aa00aa"), tail(p));
 		// CACHE GUARD: the date must never creep into the cached prefix.
-		assertFalse(head(p).contains(java.time.LocalDate.now().toString()), head(p));
-		assertTrue(tail(p).contains(java.time.LocalDate.now().toString()), tail(p));
+		assertFalse(head(p).contains(today().toString()), head(p));
+		assertTrue(tail(p).contains(today().toString()), tail(p));
 
 		assertEquals("beef0001", ContextAssembler.idText(Strings.create("beef0001")));
 		assertNull(ContextAssembler.idText(null));
@@ -1587,7 +1619,7 @@ public class ContextAssemblerTest {
 				null, null, 0, dialect,
 				Vectors.of((ACell) HarnessTools.DEF_CONTEXT_LOAD), null, null,
 				Vectors.of((ACell) frame), null, null, true, null, null, null, null,
-				java.time.LocalDate.of(2026, 1, 1));
+				java.time.ZonedDateTime.of(2026, 1, 1, 9, 0, 0, 0, java.time.ZoneOffset.UTC));
 			ContextAssembler.Rendered cached = ContextAssembler.initialise(base);
 			AMap<AString, ACell> legacy = GoalTreeContext.withRenderedContext(frame, cached);
 			AMap<AString, ACell> equivalent = GoalTreeContext.migrateFrame(legacy);

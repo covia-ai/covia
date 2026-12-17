@@ -1,7 +1,7 @@
 # Preferences
 
 Preferences are what every agent acting for a user should know about them:
-units, tone, timezone, diet. Each user has one map of any structure, kept by
+units, tone, diet. The time zone a user's agents are told dates in is a user setting instead ([GRID_LATTICE_DESIGN.md](GRID_LATTICE_DESIGN.md#user-config-record)). Each user has one map of any structure, kept by
 the `preferences` adapter (`covia.adapter.PreferencesAdapter`), shown to the
 user at `x/preferences` and edited with one tool. An agent's own notes belong
 in `memory` instead: a list at a path the caller names, such as `n/memory`.

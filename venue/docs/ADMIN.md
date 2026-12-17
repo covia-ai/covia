@@ -100,6 +100,7 @@ Resource scopes are preserved; possible refinements are listed separately.
 | `user:list`; operator view of `user:info`; another user's `user:authentication-list` | `admin/user/read` on `V/users` |
 | `user:authentication-add` for another account | `admin/user/authentication-add` on `V/users` |
 | `user:authentication-revoke` for another account | `admin/user/authentication-revoke` on `V/users` |
+| `user:update-config`, `user:set-config` for an account whose `user/config` the caller lacks | `admin/user/config` on `V/users` |
 | `user:export` for another account | `admin/user/export` on `V/users` |
 | `user:import` | `admin/user/import` on `V/users` |
 | `user:clone` | Source export permission plus `admin/user/import` on `V/users` |

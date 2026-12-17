@@ -134,8 +134,8 @@ section.
 | `dlfs/<drive>/` | DLFS drives | The owner's drive in the separate `:dlfs` region | The `dlfs` and `file` operations |
 
 A user's record also holds the venue's bookkeeping, its activity times
-(Appendix A, *User meta record*) and its account lifecycle. No path names
-them.
+(Appendix A, *User meta record*) and its account lifecycle, and the user's
+settings (*User config record*). No path names them.
 
 `n/`, `c/`, `t/` and `v/` are context-rooted (§4.5). An `x/` route is the
 adapter's own view, which it presents per principal under its own rules, and
@@ -766,7 +766,7 @@ its single writer; distinct authorities must not write the same venue entry.
 Each user record carries a framework-owned `meta` slot beside its namespaces:
 
 ```
-:user-data → <DID> → { meta: {created, updated},
+:user-data → <DID> → { meta: {created, updated}, config: {timezone},
                        j, g, s, a, w, o, h }
 ```
 
@@ -785,8 +785,28 @@ so store GC can reclaim its cells.
 
 `meta` is the venue's bookkeeping, not the user's data, so no path names it
 and no change by path reaches it (§4.6): users cannot forge their activity.
-Operators see it in `user:info` and `user:list`; it is not part of a user's export. New per-identity
-fields belong in `meta`, not as further top-level keys.
+Operators see it in `user:info` and `user:list`; it is not part of a user's export. New
+venue bookkeeping about an identity belongs in `meta`, and a new setting the user chooses in
+`config`, not as further top-level keys.
+
+### User config record
+
+`config` holds the settings a user chooses, which the venue reads. Like
+`meta`, no path names it, so no change by path reaches it; unlike `meta`, the
+user changes it, through `user:update-config` (some settings) and
+`user:set-config` (all of them). Each needs `user/config` on `<did>/config`,
+or on `<did>/config/<setting>` for one setting: a user holds it for their own,
+and may grant it, to an agent for example. `admin/user/config` on
+`<venueDID>/users` covers any account ([UCAN.md](UCAN.md)). `user:info` shows it.
+
+An absent `config` is an empty one, and a setting it does not hold takes the
+venue's default, so a record from before it existed needs no migration. A
+later change to the meaning or format of a setting that is already stored
+needs one ([MIGRATE.md](MIGRATE.md)).
+
+| Setting | Meaning |
+|---------|---------|
+| `timezone` | The zone the user's agents are told dates in ([AGENT_CONTEXT.md](AGENT_CONTEXT.md) §5.11), stored as given: anything Java's `ZoneId` reads, a region such as `Europe/London`, which keeps its clock changes, or an offset such as `+01:00` or `UTC`. Without it, the venue's `timezone` ([CONFIG.md](CONFIG.md)) applies. |
 
 ### A.3 Update Logic
 

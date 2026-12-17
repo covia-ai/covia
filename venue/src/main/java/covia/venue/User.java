@@ -10,6 +10,7 @@ import convex.core.data.Maps;
 import convex.core.data.Path;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import covia.api.Fields;
 import covia.lattice.AccessPolicy;
 import covia.lattice.CoviaValue;
 import convex.lattice.ALatticeComponent;
@@ -190,6 +191,39 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 	 */
 	public ACell get() {
 		return cursor().getOrDefault(null);
+	}
+
+	/**
+	 * The user's own settings, {@code config} beside {@code meta} in the
+	 * record: the venue's to read and to change through the user operations,
+	 * reached by no path ({@link #resolve}). An absent map is empty.
+	 */
+	public AMap<AString, ACell> config() {
+		AMap<AString, ACell> config = RT.ensureMap(RT.getIn(get(), Fields.CONFIG));
+		return (config != null) ? config : Maps.empty();
+	}
+
+	/**
+	 * Changes the user's settings in one atomic update of their record.
+	 *
+	 * @param change the settings after the change, given those before it
+	 * @return the settings after the change, or null when the account does not exist
+	 */
+	public AMap<AString, ACell> updateConfig(java.util.function.UnaryOperator<AMap<AString, ACell>> change) {
+		Object[] result = new Object[1];
+		cursor().updateAndGet(record -> {
+			result[0] = null;
+			if (!(record instanceof AMap<?, ?> map) || map.get(Covia.K_DELETED) != null) return record;
+			@SuppressWarnings("unchecked")
+			AMap<AString, ACell> fields = (AMap<AString, ACell>) map;
+			AMap<AString, ACell> before = RT.ensureMap(fields.get(Fields.CONFIG));
+			AMap<AString, ACell> after = change.apply((before != null) ? before : Maps.empty());
+			result[0] = after;
+			return after.isEmpty() ? fields.dissoc(Fields.CONFIG) : fields.assoc(Fields.CONFIG, after);
+		});
+		@SuppressWarnings("unchecked")
+		AMap<AString, ACell> after = (AMap<AString, ACell>) result[0];
+		return after;
 	}
 
 	/** This user's HITL inbox ({@code h/}). */

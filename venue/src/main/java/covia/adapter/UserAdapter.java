@@ -98,6 +98,8 @@ public class UserAdapter extends AAdapter {
 		installAsset("user/authentication-add", "/adapters/user/authentication-add.json");
 		installAsset("user/authentication-revoke", "/adapters/user/authentication-revoke.json");
 		installAsset("user/authentication-list", "/adapters/user/authentication-list.json");
+		installAsset("user/update-config", "/adapters/user/update-config.json");
+		installAsset("user/set-config", "/adapters/user/set-config.json");
 	}
 
 	@Override
@@ -135,6 +137,8 @@ public class UserAdapter extends AAdapter {
 				case "authentication-add" -> authenticationAdd(ctx, input);
 				case "authentication-revoke" -> authenticationRevoke(ctx, input);
 				case "authentication-list" -> authenticationList(ctx, input);
+				case "update-config" -> updateConfig(ctx, input);
+				case "set-config" -> setConfig(ctx, input);
 				default -> throw new UnsupportedException(
 					"Unknown user operation: " + subOperation);
 			});
@@ -430,6 +434,104 @@ public class UserAdapter extends AAdapter {
 		requireVenueUserAuthority(ctx, ability);
 	}
 
+	/** The settings a user may set: the keys their {@code config} may hold. */
+	public static final java.util.SortedSet<String> SETTINGS =
+		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(Fields.TIMEZONE.toString())));
+	public static final String UNKNOWN_SETTING = "'%s' is not a user setting; a user may set: %s";
+	public static final String CONFIG_CHANGE_REQUIRED = "Give set, remove or both";
+	public static final String SET_AND_REMOVED = "'%s' is both set and removed";
+	public static final String SETTINGS_NOT_A_MAP = "%s must be an object of settings";
+	public static final String REMOVE_NOT_A_LIST = "remove must be a list of setting names";
+	public static final String NULL_SETTING = "'%s' is null: to clear a setting, name it in remove";
+
+	/** Where a user's settings are named as a resource: {@code <did>/config}, a setting {@code <did>/config/<key>}. */
+	private static final String CONFIG_RESOURCE = "/config";
+
+	/**
+	 * {@code user:update-config}: sets the settings {@code set} gives, each
+	 * replacing that setting, and clears those {@code remove} names, keeping
+	 * the rest. Needs {@code user/config} on each setting it changes, or
+	 * {@code admin/user/config}.
+	 */
+	private ACell updateConfig(RequestContext ctx, ACell input) {
+		AString did = requireDID(targetDID(ctx, input));
+		AMap<AString, ACell> set = settings(RT.getIn(input, Fields.SET), Fields.SET.toString());
+		ACell removeCell = RT.getIn(input, Fields.REMOVE);
+		AVector<ACell> remove = RT.ensureVector(removeCell);
+		if (removeCell != null && remove == null) throw new InvalidInputException(REMOVE_NOT_A_LIST);
+		if (set == null && remove == null) throw new InvalidInputException(CONFIG_CHANGE_REQUIRED);
+		java.util.List<AString> removed = new java.util.ArrayList<>();
+		if (remove != null) for (ACell key : remove) {
+			AString name = RT.ensureString(key);
+			if (name == null) throw new InvalidInputException(REMOVE_NOT_A_LIST);
+			requireSetting(name);
+			if (set != null && set.containsKey(name)) throw new InvalidInputException(SET_AND_REMOVED.formatted(name));
+			removed.add(name);
+		}
+		if (!engine.hasVenueAuthority(ctx, USERS_RESOURCE, Abilities.ADMIN_USER_CONFIG)) {
+			java.util.List<AString> keys = new java.util.ArrayList<>(removed);
+			if (set != null) keys.addAll(set.keySet());
+			for (AString key : keys) {
+				engine.requireAuthority(ctx, Strings.create(did + CONFIG_RESOURCE + "/" + key), Abilities.USER_CONFIG);
+			}
+		}
+		AMap<AString, ACell> sets = set;
+		return changeConfig(did, before -> {
+			AMap<AString, ACell> after = before;
+			for (AString key : removed) after = after.dissoc(key);
+			if (sets != null) for (var entry : sets.entrySet()) after = after.assoc(entry.getKey(), entry.getValue());
+			return after;
+		});
+	}
+
+	/**
+	 * {@code user:set-config}: replaces the user's settings with
+	 * {@code config}, so an empty one clears them all. Needs
+	 * {@code user/config} on {@code <did>/config}, or {@code admin/user/config}.
+	 */
+	private ACell setConfig(RequestContext ctx, ACell input) {
+		AString did = requireDID(targetDID(ctx, input));
+		AMap<AString, ACell> config = settings(RT.getIn(input, Fields.CONFIG), Fields.CONFIG.toString());
+		if (config == null) throw new InvalidInputException(REQUIRED.formatted(Fields.CONFIG));
+		if (!engine.hasVenueAuthority(ctx, USERS_RESOURCE, Abilities.ADMIN_USER_CONFIG)) {
+			engine.requireAuthority(ctx, Strings.create(did + CONFIG_RESOURCE), Abilities.USER_CONFIG);
+		}
+		return changeConfig(did, before -> config);
+	}
+
+	public static final String REQUIRED = "%s is required";
+
+	private ACell changeConfig(AString did, java.util.function.UnaryOperator<AMap<AString, ACell>> change) {
+		User user = engine.getVenueState().users().user(did);
+		AMap<AString, ACell> after = (user != null) ? user.updateConfig(change) : null;
+		if (after == null) throw new NotFoundException(VenueState.UNKNOWN_USER + ": " + did, did.toString());
+		return Maps.of(Fields.DID, did, Fields.CONFIG, after);
+	}
+
+	/** The settings {@code value} gives, checked; null when it is absent. */
+	private static AMap<AString, ACell> settings(ACell value, String field) {
+		if (value == null) return null;
+		AMap<AString, ACell> settings = RT.ensureMap(value);
+		if (settings == null) throw new InvalidInputException(SETTINGS_NOT_A_MAP.formatted(field));
+		for (var entry : settings.entrySet()) {
+			AString key = RT.ensureString(entry.getKey());
+			if (key == null) throw new InvalidInputException(SETTINGS_NOT_A_MAP.formatted(field));
+			requireSetting(key);
+			if (entry.getValue() == null) throw new InvalidInputException(NULL_SETTING.formatted(key));
+			if (Fields.TIMEZONE.equals(key)) {
+				String problem = covia.venue.TimeZones.problem(entry.getValue());
+				if (problem != null) throw new InvalidInputException(problem);
+			}
+		}
+		return settings;
+	}
+
+	private static void requireSetting(AString key) {
+		if (!SETTINGS.contains(key.toString())) {
+			throw new InvalidInputException(UNKNOWN_SETTING.formatted(key, String.join(", ", SETTINGS)));
+		}
+	}
+
 	/** A user's entry; {@code withMeta} adds the venue's activity times for them, for an operator. */
 	private AMap<AString, ACell> summary(User user, boolean withMeta) {
 		AMap<AString, ACell> out = Maps.of(
@@ -437,6 +539,8 @@ public class UserAdapter extends AAdapter {
 			REGISTERED, CVMBool.TRUE,
 			Fields.MANAGED, CVMBool.create(engine.managedUserName(user.getDID()) != null),
 			STORAGE, storage(user));
+		AMap<AString, ACell> config = user.config();
+		if (!config.isEmpty()) out = out.assoc(Fields.CONFIG, config);
 		ACell metadata = withMeta ? RT.getIn(user.get(), Covia.K_META) : null;
 		return (metadata == null) ? out : out.assoc(Covia.K_META, metadata);
 	}

@@ -195,6 +195,10 @@ public class Fields {
 	public static final StringShort AWAITING = Strings.intern("awaiting");
 	public static final StringShort AUTH = Strings.intern("auth");
 	public static final StringShort CONFIG = Strings.intern("config");
+	/** A time zone: the venue's in its config, a user's in the user's {@code config}. */
+	public static final StringShort TIMEZONE = Strings.intern("timezone");
+	/** Keys a change sets, each replacing that key's value. */
+	public static final StringShort SET = Strings.intern("set");
 	/** Target-side admission policy on an agent record (covia#447): who, besides
 	 *  the owner, may talk to the agent without a delegation — {@code "owner"},
 	 *  {@code "venue"} (the operator), or an array of exact principal DIDs. */

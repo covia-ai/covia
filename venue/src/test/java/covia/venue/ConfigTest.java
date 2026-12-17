@@ -76,6 +76,17 @@ public class ConfigTest {
 			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(0))));
 	}
 
+	/** The venue's time zone is the one it is given, else the host's; one Java cannot read fails at start. */
+	@Test
+	public void testTimeZoneIsConfiguredOrTheHosts() {
+		assertEquals(java.time.ZoneId.systemDefault(), new Config(Maps.empty()).getTimeZone());
+		assertFalse(new Config(Maps.empty()).isTimeZoneConfigured());
+		Config sydney = new Config(Maps.of(Config.TIMEZONE, Strings.create("Australia/Sydney")));
+		assertEquals(java.time.ZoneId.of("Australia/Sydney"), sydney.getTimeZone());
+		assertTrue(sydney.isTimeZoneConfigured());
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(Config.TIMEZONE, Strings.create("Sydney"))));
+	}
+
 	@Test
 	public void testDynamicModulesPolicy() {
 		// Off by default, staging dir "modules", staging-only.

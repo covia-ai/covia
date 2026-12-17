@@ -53,6 +53,8 @@ class UserAdapterTest {
 		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/authentication-add"), engine.venueContext()));
 		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/authentication-revoke"), engine.venueContext()));
 		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/authentication-list"), engine.venueContext()));
+		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/update-config"), engine.venueContext()));
+		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/set-config"), engine.venueContext()));
 	}
 
 	@Test

@@ -5,6 +5,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -132,6 +133,9 @@ public class Config {
 
 	/** Key for the venue default tool-call iteration limit per agent transition. */
 	public static final AString MAX_TOOL_ITERATIONS = Strings.intern("maxToolIterations");
+
+	/** The venue's time zone ({@link #getTimeZone}). */
+	public static final AString TIMEZONE = Fields.TIMEZONE;
 
 	/** Key for venue port */
 	public static final AString PORT = Strings.intern("port");
@@ -460,7 +464,7 @@ public class Config {
 		"allowPrivateNetwork", "securityHeaders", "enablePrivateJobs", "recordReadOnlyOperations",
 		"recordToolCalls", "fixMcpStrings",
 		"outputValidation", "secrets", "strictAssets", "strictConfig", "scheduler",
-		"shutdown", "logging", "tray");
+		"shutdown", "logging", "tray", "timezone");
 
 	/**
 	 * Create a Config wrapping the given venue config map.
@@ -529,6 +533,10 @@ public class Config {
 		optionalString(config, HOSTNAME, "hostname");
 		optionalString(config, DEFAULT_LLM_OPERATION, "defaultLlmOperation");
 		optionalString(config, DEFAULT_TRANSITION_OP, "defaultTransitionOp");
+		optionalString(config, TIMEZONE, "timezone");
+		if (config.get(TIMEZONE) != null && TimeZones.parse(config.get(TIMEZONE)) == null) {
+			throw malformed("timezone", TimeZones.problem(config.get(TIMEZONE)));
+		}
 		optionalString(config, BIND_ADDRESS, "bindAddress");
 		optionalString(config, STORE, "store");
 		validateEtch();
@@ -1205,6 +1213,23 @@ public class Config {
 	public AString getDefaultTransitionOp() {
 		AString v = RT.ensureString(config.get(DEFAULT_TRANSITION_OP));
 		return (v != null) ? v : Strings.intern("v/ops/llmagent/chat");
+	}
+
+	/**
+	 * The venue's time zone: how it shows a date to a reader with no zone of
+	 * their own, such as an agent whose owner has set none. Every time the
+	 * venue keeps is an instant, which no zone changes.
+	 *
+	 * @return the configured zone, or the host's when none is configured
+	 */
+	public ZoneId getTimeZone() {
+		ZoneId zone = TimeZones.parse(config.get(TIMEZONE));
+		return (zone != null) ? zone : ZoneId.systemDefault();
+	}
+
+	/** Whether the venue's time zone is configured, rather than the host's. */
+	public boolean isTimeZoneConfigured() {
+		return TimeZones.parse(config.get(TIMEZONE)) != null;
 	}
 
 	/** Venue default tool-call iteration limit per agent transition — the

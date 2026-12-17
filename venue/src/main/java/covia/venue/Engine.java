@@ -639,6 +639,8 @@ public class Engine {
 
 			this.contentStorage = createStorage();
 			this.contentStorage.initialise();
+			log.info("Venue time zone: {} ({})", timeZone().getId(),
+				config.isTimeZoneConfigured() ? "configured" : "the host's");
 
 			bootstrapUsers();
 			registerAdapter(auth);
@@ -3486,8 +3488,25 @@ public class Engine {
 		// manifest's Implementation-Version, else "dev" — never null. See #139, #420.
 		status=status.assoc(Fields.VERSION, Strings.create(jarVersion()));
 		status=status.assoc(Fields.UCAN_PROFILE, UCAN.VERSION);
+		status=status.assoc(Fields.TIMEZONE, Strings.create(timeZone().getId()));
 
 		return status;
+	}
+
+	/** The venue's time zone ({@link Config#getTimeZone}). */
+	public java.time.ZoneId timeZone() {
+		return config.getTimeZone();
+	}
+
+	/**
+	 * The zone a date is shown in for {@code userDID} and their agents: the
+	 * user's own {@code timezone} setting when it names a zone, else the
+	 * venue's ({@link #timeZone}).
+	 */
+	public java.time.ZoneId timeZoneOf(AString userDID) {
+		User user = (userDID != null) ? getVenueState().users().user(userDID) : null;
+		java.time.ZoneId own = (user != null) ? TimeZones.parse(user.config().get(Fields.TIMEZONE)) : null;
+		return (own != null) ? own : timeZone();
 	}
 
 	/**

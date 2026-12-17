@@ -256,6 +256,25 @@ An embedder may use `SecretStore` directly, passing
 The deprecated `SecretStore.deriveKey` returns the version 1 key, which reads
 version 1 secrets only.
 
+## Time zone (`timezone`)
+
+```json
+{ "timezone": "Europe/London" }
+```
+
+The zone the venue shows a date in for a reader with no zone of their own:
+today, the date its agents are told when their owner has set no `timezone`
+of their own (`user:update-config`; [AGENT_CONTEXT.md](AGENT_CONTEXT.md)
+§5.11). It is anything Java's `ZoneId` reads: a region such as
+`Europe/London`, which keeps its clock changes, or an offset such as `+01:00`
+or `UTC`. A value it cannot read fails at start. Omitted, it is the host's
+zone, which the JVM reads when it starts: the system's zone on a desktop or
+server, and usually `UTC` in a container, which normally sets none. The venue
+logs the zone at start and reports it as `timezone` in `/api/v1/status`.
+
+No time the venue keeps depends on it: jobs, sessions, turns and schedules
+are instants, in epoch milliseconds.
+
 ## Production profile
 
 The defaults suit a venue on a developer's machine. A venue other people reach
