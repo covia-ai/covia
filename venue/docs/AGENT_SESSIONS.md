@@ -199,11 +199,9 @@ The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendere
 
 **Who may add to a session** (security#52). Admission (`config.accepts`) decides who may ask the agent at all. A caller that names an existing session — `sessionId` on `agent_request`, `agent_chat` or `agent_message`, or A2A `contextId` — must also act for one of these, as admission means acting for ([AUTHORITY.md](./AUTHORITY.md): a principal itself, or an agent whose controller chain leads to it):
 
-- one of the session's `parties` (its starter);
 - the agent's owner, or its controller;
-- the agent itself.
-
-A session's own `accepts` (§4.4), when it has one, also admits: whoever it admits may add to the session as well.
+- the agent itself;
+- whoever the session's own `accepts` (§4.4) admits, when it has one; otherwise one of the session's `parties` (its starter). A session's `accepts` replaces its parties, so it may leave out the one who started it.
 
 Anyone else gets `agent:unknown-session`, worded as for a session that does not exist, so the refusal says nothing about whose sessions exist. A session the venue chose rather than the caller takes any sender: a channel binding's conversation (the binding keeps the conversation's session and authenticates its members), and the venue's own deliveries into the session that asked (a HITL answer, a tracked call's outcome). A message continuing a task is gated by access to the task's Job instead.
 
@@ -213,9 +211,9 @@ A session may carry its own settings, `config` on its record: agent config keys 
 
 | Setting | In the session |
 |---------|----------------|
-| `accepts` | Who may talk to the agent in this session and add to it, in the grammar of the agent's `config.accepts` (`"owner"`, `"venue"`, `"anyone"`, or an array of principal DIDs). It stands for the agent's `accepts` there, wider or narrower: talking within a named session is checked against the session's resource `<owner>/g/<id>/sessions/<sid>`, which a grant or caps over the agent also cover ([UCAN.md](./UCAN.md) §3.1). Without it, the agent's `accepts` admits callers and only those §4.3 lists may add to the session. |
+| `accepts` | Who may talk to the agent in this session and add to it, in the grammar of the agent's `config.accepts` (`"owner"`, `"venue"`, `"anyone"`, or an array of principal DIDs). It stands for the agent's `accepts` there, wider or narrower: talking within a named session is checked against the session's resource `<owner>/g/<id>/sessions/<sid>`, which a grant or caps over the agent also cover ([UCAN.md](./UCAN.md) §3.1). It replaces the session's parties too, so it can close a session to the one who started it. Without it, the agent's `accepts` admits callers and only those §4.3 lists may add to the session. |
 
-Settings are given when a session is created, as `sessionConfig` on `agent_request` or `agent_chat`, and changed later with `agent:updateSession {agentId, sessionId, config}`: each setting given replaces the session's, a null removes it, and the rest are kept. Either needs what changing the agent's config needs: `agent/write` on the agent and its controller's authority, checked against the controller the record holds as the change is made. Whoever may reconfigure the agent could change its own `accepts` anyway, so letting them open or close one session gives them nothing new. The config a session would run with is validated, and warned about, as `agent:update` validates the agent's.
+Settings are given when a session is created, as `sessionConfig` on `agent_request` or `agent_chat`, and changed later with `agent:updateSession {agentId, sessionId, config}`: each setting given replaces the session's, a null removes it, and the rest are kept. Either needs what changing the agent's config needs: `agent/write` on the agent and its controller's authority, checked against the controller the record holds as the change is made. Whoever may reconfigure the agent could change its own `accepts` anyway, so letting them open or close one session gives them nothing new. The config a session would run with is validated, and warned about, as `agent:update` validates the agent's. An external agent's sessions (§2.2) take `agent:updateSession` too: the venue, not the backend, decides who may talk in them.
 
 ---
 

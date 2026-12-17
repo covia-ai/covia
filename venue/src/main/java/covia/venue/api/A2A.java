@@ -304,10 +304,14 @@ public class A2A extends ACoviaAPI {
 
 	/**
 	 * Whether an asker the agent does not admit may still send this request:
-	 * a {@code SendMessage} continuing the session its {@code contextId} names,
-	 * when that session admits the asker ({@code Engine.sessionResource}, the
-	 * session's own {@code accepts}). Anything else, a body that is not such a
-	 * request included, is refused as before, without saying why.
+	 * one that stays within a session which admits the asker
+	 * ({@code Engine.sessionResource}, the session's own {@code accepts}). That
+	 * is a {@code SendMessage} continuing the session its {@code contextId}
+	 * names, or a by-id call ({@code GetTask}, {@code CancelTask},
+	 * {@code SubscribeToTask}, a {@code SendMessage} with a {@code taskId}) on
+	 * one of the asker's own tasks of this agent in such a session. Anything
+	 * else, a body that is not such a request included, is refused as before,
+	 * without saying why.
 	 */
 	private boolean mayAskInSession(Context ctx, RequestContext asker, A2ACodec.AgentRef ref) {
 		Map<?, ?> envelope;
@@ -316,18 +320,38 @@ public class A2A extends ACoviaAPI {
 		} catch (JsonParseException e) {
 			return false;
 		}
-		if (envelope == null || !A2AMethods.SEND_MESSAGE_METHOD.equals(envelope.get("method"))) return false;
-		MessageSendParams params;
-		try {
-			params = parseParams(new Rpc(envelope.get("id"), A2AMethods.SEND_MESSAGE_METHOD, envelope.get("params")),
-				MessageSendParams.class);
-		} catch (RuntimeException e) {
-			return false;
+		if (envelope == null || !(envelope.get("method") instanceof String method)) return false;
+		AString address = Strings.create(ref.gridAddress());
+		Blob sid;
+		switch (method) {
+			case A2AMethods.SEND_MESSAGE_METHOD -> {
+				MessageSendParams params;
+				try {
+					params = parseParams(new Rpc(envelope.get("id"), method, envelope.get("params")),
+						MessageSendParams.class);
+				} catch (RuntimeException e) {
+					return false;
+				}
+				Message message = (params != null) ? params.message() : null;
+				if (message == null) return false;
+				sid = (message.taskId() != null) ? taskSession(message.taskId(), address, asker)
+					: (message.contextId() != null) ? HexId.parse(Strings.create(message.contextId())) : null;
+			}
+			case A2AMethods.GET_TASK_METHOD, A2AMethods.CANCEL_TASK_METHOD, A2AMethods.SUBSCRIBE_TO_TASK_METHOD ->
+				sid = (envelope.get("params") instanceof Map<?, ?> params && params.get("id") instanceof String taskId)
+					? taskSession(taskId, address, asker) : null;
+			default -> sid = null;
 		}
-		Message message = (params != null) ? params.message() : null;
-		if (message == null || message.taskId() != null || message.contextId() == null) return false;
-		Blob sid = HexId.parse(Strings.create(message.contextId()));
-		return sid != null && mayAsk(asker, Engine.sessionResource(Strings.create(ref.gridAddress()), sid));
+		return sid != null && mayAsk(asker, Engine.sessionResource(address, sid));
+	}
+
+	/** The session of one of the asker's own tasks of the agent at {@code address}, or null. */
+	private Blob taskSession(String taskIdHex, AString address, RequestContext asker) {
+		Blob taskId = Blob.parse(taskIdHex);
+		AMap<AString, ACell> data = (taskId != null) ? readableJob(taskId, asker, asker.getUserDID()) : null;
+		if (data == null || !address.equals(data.get(Fields.ADDRESS))) return null;
+		ACell sid = data.get(Fields.SESSION_ID);
+		return (sid != null) ? HexId.parse(sid) : null;
 	}
 
 	/** True for the venue's public (unauthenticated) caller identity, per AuthMiddleware. */

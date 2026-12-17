@@ -3374,7 +3374,6 @@ public class AgentAdapter extends AAdapter {
 
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
-		requireNative(agent, "updateSession");
 		// Checked again as the change is made; first here, so a refused caller learns nothing of the session.
 		requireController(ctx, target, agent.getController(), true);
 

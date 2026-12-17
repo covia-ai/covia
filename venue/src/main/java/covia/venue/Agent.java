@@ -512,9 +512,11 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 
 	/**
 	 * Whether a caller that named session {@code sid} may add to it
-	 * (security#52): it acts for one of the session's {@code parties}, who
-	 * started it, for the agent's owner or controller, or for the agent itself;
-	 * or the session's own {@code accepts}, when it has one, admits it.
+	 * (security#52): it acts for the agent's owner or controller, or for the
+	 * agent itself; or the session's own {@code accepts}, when it has one,
+	 * admits it; or, when it has none, it acts for one of the session's
+	 * {@code parties}, who started it. A session's {@code accepts} replaces
+	 * its parties, so it may leave out the one who started it.
 	 * Admission to the agent decides who may ask it at all; this decides whose
 	 * conversation a request joins. False for a session that does not exist.
 	 */
@@ -528,9 +530,9 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		if (named.actsFor(owner) || named.actsFor(getController())) return true;
 		if (owner != null && agentId != null
 				&& named.actsFor(covia.grid.Principals.agentDID(owner, agentId))) return true;
-		if (Session.anyParty(session, named::actsFor)) return true;
 		AMap<AString, ACell> own = Session.config(session);
-		return own != null && own.containsKey(Fields.ACCEPTS) && named.admittedBy(own.get(Fields.ACCEPTS));
+		if (own != null && own.containsKey(Fields.ACCEPTS)) return named.admittedBy(own.get(Fields.ACCEPTS));
+		return Session.anyParty(session, named::actsFor);
 	}
 
 	/**

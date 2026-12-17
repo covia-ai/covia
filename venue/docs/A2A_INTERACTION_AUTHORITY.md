@@ -91,7 +91,8 @@ refuse that config (`Admission.configProblem`).
   credential (security#52). A session's own `accepts`, set by whoever may
   reconfigure the agent, stands for the agent's within that session: whoever
   it admits may ask the agent there, `contextId` continuations over A2A
-  included, and add to the session
+  included, and add to the session, in place of its parties; over A2A it may
+  also follow the tasks it started there
   ([AGENT_SESSIONS.md](./AGENT_SESSIONS.md#44-session-settings)). A channel binding names the session it keeps for a
   conversation itself, so every sender it admits to that conversation may add
   to it. Each turn records who sent it, and the agent's context shows that

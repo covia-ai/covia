@@ -432,6 +432,14 @@ public class AgentAdapterTest {
 		assertEquals(Vectors.of(BOB_DID, daveDID), RT.getIn(set.awaitResult(), Fields.CONFIG, Fields.ACCEPTS));
 		assertEquals(Status.COMPLETE, inSession("request", dave, address, bobs).getStatus(), "the owner opened bob's session to dave");
 
+		// It replaces the session's parties, so it may leave out the one who started it.
+		Job narrowed = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID)));
+		assertEquals(Status.COMPLETE, narrowed.getStatus(), narrowed.getErrorMessage());
+		assertEquals(Status.FAILED, inSession("request", bob, address, bobs).getStatus(), "bob's session is closed to him");
+		assertFalse(engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("shared-session"))
+			.mayAddTo(bobs, actingFor(BOB_DID)));
+		assertEquals(Status.COMPLETE, inSession("request", alice, address, bobs).getStatus(), "never to the owner");
+
 		// Removing it brings back the agent's admission and the session's parties.
 		Job cleared = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, null));
 		assertEquals(Status.COMPLETE, cleared.getStatus(), cleared.getErrorMessage());

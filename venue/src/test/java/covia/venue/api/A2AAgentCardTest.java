@@ -418,7 +418,12 @@ public class A2AAgentCardTest {
 		Map<String, Object> joined = parse(post(endpoint, rpcEnvelope("carol-joins", "SendMessage",
 				new MessageSendParams(inSession, null, null)), carolJwt));
 		assertNull(joined.get("error"), "Carol is admitted to the session: " + joined);
-		assertEquals(task.contextId(), extractTask(joined).contextId());
+		Task carols = extractTask(joined);
+		assertEquals(task.contextId(), carols.contextId());
+		assertNull(parse(post(endpoint, rpcEnvelope("carol-get", "GetTask",
+				new TaskQueryParams(carols.id(), null)), carolJwt)).get("error"), "Carol follows her own task there");
+		assertEquals(403, post(endpoint, rpcEnvelope("carol-get-bobs", "GetTask",
+				new TaskQueryParams(task.id(), null)), carolJwt).statusCode(), "but not Bob's");
 		assertEquals(403, post(endpoint, rpcEnvelope("carol-new", "SendMessage",
 				new MessageSendParams(userMessage("hello desk"), null, null)), carolJwt).statusCode(),
 				"but not to the agent");
