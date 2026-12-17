@@ -1424,27 +1424,49 @@ public class FileAdapterTest {
 	}
 
 	@Test
-	public void testDefaultEngineHasTempRoot() {
-		// With no file.roots configured, the adapter defaults to creating an
-		// ephemeral 'tmp' root. Agents get a usable scratch space immediately.
-		Engine bare = TestEngine.ENGINE;
-		convex.core.data.AString did = TestEngine.uniqueDID("FileAdapterTest-temp-root");
+	public void aVenueWithNoConfiguredRootsHasNone() throws Exception {
+		Engine bare = Engine.createTemp(Maps.empty());
+		Engine.addDemoAssets(bare);
+		try {
+			ACell result = bare.jobs().callOperation("v/ops/file/roots", Maps.empty(), bare.venueContext()).awaitResult(2000);
+			assertEquals(0, RT.ensureVector(RT.getIn(result, "roots")).count());
+		} finally {
+			bare.close();
+		}
+	}
 
-		Job rootsJob = bare.jobs().callOperation(
-			"v/ops/file/roots", Maps.empty(), RequestContext.of(did));
-		rootsJob.awaitResult(2000);
-		assertEquals(Status.COMPLETE, rootsJob.getStatus());
-		AVector<?> roots = RT.ensureVector(RT.getIn(rootsJob.getOutput(), "roots"));
-		assertEquals(1, roots.count());
-		assertTrue(roots.toString().contains("tmp"));
+	/** A temp root's directory goes with the root: when configuration removes it, and when the adapter closes. */
+	@Test
+	public void aTempRootIsDeletedWhenRemovedAndWhenTheAdapterCloses() throws Exception {
+		AMap<AString, ACell> kept = Maps.of("temp", true);
+		Engine eng = Engine.createTemp(Maps.of(Config.FILE, Maps.of(Config.ROOTS,
+			Maps.of("removed", Maps.of("temp", true, "prefix", "removed-"), "kept", kept))));
+		Engine.addDemoAssets(eng);
+		Path removed;
+		Path stays;
+		try {
+			removed = tempRootPath(eng, "removed");
+			stays = tempRootPath(eng, "kept");
+			assertTrue(Files.isDirectory(removed) && Files.isDirectory(stays));
+			eng.jobs().callOperation("v/ops/file/write",
+				Maps.of("root", "removed", "path", "f.txt", "content", "x"), eng.venueContext()).awaitResult(2000);
 
-		// Default temp root is writable.
-		Job writeJob = bare.jobs().callOperation(
-			"v/ops/file/write",
-			Maps.of("root", "tmp", "path", "scratch.txt", "content", "ok"),
-			RequestContext.of(did));
-		writeJob.awaitResult(2000);
-		assertEquals(Status.COMPLETE, writeJob.getStatus());
+			((FileAdapter) eng.getAdapter("file")).configure(Maps.of(Config.ROOTS, Maps.of("kept", kept)), false);
+			assertFalse(Files.exists(removed), "a removed temp root's directory is deleted with its files");
+			assertTrue(Files.isDirectory(stays), "an unchanged temp root keeps its directory");
+		} finally {
+			eng.close();
+		}
+		assertFalse(Files.exists(stays), "closing the adapter deletes its temp roots");
+	}
+
+	private static Path tempRootPath(Engine eng, String name) {
+		AVector<?> roots = RT.ensureVector(RT.getIn(eng.jobs().callOperation(
+			"v/ops/file/roots", Maps.empty(), eng.venueContext()).awaitResult(2000), "roots"));
+		for (ACell root : roots) {
+			if (name.equals(RT.getIn(root, "name").toString())) return Path.of(RT.getIn(root, "path").toString());
+		}
+		throw new AssertionError("no root " + name + " in " + roots);
 	}
 
 	@Test

@@ -25,6 +25,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- The `file` adapter has no default `tmp` root: a venue gets a temporary directory only for a configured `{"temp": true}` root, and that directory is deleted when the root is removed or the adapter closes, rather than at JVM exit.
 - **Breaking:** an agent session belongs to who started it. A caller that names a session (`sessionId`, A2A `contextId`) must act for one of its `parties`, the agent's owner or controller, or the agent itself, as admission means acting for, or be admitted by the session's own `accepts`; any other admitted caller gets `agent:unknown-session`, as for a session that does not exist (#741). A channel binding's conversation still takes every sender it admits.
 - An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
 - A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.

@@ -24,6 +24,7 @@ public class TestServer {
 				Strings.create("port"),0, // ephemeral port
 				Config.ENABLE_PRIVATE_JOBS, true,
 				Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+				Config.FILE, Maps.of(Config.ROOTS, Maps.of(TestEngine.TEMP_ROOT, Maps.of("temp", true))),
 				Fields.MCP,Maps.of(
 					Strings.create("includePathPrefixes"),
 					convex.core.data.Vectors.of(Strings.create("v/ops/"), Strings.create("v/test/ops/")),

@@ -87,6 +87,9 @@ public class TestEngine {
 	 */
 	public static final String HOSTNAME = "shared.test.covia.example";
 
+	/** The shared engine's temp file root, which {@link #writeTempFile} fills. */
+	public static final String TEMP_ROOT = "tmp";
+
 	static {
 		CoviaApplication application;
 		try {
@@ -98,6 +101,7 @@ public class TestEngine {
 			ENGINE = application.mount(keyPair, new Config(Maps.of(
 				Config.HOSTNAME, Strings.create(HOSTNAME),
 				Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+				Config.FILE, Maps.of(Config.ROOTS, Maps.of(TEMP_ROOT, Maps.of("temp", true))),
 				Config.SHUTDOWN, Maps.of(Config.GRACE_MS, 0)))).start();
 		} catch (java.io.IOException e) {
 			throw new ExceptionInInitializerError(e);
@@ -127,8 +131,8 @@ public class TestEngine {
 	}
 
 	/**
-	 * Writes a text file in the shared engine's temp file root ({@code tmp}, the
-	 * root a venue with no configured roots has), making its directories. A
+	 * Writes a text file in the shared engine's temp file root ({@link #TEMP_ROOT}),
+	 * making its directories. A
 	 * class keeps its files in a directory named after itself, so they meet no
 	 * other class's; running the class again overwrites them.
 	 */
@@ -145,11 +149,11 @@ public class TestEngine {
 		int dir = path.lastIndexOf('/');
 		if (dir > 0) {
 			ENGINE.jobs().invokeOperation("v/ops/file/mkdir",
-				Maps.of("root", "tmp", "path", path.substring(0, dir), "parents", true),
+				Maps.of("root", TEMP_ROOT, "path", path.substring(0, dir), "parents", true),
 				ENGINE.venueContext()).awaitResult(5000);
 		}
 		ENGINE.jobs().invokeOperation("v/ops/file/write",
-			Maps.of("root", "tmp", "path", path, field, value),
+			Maps.of("root", TEMP_ROOT, "path", path, field, value),
 			ENGINE.venueContext()).awaitResult(5000);
 	}
 

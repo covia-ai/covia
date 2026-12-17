@@ -1765,13 +1765,13 @@ public class Config {
 	 * }
 	 * </pre>
 	 *
-	 * <p>If the {@code roots} map is absent or empty, the FileAdapter
-	 * defaults to creating a single ephemeral {@code tmp} root that is
-	 * deleted recursively on JVM exit.
+	 * <p>If the {@code roots} map is absent or empty, the FileAdapter has no
+	 * roots.
 	 *
 	 * <p>A per-root entry may also be {@code {"temp": true, "prefix": "...",
 	 * "path": "..."}} to materialise a fresh temp directory at startup
-	 * (with optional prefix and parent dir) that is cleaned up at exit.
+	 * (with optional prefix and parent dir) that is deleted when the root is
+	 * removed or the adapter closes.
 	 * A DLFS entry may specify a provider-relative {@code subpath}; that subtree
 	 * is created lazily and becomes the root's logical path and capability jail.
 	 *

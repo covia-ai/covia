@@ -41,8 +41,9 @@ import covia.venue.RequestContext;
  *
  * <p>Access is restricted to a set of named roots configured by the venue
  * operator. Each root maps a name to a host path, temp directory, or DLFS view;
- * agents reference files by {@code root} + relative {@code path}. Without
- * configured roots the adapter creates an ephemeral temp root. A DLFS root may
+ * agents reference files by {@code root} + relative {@code path}. A temp
+ * root's directory exists from its configuration until the root is removed or
+ * the adapter closes; without configured roots there are none. A DLFS root may
  * select a relative {@code subpath}; this becomes the root's logical boundary,
  * so callers never include the physical subtree in operation paths. Access is
  * still authorised against the canonical DID-scoped DLFS resource.
@@ -86,7 +87,7 @@ import covia.venue.RequestContext;
  * root are rejected when the target exists; for missing targets (e.g. write,
  * mkdir) the parent's real path is checked.
  */
-public class FileAdapter extends AAdapter implements covia.venue.storage.ContentProvider {
+public class FileAdapter extends AAdapter implements covia.venue.storage.ContentProvider, AutoCloseable {
 
 	private static final Logger log = LoggerFactory.getLogger(FileAdapter.class);
 
@@ -130,14 +131,15 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	private static final class HostRoot extends Root {
 		final Path canonical;
-		final boolean temp;
-		HostRoot(ACell spec, Path canonical, boolean readOnly, boolean temp, AString description) {
+		/** For a temp root, the hook that deletes its directory if the JVM exits first; null for a host root. */
+		final Thread exitCleanup;
+		HostRoot(ACell spec, Path canonical, boolean readOnly, Thread exitCleanup, AString description) {
 			super(spec, readOnly, description);
 			this.canonical = canonical;
-			this.temp = temp;
+			this.exitCleanup = exitCleanup;
 		}
 		@Override String displayPath() { return canonical.toString(); }
-		@Override String kind() { return temp ? "temp" : "host"; }
+		@Override String kind() { return exitCleanup != null ? "temp" : "host"; }
 	}
 
 	private static final class DLFSRoot extends Root {
@@ -155,9 +157,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	public static final String ROOTS_NOT_A_MAP = "adapters.file.roots must be an object of root names to roots";
-
-	/** The root given when no configured root is usable. */
-	private static final AMap<AString, ACell> DEFAULT_ROOT = Maps.of(FIELD_TEMP, CVMBool.TRUE);
 
 	/**
 	 * Resolved roots, replaced whole on install and on each reconfiguration, so
@@ -177,9 +176,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	public String getDescription() {
 		return "Filesystem access for agents over a uniform tool surface. Reads, writes, lists, and manages "
 			+ "files within operator-configured named roots. Each root can be backed by a host directory, "
-			+ "an ephemeral temp dir (auto-cleaned on JVM exit), or a DLFS drive (lattice-backed, per-user). "
+			+ "an ephemeral temp dir (deleted when the adapter closes), or a DLFS drive (lattice-backed, per-user). "
 			+ "Agents address files by root name + relative path regardless of backend. With no roots "
-			+ "configured the venue defaults to a single ephemeral 'tmp' root.";
+			+ "configured there are none.";
 	}
 
 	/**
@@ -240,17 +239,33 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			}
 		}
 
-		// Default: if the operator configured nothing usable, give agents a
-		// fresh ephemeral 'tmp' root. Auto-cleaned on JVM exit. Operators can
-		// suppress this by configuring at least one explicit root.
-		if (next.isEmpty()) {
-			Root root = keepOrLoad(previous, "tmp", DEFAULT_ROOT);
-			if (root != null) {
-				next.put("tmp", root);
-				log.info("FileAdapter: no roots configured — defaulted to ephemeral 'tmp' root");
-			}
-		}
 		roots = java.util.Collections.unmodifiableMap(next);
+		// A temp root the new roots no longer hold is gone with its files
+		for (Root old : previous.values()) {
+			if (!next.containsValue(old)) discard(old);
+		}
+	}
+
+	/**
+	 * Deletes the directories of this adapter's temp roots: it is being
+	 * replaced, unloaded or shut down, and its roots go with it.
+	 */
+	@Override
+	public void close() {
+		Map<String, Root> closing = roots;
+		roots = Map.of();
+		for (Root root : closing.values()) discard(root);
+	}
+
+	/** Deletes a temp root's directory and its JVM-exit hook; any other root holds nothing to delete. */
+	private static void discard(Root root) {
+		if (!(root instanceof HostRoot host) || host.exitCleanup == null) return;
+		try {
+			Runtime.getRuntime().removeShutdownHook(host.exitCleanup);
+		} catch (IllegalStateException exiting) {
+			return; // the JVM is exiting, and the hook deletes the directory
+		}
+		host.exitCleanup.run();
 	}
 
 	/** The previous root of this name if its configuration is unchanged, else a new one; null if it is skipped. */
@@ -347,7 +362,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		// Real path so symlink-rooted configs are normalised once.
 		Path real = canonical.toRealPath();
 		log.info("FileAdapter: root '{}' -> {}{}", name, real, readOnly ? " (read-only)" : "");
-		return new HostRoot(spec, real, readOnly, false, description);
+		return new HostRoot(spec, real, readOnly, null, description);
 	}
 
 	private Root addTempRoot(ACell spec, String name, String prefix, Path parent, boolean readOnly, AString description) throws IOException {
@@ -357,9 +372,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			: Files.createTempDirectory(effPrefix);
 		Path real = tempDir.toRealPath();
 
-		// Recursive cleanup on JVM exit. File.deleteOnExit() can't handle
-		// non-empty directories, so we register our own hook.
-		Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+		// Deleted when the root is discarded or, if the JVM exits first, by this
+		// hook. File.deleteOnExit() can't handle non-empty directories.
+		Thread cleanup = new Thread(() -> {
 			try {
 				if (Files.exists(real)) deleteRecursive(real);
 			} catch (IOException e) {
@@ -367,11 +382,11 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 				System.err.println("FileAdapter: failed to clean up temp root '" + name
 					+ "' at " + real + ": " + e.getMessage());
 			}
-		}, "FileAdapter-tempCleanup-" + name));
+		}, "FileAdapter-tempCleanup-" + name);
+		Runtime.getRuntime().addShutdownHook(cleanup);
 
-		log.info("FileAdapter: temp root '{}' -> {} (auto-cleanup on JVM exit){}",
-			name, real, readOnly ? " (read-only)" : "");
-		return new HostRoot(spec, real, readOnly, true, description);
+		log.info("FileAdapter: temp root '{}' -> {}{}", name, real, readOnly ? " (read-only)" : "");
+		return new HostRoot(spec, real, readOnly, cleanup, description);
 	}
 
 	private Root addDLFSRoot(ACell spec, String name, String driveName, String subpath,

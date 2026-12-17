@@ -1347,7 +1347,11 @@ provide direct self-sovereign authentication as the stable named DID.
 
 The `file` adapter exposes operator-configured logical roots. A root may be a
 host directory, an ephemeral temporary directory, or a caller-owned DLFS
-drive. DLFS roots may be clamped to a provider-relative subtree:
+drive; a venue with none configured has none. A temporary root,
+`{ "temp": true }` with an optional `prefix` and parent `path`, is a fresh
+directory made when the root is configured and deleted with its files when the
+root is removed or the adapter closes. DLFS roots may be clamped to a
+provider-relative subtree:
 
 ```json
 {
@@ -1384,7 +1388,7 @@ set. Because it is adapter configuration, `v/ops/venue/adapter/configure`
 can add, change or remove roots on a running venue: the new roots apply from
 the next request, and a root whose configuration is unchanged keeps its
 instance, so a temp root keeps its directory and files. A removed temp root's
-directory is still deleted only when the JVM exits. A `roots` value that is
+directory is deleted. A `roots` value that is
 not an object is refused, and the roots stay as they were.
 
 ```json

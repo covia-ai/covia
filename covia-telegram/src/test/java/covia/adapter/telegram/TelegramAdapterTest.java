@@ -103,6 +103,7 @@ public class TelegramAdapterTest {
 		telegram = new FakeTelegramServer();
 		AMap<AString, ACell> config = Maps.of(
 			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.FILE, Maps.of(Config.ROOTS, Maps.of("tmp", Maps.of("temp", true))),
 			// Strangers on an open bot are anonymous: the operator lets them invoke the echo operation.
 			Config.AUTH, Maps.of(Config.PUBLIC, Maps.of(Config.CAPS, Vectors.of(convex.auth.ucan.Capability.create(
 				Strings.create("v/test/ops/echo"), Strings.create("invoke"))))),
