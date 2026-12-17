@@ -123,9 +123,7 @@ public class LangChainAdapterTest {
 		);
 
 		LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		ACell result = adapter.invokeFuture(ctx, meta, input)
-			.get(5, java.util.concurrent.TimeUnit.SECONDS);
-		assertFailureMentioning(result, "/s/anthropic");
+		assertFailedFutureMentioning(adapter.invokeFuture(ctx, meta, input), "/s/anthropic");
 	}
 
 	private static void assertMissingSecretReportsClearly(String adapterOp, String secretName) throws Exception {
@@ -146,22 +144,56 @@ public class LangChainAdapterTest {
 		);
 
 		LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		ACell result = adapter.invokeFuture(ctx, meta, input)
-			.get(5, java.util.concurrent.TimeUnit.SECONDS);
-		assertFailureMentioning(result, secretName);
+		assertFailedFutureMentioning(adapter.invokeFuture(ctx, meta, input), secretName);
 	}
 
-	private static void assertFailureMentioning(ACell result, String hint) {
-		AString status = RT.ensureString(RT.getIn(result, Strings.create("status")));
-		assertEquals(Status.FAILED, status,
-			"Expected FAILED status, got: " + result);
-		AString message = RT.ensureString(RT.getIn(result, Strings.create("message")));
+	private static Throwable assertFailedFuture(java.util.concurrent.CompletableFuture<ACell> future,
+			Class<? extends Throwable> expectedType) {
+		var ex = assertThrows(java.util.concurrent.ExecutionException.class,
+			() -> future.get(10, java.util.concurrent.TimeUnit.SECONDS),
+			"Expected failed future (#780)");
+		Throwable cause = ex.getCause();
+		assertNotNull(cause, "Failure must carry a cause");
+		assertTrue(expectedType.isInstance(cause),
+			"Expected " + expectedType.getSimpleName() + ", got " + cause.getClass().getSimpleName() + ": " + cause.getMessage());
+		return cause;
+	}
+
+	private static void assertFailedFutureMentioning(java.util.concurrent.CompletableFuture<ACell> future, String hint) {
+		Throwable cause = assertFailedFuture(future, covia.adapter.agent.CannotContinueException.class);
+		String message = cause.getMessage();
 		assertNotNull(message, "Failure must carry a message");
-		String lower = message.toString().toLowerCase();
+		String lower = message.toLowerCase();
 		assertTrue(lower.contains("api key") || lower.contains("secret"),
 			"Failure message should mention API key / secret, got: " + message);
-		assertTrue(message.toString().contains(hint),
+		assertTrue(message.contains(hint),
 			"Failure message should reference the secret name/ref '" + hint + "', got: " + message);
+	}
+
+	@Test
+	public void testModelOpFailuresFailTheJob() throws Exception {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = RequestContext.of(covia.venue.TestEngine.uniqueDID("model-op-fail-job"));
+
+		// Missing API key fails the job itself (Status.FAILED), not COMPLETE with {status: FAILED} (#780).
+		covia.grid.Job noKey = engine.jobs().invokeOperation("v/ops/langchain/openai",
+			Maps.of("prompt", "hi"), ctx);
+		covia.venue.TestEngine.awaitJob(noKey, covia.grid.Job::isFinished, 5000, () -> "missing key job");
+		assertEquals(Status.FAILED, noKey.getStatus(), "missing API key must fail the job");
+		assertTrue(noKey.getErrorMessage() != null && noKey.getErrorMessage().contains("API key not found"),
+			"error: " + noKey.getErrorMessage());
+
+		// Invalid URL fails the job with InvalidInputException.
+		covia.grid.Job badUrl = engine.jobs().invokeOperation("v/ops/langchain/openai",
+			Maps.of("prompt", "hi", "url", "not a url"), ctx);
+		covia.venue.TestEngine.awaitJob(badUrl, covia.grid.Job::isFinished, 5000, () -> "bad url job");
+		assertEquals(Status.FAILED, badUrl.getStatus(), "invalid url must fail the job");
+
+		// SSRF-refused loopback URL fails the job.
+		covia.grid.Job ssrf = engine.jobs().invokeOperation("v/ops/langchain/openai",
+			Maps.of("prompt", "hi", "apiKey", "sk-test", "url", "http://127.0.0.1:9/v1"), ctx);
+		covia.venue.TestEngine.awaitJob(ssrf, covia.grid.Job::isFinished, 5000, () -> "ssrf job");
+		assertEquals(Status.FAILED, ssrf.getStatus(), "SSRF-refused url must fail the job");
 	}
 
 	// ========== toResponseFormat ==========
@@ -2903,10 +2935,10 @@ public class LangChainAdapterTest {
 			AMap<AString, ACell> invokeAny = Maps.of("with", Strings.create(""), "can", Strings.create("invoke"));
 			RequestContext readOnly = RequestContext.ofAgent(callerDID, Strings.create("bot"))
 				.withCaps(Vectors.of(invokeAny, Maps.of("with", Strings.create(""), "can", Strings.create("crud/read"))));
-			ACell capped = adapter.invokeFuture(readOnly, meta, base.assoc(apiKey, Strings.create("s/MY_TOKEN")))
-				.get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(capped, "status"), capped.toString());
-			assertTrue(RT.getIn(capped, "message").toString().contains(covia.api.Abilities.SECRET_USE.toString()), capped.toString());
+			Throwable capped = assertFailedFuture(
+				adapter.invokeFuture(readOnly, meta, base.assoc(apiKey, Strings.create("s/MY_TOKEN"))),
+				covia.exception.AuthException.class);
+			assertTrue(capped.getMessage().contains(covia.api.Abilities.SECRET_USE.toString()), capped.getMessage());
 			assertNull(keySeen.get());
 
 			// Its caps may grant the use, bound to where the key may go...
@@ -2919,31 +2951,34 @@ public class LangChainAdapterTest {
 
 			// ...and nowhere else.
 			keySeen.set(null);
-			ACell cappedElsewhere = adapter.invokeFuture(mayUse, meta,
-				base.dissoc(Strings.create("url")).assoc(apiKey, Strings.create("s/MY_TOKEN"))).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(cappedElsewhere, "status"), cappedElsewhere.toString());
-			assertTrue(RT.getIn(cappedElsewhere, "message").toString().contains(covia.api.Abilities.SECRET_USE.toString()),
-				cappedElsewhere.toString());
+			Throwable cappedElsewhere = assertFailedFuture(
+				adapter.invokeFuture(mayUse, meta,
+					base.dissoc(Strings.create("url")).assoc(apiKey, Strings.create("s/MY_TOKEN"))),
+				covia.exception.AuthException.class);
+			assertTrue(cappedElsewhere.getMessage().contains(covia.api.Abilities.SECRET_USE.toString()),
+				cappedElsewhere.getMessage());
 			assertNull(keySeen.get());
 
 			// The caller itself, acting under a narrowed scope, is bound the same way.
-			ACell narrowed = adapter.invokeFuture(caller.withCaps(Vectors.of(invokeAny)), meta,
-				base.assoc(apiKey, Strings.create("s/MY_TOKEN"))).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(narrowed, "status"), narrowed.toString());
-			assertTrue(RT.getIn(narrowed, "message").toString().contains(covia.api.Abilities.SECRET_USE.toString()), narrowed.toString());
+			Throwable narrowed = assertFailedFuture(
+				adapter.invokeFuture(caller.withCaps(Vectors.of(invokeAny)), meta,
+					base.assoc(apiKey, Strings.create("s/MY_TOKEN"))),
+				covia.exception.AuthException.class);
+			assertTrue(narrowed.getMessage().contains(covia.api.Abilities.SECRET_USE.toString()), narrowed.getMessage());
 			assertNull(keySeen.get());
 
 			// No apiKey: the operation's default is the caller's own ANTHROPIC_API_KEY,
 			// which the caller has not stored. Nothing falls back to anyone else's.
 			keySeen.set(null);
-			assertFailureMentioning(adapter.invokeFuture(caller, meta, base).get(10, TimeUnit.SECONDS),
+			assertFailedFutureMentioning(adapter.invokeFuture(caller, meta, base),
 				"s/ANTHROPIC_API_KEY");
 			assertNull(keySeen.get());
 
 			// The venue's key by reference, with no grant: refused.
-			ACell refused = adapter.invokeFuture(caller, meta, base.assoc(apiKey, venueKey)).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(refused, "status"), refused.toString());
-			assertTrue(RT.getIn(refused, "message").toString().contains("secret/use"), refused.toString());
+			Throwable refused = assertFailedFuture(
+				adapter.invokeFuture(caller, meta, base.assoc(apiKey, venueKey)),
+				covia.exception.AuthException.class);
+			assertTrue(refused.getMessage().contains("secret/use"), refused.getMessage());
 			assertNull(keySeen.get());
 
 			// Granted for the proxy, it is sent there...
@@ -2958,10 +2993,11 @@ public class LangChainAdapterTest {
 
 			// ...and nowhere else, the provider's own endpoint included.
 			keySeen.set(null);
-			ACell elsewhere = adapter.invokeFuture(granted, meta,
-				base.dissoc(Strings.create("url")).assoc(apiKey, venueKey)).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(elsewhere, "status"), elsewhere.toString());
-			assertTrue(RT.getIn(elsewhere, "message").toString().contains("secret/use"), elsewhere.toString());
+			Throwable elsewhere = assertFailedFuture(
+				adapter.invokeFuture(granted, meta,
+					base.dissoc(Strings.create("url")).assoc(apiKey, venueKey)),
+				covia.exception.AuthException.class);
+			assertTrue(elsewhere.getMessage().contains("secret/use"), elsewhere.getMessage());
 			assertNull(keySeen.get());
 
 			// With no url and the caller's own ANTHROPIC_API_KEY stored, the

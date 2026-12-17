@@ -367,6 +367,10 @@ inline API keys, providers needing no key and bound tools. Stored credentials
 still require `secret/use`, and address policy still applies independently.
 `admin/outbound/bypass` bypasses address policy only.
 
+Model operations fail the job on every error (invalid input, unresolved model,
+missing API key, key-grant or address-policy refusal, and provider failures),
+never completing with a `{status: "FAILED"}` output value (#780).
+
 An agent's configured model runs under harness authority; it adds no outbound
 grant to the agent's caps. An ordinary bounded agent therefore cannot call its
 own model as a tool unless explicitly granted that authority. Exact endpoint

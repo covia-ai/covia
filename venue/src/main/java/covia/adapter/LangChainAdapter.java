@@ -27,6 +27,7 @@ import convex.core.lang.RT;
 import covia.adapter.agent.AbstractLLMAdapter;
 import covia.adapter.agent.ToolCallIds;
 import covia.api.Fields;
+import covia.adapter.agent.CannotContinueException;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
@@ -361,8 +362,8 @@ public class LangChainAdapter extends AAdapter {
 	public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
 		String subOp = getSubOperation(meta);
 		if (subOp == null) {
-			return CompletableFuture.completedFuture(
-				Status.failure("Method not specified. Use 'langchain:ollama:modelName' or 'langchain:openai'")
+			return CompletableFuture.failedFuture(
+				new InvalidInputException("Method not specified. Use 'langchain:ollama:modelName' or 'langchain:openai'")
 			);
 		}
 
@@ -383,7 +384,7 @@ public class LangChainAdapter extends AAdapter {
 			try {
 				urlParam = Strings.create(covia.utils.HTTPURLs.normalize(urlParam.toString()).toString());
 			} catch (InvalidInputException e) {
-				return CompletableFuture.completedFuture(Status.failure(e.getMessage()));
+				return CompletableFuture.failedFuture(e);
 			}
 		}
 
@@ -398,20 +399,21 @@ public class LangChainAdapter extends AAdapter {
 			resolvedModel = AbstractLLMAdapter.resolveModel(engine, Asset.fromMeta(meta),
 				(modelName != null) ? Strings.create(modelName) : null, null, ctx);
 		} catch (RuntimeException e) {
-			return CompletableFuture.completedFuture(Status.failure("Cannot resolve model: " + describeFailure(e)));
+			return CompletableFuture.failedFuture(
+				new CannotContinueException("Cannot resolve model: " + describeFailure(e), e));
 		}
 		final String finalModelName = (resolvedModel.modelId() != null)
 			? resolvedModel.modelId().toString() : null;
 
 		// Resolve the API key for the endpoint it is going to: the url the caller
 		// named, else the provider's own. A granted key's url caveat is checked
-		// against that destination; a denial is a failure, never a thrown error.
+		// against that destination.
 		final String destination = (urlParam != null) ? urlParam.toString() : defaultBaseUrl(provider);
 		final ApiKey key;
 		try {
 			key = resolveApiKey(meta, input, ctx, destination);
 		} catch (AuthException e) {
-			return CompletableFuture.completedFuture(Status.failure(e.getMessage()));
+			return CompletableFuture.failedFuture(e);
 		}
 		final String apiKey = key.value();
 
@@ -419,25 +421,25 @@ public class LangChainAdapter extends AAdapter {
 		// without this, langchain4j's Anthropic builder throws synchronously
 		// (breaking the CompletableFuture contract) and OpenAI silently sends
 		// a request with junk auth, producing the misleading "you didn't provide
-		// an API key" error from OpenAI's server. See #91.
+		// an API key" error from OpenAI's server. See #91, #780.
 		if (providerNeedsApiKey(provider) && (apiKey == null || apiKey.isBlank())) {
 			AString apiKeyParam = RT.ensureString(RT.getIn(input, "apiKey"));
 			String keyRef = keyReference(meta);
 			String hint = apiKeyParam != null ? apiKeyParam.toString()
 					: keyRef != null ? keyRef
 					: "<no apiKey or operation.secretKey configured>";
-			return CompletableFuture.completedFuture(
-				Status.failure("API key not found for provider '" + provider + "' at " + hint)
+			return CompletableFuture.failedFuture(
+				new CannotContinueException("API key not found for provider '" + provider + "' at " + hint, null)
 			);
 		}
 		if (finalModelName == null || finalModelName.isBlank()) {
-			return CompletableFuture.completedFuture(
-				Status.failure("Model not specified for provider '" + provider + "'"));
+			return CompletableFuture.failedFuture(
+				new InvalidInputException("Model not specified for provider '" + provider + "'"));
 		}
 
 		// A url is an outbound target like any other: it passes the venue's SSRF guard.
 		String urlRefused = checkUrl(ctx, urlParam);
-		if (urlRefused != null) return CompletableFuture.completedFuture(Status.failure(urlRefused));
+		if (urlRefused != null) return CompletableFuture.failedFuture(new CannotContinueException(urlRefused, null));
 
 		// Optional sampling/bounds parameters (#218): temperature and topP pass
 		// through to every provider; maxTokens (covia#198) is honoured by the
@@ -462,8 +464,8 @@ public class LangChainAdapter extends AAdapter {
 		final ChatModel chatModel = buildProviderModel(ctx, provider, finalModelName, apiKey, effectiveUrl, operatorUrl, tuning,
 			toResponseFormat(responseFormatCell));
 		if (chatModel == null) {
-			return CompletableFuture.completedFuture(
-				Status.failure("Unknown provider: '" + provider + "'. Supported: ollama, openai, anthropic, gemini, xai, deepseek, mistral, openrouter")
+			return CompletableFuture.failedFuture(
+				new InvalidInputException("Unknown provider: '" + provider + "'. Supported: ollama, openai, anthropic, gemini, xai, deepseek, mistral, openrouter")
 			);
 		}
 
