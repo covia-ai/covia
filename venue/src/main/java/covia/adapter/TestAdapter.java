@@ -357,6 +357,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			installTestAsset("capturectx",   BASE+"capturectxop.json");
 			installTestAsset("capturectxread", BASE+"capturectxreadop.json");
 			installTestAsset("llm",          BASE+"testllm.json");
+			AMap<AString, ACell> llm = RT.ensureMap(convex.core.util.JSON.parse(readResource(BASE+"testllm.json")));
+			for (String id : new String[] {TEST_DEFAULT_MODEL, TEST_OTHER_MODEL}) installTestModel(id, testModel(llm, id));
 			installTestAsset("toolllm",      BASE+"testtoolllm.json");
 			installTestAsset("skillllm",     BASE+"testskillllm.json");
 			installTestAsset("moretoolsllm", BASE+"testmoretoolsllm.json");
@@ -639,6 +641,30 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
             "title", "Need a decision",
             "asks", Vectors.of(Maps.of("id", "next", "type", "text", "prompt", "What next?"))), agent);
         return Maps.of(Fields.RESPONSE, Strings.create("asked"));
+    }
+
+    /** The test LLM's default model, a test model asset at {@code v/test/models/test-default}. */
+    public static final String TEST_DEFAULT_MODEL = "test-default";
+    /** Another model of the test LLM, a test model asset at {@code v/test/models/test-other}. */
+    public static final String TEST_OTHER_MODEL = "test-other";
+
+    /**
+     * The test model {@code id}, built from the test LLM's definition as a
+     * provider's model assets are from the provider's operation: the
+     * operation calls that model by default, and its {@code model} facet
+     * names the model and the provider operation.
+     */
+    private static AMap<AString, ACell> testModel(AMap<AString, ACell> llm, String id) {
+        AMap<AString, ACell> operation = RT.ensureMap(llm.get(Fields.OPERATION));
+        AMap<AString, ACell> defaults = RT.ensureMap(operation.get(Fields.DEFAULT));
+        if (defaults == null) defaults = Maps.empty();
+        operation = operation.assoc(Fields.DEFAULT, defaults.assoc(covia.venue.Models.K_MODEL, Strings.create(id)));
+        return llm.assoc(Fields.OPERATION, operation)
+            .assoc(Fields.NAME, Strings.create("Test LLM / " + id))
+            .assoc(Fields.DESCRIPTION, Strings.create("Test model " + id + " through the test LLM operation."))
+            .assoc(covia.venue.Models.K_MODEL_FACET, Maps.of(
+                covia.venue.Models.K_MODEL_ID, Strings.create(id),
+                covia.venue.Models.K_MODEL_PROVIDER, Strings.create("v/test/ops/llm")));
     }
 
     /**

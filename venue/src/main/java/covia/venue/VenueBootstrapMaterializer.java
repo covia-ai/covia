@@ -235,6 +235,7 @@ final class VenueBootstrapMaterializer {
 		if (path == null || !(path.startsWith("v/ops/")
 				|| path.startsWith("v/models/")
 				|| path.startsWith("v/test/ops/")
+				|| path.startsWith("v/test/models/")
 				|| path.startsWith("v/agents/templates/")
 				|| path.startsWith("v/skills/")
 				|| path.startsWith(ADAPTERS_ROOT))) {

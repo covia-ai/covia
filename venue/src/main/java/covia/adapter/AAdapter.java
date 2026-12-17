@@ -678,6 +678,24 @@ public abstract class AAdapter {
 	}
 
 	/**
+	 * Installs a test model, built as {@link #installModel} builds a model,
+	 * under {@code /v/test/models/<catalogPath>}: beside the test operations
+	 * and out of the venue's model catalog.
+	 *
+	 * @param catalogPath the model's path below {@code v/test/models/}
+	 * @param metadata complete invocable operation metadata for the model
+	 * @return the installed asset hash
+	 */
+	protected Hash installTestModel(String catalogPath, AMap<AString, ACell> metadata) {
+		if (!isValidCatalogPath(catalogPath)) {
+			throw new IllegalArgumentException("Invalid catalog path: " + catalogPath);
+		}
+		Hash hash = installAsset(metadata);
+		if (hash != null) declare("v/test/models/", catalogPath, hash);
+		return hash;
+	}
+
+	/**
 	 * Shared implementation: store the asset, validate the catalog path, and
 	 * defer the materialisation write until {@link covia.venue.Engine#materialiseVOps}.
 	 */

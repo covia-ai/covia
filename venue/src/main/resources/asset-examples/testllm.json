@@ -2,6 +2,9 @@
 	"name": "Test LLM",
 	"description": "Test LLM operation that echoes the last user message. Accepts a messages array and returns an assistant message map. A message asking it to report the call it received (TestAdapter.LLM_REPORT) is answered with its input as JSON, without the messages and tools. Used for testing the agent loop without a real LLM.",
 	"dateCreated": "2026-03-06T00:00:00Z",
+	"model": {
+		"default": "v/test/models/test-default"
+	},
 	"operation": {
 		"adapter": "test:llm",
 		"readOnly": false,

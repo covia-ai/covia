@@ -672,6 +672,8 @@ The `test:` adapter installs ops at `/v/test/ops/<path>` instead of `/v/ops/test
 
 A separate `installTestAsset(catalogPath, resourcePath)` method writes to `/v/test/ops/` instead of `/v/ops/`. The `test:` adapter uses this exclusively.
 
+Test models follow the model asset pattern ([MODELS.md](./MODELS.md)) in the same sub-namespace: `installTestModel(catalogPath, metadata)` writes to `/v/test/models/`, out of the `/v/models/` catalog. The test LLM `v/test/ops/llm` is their provider: its default model is `test-default`, and `v/test/models/test-default` and `v/test/models/test-other` call it with those models. Asked to report the call it received, it replies with that call's input as JSON, without the messages and tools.
+
 ---
 
 ## 8. Capability model

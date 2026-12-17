@@ -165,13 +165,22 @@ public class SessionModelTest {
 		assertEquals(Agent.SUSPENDED, agent().getStatus(), "the agent is suspended before its caller hears");
 	}
 
-	/** The call the agent's model received for a chat in a new session, as the test LLM reports it. */
-	private AMap<AString, ACell> reportedCall() {
-		ACell reply = engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, AGENT,
-			Fields.MESSAGE, TestAdapter.LLM_REPORT), owner).awaitResult(10_000);
+	/**
+	 * The call the agent's model received for a chat in a new session with
+	 * {@code settings}, if any, as the test LLM reports it.
+	 */
+	private AMap<AString, ACell> reportedCall(AMap<AString, ACell> settings) {
+		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, AGENT, Fields.MESSAGE, TestAdapter.LLM_REPORT);
+		if (settings != null) input = input.assoc(AgentAdapter.K_SESSION_CONFIG, settings);
+		ACell reply = engine.jobs().invokeOperation("v/ops/agent/chat", input, owner).awaitResult(10_000);
 		AString content = RT.ensureString(RT.getIn(reply, Fields.RESPONSE));
 		assertNotNull(content, "the chat replied: " + reply);
 		return RT.ensureMap(convex.core.util.JSON.parse(content.toString()));
+	}
+
+	private void updateAgent(AMap<AString, ACell> config) {
+		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.CONFIG, config), owner).awaitResult(5000);
 	}
 
 	/**
@@ -181,17 +190,31 @@ public class SessionModelTest {
 	 */
 	@Test
 	public void testAgentUpdateTakesOperationAndModelAsGiven() {
-		assertEquals(Strings.create("agent-model"), reportedCall().get(Models.K_MODEL));
+		assertEquals(Strings.create("agent-model"), reportedCall(null).get(Models.K_MODEL));
 
-		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
-			Fields.CONFIG, Maps.of(Models.K_MODEL, null)), owner).awaitResult(5000);
-		assertEquals(Strings.create("test-default"), reportedCall().get(Models.K_MODEL),
+		updateAgent(Maps.of(Models.K_MODEL, null));
+		assertEquals(Strings.create(TestAdapter.TEST_DEFAULT_MODEL), reportedCall(null).get(Models.K_MODEL),
 			"cleared, the operation's default applies");
 
-		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
-			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, "v/test/ops/llm", Models.K_MODEL, "named")), owner)
-			.awaitResult(5000);
-		assertEquals(Strings.create("named"), reportedCall().get(Models.K_MODEL));
+		updateAgent(Maps.of(Models.K_LLM_OPERATION, "v/test/ops/llm", Models.K_MODEL, "named"));
+		assertEquals(Strings.create("named"), reportedCall(null).get(Models.K_MODEL));
+	}
+
+	/**
+	 * A model asset calls its own model through its provider, for the agent
+	 * and for a session that names it, which does not inherit the agent's model.
+	 */
+	@Test
+	public void testAModelAssetCallsItsModel() {
+		AString other = Strings.create(TestAdapter.TEST_OTHER_MODEL);
+		AString asset = Strings.create("v/test/models/" + TestAdapter.TEST_OTHER_MODEL);
+		assertEquals(other, reportedCall(Maps.of(Models.K_LLM_OPERATION, asset)).get(Models.K_MODEL),
+			"a session naming the model asset");
+		assertEquals(Strings.create("agent-model"), reportedCall(null).get(Models.K_MODEL),
+			"the agent's other sessions keep its model");
+
+		updateAgent(Maps.of(Models.K_LLM_OPERATION, asset, Models.K_MODEL, null));
+		assertEquals(other, reportedCall(null).get(Models.K_MODEL), "the agent on the model asset");
 	}
 
 	@Test
