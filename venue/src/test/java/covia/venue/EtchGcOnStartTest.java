@@ -7,18 +7,22 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
+import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Cells;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.etch.EtchStore;
+import convex.lattice.cursor.Cursors;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.lattice.CoviaPath;
 import covia.venue.server.VenueServer;
 
 /**
@@ -28,9 +32,10 @@ import covia.venue.server.VenueServer;
  * plain relaunch opens the collected file. The failed-cycle path lives in
  * {@link EtchGcOnStartFailureTest}, which must run alone.
  *
- * <p>Venue launches are the expensive part, so the whole flag-off / flag-on /
- * relaunch story runs as one scenario on one store; the edge cases use a bare
- * {@link EtchStore} and no venue.</p>
+ * <p>Venue launches are the expensive part, so each story runs as one
+ * scenario on one store and launches only the start-ups it checks; state is
+ * laid down or read back on a bare {@link EtchStore} where no start-up is
+ * under test, and the edge cases use no venue at all.</p>
  */
 public class EtchGcOnStartTest {
 
@@ -51,9 +56,26 @@ public class EtchGcOnStartTest {
 	}
 
 	private static void write(VenueServer v, String path, ACell value) throws Exception {
-		v.getEngine().jobs().invokeInternal("v/ops/covia/write",
+		write(v.getEngine(), path, value);
+	}
+
+	private static void write(Engine engine, String path, ACell value) throws Exception {
+		engine.jobs().invokeInternal("v/ops/covia/write",
 			Maps.of(Fields.PATH, path, Fields.VALUE, value), RequestContext.of(USER))
 			.get(5, TimeUnit.SECONDS);
+	}
+
+	/** The venue's key pair, from {@link #SEED_HEX}. */
+	private static AKeyPair venueKey() {
+		return AKeyPair.create(Blob.fromHex(SEED_HEX));
+	}
+
+	/** A value in {@link #USER}'s workspace as a store holds it, read with no venue running. */
+	private static ACell stored(EtchStore store, String key) throws Exception {
+		AKeyPair venue = venueKey();
+		VenueState state = VenueState.fromRoot(Cursors.root(store.getRootData()), venue.getAccountKey(),
+			venue::signData, VenueContext.SYSTEM);
+		return state.users().user(USER).workspace().read(CoviaPath.parse(key));
 	}
 
 	private static ACell read(VenueServer v, String path) throws Exception {
@@ -68,9 +90,8 @@ public class EtchGcOnStartTest {
 	}
 
 	/**
-	 * Persists trees nothing references into a store the venue has not yet
-	 * initialised — garbage by the retention contract — and returns the file's
-	 * data length. The venue then lays its root down beside it.
+	 * Persists trees nothing references into a store — garbage by the
+	 * retention contract — and returns the file's data length.
 	 */
 	static long addGarbage(File file) throws Exception {
 		EtchStore store = EtchStore.create(file);
@@ -87,6 +108,17 @@ public class EtchGcOnStartTest {
 		}
 	}
 
+	/**
+	 * With the flag, a venue collects its store before it serves: the garbage
+	 * goes, the root state stays, and the venue writes and flushes on the
+	 * collected store. Both handles of the cycle close cleanly, so the store
+	 * opens again; a relaunch without the flag sees everything and collects
+	 * nothing.
+	 *
+	 * <p>The root beside the garbage is laid down by the venue's engine on the
+	 * bare store, with no server: only the two start-ups whose behaviour is
+	 * checked launch one.</p>
+	 */
 	@Test
 	public void collectsAtStartupAndKeepsState() throws Exception {
 		File file = TestTemp.etchFile("etch-gc-onstart");
@@ -94,17 +126,22 @@ public class EtchGcOnStartTest {
 		long garbage = addGarbage(file);
 		AString value = Strings.create("survives collection");
 
-		// 1. Flag off: the venue initialises its root beside the garbage and
-		// leaves the file alone.
-		long before = 0;
-		VenueServer plain = VenueServer.launch(config(storePath, false));
+		// 1. The venue's root beside the garbage.
+		long before;
+		EtchStore seeded = EtchStore.create(file);
 		try {
-			write(plain, "w/gc-proof", value);
-			plain.getEngine().flush();
-			before = ((EtchStore) plain.getStore()).getEtch().getDataLength();
-			assertTrue(before >= garbage, "without the flag the store must not shrink");
+			CoviaApplication application = TestEngine.application(seeded);
+			Engine engine = application.mount(venueKey(), Maps.of(Config.USERS, Maps.of(Config.AUTO_CREATE, true)))
+				.launch();
+			try {
+				write(engine, "w/gc-proof", value);
+			} finally {
+				engine.close();
+				application.host().close();
+			}
+			before = seeded.getEtch().getDataLength();
 		} finally {
-			plain.close();
+			seeded.close();
 		}
 
 		// 2. Flag on: collected before serving; root state intact; the venue
@@ -124,13 +161,17 @@ public class EtchGcOnStartTest {
 			collected.close();
 		}
 
-		// 3. Both handles were closed cleanly: a plain relaunch opens the store
-		// (adopted under the base name, or the collected file directly while
-		// mappings pin the old one) and sees everything.
+		// 3. Both handles were closed cleanly: the store opens again (adopted
+		// under the base name, or the collected file directly while mappings
+		// pin the old one) to take fresh garbage, and a relaunch without the
+		// flag sees everything and leaves that garbage where it is.
+		long withGarbage = addGarbage(file);
 		VenueServer again = VenueServer.launch(config(storePath, false));
 		try {
 			assertEquals(value, read(again, "w/gc-proof"));
 			assertEquals(Strings.create("ok"), read(again, "w/after-gc"));
+			assertTrue(((EtchStore) again.getStore()).getEtch().getDataLength() >= withGarbage,
+				"without the flag the store must not shrink");
 		} finally {
 			again.close();
 		}
@@ -149,6 +190,14 @@ public class EtchGcOnStartTest {
 		}
 	}
 
+	/**
+	 * With {@code retainSuperseded}, start-up collection keeps the store as it
+	 * was as one checkpoint file beside it: a copy of the checkpoint holds the
+	 * state from before the collection, and the live store, written after it,
+	 * starts again beside the checkpoint with the newer state and without
+	 * changing a byte of it. The copy is read as a bare store; the relaunch is
+	 * the start-up beside a checkpoint, so it stays.
+	 */
 	@Test
 	public void startupRetentionKeepsIndependentRecoveryName() throws Exception {
 		File file = TestTemp.etchFile("etch-gc-retained");
@@ -169,9 +218,9 @@ public class EtchGcOnStartTest {
 		byte[] bytes = java.nio.file.Files.readAllBytes(backups[0].toPath());
 		File restore = new File(file.getParentFile(), "restore.etch");
 		java.nio.file.Files.copy(backups[0].toPath(), restore.toPath());
-		VenueServer restored = VenueServer.launch(config(restore.getAbsolutePath(), false));
-		try { assertEquals(Strings.create("before"), read(restored, "w/checkpoint")); }
-		finally { restored.close(); }
+		try (EtchStore restored = EtchStore.create(restore)) {
+			assertEquals(Strings.create("before"), stored(restored, "checkpoint"));
+		}
 		VenueServer reopened = VenueServer.launch(cfg);
 		try { assertEquals(Strings.create("after"), read(reopened, "w/checkpoint")); }
 		finally { reopened.close(); }
@@ -191,6 +240,15 @@ public class EtchGcOnStartTest {
 			Maps.of(Config.ETCH, Maps.of(GC, true))));
 	}
 
+	/**
+	 * A deleted profile's data is gone from the store once start-up collection
+	 * has run: the collecting start-up does not bring the account back from its
+	 * bootstrap declaration, and no byte of the profile is left in the collected
+	 * file. An account made again under the same name is not given the erased
+	 * account's bootstrap key at the next start-up, which is why that start-up
+	 * stays; the profile is made and deleted in one run, and made again in the
+	 * collecting one.
+	 */
 	@Test
 	public void deletedProfileLeavesCollectedStoreAndStaysDeletedOnRestart() throws Exception {
 		File file = TestTemp.etchFile("user-erasure-gc");
@@ -208,29 +266,25 @@ public class EtchGcOnStartTest {
 			did = engine.managedUserDID(id);
 			engine.getAuth().updateUser(id, row -> row.assoc(Fields.EMAIL, Strings.create(marker)));
 			engine.flush();
+			engine.deleteUser(engine.venueContext(), did);
 		} finally { venue.close(); }
+		// Deleting the profile leaves its bytes in the file until a collection.
 		assertTrue(new String(java.nio.file.Files.readAllBytes(file.toPath()),
 			java.nio.charset.StandardCharsets.ISO_8859_1).contains(marker));
-		VenueServer deleting = VenueServer.launch(cfg);
-		try { deleting.getEngine().deleteUser(deleting.getEngine().venueContext(), did); }
-		finally { deleting.close(); }
 		AMap<AString, ACell> gcConfig = cfg.assoc(Config.ETCH, Maps.of(GC, Maps.of(ON_START, true)));
 		VenueServer collected = VenueServer.launch(gcConfig);
 		File live;
 		try {
-			assertNull(collected.getEngine().getVenueState().users().user(did));
-			assertNull(collected.getEngine().getAuth().getUser(id));
-			assertThrows(covia.exception.AuthException.class, () -> collected.getEngine().admitUser(did));
+			Engine engine = collected.getEngine();
+			assertNull(engine.getVenueState().users().user(did));
+			assertNull(engine.getAuth().getUser(id));
+			assertThrows(covia.exception.AuthException.class, () -> engine.admitUser(did));
 			live = ((EtchStore) collected.getStore()).getFile();
+			engine.jobs().invokeInternal("v/ops/user/create", Maps.of("username", id),
+				engine.venueContext()).get(5, TimeUnit.SECONDS);
 		} finally { collected.close(); }
 		assertFalse(new String(java.nio.file.Files.readAllBytes(live.toPath()),
 			java.nio.charset.StandardCharsets.ISO_8859_1).contains(marker));
-		VenueServer recreated = VenueServer.launch(cfg);
-		try {
-			Engine engine = recreated.getEngine();
-			engine.jobs().invokeInternal("v/ops/user/create", Maps.of("username", id),
-				engine.venueContext()).get(5, TimeUnit.SECONDS);
-		} finally { recreated.close(); }
 		VenueServer restarted = VenueServer.launch(cfg);
 		try {
 			assertNotNull(restarted.getEngine().getVenueState().users().user(did));

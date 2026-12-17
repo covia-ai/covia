@@ -221,6 +221,12 @@ public class VenueGcOperationTest {
 			Maps.of("backupFile", "checkpoint.etch", "retainSuperseded", false)));
 	}
 
+	/**
+	 * An online cycle with no {@code retainSuperseded} input keeps a checkpoint
+	 * as {@code etch.gc.retainSuperseded} says, and the input overrides that
+	 * either way. Each case is a venue of its own: the choice shows only in a
+	 * completed cycle's result, and a venue completes one cycle per process.
+	 */
 	@Test
 	void onlineRetentionInheritsConfigAndCanBeOverridden() throws Exception {
 		for (Boolean override : new Boolean[] {null, Boolean.FALSE, Boolean.TRUE}) {

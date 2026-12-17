@@ -218,14 +218,16 @@ public class ModuleLoaderTest {
 
 	/**
 	 * A module replacing the built-in test adapter migrates its state at launch,
-	 * and the version it records survives a restart on the same Etch store. The
-	 * replaced built-in never registers on either start-up path, so it cannot
-	 * refuse the module's newer state; without the module, it does.
+	 * and a later start-up on the same Etch store finds the version it recorded
+	 * and the migrated state. The replaced built-in never registers on either
+	 * start-up path, {@code launch()} or {@code start()} with the default
+	 * adapters installed after, so it cannot refuse the module's newer state;
+	 * without the module, it does.
 	 */
 	@Test
-	public void testModuleReplacingBuiltInMigratesAcrossRestarts(@TempDir Path dir) throws Exception {
-		AMap<AString, ACell> withModule = Maps.of(Config.MODULES,
-			Vectors.of(Strings.create(buildVersionedTestModuleJar(dir).toString())));
+	public void testModuleReplacingBuiltInMigratesAcrossRestarts() throws Exception {
+		AMap<AString, ACell> withModule = Maps.of(Config.MODULES, Vectors.of(Strings.create(
+			buildVersionedTestModuleJar(TestTemp.dir("module-migration-jar")).toString())));
 		AKeyPair key = AKeyPair.generate();
 		String record = "users/did:test:versioned-scratch";
 		long builtIn = new covia.adapter.TestAdapter().stateVersion();
@@ -250,17 +252,12 @@ public class ModuleLoaderTest {
 				upgraded.close();
 			}
 
-			Engine restarted = TestEngine.application(store).mount(key, withModule).launch();
-			try {
-				assertEquals(builtIn + 1, restarted.getVenueState().adapterVersion("test"), "read back from the store");
-				assertEquals(migrated, restarted.adapterState("test").read(record));
-			} finally {
-				restarted.close();
-			}
 			Engine legacy = TestEngine.application(store).mount(key, withModule).start();
 			try {
 				Engine.installDefaultAdapters(legacy);
 				assertTrue(legacy.getAdapter("test").getClass().getClassLoader() instanceof ModuleClassLoader);
+				assertEquals(builtIn + 1, legacy.getVenueState().adapterVersion("test"), "read back from the store");
+				assertEquals(migrated, legacy.adapterState("test").read(record));
 			} finally {
 				legacy.close();
 			}
