@@ -5,9 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -321,41 +326,47 @@ public class SkillsLibraryTest {
 			"context_load", "context_unload", "skill_load", "more_tools",
 			"complete_task", "fail_task"));
 
+		// Each tool ref once, however many skills and templates name it.
+		Set<AString> toolRefs = new LinkedHashSet<>();
 		for (String name : shippedSkills()) {
 			Skills.ResolvedSkill skill = Skills.resolveRef(
 				engine, ctx, Strings.create("v/skills/" + name));
 			for (long i = 0; i < skill.toolOps().count(); i++) {
-				addProviderAlias(aliases, RT.ensureString(skill.toolOps().get(i)));
+				AString ref = RT.ensureString(skill.toolOps().get(i));
+				assertNotNull(ref, "skill '" + name + "' names a tool");
+				toolRefs.add(ref);
 			}
 		}
 
-		String[] templates = {"minimal", "skilled", "reader", "worker",
-			"analyst", "manager", "goaltree", "full", "admin"};
-		for (String template : templates) {
-			ACell meta = convex.core.util.JSON.parse(
-				readResource("/agent-templates/" + template + ".json"));
+		Map<String, ACell> templates = new LinkedHashMap<>();
+		for (String template : new String[] {"minimal", "skilled", "reader", "worker",
+				"analyst", "manager", "goaltree", "full", "admin"}) {
+			templates.put(template, convex.core.util.JSON.parse(
+				readResource("/agent-templates/" + template + ".json")));
+		}
+		for (ACell meta : templates.values()) {
 			AVector<ACell> tools = RT.ensureVector(
 				RT.getIn(meta, "agent", "config", "tools"));
 			if (tools != null) {
 				for (long i = 0; i < tools.count(); i++) {
 					AString ref = RT.ensureString(tools.get(i));
 					if (ref != null && ref.toString().startsWith("v/ops/")) {
-						addProviderAlias(aliases, ref);
+						toolRefs.add(ref);
 					}
 				}
 			}
 		}
+		for (AString ref : toolRefs) addProviderAlias(aliases, ref);
 
+		Pattern anyAlias = aliasPattern(aliases);
 		for (String name : shippedSkillNames()) {
-			assertNoProviderAlias("skill '" + name + "'", skillBody(name), aliases);
+			assertNoProviderAlias("skill '" + name + "'", skillBody(name), anyAlias);
 		}
-		for (String template : templates) {
-			ACell meta = convex.core.util.JSON.parse(
-				readResource("/agent-templates/" + template + ".json"));
+		for (Map.Entry<String, ACell> template : templates.entrySet()) {
 			AString prompt = RT.ensureString(
-				RT.getIn(meta, "agent", "config", "systemPrompt"));
+				RT.getIn(template.getValue(), "agent", "config", "systemPrompt"));
 			if (prompt != null) {
-				assertNoProviderAlias("template '" + template + "'", prompt.toString(), aliases);
+				assertNoProviderAlias("template '" + template.getKey() + "'", prompt.toString(), anyAlias);
 			}
 		}
 	}
@@ -375,13 +386,20 @@ public class SkillsLibraryTest {
 		if (alias.contains("_")) aliases.add(alias);
 	}
 
-	private static void assertNoProviderAlias(
-			String label, String prose, Set<String> aliases) {
+	/** Any of the aliases as a whole token: not part of a longer identifier. */
+	private static Pattern aliasPattern(Set<String> aliases) {
+		StringBuilder any = new StringBuilder();
 		for (String alias : aliases) {
-			Pattern token = Pattern.compile(
-				"(?<![A-Za-z0-9_-])" + Pattern.quote(alias) + "(?![A-Za-z0-9_-])");
-			assertFalse(token.matcher(prose).find(),
-				label + " hard-codes provider-facing tool alias '" + alias + "':\n" + prose);
+			if (!any.isEmpty()) any.append('|');
+			any.append(Pattern.quote(alias));
+		}
+		return Pattern.compile("(?<![A-Za-z0-9_-])(?:" + any + ")(?![A-Za-z0-9_-])");
+	}
+
+	private static void assertNoProviderAlias(String label, String prose, Pattern anyAlias) {
+		Matcher found = anyAlias.matcher(prose);
+		if (found.find()) {
+			fail(label + " hard-codes provider-facing tool alias '" + found.group() + "':\n" + prose);
 		}
 	}
 

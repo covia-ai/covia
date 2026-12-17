@@ -30,6 +30,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AString;
 import convex.core.data.Blob;
+import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -40,7 +41,9 @@ import convex.core.util.JSON;
 import covia.adapter.TestAdapter;
 import covia.api.Fields;
 import covia.grid.Job;
+import covia.test.IntegrationTest;
 import covia.venue.Config;
+import covia.venue.RequestContext;
 import covia.venue.TestEngine;
 import covia.venue.TestHTTP;
 import covia.venue.server.VenueServer;
@@ -108,12 +111,22 @@ public class MCPToolCallWaitTest {
 		return b.build();
 	}
 
-	/** A bearer a new key issues for itself. */
-	private String selfIssued() {
+	/** A signed-in caller: a new key's DID, the bearer it issues for itself, and its own MCP session. */
+	private record Caller(AString did, String bearer, String session) {}
+
+	/** A new signed-in caller, whose calls wait for an hour, so none ends at the ceiling. */
+	private Caller signIn() throws Exception {
 		AKeyPair key = AKeyPair.generate();
 		AString did = UCAN.toDIDKey(key.getAccountKey());
-		return JWT.signPublic(Maps.of(JWT.SUB, did, JWT.AUD, server.getEngine().getDIDString(),
+		String bearer = JWT.signPublic(Maps.of(JWT.SUB, did, JWT.AUD, server.getEngine().getDIDString(),
 			JWT.EXP, CVMLong.create(System.currentTimeMillis() / 1000 + 3600)), key).toString();
+		String own = http.send(post(INITIALIZE, "application/json", bearer, null), HttpResponse.BodyHandlers.ofString())
+			.headers().firstValue("Mcp-Session-Id").orElseThrow();
+		return new Caller(did, bearer, own);
+	}
+
+	private HttpRequest post(String body, String accept, Caller caller) {
+		return post(body, accept, caller.bearer(), caller.session());
 	}
 
 	private static String never(int id, String meta) {
@@ -127,6 +140,7 @@ public class MCPToolCallWaitTest {
 	}
 
 	@Test
+	@IntegrationTest // waits out the anonymous ceiling on wall time
 	public void pastTheCeilingTheCallerIsToldWhereTheResultWillBe() throws Exception {
 		HttpResponse<String> r = http.send(post(never(1, ""), "application/json"), HttpResponse.BodyHandlers.ofString());
 		ACell result = result(r.body());
@@ -152,6 +166,7 @@ public class MCPToolCallWaitTest {
 	}
 
 	@Test
+	@IntegrationTest // waits out the anonymous ceiling on wall time
 	public void anUnrecordedCallPastTheCeilingLeavesAJobToLookUp() throws Exception {
 		String gateName = "mcp-read-only-" + System.identityHashCode(this);
 		Job job;
@@ -177,21 +192,46 @@ public class MCPToolCallWaitTest {
 
 	@Test
 	public void aLongCallsProgressSaysWhatItIsDoing() throws Exception {
+		// The job holds until it is sent "done", which the caller sends once it has seen "step 2".
+		Caller caller = signIn();
 		String call = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"test_progress\","
 			+ "\"arguments\":{\"hold\":true},\"_meta\":{\"progressToken\":\"p5\"}}}";
-		HttpResponse<InputStream> r = http.send(post(call, "application/json, text/event-stream"),
+		HttpResponse<InputStream> r = http.send(post(call, "application/json, text/event-stream", caller),
 			HttpResponse.BodyHandlers.ofInputStream());
 		java.util.List<String> said = new java.util.ArrayList<>();
+		Job job = null;
+		String last = null;
 		try (BufferedReader in = new BufferedReader(new InputStreamReader(r.body(), StandardCharsets.UTF_8))) {
 			for (String line; (line = in.readLine()) != null;) {
-				if (!line.startsWith("data: ") || !line.contains("notifications/progress")) continue;
-				said.add(RT.getIn(JSON.parse(line.substring(6)), "params", "message").toString());
+				if (!line.startsWith("data: ")) continue;
+				last = line.substring(6);
+				if (!last.contains("notifications/progress")) continue;
+				said.add(RT.getIn(JSON.parse(last), "params", "message").toString());
+				if (job == null && said.contains("step 2")) {
+					job = finish(caller);
+				}
 			}
 		}
 		assertTrue(said.contains("step 2"), "the job's own progress message, not only that it still works: " + said);
+		ACell result = result(last);
+		assertFalse(CVMBool.TRUE.equals(RT.getIn(result, "isError")), "the call ends with its job's result: " + last);
+		assertEquals(job.getOutput(), RT.getIn(result, "structuredContent"), last);
+	}
+
+	/** Sends "done" to the caller's one job, which finishes it. */
+	private Job finish(Caller caller) {
+		RequestContext ctx = RequestContext.of(caller.did());
+		Index<Blob, ACell> jobs = server.getEngine().jobs().getJobs(ctx);
+		assertEquals(1, jobs.count(), "the call's job is the caller's only one");
+		Blob id = jobs.entryAt(0).getKey();
+		Job job = server.getEngine().jobs().getJob(id);
+		assertNotNull(job, "the call's job is running");
+		server.getEngine().jobs().deliverMessage(id, Maps.of(Fields.CONTENT, "done"), ctx);
+		return job;
 	}
 
 	@Test
+	@IntegrationTest // waits out the anonymous ceiling on wall time
 	public void aLongCallStreamsAndShowsItIsStillWorking() throws Exception {
 		HttpResponse<InputStream> r = http.send(post(never(2, ",\"_meta\":{\"progressToken\":\"p2\"}"),
 			"application/json, text/event-stream"), HttpResponse.BodyHandlers.ofInputStream());
@@ -214,13 +254,15 @@ public class MCPToolCallWaitTest {
 	public void cancellingACallEndsIt() throws Exception {
 		// The venue holds the call before it opens the call's stream with a first
 		// keep-alive, so once the response has begun there is a call to cancel.
-		HttpResponse<InputStream> r = http.send(post(never(3, ""), "application/json, text/event-stream"),
+		// A signed-in caller's call waits for an hour, so only the cancellation ends it.
+		Caller caller = signIn();
+		HttpResponse<InputStream> r = http.send(post(never(3, ""), "application/json, text/event-stream", caller),
 			HttpResponse.BodyHandlers.ofInputStream());
 		try (InputStream in = r.body()) {
 			assertTrue(r.headers().firstValue("Content-Type").orElse("").contains("text/event-stream"),
 				"a long call is answered as a stream");
 			http.send(post("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3}}",
-				"application/json"), HttpResponse.BodyHandlers.ofString());
+				"application/json", caller), HttpResponse.BodyHandlers.ofString());
 			String body = new String(in.readAllBytes(), StandardCharsets.UTF_8);
 			String data = body.lines().filter(l -> l.startsWith("data: ")).reduce((a, b) -> b).map(l -> l.substring(6)).orElse(body);
 			assertEquals("Cancelled", RT.getIn(result(data), "structuredContent", "message").toString(), body);
@@ -228,33 +270,43 @@ public class MCPToolCallWaitTest {
 	}
 
 	@Test
-	public void eachCallerHasALimitAndACallerThatLeavesFreesItsPlace() throws Exception {
-		// A signed-in caller's calls wait for an hour, so only leaving frees a place.
-		String bearer = selfIssued();
-		String own = http.send(post(INITIALIZE, "application/json", bearer, null), HttpResponse.BodyHandlers.ofString())
-			.headers().firstValue("Mcp-Session-Id").orElseThrow();
-
-		// Fill the caller's two places with calls the venue is holding as streams.
-		InputStream[] held = new InputStream[2];
-		for (int i = 0; i < 2; i++) {
-			HttpResponse<InputStream> r = http.send(post(never(10 + i, ""), "application/json, text/event-stream", bearer, own),
-				HttpResponse.BodyHandlers.ofInputStream());
-			assertTrue(streams(r), "the venue holds call " + i);
-			held[i] = r.body();
-		}
-		HttpResponse<String> over = http.send(post(never(12, ""), "application/json", bearer, own), HttpResponse.BodyHandlers.ofString());
+	public void eachCallerHasALimit() throws Exception {
+		// A signed-in caller's calls wait for an hour, so the places stay taken.
+		Caller caller = signIn();
+		InputStream[] held = fillPlaces(caller);
+		HttpResponse<String> over = http.send(post(never(12, ""), "application/json", caller), HttpResponse.BodyHandlers.ofString());
 		assertFalse(streams(over), "a third at once is refused");
 		assertFalse(over.body().isBlank(), "and told why");
+		for (InputStream in : held) in.close();
+	}
+
+	@Test
+	@IntegrationTest // the venue notices a caller has left only at a keep-alive on wall time
+	public void aCallerThatLeavesFreesItsPlace() throws Exception {
+		Caller caller = signIn();
+		InputStream[] held = fillPlaces(caller);
 
 		// Leave both: the venue notices at its next keep-alive and frees the places.
 		for (InputStream in : held) in.close();
 		HttpResponse<InputStream> admitted;
-		while (!streams(admitted = http.send(post(never(13, ""), "application/json, text/event-stream", bearer, own),
+		while (!streams(admitted = http.send(post(never(13, ""), "application/json, text/event-stream", caller),
 				HttpResponse.BodyHandlers.ofInputStream()))) {
 			String refusal = new String(admitted.body().readAllBytes(), StandardCharsets.UTF_8);
 			assertFalse(refusal.isBlank(), "refused only while its places are taken, and told why");
 		}
 		admitted.body().close();
+	}
+
+	/** Fills the caller's two places with calls the venue is holding as streams. */
+	private InputStream[] fillPlaces(Caller caller) throws Exception {
+		InputStream[] held = new InputStream[2];
+		for (int i = 0; i < 2; i++) {
+			HttpResponse<InputStream> r = http.send(post(never(10 + i, ""), "application/json, text/event-stream", caller),
+				HttpResponse.BodyHandlers.ofInputStream());
+			assertTrue(streams(r), "the venue holds call " + i);
+			held[i] = r.body();
+		}
+		return held;
 	}
 
 	/** Whether the venue is holding a call, answering it as a stream. */

@@ -123,7 +123,8 @@ class VenueMigrationEndToEndTest {
 		assertEquals(SEEDED_THROUGH, VenueState.CURRENT_VERSION, "seed the shapes the new venue version's step converts");
 		AKeyPair key = AKeyPair.generate();
 		CoviaApplication application = TestEngine.application();
-		Engine engine = application.mount(key, Maps.empty());
+		// No shutdown grace: the jobs left unfinished (a lost remote job, a parked chat) need not finish at close.
+		Engine engine = application.mount(key, Maps.of(Config.SHUTDOWN, Maps.of(Config.GRACE_MS, 0)));
 		try {
 			AString venueDID = engine.getDIDString();
 			VenueState seed = application.venue(key.getAccountKey());

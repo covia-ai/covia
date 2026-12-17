@@ -27,6 +27,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.test.IntegrationTest;
 
 class VenueProcessTest {
 
@@ -149,6 +150,7 @@ class VenueProcessTest {
 	}
 
 	@Test
+	@IntegrationTest // starts a real java process
 	void realJavaProcessSignalsReadiness() throws Exception {
 		// Windows keeps the child's jar pinned for a moment after the child has
 		// exited, so its files go where TestTemp clears them later, not @TempDir.
