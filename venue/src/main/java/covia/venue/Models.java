@@ -31,6 +31,8 @@ public final class Models {
 	public static final AString K_URL = Strings.intern("url");
 	/** Agent config: the provider key, or an {@code s/} reference to one. */
 	public static final AString K_API_KEY = Strings.intern("apiKey");
+	/** Agent config: inference options for each model call, over the model's own ({@code model.options}). */
+	public static final AString K_MODEL_OPTIONS = Strings.intern("modelOptions");
 	/** Agent config: provider-native request options, passed through as they are. */
 	public static final AString K_PROVIDER_OPTIONS = Strings.intern("providerOptions");
 

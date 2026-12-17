@@ -113,6 +113,18 @@ Sonnet's budget and capabilities. A fine-tune is normally published as its own
 model asset, but using its id as a caller override remains valid. Restrictions
 on either form belong in capabilities, not metadata.
 
+A session may run on a model of its own: its settings
+([AGENT_SESSIONS.md](./AGENT_SESSIONS.md)) may carry `llmOperation`, `model`,
+`url`, `apiKey`, `modelOptions`, `modelProfile` and `providerOptions`, composed
+over the agent's config as `agent:update` composes a change. A session that
+names a different `llmOperation` does not inherit the agent's `model`, `url`,
+`apiKey`, `providerOptions` or `modelProfile`, which were written for the
+agent's operation; the agent's `modelOptions`, `maxTokens`, `temperature`,
+`topP` and `cache` describe how it uses a model and still apply. Naming only a
+`model` keeps the agent's operation and all of its config. The session's
+cycles, queries, summaries and `agent:context` use the session's model, and
+the agent's other sessions keep the agent's.
+
 ## 4. Paths
 
 ### 4.1 The catalog: `v/models/<provider>/<id-path>`

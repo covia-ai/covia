@@ -11,6 +11,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - Sessions carry their own settings, applying in that session in place of the agent's: `agent:updateSession` changes them and `sessionConfig` on `agent_request` / `agent_chat` sets them when a session is created, both with the authority `agent:update` needs. The first is `accepts`, who may talk to the agent in that session and add to it, over A2A `contextId` too.
+- An agent session can run on a model of its own: `llmOperation`, `model` and the model's endpoint, key, options and profile are session settings too.
 - `GET /api/v1/assets?scope=own&expand=metadata` lists the caller's own assets with each one's metadata, as the venue catalogue listing does (#795).
 - Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
 - Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).

@@ -1082,7 +1082,7 @@ public class AgentAdapter extends AAdapter {
 			// Definition provides defaults; explicit params override. Everything
 			// goes into record.config — the single canonical config slot (#144).
 			if (defConfig != null) {
-				config = (config == null) ? defConfig : mergeConfigMaps(defConfig, config);
+				config = (config == null) ? defConfig : Agent.mergeConfig(defConfig, config);
 			}
 
 			// Store resolved asset ID in config for provenance (full DID URL)
@@ -1653,7 +1653,7 @@ public class AgentAdapter extends AAdapter {
 		// A fork copies its source's caps, unrestricted included, unless the
 		// override names others.
 		AMap<AString, ACell> forkConfig = storedCaps((overrideConfig == null) ? sourceConfig
-			: (sourceConfig != null ? mergeConfigMaps(sourceConfig, overrideConfig) : overrideConfig), false);
+			: (sourceConfig != null ? Agent.mergeConfig(sourceConfig, overrideConfig) : overrideConfig), false);
 		try {
 			validateComposedConfig(forkConfig);
 		} catch (InvalidInputException e) {
@@ -2219,7 +2219,8 @@ public class AgentAdapter extends AAdapter {
 			Fields.FRAMES, frames, Fields.LOADS, session.get(Fields.LOADS),
 			Agent.KEY_PENDING, messages);
 		AMap<AString, ACell> transitionInput = Maps.of(
-			Fields.AGENT_ID, query.target().agentId(), Agent.KEY_CONFIG, query.record().get(Agent.KEY_CONFIG),
+			Fields.AGENT_ID, query.target().agentId(),
+			Agent.KEY_CONFIG, Session.effectiveConfig(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
 			Agent.KEY_STATE, query.record().get(Agent.KEY_STATE),
 			Fields.MESSAGES, messages, Fields.SESSION, snapshot);
 
@@ -2521,7 +2522,7 @@ public class AgentAdapter extends AAdapter {
 		// the live transition does: in the harness's context, the controller's
 		// frame driving the agent's execution, as a cycle's is.
 		ContextInspectable.Inspection inspection = new ContextInspectable.Inspection(
-			recordConfig, state, session, inboxOf(input),
+			Session.effectiveConfig(recordConfig, session), state, session, inboxOf(input),
 			RT.ensureVector(RT.getIn(input, Fields.PENDING)),
 			RT.getIn(input, K_TASK));
 		return new Inspectable(inspectable, inspection, agentCtx);
@@ -3200,7 +3201,7 @@ public class AgentAdapter extends AAdapter {
 			boolean configuring = (changes != null) || (controller != null);
 			AMap<AString, ACell> committed = agent.update(current -> requireController(ctx, target, current, configuring),
 				controller, (changes == null) ? null : current -> {
-					AMap<AString, ACell> composed = storedCaps(mergeConfigMaps(current, changes), false);
+					AMap<AString, ACell> composed = storedCaps(Agent.mergeConfig(current, changes), false);
 					validateComposedConfig(composed);
 					return composed;
 				}, newState);
@@ -4862,9 +4863,11 @@ public class AgentAdapter extends AAdapter {
 						.assoc(Fields.SESSION_ID, pickedSession)
 						.assoc(Agent.KEY_IN_CYCLE, claim));
 				}
-				AMap<AString, ACell> agentConfig = agent.getConfig();
-				if (agentConfig != null) {
-					transitionInput = transitionInput.assoc(Agent.KEY_CONFIG, agentConfig);
+				// The config the cycle runs under: the agent's, with the picked
+				// session's own settings, such as its model, in their place.
+				AMap<AString, ACell> cycleConfig = Session.effectiveConfig(agent.getConfig(), pickedSessionRecord);
+				if (cycleConfig != null) {
+					transitionInput = transitionInput.assoc(Agent.KEY_CONFIG, cycleConfig);
 				}
 
 				// Does the transition adapter write its own turns live
@@ -6290,7 +6293,7 @@ public class AgentAdapter extends AAdapter {
 				AMap<AString, ACell> layer = resolveConfigValue(
 					(ACell) layers.get(i), ctx, resolving, depth + 1,
 					location + "[" + i + "]");
-				merged = mergeConfigMaps(merged, layer);
+				merged = Agent.mergeConfig(merged, layer);
 			}
 			return merged;
 		}
@@ -6351,7 +6354,7 @@ public class AgentAdapter extends AAdapter {
 				ACell existingState = config.get(Agent.KEY_STATE);
 				if (existingState instanceof AMap<?,?> em && incomingState instanceof AMap<?,?> im) {
 					config = config.assoc(Agent.KEY_STATE,
-						mergeConfigMaps((AMap<AString, ACell>) em, (AMap<AString, ACell>) im));
+						Agent.mergeConfig((AMap<AString, ACell>) em, (AMap<AString, ACell>) im));
 				} else {
 					config = config.assoc(Agent.KEY_STATE, incomingState);
 				}
@@ -6519,25 +6522,6 @@ public class AgentAdapter extends AAdapter {
 		}
 	}
 
-	/** Recursive later-wins merge used only for ordered config composition. */
-	@SuppressWarnings("unchecked")
-	private static AMap<AString, ACell> mergeConfigMaps(
-			AMap<AString, ACell> earlier, AMap<AString, ACell> later) {
-		if (earlier == null || earlier.isEmpty()) return (later != null) ? later : Maps.empty();
-		if (later == null || later.isEmpty()) return earlier;
-		AMap<AString, ACell> merged = earlier;
-		for (var entry : later.entrySet()) {
-			AString key = (AString) entry.getKey();
-			ACell incoming = entry.getValue();
-			ACell existing = merged.get(key);
-			if (existing instanceof AMap<?,?> em && incoming instanceof AMap<?,?> im) {
-				incoming = mergeConfigMaps(
-					(AMap<AString, ACell>) em, (AMap<AString, ACell>) im);
-			}
-			merged = merged.assoc(key, incoming);
-		}
-		return merged;
-	}
 
 	// ========== ID generation ==========
 
@@ -6633,6 +6617,10 @@ public class AgentAdapter extends AAdapter {
 		if (settings == null) return (loads == null) ? Agent.Mint.NONE : new Agent.Mint(loads, null, null);
 		String problem = Session.settingsProblem(settings, K_SESSION_CONFIG.toString());
 		if (problem != null) throw new InvalidInputException(problem);
+		// The config the session would run with is validated as agent:updateSession validates it.
+		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
+		if (agent != null) validateComposedConfig(Session.effectiveConfig(agent.getConfig(),
+			Maps.of(Fields.CONFIG, Session.withSettings(null, RT.ensureMap(settings)))));
 		return new Agent.Mint(loads, RT.ensureMap(settings),
 			controller -> requireController(ctx, target, controller, true));
 	}

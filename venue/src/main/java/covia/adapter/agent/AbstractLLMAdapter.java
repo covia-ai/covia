@@ -96,7 +96,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final AString K_API_KEY         = Models.K_API_KEY;
 	public static final AString K_CACHE           = Strings.intern("cache");
 	public static final AString K_PROVIDER_OPTIONS = Models.K_PROVIDER_OPTIONS;
-	public static final AString K_MODEL_OPTIONS = Strings.intern("modelOptions");
+	public static final AString K_MODEL_OPTIONS = Models.K_MODEL_OPTIONS;
 	public static final AString K_TOOLS           = Strings.intern("tools");
 	public static final AString K_RESPONSE_FORMAT = Strings.intern("responseFormat");
 	/** The JSON Schema in a {@code responseFormat} or an output declaration. */

@@ -324,6 +324,28 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		return RT.ensureString(RT.getIn(record, K_CONFIG, Fields.OPERATION));
 	}
 
+	/**
+	 * Agent config {@code later} composed over {@code earlier}: each key
+	 * {@code later} names replaces the earlier value, except that two maps
+	 * under one key are composed the same way, so {@code later} need state
+	 * only the nested keys it changes.
+	 */
+	@SuppressWarnings("unchecked")
+	public static AMap<AString, ACell> mergeConfig(AMap<AString, ACell> earlier, AMap<AString, ACell> later) {
+		if (earlier == null || earlier.isEmpty()) return (later != null) ? later : Maps.empty();
+		if (later == null || later.isEmpty()) return earlier;
+		AMap<AString, ACell> merged = earlier;
+		for (var entry : later.entrySet()) {
+			AString key = (AString) entry.getKey();
+			ACell incoming = entry.getValue();
+			if (merged.get(key) instanceof AMap<?, ?> em && incoming instanceof AMap<?, ?> im) {
+				incoming = mergeConfig((AMap<AString, ACell>) em, (AMap<AString, ACell>) im);
+			}
+			merged = merged.assoc(key, incoming);
+		}
+		return merged;
+	}
+
 	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> getConfig() {
 		AMap<AString, ACell> r = getRecord();

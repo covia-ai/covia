@@ -232,11 +232,15 @@ public final class Session extends ALatticeComponent<ACell>
 	/**
 	 * The settings a session may carry in place of its agent's config
 	 * ({@link #effectiveConfig}): agent config keys, each optional. Who may
-	 * add to the session ({@code accepts}) is the first.
+	 * add to the session ({@code accepts}), and the model it runs on: the LLM
+	 * operation, the model id, the endpoint and key, and the model's options
+	 * and profile.
 	 */
 	public static final java.util.SortedSet<String> SETTINGS =
-		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(
-			Fields.ACCEPTS.toString())));
+		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.stream.Stream.of(
+			Fields.ACCEPTS, Models.K_LLM_OPERATION, Models.K_MODEL, Models.K_URL, Models.K_API_KEY,
+			Models.K_MODEL_OPTIONS, Models.K_MODEL_PROFILE, Models.K_PROVIDER_OPTIONS)
+			.map(AString::toString).toList()));
 
 	/** Refusal of a session setting that is not one of {@link #SETTINGS}. */
 	public static final String UNKNOWN_SETTING = "'%s' is not a session setting%s; a session may set: %s";
@@ -258,9 +262,12 @@ public final class Session extends ALatticeComponent<ACell>
 	}
 
 	/**
-	 * The config that applies in session {@code session}: the agent's config
-	 * with each of the session's own settings in place of the agent's value.
-	 * An agent setting the session does not carry applies as it is.
+	 * The config that applies in session {@code session}: the session's own
+	 * settings composed over the agent's config as {@code agent:update}
+	 * composes a change ({@link Agent#mergeConfig}). An agent setting the
+	 * session does not carry applies as it is, except that a session naming
+	 * another LLM operation does not inherit what set up the agent's
+	 * ({@link Models#inheritedBy}).
 	 *
 	 * @param agentConfig the agent's config (may be null)
 	 * @param session the stored session (may be null)
@@ -269,9 +276,7 @@ public final class Session extends ALatticeComponent<ACell>
 	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session) {
 		AMap<AString, ACell> own = config(session);
 		if (own == null) return agentConfig;
-		AMap<AString, ACell> merged = (agentConfig != null) ? agentConfig : Maps.empty();
-		for (var entry : own.entrySet()) merged = merged.assoc(entry.getKey(), entry.getValue());
-		return merged;
+		return Agent.mergeConfig(Models.inheritedBy(agentConfig, own), own);
 	}
 
 	/**
