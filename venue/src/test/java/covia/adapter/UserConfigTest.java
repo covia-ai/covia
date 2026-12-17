@@ -28,6 +28,7 @@ import convex.auth.ucan.Capability;
 import convex.auth.ucan.UCAN;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
+import covia.venue.SettingsChange;
 import covia.venue.TestEngine;
 import covia.venue.TimeZones;
 
@@ -88,12 +89,12 @@ class UserConfigTest {
 		assertEquals(UserAdapter.UNKNOWN_SETTING.formatted("timezon", String.join(", ", UserAdapter.SETTINGS)),
 			assertThrows(Exception.class,
 				() -> run("update-config", Maps.of(Fields.SET, Maps.of("timezon", SYDNEY)), self)).getMessage());
-		assertEquals(UserAdapter.NULL_SETTING.formatted(Fields.TIMEZONE), assertThrows(Exception.class,
+		assertEquals(SettingsChange.NULL_SETTING.formatted(Fields.TIMEZONE), assertThrows(Exception.class,
 			() -> run("set-config", Maps.of(Fields.CONFIG, Maps.of(Fields.TIMEZONE, null)), self)).getMessage());
-		assertEquals(UserAdapter.SET_AND_REMOVED.formatted(Fields.TIMEZONE), assertThrows(Exception.class,
+		assertEquals(SettingsChange.SET_AND_REMOVED.formatted(Fields.TIMEZONE), assertThrows(Exception.class,
 			() -> run("update-config", Maps.of(Fields.SET, Maps.of(Fields.TIMEZONE, SYDNEY),
 				Fields.REMOVE, Vectors.of(Fields.TIMEZONE)), self)).getMessage());
-		assertEquals(UserAdapter.CONFIG_CHANGE_REQUIRED, assertThrows(Exception.class,
+		assertEquals(SettingsChange.CHANGE_REQUIRED, assertThrows(Exception.class,
 			() -> run("update-config", Maps.empty(), self)).getMessage());
 		assertEquals(Maps.empty(), engine.getVenueState().users().user(alice).config(), "nothing was changed");
 	}

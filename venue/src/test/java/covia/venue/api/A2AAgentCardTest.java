@@ -407,7 +407,7 @@ public class A2AAgentCardTest {
 		Job opened = client.invokeAndWait(Strings.create("v/ops/agent/update-session"), Maps.of(
 				Fields.AGENT_ID, Strings.create("Desk"),
 				Fields.SESSION_ID, Strings.create(task.contextId()),
-				Fields.CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(bobDid, didOf(carolKp)))));
+				Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(bobDid, didOf(carolKp)))));
 		assertEquals(Status.COMPLETE, opened.getStatus(), "update-session: " + opened.getErrorMessage());
 		Message inSession = Message.builder()
 				.role(Message.Role.ROLE_USER)

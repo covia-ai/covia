@@ -558,7 +558,7 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	}
 
 	/**
-	 * Applies {@code changes} to session {@code sid}'s own settings, in one
+	 * Applies {@code change} to session {@code sid}'s own settings, in one
 	 * transaction with {@code check} on the agent's controller as the record
 	 * holds it then, so a change of controller is never bypassed. The check
 	 * comes first, so a caller it refuses learns nothing of the session.
@@ -567,12 +567,12 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @return the session's settings after the change, empty when it has none; null when the agent or session does not exist
 	 */
 	public AMap<AString, ACell> updateSessionSettings(Blob sid, java.util.function.Consumer<AString> check,
-			AMap<AString, ACell> changes) {
+			SettingsChange change) {
 		return Records.ifPresent(this, () -> transact(draft -> {
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return null;
 			check.accept(draft.getController());
 			if (draft.sessions().get(sid) == null) return null;
-			return draft.session(sid).updateConfig(changes);
+			return draft.session(sid).updateConfig(change);
 		}), null);
 	}
 

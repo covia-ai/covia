@@ -29,6 +29,7 @@ import covia.exception.UnsupportedException;
 import covia.lattice.Covia;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
+import covia.venue.SettingsChange;
 import covia.venue.User;
 import covia.venue.UserExports;
 import covia.venue.Users;
@@ -438,11 +439,7 @@ public class UserAdapter extends AAdapter {
 	public static final java.util.SortedSet<String> SETTINGS =
 		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(Fields.TIMEZONE.toString())));
 	public static final String UNKNOWN_SETTING = "'%s' is not a user setting; a user may set: %s";
-	public static final String CONFIG_CHANGE_REQUIRED = "Give set, remove or both";
-	public static final String SET_AND_REMOVED = "'%s' is both set and removed";
 	public static final String SETTINGS_NOT_A_MAP = "%s must be an object of settings";
-	public static final String REMOVE_NOT_A_LIST = "remove must be a list of setting names";
-	public static final String NULL_SETTING = "'%s' is null: to clear a setting, name it in remove";
 
 	/** Where a user's settings are named as a resource: {@code <did>/config}, a setting {@code <did>/config/<key>}. */
 	private static final String CONFIG_RESOURCE = "/config";
@@ -455,33 +452,14 @@ public class UserAdapter extends AAdapter {
 	 */
 	private ACell updateConfig(RequestContext ctx, ACell input) {
 		AString did = requireDID(targetDID(ctx, input));
-		AMap<AString, ACell> set = settings(RT.getIn(input, Fields.SET), Fields.SET.toString());
-		ACell removeCell = RT.getIn(input, Fields.REMOVE);
-		AVector<ACell> remove = RT.ensureVector(removeCell);
-		if (removeCell != null && remove == null) throw new InvalidInputException(REMOVE_NOT_A_LIST);
-		if (set == null && remove == null) throw new InvalidInputException(CONFIG_CHANGE_REQUIRED);
-		java.util.List<AString> removed = new java.util.ArrayList<>();
-		if (remove != null) for (ACell key : remove) {
-			AString name = RT.ensureString(key);
-			if (name == null) throw new InvalidInputException(REMOVE_NOT_A_LIST);
-			requireSetting(name);
-			if (set != null && set.containsKey(name)) throw new InvalidInputException(SET_AND_REMOVED.formatted(name));
-			removed.add(name);
-		}
+		SettingsChange change = SettingsChange.of(input,
+			set -> settingsProblem(set, Fields.SET.toString()), UserAdapter::settingProblem);
 		if (!engine.hasVenueAuthority(ctx, USERS_RESOURCE, Abilities.ADMIN_USER_CONFIG)) {
-			java.util.List<AString> keys = new java.util.ArrayList<>(removed);
-			if (set != null) keys.addAll(set.keySet());
-			for (AString key : keys) {
+			for (AString key : change.names()) {
 				engine.requireAuthority(ctx, Strings.create(did + CONFIG_RESOURCE + "/" + key), Abilities.USER_CONFIG);
 			}
 		}
-		AMap<AString, ACell> sets = set;
-		return changeConfig(did, before -> {
-			AMap<AString, ACell> after = before;
-			for (AString key : removed) after = after.dissoc(key);
-			if (sets != null) for (var entry : sets.entrySet()) after = after.assoc(entry.getKey(), entry.getValue());
-			return after;
-		});
+		return changeConfig(did, change::applyTo);
 	}
 
 	/**
@@ -491,8 +469,11 @@ public class UserAdapter extends AAdapter {
 	 */
 	private ACell setConfig(RequestContext ctx, ACell input) {
 		AString did = requireDID(targetDID(ctx, input));
-		AMap<AString, ACell> config = settings(RT.getIn(input, Fields.CONFIG), Fields.CONFIG.toString());
-		if (config == null) throw new InvalidInputException(REQUIRED.formatted(Fields.CONFIG));
+		ACell given = RT.getIn(input, Fields.CONFIG);
+		if (given == null) throw new InvalidInputException(REQUIRED.formatted(Fields.CONFIG));
+		String problem = settingsProblem(given, Fields.CONFIG.toString());
+		if (problem != null) throw new InvalidInputException(problem);
+		AMap<AString, ACell> config = RT.ensureMap(given);
 		if (!engine.hasVenueAuthority(ctx, USERS_RESOURCE, Abilities.ADMIN_USER_CONFIG)) {
 			engine.requireAuthority(ctx, Strings.create(did + CONFIG_RESOURCE), Abilities.USER_CONFIG);
 		}
@@ -508,28 +489,26 @@ public class UserAdapter extends AAdapter {
 		return Maps.of(Fields.DID, did, Fields.CONFIG, after);
 	}
 
-	/** The settings {@code value} gives, checked; null when it is absent. */
-	private static AMap<AString, ACell> settings(ACell value, String field) {
-		if (value == null) return null;
-		AMap<AString, ACell> settings = RT.ensureMap(value);
-		if (settings == null) throw new InvalidInputException(SETTINGS_NOT_A_MAP.formatted(field));
+	/** What is wrong with the settings {@code value} gives in {@code field}, or null when they are well-formed. */
+	private static String settingsProblem(ACell value, String field) {
+		if (!(value instanceof AMap<?, ?> settings)) return SETTINGS_NOT_A_MAP.formatted(field);
 		for (var entry : settings.entrySet()) {
 			AString key = RT.ensureString(entry.getKey());
-			if (key == null) throw new InvalidInputException(SETTINGS_NOT_A_MAP.formatted(field));
-			requireSetting(key);
-			if (entry.getValue() == null) throw new InvalidInputException(NULL_SETTING.formatted(key));
+			if (key == null) return SETTINGS_NOT_A_MAP.formatted(field);
+			String problem = settingProblem(key);
+			if (problem != null) return problem;
+			if (entry.getValue() == null) return SettingsChange.NULL_SETTING.formatted(key);
 			if (Fields.TIMEZONE.equals(key)) {
-				String problem = covia.venue.TimeZones.problem(entry.getValue());
-				if (problem != null) throw new InvalidInputException(problem);
+				problem = covia.venue.TimeZones.problem(entry.getValue());
+				if (problem != null) return problem;
 			}
 		}
-		return settings;
+		return null;
 	}
 
-	private static void requireSetting(AString key) {
-		if (!SETTINGS.contains(key.toString())) {
-			throw new InvalidInputException(UNKNOWN_SETTING.formatted(key, String.join(", ", SETTINGS)));
-		}
+	/** Null when {@code key} names a user setting, else the reason it does not. */
+	private static String settingProblem(AString key) {
+		return SETTINGS.contains(key.toString()) ? null : UNKNOWN_SETTING.formatted(key, String.join(", ", SETTINGS));
 	}
 
 	/** A user's entry; {@code withMeta} adds the venue's activity times for them, for an operator. */

@@ -26,7 +26,7 @@ public class SessionSettingsTest {
 		Fields.OPERATION, "v/test/ops/echo", Fields.ACCEPTS, "anyone");
 
 	@Test
-	public void sessionSettingsStandForTheAgentsAndNullRemovesThem() {
+	public void sessionSettingsStandForTheAgentsAndRemovingOneRestoresIt() {
 		AMap<AString, ACell> bare = Session.newSession(Strings.create("did:key:zStarter"), null, null, CVMLong.ZERO);
 		assertNull(Session.config(bare));
 		assertSame(AGENT, Session.effectiveConfig(AGENT, bare), "no settings: the agent's config itself");
@@ -36,9 +36,11 @@ public class SessionSettingsTest {
 		assertEquals(Strings.create("owner"), effective.get(Fields.ACCEPTS));
 		assertEquals(AGENT.get(Fields.OPERATION), effective.get(Fields.OPERATION));
 
-		AMap<AString, ACell> removed = Session.withSettings(Session.config(own), Maps.of(Fields.ACCEPTS, null));
-		assertTrue(removed.isEmpty(), "null removes a setting, so the agent's applies again");
+		AMap<AString, ACell> removed = new SettingsChange(Maps.empty(), java.util.List.of(Fields.ACCEPTS)).applyTo(Session.config(own));
+		assertTrue(removed.isEmpty(), "removing a setting lets the agent's apply again");
 		assertEquals(Maps.of(Fields.ACCEPTS, "venue"),
-			Session.withSettings(Session.config(own), Maps.of(Fields.ACCEPTS, "venue")));
+			new SettingsChange(Maps.of(Fields.ACCEPTS, "venue"), java.util.List.of()).applyTo(Session.config(own)));
+		assertEquals(SettingsChange.NULL_SETTING.formatted(Fields.ACCEPTS),
+			Session.settingsProblem(Maps.of(Fields.ACCEPTS, null), "sessionConfig"), "null is not a setting's value");
 	}
 }

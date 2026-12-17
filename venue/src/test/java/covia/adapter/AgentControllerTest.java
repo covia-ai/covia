@@ -281,7 +281,7 @@ public class AgentControllerTest {
 
 	private Job updateSession(String address, Blob sid, AMap<AString, ACell> config, RequestContext ctx) {
 		return run("v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address,
-			Fields.SESSION_ID, Strings.create(sid.toHexString()), Fields.CONFIG, config), ctx);
+			Fields.SESSION_ID, Strings.create(sid.toHexString()), Fields.SET, config), ctx);
 	}
 
 	/**

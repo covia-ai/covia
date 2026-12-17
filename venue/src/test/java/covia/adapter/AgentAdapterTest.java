@@ -38,6 +38,7 @@ import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Admission;
+import covia.venue.SettingsChange;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
 import covia.venue.Engine;
@@ -381,10 +382,10 @@ public class AgentAdapterTest {
 			"carol has sessions of her own");
 	}
 
-	/** Sets session {@code sid}'s own settings as {@code caller}; returns the Job, finished. */
-	private Job updateSession(RequestContext caller, AString address, Blob sid, AMap<AString, ACell> config) {
-		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address,
-			Fields.SESSION_ID, Strings.create(sid.toHexString()), Fields.CONFIG, config), caller);
+	/** Changes session {@code sid}'s own settings as {@code caller}, by {@code set} and {@code remove}; returns the Job, finished. */
+	private Job updateSession(RequestContext caller, AString address, Blob sid, AMap<AString, ACell> change) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", change.assoc(Fields.AGENT_ID, address)
+			.assoc(Fields.SESSION_ID, Strings.create(sid.toHexString())), caller);
 		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
 		return job;
 	}
@@ -420,19 +421,19 @@ public class AgentAdapterTest {
 
 		// Only who may change the agent's config sets a session's accepts.
 		Blob bobs = sessionStartedBy(bob, address);
-		assertEquals(Status.FAILED, updateSession(bob, address, bobs, Maps.of(Fields.ACCEPTS, "anyone")).getStatus(),
+		assertEquals(Status.FAILED, updateSession(bob, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, "anyone"))).getStatus(),
 			"a party may not open its session");
 		assertEquals(Engine.NOT_CONTROLLERS.formatted(address, ALICE_DID), engine.jobs().invokeOperation("v/ops/agent/request",
 			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "x"),
 				AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, "anyone")), bob).getErrorMessage(),
 			"nor create one open");
-		Job set = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, Vectors.of(BOB_DID, daveDID)));
+		Job set = updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(BOB_DID, daveDID))));
 		assertEquals(Status.COMPLETE, set.getStatus(), set.getErrorMessage());
 		assertEquals(Vectors.of(BOB_DID, daveDID), RT.getIn(set.awaitResult(), Fields.CONFIG, Fields.ACCEPTS));
 		assertEquals(Status.COMPLETE, inSession("request", dave, address, bobs).getStatus(), "the owner opened bob's session to dave");
 
 		// It replaces the session's parties, so it may leave out the one who started it.
-		Job narrowed = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID)));
+		Job narrowed = updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID))));
 		assertEquals(Status.COMPLETE, narrowed.getStatus(), narrowed.getErrorMessage());
 		assertEquals(Status.FAILED, inSession("request", bob, address, bobs).getStatus(), "bob's session is closed to him");
 		assertFalse(engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("shared-session"))
@@ -440,7 +441,7 @@ public class AgentAdapterTest {
 		assertEquals(Status.COMPLETE, inSession("request", alice, address, bobs).getStatus(), "never to the owner");
 
 		// Removing it brings back the agent's admission and the session's parties.
-		Job cleared = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, null));
+		Job cleared = updateSession(alice, address, bobs, Maps.of(Fields.REMOVE, Vectors.of(Fields.ACCEPTS)));
 		assertEquals(Status.COMPLETE, cleared.getStatus(), cleared.getErrorMessage());
 		assertTrue(((AMap<?, ?>) RT.getIn(cleared.awaitResult(), Fields.CONFIG)).isEmpty());
 		assertEquals(Status.FAILED, inSession("request", dave, address, bobs).getStatus());
@@ -451,9 +452,20 @@ public class AgentAdapterTest {
 			Fields.AGENT_ID, address, Fields.SESSION_ID, Strings.create(bobs.toHexString()), Fields.INPUT, Maps.of("ask", "x"),
 			AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, "anyone")), alice).getErrorMessage());
 		assertEquals(Session.UNKNOWN_SETTING.formatted("acepts", covia.utils.NearestNames.hint("acepts", Session.SETTINGS),
-			String.join(", ", Session.SETTINGS)), updateSession(alice, address, bobs, Maps.of("acepts", "anyone")).getErrorMessage());
-		assertEquals("config.accepts " + Admission.problem(Strings.create("everyone")),
-			updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, "everyone")).getErrorMessage());
+			String.join(", ", Session.SETTINGS)), updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of("acepts", "anyone"))).getErrorMessage());
+		assertEquals("set.accepts " + Admission.problem(Strings.create("everyone")),
+			updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, "everyone"))).getErrorMessage());
+		assertEquals(SettingsChange.NULL_SETTING.formatted(Fields.ACCEPTS),
+			updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, null))).getErrorMessage(),
+			"a setting is cleared only by naming it in remove");
+		assertEquals(Session.UNKNOWN_SETTING.formatted("acepts", covia.utils.NearestNames.hint("acepts", Session.SETTINGS),
+			String.join(", ", Session.SETTINGS)),
+			updateSession(alice, address, bobs, Maps.of(Fields.REMOVE, Vectors.of("acepts"))).getErrorMessage());
+		assertEquals(SettingsChange.SET_AND_REMOVED.formatted(Fields.ACCEPTS), updateSession(alice, address, bobs,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, "anyone"), Fields.REMOVE, Vectors.of(Fields.ACCEPTS))).getErrorMessage());
+		assertEquals(SettingsChange.CHANGE_REQUIRED,
+			updateSession(alice, address, bobs, Maps.of(Fields.CONFIG, Maps.of(Fields.ACCEPTS, "anyone"))).getErrorMessage(),
+			"config is not a change");
 	}
 
 	/**

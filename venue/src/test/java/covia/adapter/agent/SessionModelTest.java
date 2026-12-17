@@ -13,6 +13,7 @@ import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import covia.adapter.AgentAdapter;
 import covia.adapter.TestAdapter;
@@ -76,9 +77,10 @@ public class SessionModelTest {
 		return RT.ensureMap(inferences.get(0));
 	}
 
-	private Job updateSession(Blob sid, AMap<AString, ACell> settings) {
-		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, AGENT,
-			Fields.SESSION_ID, sid.toHexString(), Fields.CONFIG, settings), owner);
+	/** Changes session {@code sid}'s own settings by {@code set} and {@code remove}; returns the Job, finished. */
+	private Job updateSession(Blob sid, AMap<AString, ACell> change) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", change.assoc(Fields.AGENT_ID, AGENT)
+			.assoc(Fields.SESSION_ID, Strings.create(sid.toHexString())), owner);
 		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
 		return job;
 	}
@@ -92,7 +94,8 @@ public class SessionModelTest {
 		assertEquals(Strings.create("agent-model"), chatIn(plain).get(Models.K_MODEL), "the other session keeps the agent's");
 
 		// Another operation: the agent's model, written for its own, does not follow.
-		Job switched = updateSession(own, Maps.of(Models.K_LLM_OPERATION, OTHER_LLM, Models.K_MODEL, null));
+		Job switched = updateSession(own, Maps.of(Fields.SET, Maps.of(Models.K_LLM_OPERATION, OTHER_LLM),
+			Fields.REMOVE, Vectors.of(Models.K_MODEL)));
 		assertEquals(Status.COMPLETE, switched.getStatus(), switched.getErrorMessage());
 		AMap<AString, ACell> inference = chatIn(own);
 		assertEquals(OTHER_LLM, inference.get(Fields.OP));
@@ -102,7 +105,7 @@ public class SessionModelTest {
 		assertEquals(OTHER_LLM, rendered.get(Models.K_LLM_OPERATION), "the cached prompt was rendered again for it");
 
 		// Removing it brings back the agent's.
-		assertEquals(Status.COMPLETE, updateSession(own, Maps.of(Models.K_LLM_OPERATION, null)).getStatus());
+		assertEquals(Status.COMPLETE, updateSession(own, Maps.of(Fields.REMOVE, Vectors.of(Models.K_LLM_OPERATION))).getStatus());
 		inference = chatIn(own);
 		assertEquals(Strings.create("v/test/ops/llm"), inference.get(Fields.OP));
 		assertEquals(Strings.create("agent-model"), inference.get(Models.K_MODEL));
@@ -141,9 +144,9 @@ public class SessionModelTest {
 		Blob unresolved = newSession(null);
 		Blob unavailable = newSession(null);
 		assertEquals(Status.COMPLETE, updateSession(unresolved,
-			Maps.of(Models.K_LLM_OPERATION, "v/test/ops/no-such-llm")).getStatus());
+			Maps.of(Fields.SET, Maps.of(Models.K_LLM_OPERATION, "v/test/ops/no-such-llm"))).getStatus());
 		assertEquals(Status.COMPLETE, updateSession(unavailable,
-			Maps.of(Models.K_LLM_OPERATION, OTHER_LLM, Models.K_MODEL, "unavailable")).getStatus());
+			Maps.of(Fields.SET, Maps.of(Models.K_LLM_OPERATION, OTHER_LLM, Models.K_MODEL, "unavailable"))).getStatus());
 		for (Blob broken : new Blob[] {unresolved, unavailable}) {
 			long cycles = agent().getTimeline().count();
 			Job failed = chatJob(broken);
@@ -226,10 +229,10 @@ public class SessionModelTest {
 			+ refused.getErrorMessage());
 
 		Blob own = newSession(null);
-		Job later = updateSession(own, Maps.of(Models.K_LLM_OPERATION, 42));
+		Job later = updateSession(own, Maps.of(Fields.SET, Maps.of(Models.K_LLM_OPERATION, 42)));
 		assertTrue(later.getErrorMessage().contains("llmOperation"), "and later: " + later.getErrorMessage());
 		assertEquals(Session.UNKNOWN_SETTING.formatted("caps", covia.utils.NearestNames.hint("caps", Session.SETTINGS),
-			String.join(", ", Session.SETTINGS)), updateSession(own, Maps.of("caps", "unrestricted")).getErrorMessage(),
+			String.join(", ", Session.SETTINGS)), updateSession(own, Maps.of(Fields.SET, Maps.of("caps", "unrestricted"))).getErrorMessage(),
 			"a session cannot widen what the agent may do");
 	}
 }

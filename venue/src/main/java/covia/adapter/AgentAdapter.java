@@ -67,6 +67,7 @@ import covia.venue.Admission;
 import covia.venue.Agent;
 import covia.venue.AgentAddress;
 import covia.venue.Session;
+import covia.venue.SettingsChange;
 import covia.venue.Task;
 import covia.venue.AgentEvents;
 import covia.api.Abilities;
@@ -3357,8 +3358,8 @@ public class AgentAdapter extends AAdapter {
 
 	/**
 	 * Changes a session's own settings ({@link Session#SETTINGS}), which apply
-	 * in that session in place of the agent's config: each given replaces the
-	 * session's value and a null removes it. Needs what changing the agent's
+	 * in that session in place of the agent's config: {@code set} replaces
+	 * each setting it gives and {@code remove} clears those it names. Needs what changing the agent's
 	 * config needs ({@link #requireController}), checked against the
 	 * controller the record holds as the change is made. The config the
 	 * session would then run with is validated, and warned about, as
@@ -3371,17 +3372,20 @@ public class AgentAdapter extends AAdapter {
 		if (given == null) { job.fail("sessionId is required"); return; }
 		Blob sid = parseId(given);
 		if (sid == null) { job.fail("Invalid sessionId format: " + given); return; }
-		ACell changesCell = RT.getIn(input, Fields.CONFIG);
-		if (changesCell == null) { job.fail(REQUIRED_FIELD.formatted(Fields.CONFIG)); return; }
-		String problem = Session.settingsProblem(changesCell, Fields.CONFIG.toString());
-		if (problem != null) { job.fail(new InvalidInputException(problem)); return; }
-		AMap<AString, ACell> changes = RT.ensureMap(changesCell);
+		SettingsChange change;
+		try {
+			change = SettingsChange.of(input, set -> Session.settingsProblem(set, Fields.SET.toString()),
+				Session::settingProblem);
+		} catch (InvalidInputException e) {
+			job.fail(e);
+			return;
+		}
 
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
 		// Checked again as the change is made; first here, so a refused caller learns nothing of the session.
 		requireController(ctx, target, agent.getController(), true);
-		if (externalAgents().isExternal(agent) && Models.setsModel(Session.withSettings(null, changes))) {
+		if (externalAgents().isExternal(agent) && Models.setsModel(change.set())) {
 			job.fail(new InvalidInputException(EXTERNAL_MODEL_SETTING.formatted(target.address())));
 			return;
 		}
@@ -3389,7 +3393,7 @@ public class AgentAdapter extends AAdapter {
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
 		AMap<AString, ACell> projected = Session.effectiveConfig(agent.getConfig(),
-			RT.ensureMap(stored).assoc(Fields.CONFIG, Session.withSettings(Session.config(stored), changes)));
+			RT.ensureMap(stored).assoc(Fields.CONFIG, change.applyTo(Session.config(stored))));
 		try {
 			if (projected != null) validateComposedConfig(projected);
 		} catch (InvalidInputException e) {
@@ -3398,7 +3402,7 @@ public class AgentAdapter extends AAdapter {
 		}
 
 		AMap<AString, ACell> settings = agent.updateSessionSettings(sid,
-			controller -> requireController(ctx, target, controller, true), changes);
+			controller -> requireController(ctx, target, controller, true), change);
 		if (settings == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
 
 		AMap<AString, ACell> result = Maps.of(Fields.SESSION_ID, sid, Fields.CONFIG, settings);
@@ -6633,7 +6637,7 @@ public class AgentAdapter extends AAdapter {
 		// The config the session would run with is validated as agent:updateSession validates it.
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
 		if (agent != null) validateComposedConfig(Session.effectiveConfig(agent.getConfig(),
-			Maps.of(Fields.CONFIG, Session.withSettings(null, RT.ensureMap(settings)))));
+			Maps.of(Fields.CONFIG, settings)));
 		return new Agent.Mint(loads, RT.ensureMap(settings),
 			controller -> requireController(ctx, target, controller, true));
 	}

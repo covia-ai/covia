@@ -122,7 +122,7 @@ class AgentFacetTest {
     /** Opens session {@code sid}, which the owner started, to {@code other} as well. */
     private void openTo(RequestContext other, ACell sid) throws Exception {
         run("update-session", target().assoc(Fields.SESSION_ID, sid)
-            .assoc(Fields.CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(ctx.getUserDID(), other.getUserDID()))));
+            .assoc(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(ctx.getUserDID(), other.getUserDID()))));
     }
 
     /** Its backend chooses the model, so a session of an external agent may not set one. */
@@ -130,7 +130,7 @@ class AgentFacetTest {
         create();
         ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
         Job refused = invoke("update-session", target().assoc(Fields.SESSION_ID, sid)
-            .assoc(Fields.CONFIG, Maps.of(covia.venue.Models.K_MODEL, "claude-opus-5-5")));
+            .assoc(Fields.SET, Maps.of(covia.venue.Models.K_MODEL, "claude-opus-5-5")));
         assertThrows(covia.exception.JobFailedException.class, () -> refused.awaitResult(5000));
         assertEquals(AgentAdapter.EXTERNAL_MODEL_SETTING.formatted(ctx.getUserDID() + "/g/external"),
             refused.getErrorMessage());

@@ -281,48 +281,43 @@ public final class Session extends ALatticeComponent<ACell>
 	/**
 	 * What is wrong with session settings given as {@code field}, or null when
 	 * they are well-formed: a map whose keys are {@link #SETTINGS}, each value
-	 * valid for its setting or null, which removes the setting.
+	 * valid for its setting. A setting is cleared by naming it in a
+	 * {@link SettingsChange}'s {@code remove}, so null is not a value.
 	 */
 	public static String settingsProblem(ACell settings, String field) {
 		if (!(settings instanceof AMap<?, ?> map)) return SETTINGS_NOT_A_MAP.formatted(field);
 		for (var entry : map.entrySet()) {
-			String key = RT.str(entry.getKey()).toString();
-			if (!SETTINGS.contains(key)) {
-				return UNKNOWN_SETTING.formatted(key, covia.utils.NearestNames.hint(key, SETTINGS), String.join(", ", SETTINGS));
-			}
+			AString name = RT.str(entry.getKey());
+			String problem = settingProblem(name);
+			if (problem != null) return problem;
+			String key = name.toString();
 			ACell value = entry.getValue();
-			if (value != null && Fields.ACCEPTS.toString().equals(key)) {
-				String problem = Admission.problem(value);
+			if (value == null) return SettingsChange.NULL_SETTING.formatted(key);
+			if (Fields.ACCEPTS.toString().equals(key)) {
+				problem = Admission.problem(value);
 				if (problem != null) return field + "." + key + " " + problem;
 			}
 		}
 		return null;
 	}
 
-	/**
-	 * Settings {@code current} with {@code changes} applied: each setting
-	 * given replaces the session's own, and a null one removes it, so the
-	 * agent's applies again.
-	 */
-	public static AMap<AString, ACell> withSettings(AMap<AString, ACell> current, AMap<AString, ACell> changes) {
-		AMap<AString, ACell> settings = (current != null) ? current : Maps.empty();
-		if (changes == null) return settings;
-		for (var entry : changes.entrySet()) {
-			settings = (entry.getValue() == null)
-				? settings.dissoc(entry.getKey()) : settings.assoc(entry.getKey(), entry.getValue());
-		}
-		return settings;
+	/** Null when {@code name} is one of {@link #SETTINGS}, else the reason it is not. */
+	public static String settingProblem(AString name) {
+		String key = name.toString();
+		if (SETTINGS.contains(key)) return null;
+		return UNKNOWN_SETTING.formatted(key, covia.utils.NearestNames.hint(key, SETTINGS), String.join(", ", SETTINGS));
 	}
 
 	/**
-	 * Applies {@code changes} to the session's own settings ({@link #withSettings}).
+	 * Applies {@code change} to the session's own settings: a setting cleared
+	 * leaves the agent's to apply again.
 	 *
 	 * @return the session's settings after the change, empty when it has none; null when the session does not exist
 	 */
-	AMap<AString, ACell> updateConfig(AMap<AString, ACell> changes) {
+	AMap<AString, ACell> updateConfig(SettingsChange change) {
 		AMap<AString, ACell>[] after = new AMap[1];
 		boolean found = update(session -> {
-			AMap<AString, ACell> settings = withSettings(config(session), changes);
+			AMap<AString, ACell> settings = change.applyTo(config(session));
 			after[0] = settings;
 			return settings.isEmpty() ? session.dissoc(Fields.CONFIG) : session.assoc(Fields.CONFIG, settings);
 		});
@@ -601,8 +596,7 @@ public final class Session extends ALatticeComponent<ACell>
 			K_PENDING, Vectors.empty(),
 			K_FRAMES,  Vectors.of(rootFrame),
 			K_META,	meta);
-		AMap<AString, ACell> own = withSettings(null, settings);
-		return own.isEmpty() ? session : session.assoc(Fields.CONFIG, own);
+		return (settings == null || settings.isEmpty()) ? session : session.assoc(Fields.CONFIG, settings);
 	}
 
 	/** Preserve inner frame precedence, including nil masks, when flattening loads. */
