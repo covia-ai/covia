@@ -246,6 +246,15 @@ public class Engine {
 	private volatile boolean catalogPublished = false;
 
 	/**
+	 * Adapters registered while the venue starts whose writes wait for the
+	 * catalog's first publication ({@link #materialiseBootstrapState()}), in
+	 * registration order, so the start writes every adapter's assets and the
+	 * catalog in one transaction. Null outside a start, when each registration
+	 * writes its own. Guarded by the engine monitor.
+	 */
+	private java.util.List<AAdapter> unwritten;
+
+	/**
 	 * Monotonic version of the active adapter set — bumped on every activate,
 	 * disable and remove. Cheap staleness signal for consumers that snapshot
 	 * the adapter set (e.g. the MCP tool registry) without a listener
@@ -330,6 +339,8 @@ public class Engine {
 		if (launchInProgress) throw new IllegalStateException(START_DURING_LAUNCH);
 		if (lifecycle == Lifecycle.STARTED) return this;
 		prepare();
+		// Registrations a prepared launch left waiting are written before any adapter starts
+		if (unwritten != null) writeBatch(false);
 		return activate();
 	}
 
@@ -488,6 +499,8 @@ public class Engine {
 				if (launchModules != null) modules = launchModules;
 				launchBuiltIns = null;
 				launchModules = null;
+				// Every registration up to the catalog's publication is written with it
+				openBatch();
 			}
 			if (builtIns == null) {
 				// Collect the start-up adapters first, so their state migrates in the
@@ -595,6 +608,8 @@ public class Engine {
 		if (lifecycle != Lifecycle.NEW) return prepare();
 		java.util.List<Modules.Discovered> modules = Modules.discoverModules(config);
 		java.util.List<AAdapter> builtIns = builtInAdapters(modules);
+		// Registrations from here to launch are written with the catalog
+		openBatch();
 		try {
 			prepare(startupAdapters(builtIns, modules));
 		} catch (IOException | RuntimeException | Error failure) {
@@ -1146,13 +1161,36 @@ public class Engine {
 	 * @param venue engine already prepared or started
 	 */
 	public static void addDemoAssets(Engine venue) {
-		installDefaultAdapters(venue);
+		// As at launch, the adapters' assets and the catalog are one transaction
+		venue.openBatch();
+		try {
+			registerDefaultAdapters(venue);
+		} catch (RuntimeException | Error failure) {
+			venue.discardBatch();
+			throw failure;
+		}
 		venue.materialiseBootstrapState();
 		venue.seedMcpServers();
 	}
 
-	/** Installs built-ins and configured modules without publishing the catalog. */
+	/**
+	 * Installs built-ins and configured modules and stores their assets
+	 * without publishing the catalog: before the catalog is published, in one
+	 * transaction.
+	 */
 	public static void installDefaultAdapters(Engine venue) {
+		venue.openBatch();
+		try {
+			registerDefaultAdapters(venue);
+		} catch (RuntimeException | Error failure) {
+			venue.discardBatch();
+			throw failure;
+		}
+		venue.writeRegistrations();
+	}
+
+	/** Registers the built-ins and configured modules. */
+	private static void registerDefaultAdapters(Engine venue) {
 		// Load operator-declared venue modules (external adapter jars) BEFORE
 		// materialisation, so module ops enter the catalog with everyone
 		// else's. Fail-fast on any load error — explicit config is explicit
@@ -1228,16 +1266,87 @@ public class Engine {
 	}
 
 	/**
-	 * Materialises the adapter catalog and {@code /v/info/} snapshot together.
-	 * The complete snapshot is built and validated in a transaction's draft,
-	 * then committed to the Engine's connected state with one atomic update. A
-	 * failure before that point leaves the live state unchanged and creates no
-	 * Jobs.
+	 * Materialises the adapter catalog and {@code /v/info/} snapshot together,
+	 * with the assets of the adapters registered since the venue began to
+	 * start. The complete snapshot is built and validated in a transaction's
+	 * draft, then committed to the Engine's connected state with one atomic
+	 * update, and creates no Jobs.
+	 *
+	 * <p>Before the venue has started, each adapter's writes are a
+	 * subtransaction: an enabled adapter whose writes fail leaves none of
+	 * them and is failed ({@link #adapterFailure}), still installed, and the
+	 * rest commit; a disabled one's failure is logged. On a started venue any
+	 * failure leaves the live state unchanged and is thrown.</p>
 	 */
-	public void materialiseBootstrapState() {
-		VenueBootstrapMaterializer.materialiseBootstrapState(this);
-		catalogPublished = true;
+	public synchronized void materialiseBootstrapState() {
+		writeBatch(true);
 	}
+
+	/**
+	 * Begins a batch: registrations until {@link #writeBatch} wait to be
+	 * written with it. Only before the catalog is published; a batch already
+	 * open continues.
+	 */
+	private synchronized void openBatch() {
+		if (unwritten == null && !catalogPublished) unwritten = new java.util.ArrayList<>();
+	}
+
+	/** Abandons a batch whose registrations failed: what they registered is not written. */
+	private synchronized void discardBatch() {
+		unwritten = null;
+	}
+
+	/** Writes a batch's registrations without publishing the catalog. */
+	private synchronized void writeRegistrations() {
+		writeBatch(false);
+	}
+
+	/**
+	 * Writes the open batch's registrations in one transaction (see
+	 * {@link #materialiseBootstrapState()}): the assets of each adapter it
+	 * registered that is still registered and installed and, with
+	 * {@code bootstrap}, the complete catalog and venue information. Then, on
+	 * a started venue, starts the batch's live adapters, whose starts waited
+	 * for their writes. Caller holds the engine monitor.
+	 */
+	private void writeBatch(boolean bootstrap) {
+		java.util.List<AAdapter> batch = (unwritten == null) ? java.util.List.of() : unwritten;
+		unwritten = null;
+		java.util.List<AAdapter> storing = new java.util.ArrayList<>();
+		for (AAdapter adapter : batch) {
+			if (getRegisteredAdapter(adapter.getName()) == adapter && installedAdapters.contains(adapter)) {
+				storing.add(adapter);
+			}
+		}
+		java.util.List<AAdapter> publishing = new java.util.ArrayList<>();
+		if (bootstrap) {
+			for (String name : adapterRegistrationOrder) {
+				AAdapter adapter = adapters.get(name);
+				if (adapter != null) publishing.add(adapter);
+			}
+		}
+		if (!storing.isEmpty() || bootstrap) {
+			// Before the venue starts an adapter whose writes fail is failed, and the venue starts without it
+			boolean starting = !isStarted();
+			var failures = VenueBootstrapMaterializer.writeRegistrations(this, storing, publishing, bootstrap, starting);
+			for (var failed : failures.entrySet()) {
+				AAdapter adapter = failed.getKey();
+				RuntimeException reported = adapterFailed(PUBLISHING_ADAPTER, adapter, failed.getValue());
+				// A disabled adapter's failure is only logged, as when it cannot install
+				if (adapters.get(adapter.getName()) == adapter) failAdapter(adapter, reported, false);
+			}
+		}
+		// Set after any failed adapter is retracted: its catalog was never written
+		if (bootstrap) catalogPublished = true;
+		if (isStarted()) {
+			for (AAdapter adapter : storing) {
+				if (adapters.get(adapter.getName()) == adapter) startAdapter(adapter);
+			}
+		}
+	}
+
+	/** What failed when an adapter's assets, catalog or information cannot be written; the adapter's name follows. */
+	public static final String PUBLISHING_ADAPTER = "Publishing adapter %s";
 
 	/**
 	 * Materialises the adapter catalog on its own.
@@ -1248,7 +1357,8 @@ public class Engine {
 	 *             harmless and unnecessary.
 	 */
 	@Deprecated
-	public void materialiseVOps() {
+	public synchronized void materialiseVOps() {
+		if (unwritten != null) writeBatch(false);
 		VenueBootstrapMaterializer.materialiseAdapterCatalog(this);
 		catalogPublished = true;
 	}
@@ -1350,8 +1460,11 @@ public class Engine {
 	 * configuration, so it owns its jobs whether or not it is started
 	 * (docs/ADAPTERS.md, Lifecycle). A non-kernel adapter whose config says
 	 * {@code enabled: false} is parked as disabled, installed but not started.
-	 * After the bootstrap catalog has been published, an active registration
-	 * is materialised immediately.
+	 * The registration is written before this returns, in one transaction: the
+	 * adapter's installed assets, enabled or not, and once the catalog is
+	 * published an active adapter's catalog declarations and information.
+	 * While the venue starts, registrations are instead written together with
+	 * the catalog's first publication ({@link #materialiseBootstrapState()}).
 	 *
 	 * <p>First, enabled or not, the adapter's state is migrated to its
 	 * {@link AAdapter#stateVersion()}, unless the venue's start-up transaction
@@ -1399,7 +1512,10 @@ public class Engine {
 			if (refused != null) unconfiguredAdapters.add(name);
 			RuntimeException failure = (refused != null) ? refused : notInstalled;
 			if (failure != null && !disabled) adapterFailures.put(name, failure);
-			if (failure == null) log.info("Adapter '{}' disabled by configuration", name);
+			if (failure == null) {
+				log.info("Adapter '{}' disabled by configuration", name);
+				storeParkedAssets(adapter);
+			}
 			return;
 		}
 		activate(adapter, previous, true);
@@ -1407,8 +1523,27 @@ public class Engine {
 	}
 
 	/**
+	 * Stores the assets of a disabled adapter that installed: with the batch
+	 * while the venue starts, else in a transaction of its own. A failure is
+	 * the adapter's, and only logged, as a disabled adapter's failure to
+	 * install is. Caller holds the engine monitor.
+	 */
+	private void storeParkedAssets(AAdapter adapter) {
+		if (unwritten != null) {
+			unwritten.add(adapter);
+			return;
+		}
+		try {
+			VenueBootstrapMaterializer.writeAdapter(this, adapter, null, false);
+		} catch (RuntimeException | Error failure) {
+			adapterFailed(PUBLISHING_ADAPTER, adapter, failure);
+		}
+	}
+
+	/**
 	 * Installs an adapter once ({@link AAdapter#install}): binds it to this
-	 * engine and its state and declares its catalog, starting nothing. A
+	 * engine and its state and declares its assets and catalog in memory,
+	 * writing and starting nothing. A
 	 * failure is reported as the adapter's ({@link #adapterFailed}) and leaves
 	 * it uninstalled. Caller holds the engine monitor.
 	 *
@@ -1565,12 +1700,12 @@ public class Engine {
 		if (notInstalled != null) throw notInstalled;
 		new covia.venue.auth.AuthMethods(this).validateAdapter(adapter);
 		covia.venue.auth.VenueProofs.validateAdapter(adapter);
-		if (catalogPublished) {
-			if (previous == null) {
-				VenueBootstrapMaterializer.materialiseAdapter(this, adapter);
-			} else {
-				VenueBootstrapMaterializer.replaceAdapter(this, previous, adapter);
-			}
+		// While the venue starts, written and started with the catalog's publication
+		boolean batched = unwritten != null;
+		if (batched) {
+			unwritten.add(adapter);
+		} else {
+			VenueBootstrapMaterializer.writeAdapter(this, adapter, previous, catalogPublished);
 		}
 		adapters.put(name, adapter);
 		disabledAdapters.remove(name);
@@ -1584,7 +1719,7 @@ public class Engine {
 		try {
 			if (replacing) previous.stop();
 			resumeAdapterUserDeletions(adapter);
-			if (start && isStarted()) adapter.start();
+			if (start && isStarted() && !batched) adapter.start();
 		} catch (RuntimeException | Error failure) {
 			// A failed worker start must not leave a dispatchable partial adapter,
 			// including when module loading has not yet recorded its registration.

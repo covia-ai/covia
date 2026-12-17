@@ -30,6 +30,7 @@ import covia.api.Fields;
 import covia.exception.CoviaException;
 import covia.exception.FaultException;
 import covia.exception.UnavailableException;
+import covia.grid.Assets;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Engine;
@@ -255,6 +256,13 @@ public abstract class AAdapter {
 	@SuppressWarnings("unchecked")
 	protected Index<Hash, AString> installedAssets = (Index<Hash, AString>) Index.EMPTY;
 
+	/**
+	 * Binds this adapter to the engine and its state and declares its assets
+	 * and catalogue ({@link #installAssets()}), in memory: the venue writes
+	 * them when it publishes the registration. Starts nothing.
+	 *
+	 * @param engine The engine this adapter is installed in
+	 */
 	public void install(Engine engine) {
 		this.engine=engine;
 		this.adapterState=engine.adapterState(getName());
@@ -475,7 +483,7 @@ public abstract class AAdapter {
 	/**
 	 * Helper method to install a single asset from a resource path.
 	 *
-	 * <p>Stores the asset without publishing an operation declaration. Use
+	 * <p>Installs the asset without publishing an operation declaration. Use
 	 * {@link #installOperation(String, AMap)} for named metadata discovery, or
 	 * {@link #installAsset(String, String)} to also create an explicit catalogue
 	 * binding at {@code /v/ops/&lt;catalogPath&gt;}.</p>
@@ -696,8 +704,8 @@ public abstract class AAdapter {
 	}
 
 	/**
-	 * Shared implementation: store the asset, validate the catalog path, and
-	 * defer the materialisation write until {@link covia.venue.Engine#materialiseVOps}.
+	 * Shared implementation: install the asset, validate the catalog path, and
+	 * declare it for the venue to publish with the registration.
 	 */
 	private Hash installAssetAt(String prefix, String catalogPath, String resourcePath) {
 		Hash hash = installAsset(resourcePath);
@@ -903,11 +911,23 @@ public abstract class AAdapter {
 		return installAsset(JSON.printPretty(meta));
 	}
 
-    protected Hash installAsset(AString metaString) {
-		Hash assetHash = engine.storeAsset(metaString, parseMetadata(metaString), null);
+	/**
+	 * Installs an asset from its metadata text: records it among this
+	 * adapter's assets under its id, the hash of the parsed metadata. Nothing
+	 * is written here: the venue stores an adapter's installed assets when it
+	 * publishes the registration (docs/ADAPTERS.md, Lifecycle).
+	 *
+	 * @param metaString JSON metadata text
+	 * @return The asset's id
+	 * @throws IllegalArgumentException if the text is not a JSON object
+	 */
+	protected Hash installAsset(AString metaString) {
+		AMap<AString, ACell> meta = parseMetadata(metaString);
+		if (meta == null) throw new IllegalArgumentException(Assets.NOT_AN_OBJECT);
+		Hash assetHash = meta.getHash();
 		installedAssets = installedAssets.assoc(assetHash, metaString);
 		return assetHash;
-    }
+	}
 
 	/**
 	 * Parsed installed metadata, keyed by the hash of its JSON text. Every

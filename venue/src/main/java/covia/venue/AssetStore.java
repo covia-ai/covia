@@ -81,6 +81,39 @@ public class AssetStore extends IndexComponent<ABlob, AVector<ACell>> implements
 	}
 
 	/**
+	 * Stores many metadata-only assets in one update of the store, as
+	 * {@link #store(AString, AMap, ACell)} stores each: under its id, the text
+	 * as given with its parse. A record equal to the one stored is kept.
+	 *
+	 * @param metadata Metadata text by asset id
+	 * @param parse The parse of the text stored under an id, whose hash is that id
+	 * @throws IllegalArgumentException if a text is not a JSON object
+	 */
+	void storeAll(Index<Hash, AString> metadata, java.util.function.Function<Hash, AMap<AString, ACell>> parse) {
+		long n = metadata.count();
+		if (n == 0) return;
+		java.util.List<Hash> ids = new java.util.ArrayList<>((int) n);
+		java.util.List<AVector<ACell>> records = new java.util.ArrayList<>((int) n);
+		for (long i = 0; i < n; i++) {
+			var entry = metadata.entryAt(i);
+			AMap<AString, ACell> metaMap = parse.apply(entry.getKey());
+			if (metaMap == null) throw new IllegalArgumentException(Assets.NOT_AN_OBJECT);
+			ids.add(entry.getKey());
+			records.add(Vectors.create(entry.getValue(), null, metaMap));
+		}
+		cursor().update(stored -> {
+			Index<ABlob, AVector<ACell>> map = requireMap(stored);
+			if (map == null) map = createContainer();
+			for (int i = 0; i < ids.size(); i++) {
+				AVector<ACell> record = records.get(i);
+				AVector<ACell> current = map.get(ids.get(i));
+				if (!record.equals(current)) map = map.assoc(ids.get(i), record);
+			}
+			return map;
+		});
+	}
+
+	/**
 	 * Gets all assets as a map from Hash to record vector.
 	 *
 	 * @return Map of all assets; empty when there are none

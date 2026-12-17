@@ -1,7 +1,9 @@
 package covia.venue;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import convex.core.data.ACell;
@@ -23,19 +25,26 @@ import covia.adapter.CoviaAdapter;
 import covia.api.Fields;
 
 /**
- * Materialises venue-owned bootstrap state as one native lattice transaction.
+ * Materialises adapter registrations and venue-owned bootstrap state, each
+ * write one native lattice transaction on the venue state.
  *
- * <p>A transaction over the venue user supplies a private draft, retries
- * conflicts and commits atomically. Each {@code v/} path is reached as the
- * venue user's path it stands for ({@link CoviaAdapter#venueGlobals}).
- * Catalog and introspection writes are validated against that draft; an exception
- * discards the entire attempt. No operation dispatch or Job records are involved.</p>
+ * <p>A transaction over the venue state supplies a private draft, retries
+ * conflicts and commits atomically. An adapter's installed assets go to the
+ * draft's {@code :assets}; each {@code v/} path is reached as the venue user's
+ * path it stands for ({@link CoviaAdapter#venueGlobals}) in the same draft.
+ * Catalog and introspection writes are validated against that draft; an
+ * exception discards the entire attempt. No operation dispatch or Job records
+ * are involved.</p>
  *
- * <p>Besides the complete bootstrap snapshot, the same machinery publishes
- * and updates <em>single</em> adapters and modules for the runtime adapter
- * lifecycle ({@link Engine#enableAdapter}, {@link Engine#disableAdapter},
- * {@link Modules#load}, {@link Modules#unload}) — each change is one atomic
- * commit, so the catalog never shows a half-applied adapter.</p>
+ * <p>A venue's start writes every adapter registered with it, and the
+ * complete bootstrap snapshot, in one transaction
+ * ({@link #writeRegistrations}); each adapter's writes there may be a
+ * subtransaction of their own, discarded alone if they fail. A registration
+ * after that, and every other change to a single adapter or module for the
+ * runtime adapter lifecycle ({@link Engine#enableAdapter},
+ * {@link Engine#disableAdapter}, {@link Modules#load}, {@link Modules#unload}),
+ * is one transaction of its own, so the catalog never shows a half-applied
+ * adapter.</p>
  */
 final class VenueBootstrapMaterializer {
 
@@ -52,34 +61,104 @@ final class VenueBootstrapMaterializer {
 	private static final AString K_SHA256 = Strings.intern("sha256");
 
 	private final Engine engine;
-	/** The venue user's callback-confined transaction draft. */
+	/** The venue state's callback-confined transaction draft. */
+	private final VenueState draft;
+	/** The venue user within {@link #draft}. */
 	private final User venue;
 	private final List<String> adapterNames;
 	private final long startedAt;
 
-	private VenueBootstrapMaterializer(Engine engine, User draft, List<String> adapterNames, long startedAt) {
+	private VenueBootstrapMaterializer(Engine engine, VenueState draft, List<String> adapterNames, long startedAt) {
 		this.engine = engine;
-		this.venue = draft;
+		this.draft = draft;
+		AString did = engine.getDIDString();
+		this.venue = (did == null) ? null : draft.users().user(did);
+		if (venue == null) throw new IllegalStateException(NO_VENUE_USER);
 		this.adapterNames = adapterNames;
 		this.startedAt = startedAt;
 	}
 
 	private static void materialise(Engine engine, Consumer<VenueBootstrapMaterializer> action) {
-		AString did = engine.getDIDString();
-		User venue = did == null ? null : engine.getVenueState().users().user(did);
-		if (venue == null) throw new IllegalStateException(NO_VENUE_USER);
 		var names = engine.getAdapterNamesInRegistrationOrder();
 		long started = engine.currentTimestamp().longValue();
-		venue.execute(draft -> action.accept(new VenueBootstrapMaterializer(engine, draft, names, started)));
+		engine.getVenueState().execute(draft -> action.accept(new VenueBootstrapMaterializer(engine, draft, names, started)));
 	}
 
-	/** Materialises catalog and venue information, then commits them together. */
-	static void materialiseBootstrapState(Engine engine) {
-		materialise(engine, materializer -> {
-			materializer.writeAdapterCatalog();
-			materializer.writeVenueInformation();
+	/**
+	 * Writes adapter registrations in one transaction. For each adapter, in
+	 * the order of {@code publishing} and then the rest of {@code storing}: its
+	 * installed assets if it is among {@code storing}, and its catalog
+	 * declarations and information if it is among {@code publishing}. With
+	 * {@code bootstrap}, this is the complete snapshot: the adapter-owned
+	 * subtrees and {@code v/info/adapters} are replaced, so {@code publishing}
+	 * names every live adapter, and the venue's own information and modules
+	 * are written too.
+	 *
+	 * <p>With {@code isolate}, each adapter's writes are a subtransaction: one
+	 * that fails leaves none of that adapter's writes, the rest commit, and its
+	 * failure is returned. Without, any failure discards the whole transaction
+	 * and is thrown. A failure outside an adapter's writes always discards the
+	 * whole transaction.</p>
+	 *
+	 * @return the failure of each adapter whose writes were discarded, by
+	 *         identity; empty when every write committed
+	 */
+	static Map<AAdapter, Throwable> writeRegistrations(Engine engine, List<AAdapter> storing,
+			List<AAdapter> publishing, boolean bootstrap, boolean isolate) {
+		List<AAdapter> order = new ArrayList<>(publishing);
+		for (AAdapter adapter : storing) if (!containsInstance(order, adapter)) order.add(adapter);
+		var names = engine.getAdapterNamesInRegistrationOrder();
+		long started = engine.currentTimestamp().longValue();
+		Map<AAdapter, Throwable> failed = new IdentityHashMap<>();
+		engine.getVenueState().execute(draft -> {
+			// The callback may run again: only the committed run's failures count
+			failed.clear();
+			VenueBootstrapMaterializer materializer = new VenueBootstrapMaterializer(engine, draft, names, started);
+			if (bootstrap) materializer.resetAdapterSnapshots();
+			for (AAdapter adapter : order) {
+				boolean store = containsInstance(storing, adapter);
+				boolean publish = containsInstance(publishing, adapter);
+				if (!isolate) {
+					materializer.writeRegistration(adapter, store, publish);
+					continue;
+				}
+				try {
+					draft.execute(sub -> new VenueBootstrapMaterializer(engine, sub, names, started)
+						.writeRegistration(adapter, store, publish));
+				} catch (RuntimeException | Error failure) {
+					failed.put(adapter, failure);
+				}
+			}
+			if (bootstrap) {
+				materializer.writeVenueFacts();
+				materializer.writeModules();
+			}
 		});
-		covia.adapter.agent.Skills.validateVenueLibrary(engine);
+		if (bootstrap) covia.adapter.agent.Skills.validateVenueLibrary(engine);
+		return failed;
+	}
+
+	private static boolean containsInstance(List<AAdapter> adapters, AAdapter adapter) {
+		for (AAdapter a : adapters) if (a == adapter) return true;
+		return false;
+	}
+
+	/**
+	 * Writes ONE adapter's registration as one transaction, after the venue
+	 * has started or outside its start: its installed assets and, with
+	 * {@code publish}, its catalog declarations and
+	 * {@code v/info/adapters/<name>} summary, in place of {@code previous}'s
+	 * subtree when it replaces one. Existing catalog paths are deliberately
+	 * replaced: reaching this method is already an operator-authorised
+	 * registration decision, and the most recently registered adapter wins.
+	 *
+	 * @param previous the live adapter this one replaces, or null
+	 */
+	static void writeAdapter(Engine engine, AAdapter adapter, AAdapter previous, boolean publish) {
+		materialise(engine, materializer -> {
+			if (publish && previous != null) materializer.deleteVenuePath(ADAPTERS_ROOT + previous.getName());
+			materializer.writeRegistration(adapter, true, publish);
+		});
 	}
 
 	/** Backward-compatible catalog-only entry point, committed as one transaction. */
@@ -93,22 +172,7 @@ final class VenueBootstrapMaterializer {
 		materialise(engine, VenueBootstrapMaterializer::writeVenueInformation);
 	}
 
-	/**
-	 * Incrementally publishes ONE adapter after the bootstrap snapshot exists —
-	 * the runtime {@code enable} / module-load path. Its catalog declarations
-	 * and {@code v/info/adapters/<name>} summary land in one transaction.
-	 * Existing catalog paths are deliberately replaced: reaching this method
-	 * is already an operator-authorised registration decision, and the most
-	 * recently registered adapter wins.
-	 */
-	static void materialiseAdapter(Engine engine, AAdapter adapter) {
-		materialise(engine, materializer -> {
-			materializer.writeAdapterDeclarations(adapter);
-			materializer.writeAdapterOwnedRecords(adapter);
-		});
-	}
-
-	/** Atomically replaces one adapter's declarations and introspection. */
+	/** Atomically replaces one adapter's declarations and introspection, its assets already stored. */
 	static void replaceAdapter(Engine engine, AAdapter previous, AAdapter replacement) {
 		materialise(engine, materializer -> {
 			materializer.deleteVenuePath(ADAPTERS_ROOT + previous.getName());
@@ -143,6 +207,25 @@ final class VenueBootstrapMaterializer {
 		materialise(engine, materializer -> {
 			materializer.deleteVenuePath("v/info/modules/" + moduleName);
 		});
+	}
+
+	/** One adapter's writes on the draft: its installed assets with {@code store}, its catalog and information with {@code publish}. */
+	private void writeRegistration(AAdapter adapter, boolean store, boolean publish) {
+		if (store) draft.assets().storeAll(adapter.getInstalledAssets(), adapter::installedMetadata);
+		if (publish) {
+			writeAdapterDeclarations(adapter);
+			writeAdapterOwnedRecords(adapter);
+		}
+	}
+
+	/**
+	 * Empties the adapter-owned subtrees and {@code v/info/adapters}, which a
+	 * complete snapshot replaces, before the adapters' records land in them,
+	 * so adapters removed since the previous boot leave nothing behind.
+	 */
+	private void resetAdapterSnapshots() {
+		writeAndValidateVenuePath("v/adapters", Maps.empty());
+		writeAndValidateVenuePath("v/info/adapters", Maps.empty());
 	}
 
 	/** Writes every adapter declaration through ordinary cursors on the transaction draft. */
@@ -245,6 +328,22 @@ final class VenueBootstrapMaterializer {
 
 	/** Writes the complete introspection snapshot into the same transaction draft. */
 	private void writeVenueInformation() {
+		writeVenueFacts();
+		// Adapter summaries are a complete bootstrap-owned snapshot. Reset this
+		// subtree on the transaction draft so adapters removed since the previous
+		// boot cannot leave stale introspection entries.
+		writeAndValidateVenuePath("v/info/adapters", Maps.empty());
+		// Each adapter's info (mirrored at v/adapters/<name>/info) and config.
+		for (String adapterName : adapterNames) {
+			AAdapter adapter = engine.getAdapter(adapterName);
+			if (adapter == null) continue;
+			writeAdapterOwnedRecords(adapter);
+		}
+		writeModules();
+	}
+
+	/** The venue's own facts under {@code v/info}: name, DID, version, start time, URL and protocols. */
+	private void writeVenueFacts() {
 		AString name = engine.config().getName();
 		if (name != null) writeAndValidateVenuePath("v/info/name", name);
 		writeAndValidateVenuePath("v/info/did", engine.getDIDString());
@@ -263,19 +362,10 @@ final class VenueBootstrapMaterializer {
 			(ACell) Strings.create("a2a"));
 		if (webdav) protocols = protocols.conj(Strings.create("dlfs-webdav"));
 		writeAndValidateVenuePath("v/info/protocols", protocols);
+	}
 
-		// Adapter summaries are a complete bootstrap-owned snapshot. Reset this
-		// subtree on the transaction draft so adapters removed since the previous
-		// boot cannot leave stale introspection entries.
-		writeAndValidateVenuePath("v/info/adapters", Maps.empty());
-		// Each adapter's info (mirrored at v/adapters/<name>/info) and config.
-		for (String adapterName : adapterNames) {
-			AAdapter adapter = engine.getAdapter(adapterName);
-			if (adapter == null) continue;
-			writeAdapterOwnedRecords(adapter);
-		}
-
-		// Loaded venue modules — same complete-snapshot discipline.
+	/** Loaded venue modules under {@code v/info/modules}, a complete snapshot. */
+	private void writeModules() {
 		writeAndValidateVenuePath("v/info/modules", Maps.empty());
 		for (Modules.LoadedModule module : engine.getModules()) {
 			writeAndValidateVenuePath("v/info/modules/" + module.name(), moduleSummary(module));
