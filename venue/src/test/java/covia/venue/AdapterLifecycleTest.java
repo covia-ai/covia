@@ -435,7 +435,7 @@ public class AdapterLifecycleTest {
 			engine.registerAdapter(new FactAdapter());
 			Engine.addDemoAssets(engine);
 
-			AString publicDID = Strings.create(engine.getDIDString() + ":public");
+			AString publicDID = engine.publicPrincipal();
 			RequestContext publicCtx = RequestContext.ofAuthority(Authority.of(
 				publicDID, CapabilityChecker.readOnlyScope(publicDID)));
 			ACell shown = engine.jobs().invokeInternal(

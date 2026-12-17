@@ -107,7 +107,7 @@ public record BotSpec(
 			throw new ConfigurationException("bot '" + name + "' acts as \"public\" but public access "
 				+ "is disabled on this venue (auth.public.enabled) — name an explicit DID");
 		}
-		return Strings.create(engine.getDIDString() + ":public");
+		return engine.publicPrincipal();
 	}
 
 	/** Whether this Telegram user may talk to the bot. */

@@ -185,7 +185,7 @@ class A2AAdapterTest {
 		AString remoteTaskId = awaitRemoteTaskId(TwoVenueTestServer.ENGINE_A, send.getID());
 		assertNotNull(remoteTaskId);
 		AMap<AString, ACell> mirror = TwoVenueTestServer.ENGINE_A.jobs().getJobData(send.getID(),
-			RequestContext.of(Strings.create(TwoVenueTestServer.ENGINE_A.getDIDString() + ":public")));
+			RequestContext.of(TwoVenueTestServer.ENGINE_A.publicPrincipal()));
 		assertNotNull(mirror.get(Strings.create("a2aAgentAsset")),
 			"the mirror Job records the exact immutable agent profile used");
 
@@ -202,7 +202,7 @@ class A2AAdapterTest {
 			"completed remote task may be non-cancelable");
 		// The echo may already have completed and left the active cache.
 		TwoVenueTestServer.ENGINE_A.jobs().getJob(send.getID(),
-			RequestContext.of(Strings.create(TwoVenueTestServer.ENGINE_A.getDIDString() + ":public"))).cancel();
+			RequestContext.of(TwoVenueTestServer.ENGINE_A.publicPrincipal())).cancel();
 	}
 
 	// ==================== standard HTTP Bearer auth ====================
@@ -322,7 +322,7 @@ class A2AAdapterTest {
 		});
 		remote.start();
 		try {
-			AString caller = Strings.create(TestServer.ENGINE.getDIDString() + ":public");
+			AString caller = TestServer.ENGINE.publicPrincipal();
 			User user = TestServer.ENGINE.getVenueState().users().ensure(caller);
 			user.secrets().store("A2A_PARTNER_" + port, "key-value",
 				SecretStore.keys(TestServer.ENGINE.getKeyPair()));
@@ -670,7 +670,7 @@ class A2AAdapterTest {
 				() -> "A2A mirror never recorded its remote task id: " + engine.jobs().getJobData(jobId));
 		}
 		AMap<AString, ACell> data = engine.jobs().getJobData(jobId,
-			RequestContext.of(Strings.create(engine.getDIDString() + ":public")));
+			RequestContext.of(engine.publicPrincipal()));
 		AString taskId = data != null ? remoteId(data) : null;
 		assertNotNull(taskId, "A2A mirror never recorded its remote task id: " + data);
 		return taskId;

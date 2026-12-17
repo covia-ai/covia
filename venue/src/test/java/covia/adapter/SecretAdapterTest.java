@@ -181,7 +181,7 @@ class SecretAdapterTest {
 	}
 
 	@Test void publicPrincipalNeverExtractsEvenWithUnrestrictedAccess() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		engine.getVenueState().users().ensure(publicDID).secrets()
 			.store("SHARED_KEY", VALUE, SecretStore.keys(engine.getKeyPair()));
 		// No caps is the unrestricted scope (auth.public.caps: "unrestricted"), and the

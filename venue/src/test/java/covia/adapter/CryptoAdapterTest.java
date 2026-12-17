@@ -658,7 +658,7 @@ class CryptoAdapterTest {
 		assertTrue(engine.isOwnSecretRef(own + "/s/x", RequestContext.ofAgent(ctx.getUserDID(), Strings.create("helper"))));
 		assertFalse(engine.isOwnSecretRef(UCAN.toDIDKey(AKeyPair.generate().getAccountKey()) + "/s/x", ctx));
 		assertFalse(engine.isOwnSecretRef(own + "/w/y/s/x", ctx), "a path under a DID names no store");
-		assertFalse(engine.isOwnSecretRef("s/x", RequestContext.of(Strings.create(engine.getDIDString() + ":public"))));
+		assertFalse(engine.isOwnSecretRef("s/x", RequestContext.of(engine.publicPrincipal())));
 	}
 
 	/** On a venue of its own, since it disables the adapter. */

@@ -242,7 +242,7 @@ public record ClusterSpec(
 			return engine.configuredPrincipal("cluster '" + name + "' user", Strings.create(userRef));
 		}
 		if (!engine.config().isPublicAccess()) throw new ConfigurationException(PUBLIC_DISABLED.formatted(name));
-		return Strings.create(engine.getDIDString() + ":public");
+		return engine.publicPrincipal();
 	}
 
 	/** Whether the allow-list admits {@code namespace}. */

@@ -130,7 +130,37 @@ public class Engine {
 	/** Hosted Covia application: the single publication and persistence boundary. */
 	private final CoviaApplication application;
 
-	protected AKeyPair keyPair=AKeyPair.generate();
+	protected final AKeyPair keyPair;
+
+	/** Suffix of a venue's public (anonymous) principal, {@code <venue>:public}. */
+	private static final AString PUBLIC_SUFFIX = Strings.intern(":public");
+	/** Separator after a DID in a resource path, {@code <did>/<path>}. */
+	private static final AString PATH_SEPARATOR = Strings.intern("/");
+	/** Prefix of a DID's assets after the DID, {@code <did>/a/<hash>}. */
+	private static final AString ASSETS_SEGMENT = Strings.intern("/a/");
+	/** Separator before a venue-managed user's name, {@code did:web:<host>:u:<name>}. */
+	private static final AString MANAGED_USER_SEGMENT = Strings.intern(":u:");
+
+	// The venue's identity, fixed by its config and key at construction
+	/** The DID this venue presents: the configured {@code did}, else the key's {@code did:key}. */
+	private final AString didString;
+	private final DID did;
+	/** {@code <did>:public}, the venue's public principal. */
+	private final AString publicPrincipal;
+	/** {@code <did>/}, before a path the venue owns. */
+	private final AString venuePathPrefix;
+	/** {@code <did>/a/}, before an asset the venue owns. */
+	private final AString venueAssetPrefix;
+	/** {@code <publicPrincipal>/}, before a path the public principal owns. */
+	private final AString publicPathPrefix;
+	/** The venue's discoverable {@code did:web} alias; null without a public hostname. */
+	private final AString webDID;
+	/** {@code <webDID>:public}; null without a web alias. */
+	private final AString webPublicPrincipal;
+	/** {@code <webDID>/a/}; null without a web alias. */
+	private final AString webAssetPrefix;
+	/** {@code <webDID>:u:}, before a managed user's name; null without a web alias. */
+	private final AString webManagedUserPrefix;
 
 	/**
 	 * Storage instance for content associated with assets
@@ -262,6 +292,17 @@ public class Engine {
 		this.config = java.util.Objects.requireNonNull(config, "config");
 		this.application = java.util.Objects.requireNonNull(application, "application");
 		this.keyPair = java.util.Objects.requireNonNull(keyPair, "keyPair");
+		AString declared = config.getDID();
+		this.didString = (declared != null) ? declared : DID.forKey(keyPair.getAccountKey());
+		this.did = DID.fromString(didString.toString());
+		this.publicPrincipal = didString.append(PUBLIC_SUFFIX);
+		this.venuePathPrefix = didString.append(PATH_SEPARATOR);
+		this.venueAssetPrefix = didString.append(ASSETS_SEGMENT);
+		this.publicPathPrefix = publicPrincipal.append(PATH_SEPARATOR);
+		this.webDID = config.getWebDID();
+		this.webPublicPrincipal = (webDID == null) ? null : webDID.append(PUBLIC_SUFFIX);
+		this.webAssetPrefix = (webDID == null) ? null : webDID.append(ASSETS_SEGMENT);
+		this.webManagedUserPrefix = (webDID == null) ? null : webDID.append(MANAGED_USER_SEGMENT);
 		validateDeclaredIdentity();
 		this.lattice = application.cursor();
 		this.jobManager = new JobManager(this);
@@ -615,7 +656,7 @@ public class Engine {
 		this.venueState.users().ensure(getDIDString());
 		// :public is one framework-owned shared principal, not a visitor account.
 		if (this.config.isPublicAccess()) {
-			this.venueState.users().ensure(Strings.create(getDIDString() + ":public"));
+			this.venueState.users().ensure(publicPrincipal);
 		}
 		// Admit venue-managed login identities created by the older split store.
 		AMap<AString, AMap<AString, ACell>> knownUsers = auth.getUsers();
@@ -2196,7 +2237,6 @@ public class Engine {
 	public AVector<?> getAssetRecord(Hash assetID, AString userDID) {
 		if (assetID == null || userDID == null) return null;
 		if (userDID.equals(getDIDString())) return venueState.assets().get(assetID);
-		AString webDID = config.getWebDID();
 		if (webDID != null && userDID.equals(webDID)) return venueState.assets().get(assetID);
 		User user = getVenueState().users().user(userDID);
 		return (user != null) ? user.assets().get(assetID) : null;
@@ -2628,7 +2668,7 @@ public class Engine {
 	/** Whether a DID names this venue, including its discoverable did:web alias. */
 	private boolean isVenueIdentity(String did) {
 		if (getDIDString().toString().equals(did)) return true;
-		AString web = config.getWebDID();
+		AString web = webDID;
 		return web != null && web.toString().equals(did);
 	}
 
@@ -3467,7 +3507,7 @@ public class Engine {
 	}
 
 	public DID getDID() {
-		return DID.fromString(getDIDString().toString());
+		return did;
 	}
 
 	/**
@@ -3505,16 +3545,11 @@ public class Engine {
 	 * Builds a DID URL for an asset: {@code <venue-did>/a/<hex-hash>}
 	 */
 	public AString assetDIDURL(Hash hash) {
-		return getDIDString().append("/a/" + hash.toHexString());
+		return venueAssetPrefix.append(hash.toHexString());
 	}
 
 	public AString getDIDString() {
-		AString s=config.getDID();
-		if (s==null) {
-			AString key=Multikey.encodePublicKey(keyPair.getAccountKey());
-			s=Strings.create("did:key:"+key);
-		}
-		return s;
+		return didString;
 	}
 
 	/**
@@ -3538,7 +3573,7 @@ public class Engine {
 					+ ") — wrong seed or keystore?");
 			}
 		} else if (d.startsWith("did:web:")) {
-			AString web = config.getWebDID();
+			AString web = webDID;
 			if (!declared.equals(web)) {
 				throw new ConfigurationException("Declared venue identity " + declared
 					+ " does not match the venue's did:web form ("
@@ -3643,7 +3678,7 @@ public class Engine {
 			throw new InvalidInputException(
 				"username may contain only letters, numbers, '.', '_' and '-'");
 		}
-		AString base = config.getWebDID();
+		AString base = webDID;
 		if (base == null) {
 			throw new ConfigurationException("Venue-managed usernames require a public hostname "
 				+ "so they can use did:web; pass a full user DID instead");
@@ -3683,7 +3718,7 @@ public class Engine {
 		if (!SHORT_FORM.matcher(principal.toString()).matches()) {
 			throw new InvalidInputException(NOT_A_SHORT_FORM + principal);
 		}
-		AString base = config.getWebDID();
+		AString base = webDID;
 		if (base == null) throw new InvalidInputException(NO_SHORT_FORM + principal);
 		return Strings.create(base + ":" + principal);
 	}
@@ -3780,7 +3815,7 @@ public class Engine {
 	 * outside this venue's exact named-user namespace.
 	 */
 	public AString managedUserName(AString did) {
-		AString base = config.getWebDID();
+		AString base = webDID;
 		if (base == null || did == null) return null;
 		return userNameBelow(did, base);
 	}
@@ -3910,7 +3945,7 @@ public class Engine {
 	public ACell deleteUser(RequestContext ctx, AString did) {
 		requireVenueAuthority(ctx, "users", Abilities.ADMIN_USER_DELETE);
 		requireNotSubPrincipal(did);
-		if (isVenuePrincipal(did) || Strings.create(getDIDString() + ":public").equals(did)) {
+		if (isVenuePrincipal(did) || publicPrincipal.equals(did)) {
 			throw new InvalidInputException(PROTECTED_USER);
 		}
 		return eraseUser(ctx, did);
@@ -4073,7 +4108,6 @@ public class Engine {
 		// Presentation identity: the declared DID when it is did:web; otherwise
 		// the discoverable did:web form when a public hostname exists, else the
 		// key-derived DID. Consumers retain docID exactly as presented.
-		AString webDID=config.getWebDID();
 		boolean aliased=(webDID!=null) && !webDID.equals(canonicalDID);
 		AString docID=aliased ? webDID : canonicalDID;
 
@@ -4436,10 +4470,8 @@ public class Engine {
 		// fallback for installed venue operations.
 		if (isVenueCatalogRead(resource, ability)) return true;
 		if (auth.isPublicAccessEnabled()) {
-			String publicDIDStr = getDIDString().toString() + ":public";
-			String r = resource.toString();
-			if (r.equals(publicDIDStr) || r.startsWith(publicDIDStr + "/")) {
-				AString publicDID = Strings.create(publicDIDStr);
+			if (resource.equals(publicPrincipal) || resource.startsWith(publicPathPrefix)) {
+				AString publicDID = publicPrincipal;
 				convex.core.data.AVector<ACell> publicScope = auth.getPublicScope(publicDID);
 				// null scope = operator-configured unrestricted public access
 				if (publicScope == null
@@ -4533,7 +4565,7 @@ public class Engine {
 			}
 			@Override public boolean admittedBy(ACell accepts) {
 				if (caller == null) return false;
-				AString web = config.getWebDID();
+				AString web = webDID;
 				boolean actsForVenue = actsFor(getDIDString()) || (web != null && actsFor(web));
 				return Admission.admits(accepts, this::actsFor, actsForVenue, isPublicPrincipal(caller));
 			}
@@ -4605,7 +4637,7 @@ public class Engine {
 	public boolean isVenuePrincipal(AString principal) {
 		if (principal == null) return false;
 		if (principal.equals(getDIDString())) return true;
-		AString web = config.getWebDID();
+		AString web = webDID;
 		return web != null && principal.equals(web);
 	}
 
@@ -4664,10 +4696,8 @@ public class Engine {
 	 *  {@code <venueDID>/v/…} names no place. */
 	private boolean isVenueCatalogRead(AString resource, AString ability) {
 		if (!Capability.CRUD_READ.equals(ability) && !Abilities.ASSET_READ.equals(ability)) return false;
-		String value = resource.toString();
-		if (value.startsWith(getDIDString() + "/a/")) return true;
-		AString web = config.getWebDID();
-		return web != null && value.startsWith(web + "/a/");
+		return resource.startsWith(venueAssetPrefix)
+			|| (webAssetPrefix != null && resource.startsWith(webAssetPrefix));
 	}
 
 	/**
@@ -4908,16 +4938,11 @@ public class Engine {
 		if (owner == null) return false;
 		if (venueState.users().user(owner) != null) return true;
 
-		String value = owner.toString();
-		String venue = getDIDString().toString();
-		if (value.equals(venue) || value.equals(venue + ":public")) return true;
-
-		AString web = config.getWebDID();
-		if (web == null) return false;
-		String webValue = web.toString();
-		return value.equals(webValue)
-			|| value.equals(webValue + ":public")
-			|| value.startsWith(webValue + ":u:");
+		if (owner.equals(didString) || owner.equals(publicPrincipal)) return true;
+		if (webDID == null) return false;
+		return owner.equals(webDID)
+			|| owner.equals(webPublicPrincipal)
+			|| owner.startsWith(webManagedUserPrefix);
 	}
 
 	/**
@@ -4929,15 +4954,12 @@ public class Engine {
 	 */
 	public boolean isPublicPrincipal(AString principal) {
 		if (principal == null) return false;
-		String value = principal.toString();
-		if (value.equals(getDIDString() + ":public")) return true;
-		AString web = config.getWebDID();
-		return web != null && value.equals(web + ":public");
+		return principal.equals(publicPrincipal) || principal.equals(webPublicPrincipal);
 	}
 
 	/** The venue's public (anonymous) principal, {@code <venue>:public}. */
 	public AString publicPrincipal() {
-		return Strings.create(getDIDString() + ":public");
+		return publicPrincipal;
 	}
 
 	/**
@@ -5951,7 +5973,7 @@ public class Engine {
 	 * {@link #requireVenueAuthority}.
 	 */
 	public boolean hasVenueAuthority(RequestContext ctx, String resource, AString ability) {
-		return authorityCovers(ctx, Strings.create(getDIDString() + "/" + resource), ability);
+		return authorityCovers(ctx, venuePathPrefix.append(resource), ability);
 	}
 
 	/**

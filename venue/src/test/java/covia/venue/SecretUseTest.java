@@ -202,7 +202,7 @@ public class SecretUseTest {
 
 	@Test
 	public void testPublicStoreNeedsAnExplicitGrant() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		engine.getVenueState().users().ensure(publicDID).secrets().store("OPERATOR_KEY", "operator-key", encKey);
 		AString aliceDID = TestEngine.uniqueDID("public-secret");
 		String provider = "https://api.anthropic.com/v1/messages";
@@ -222,7 +222,7 @@ public class SecretUseTest {
 			Vectors.of(Maps.of("with", Strings.create("s/OPERATOR_KEY"), "can", Abilities.SECRET_USE,
 				"nb", Maps.of("url", Strings.create("https://api.anthropic.com/"))))))));
 		try {
-			AString sharedPublic = Strings.create(shared.getDIDString() + ":public");
+			AString sharedPublic = shared.publicPrincipal();
 			shared.getVenueState().users().ensure(sharedPublic).secrets()
 				.store("OPERATOR_KEY", "operator-key", SecretStore.keys(shared.getKeyPair()));
 			String ref = sharedPublic + "/s/OPERATOR_KEY";
@@ -349,7 +349,7 @@ public class SecretUseTest {
 
 			// The public store needs secret/use even in its own namespace. A
 			// template grant must not cover a different path after substitution.
-			AString publicDID = Strings.create(engine.getDIDString() + ":public");
+			AString publicDID = engine.publicPrincipal();
 			engine.getVenueState().users().ensure(publicDID).secrets().store("URL_TOKEN", "private-value#", encKey);
 			RequestContext publicCaller = RequestContext.of(publicDID)
 				.withCaps(useOf(Strings.create("s/URL_TOKEN"), base + "/api/secret/allowed"));

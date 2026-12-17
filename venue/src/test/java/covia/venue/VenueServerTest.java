@@ -445,7 +445,7 @@ public class VenueServerTest {
 			convex.core.data.Hash stored = engine.storeUserAsset(
 				Strings.create("{\"name\":\"sniff\",\"content\":{\"contentType\":\"text/plain\"}}"),
 				Blob.wrap("<html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-				RequestContext.of(Strings.create(engine.getDIDString() + ":public")));
+				RequestContext.of(engine.publicPrincipal()));
 			HttpResponse<String> content = plainGet(server, "/api/v1/content/" + stored.toHexString());
 			assertEquals(200, content.statusCode(), content.body());
 			assertEquals("nosniff", content.headers().firstValue("x-content-type-options").orElse(null));

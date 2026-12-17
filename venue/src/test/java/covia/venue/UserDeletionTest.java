@@ -57,7 +57,7 @@ class UserDeletionTest {
 		assertThrows(InvalidInputException.class,
 			() -> engine.deleteUser(engine.venueContext(), engine.getDIDString()));
 		assertThrows(InvalidInputException.class, () -> engine.deleteUser(engine.venueContext(),
-			Strings.create(engine.getDIDString() + ":public")));
+			engine.publicPrincipal()));
 	}
 
 	@Test void venueDelegationCanAuthoriseDeletionIncludingSelf() throws Exception {

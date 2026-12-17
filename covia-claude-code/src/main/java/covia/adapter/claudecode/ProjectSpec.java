@@ -76,7 +76,7 @@ public record ProjectSpec(
 			throw new ConfigurationException("project '" + name + "' is owned by \"public\" but public access "
 				+ "is disabled on this venue (auth.public.enabled) — name an explicit DID");
 		}
-		return Strings.create(engine.getDIDString() + ":public");
+		return engine.publicPrincipal();
 	}
 
 	/**

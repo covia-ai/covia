@@ -196,7 +196,7 @@ class HeldKeysTest {
 	@Test void thePublicPrincipalHasNoKeyringAndReachesNoOtherHolders() {
 		String key = resource(heldKey());
 		AString alice = ctx.getUserDID();
-		ctx = RequestContext.of(Strings.create(engine.getDIDString() + ":public"));
+		ctx = RequestContext.of(engine.publicPrincipal());
 		assertNotNull(failure("generate-key", Maps.of("keyring", true)));
 		assertNotNull(failure("list-keys", Maps.empty()));
 		assertNotNull(failure("sign", Maps.of("key", key, "data", "0x00")));

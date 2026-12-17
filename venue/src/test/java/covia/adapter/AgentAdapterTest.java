@@ -528,7 +528,7 @@ public class AgentAdapterTest {
 
 	@Test
 	public void testAdmissionNeverAdmitsThePublicPrincipal() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		AString address = createAgentAs(RequestContext.of(ALICE_DID), "listed-public", Vectors.of(publicDID));
 		assertFalse(engine.crossUserAllows(RequestContext.of(publicDID), address, Abilities.AGENT_REQUEST),
 			"listing the public principal explicitly still admits nobody anonymous");
@@ -943,7 +943,7 @@ public class AgentAdapterTest {
 
 	@Test
 	public void testAuthenticatedCallerCanReadPublicQualifiedAgent() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		AString id = Strings.create("public-qualified-" + Math.abs(ALICE_DID.hashCode()));
 		TestAgents.ensure(engine.getVenueState().users().ensure(publicDID), id, Maps.empty(), null);
 

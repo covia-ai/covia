@@ -360,7 +360,7 @@ public class A2AAgentCardTest {
 				rpcEnvelope("lend-get", "GetTask", new TaskQueryParams(sent.id(), null)), null);
 		assertTrue(polled.body().contains("alice only"),
 				"the agent served the request as itself, with its own authority: " + polled.body());
-		AString publicDid = Strings.create(TestServer.ENGINE.getDIDString() + ":public");
+		AString publicDid = TestServer.ENGINE.publicPrincipal();
 		assertEquals(publicDid, TestServer.ENGINE.jobs()
 				.getJobData(Blob.fromHex(sent.id()), covia.venue.RequestContext.of(publicDid)).get(Fields.CALLER),
 				"the request is the anonymous asker's own");
@@ -521,7 +521,7 @@ public class A2AAgentCardTest {
 
 			// Provenance in the agent's own books: while held, the task row names
 			// the public principal as its caller, not the owner.
-			AString publicDid = Strings.create(TestServer.ENGINE.getDIDString() + ":public");
+			AString publicDid = TestServer.ENGINE.publicPrincipal();
 			Agent Agent = TestServer.ENGINE.getVenueState().users().user(ownerDid).agent(agentId);
 			assertEquals(publicDid, RT.getIn(Agent.getTasks().get(Blob.fromHex(held.id())), Fields.CALLER));
 			// Keep the foreign public task live so the account boundary cannot

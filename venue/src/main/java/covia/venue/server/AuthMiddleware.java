@@ -83,7 +83,7 @@ public class AuthMiddleware {
 	private AuthMiddleware(Engine engine, VenueAuthenticator authenticator) {
 		this.engine = engine;
 		this.authenticator = authenticator;
-		this.publicDID = Strings.create(engine.getDIDString() + ":public");
+		this.publicDID = engine.publicPrincipal();
 		Auth auth = engine.getAuth();
 		this.publicAccessEnabled = auth.isPublicAccessEnabled();
 		Config config = engine.config();

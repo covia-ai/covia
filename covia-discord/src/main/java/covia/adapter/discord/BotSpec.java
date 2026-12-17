@@ -48,7 +48,7 @@ public record BotSpec(String name, String tokenRef, String userRef, String agent
 		if (!PUBLIC_USER.equals(userRef)) return engine.configuredPrincipal("bot '"+name+"' user", Strings.create(userRef));
 		if (engine==null || !engine.config().isPublicAccess()) throw new ConfigurationException(
 			"bot '"+name+"' acts as public but public access is disabled");
-		return Strings.create(engine.getDIDString()+":public");
+		return engine.publicPrincipal();
 	}
 	/** Allow-list check: numeric ids and unique Discord usernames only. The global
 	 *  display name is user-settable and non-unique, so it never admits anyone. */

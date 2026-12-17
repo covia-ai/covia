@@ -124,7 +124,7 @@ class AuthAdapterTest {
 		assertEquals(AuthAdapter.IDENTITY_NOT_OWNED, identityFailure(foreign, identityInput()).getErrorMessage());
 		assertEquals(AuthAdapter.IDENTITY_NOT_OWNED, identityFailure(
 			RequestContext.of(Strings.create("did:web:external.example:u:alice")), identityInput()).getErrorMessage());
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		assertEquals(AuthAdapter.IDENTITY_AUTH_REQUIRED,
 			identityFailure(RequestContext.of(publicDID), identityInput()).getErrorMessage());
 		assertEquals(AuthAdapter.IDENTITY_AUTH_REQUIRED,

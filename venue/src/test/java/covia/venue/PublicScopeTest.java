@@ -170,7 +170,7 @@ public class PublicScopeTest {
 		assertEquals(Status.FAILED, anonymousOutcome(OP_SHOW_CONFIG, Maps.empty()));
 		Engine engine = secureServer.getEngine();
 		var result = engine.jobs().runToolOperation(OP_SHOW_CONFIG, Maps.empty(),
-			engine.context(Strings.create(engine.getDIDString() + ":public"))).join();
+			engine.context(engine.publicPrincipal())).join();
 		assertEquals(engine.getDIDString(), convex.core.lang.RT.getIn(result, "venue", "did"));
 		assertNotNull(convex.core.lang.RT.getIn(result, "notice"));
 	}
@@ -219,7 +219,7 @@ public class PublicScopeTest {
 		// The operator provisions a shared key in the public store; this public
 		// scope grants no read of s/, so neither job-free read may name it.
 		Engine custom = customServer.getEngine();
-		custom.getVenueState().users().ensure(Strings.create(custom.getDIDString() + ":public"))
+		custom.getVenueState().users().ensure(custom.publicPrincipal())
 			.secrets().store("OPERATOR_SHARED_KEY", "value", SecretStore.keys(custom.getKeyPair()));
 
 		var values = get(customBase + "/api/v1/values/list?path=s");
@@ -230,7 +230,7 @@ public class PublicScopeTest {
 
 		// Under the read-only default the public store is readable, by both routes alike.
 		Engine secure = secureServer.getEngine();
-		secure.getVenueState().users().ensure(Strings.create(secure.getDIDString() + ":public"))
+		secure.getVenueState().users().ensure(secure.publicPrincipal())
 			.secrets().store("OPERATOR_SHARED_KEY", "value", SecretStore.keys(secure.getKeyPair()));
 		var listed = get(secureBase + "/api/v1/secrets");
 		assertEquals(200, listed.statusCode(), listed.body());

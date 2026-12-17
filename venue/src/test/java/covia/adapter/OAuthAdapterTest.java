@@ -380,7 +380,7 @@ public class OAuthAdapterTest {
 				assertTrue(failed(run(engine, "v/ops/oauth/complete", Maps.of("code", another), RequestContext.ANONYMOUS))
 					.toLowerCase().contains("authenticat"));
 				assertTrue(failed(run(engine, "v/ops/oauth/complete", Maps.of("code", another),
-					RequestContext.of(Strings.create(engine.getDIDString() + ":public")))).contains(OAuthAdapter.PUBLIC_HAS_NO_CONNECTIONS));
+					RequestContext.of(engine.publicPrincipal()))).contains(OAuthAdapter.PUBLIC_HAS_NO_CONNECTIONS));
 
 				// Alice's own completion stores the grant for her, as connecting always has.
 				ok(run(engine, "v/ops/oauth/complete", Maps.of("code", approve(engine, fake, alice)), alice));
@@ -581,7 +581,7 @@ public class OAuthAdapterTest {
 				assertEquals(1, connections(engine, alice).count());
 
 				// The public principal, which signed-out callers share, holds no connections.
-				RequestContext signedOut = RequestContext.of(Strings.create(engine.getDIDString() + ":public"));
+				RequestContext signedOut = RequestContext.of(engine.publicPrincipal());
 				assertTrue(failed(run(engine, "v/ops/oauth/connect", fakeProvider, signedOut))
 					.contains(OAuthAdapter.PUBLIC_HAS_NO_CONNECTIONS));
 				assertTrue(failed(run(engine, "v/ops/oauth/status", Maps.empty(), signedOut))

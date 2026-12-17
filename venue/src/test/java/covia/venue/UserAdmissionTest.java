@@ -174,7 +174,7 @@ class UserAdmissionTest {
 	void frameworkPrincipalsAreBootstrappedWithoutAutoCreate() {
 		assertNotNull(engine.getVenueState().users().user(engine.getDIDString()));
 		assertNotNull(engine.getVenueState().users().user(
-			engine.getDIDString().toString() + ":public"));
+			engine.publicPrincipal().toString()));
 	}
 
 	private static AString newDID() {

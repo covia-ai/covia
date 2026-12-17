@@ -40,7 +40,7 @@ public class AuthenticatedPublicAccessTest {
 
 	@BeforeEach
 	public void setup(TestInfo info) {
-		PUBLIC_DID = Strings.create(engine.getDIDString().toString() + ":public");
+		PUBLIC_DID = Strings.create(engine.publicPrincipal().toString());
 		PUBLIC = RequestContext.of(PUBLIC_DID);
 		ALICE_DID = TestEngine.uniqueDID(info);
 		ALICE = RequestContext.of(ALICE_DID);

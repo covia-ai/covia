@@ -272,7 +272,7 @@ class AuthResultTest {
 	void thePublicPrincipalNeverAuthenticates() {
 		// The venue key can sign its own public principal as a nested subject, and
 		// could issue a session for it; neither credential may authenticate.
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		assertTrue(engine.isPublicPrincipal(publicDID));
 		AString selfIssued = Strings.create(VenueAuth.namedKeyPair(engine.getKeyPair(), publicDID.toString(), 300)
 			.mintToken(engine.getDIDString().toString()));

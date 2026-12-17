@@ -28,7 +28,7 @@ public interface MessagingBotSpec {
 		if (engine == null || !engine.config().isPublicAccess()) {
 			throw new ConfigurationException("bot '" + name() + "'" + PUBLIC_ACCESS_DISABLED);
 		}
-		return Strings.create(engine.getDIDString() + ":public");
+		return engine.publicPrincipal();
 	}
 
 	/** The binding's {@code relay} settings when it relays to principals ({@link RelayBinding}); null otherwise. */

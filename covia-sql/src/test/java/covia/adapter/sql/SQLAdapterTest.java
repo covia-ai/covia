@@ -285,7 +285,7 @@ public class SQLAdapterTest {
 
 	@Test
 	public void testPublicPrincipalHasNoVenueLocalDatabase() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		for (RequestContext c : new RequestContext[] {
 				RequestContext.of(publicDID),
 				RequestContext.ofAgent(publicDID, Strings.create("helper"))}) {

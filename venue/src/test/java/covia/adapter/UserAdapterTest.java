@@ -386,7 +386,7 @@ class UserAdapterTest {
 
 	@Test
 	void sudoRejectsTheUnauthenticatedPublicPrincipal() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		AString target = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
 		AuthException denied = assertThrows(AuthException.class,
 			() -> engine.sudoContext(RequestContext.of(publicDID), target));
