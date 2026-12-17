@@ -222,9 +222,7 @@ public class ModuleLoaderTest {
 			Config.MODULES, Vectors.of(Strings.create(jar.toString())))));
 		try {
 			assertThrows(ConfigurationException.class, engine::launch);
-			convex.core.data.Hash echo = RT.ensureMap(convex.core.util.JSON.parse(
-				convex.core.util.Utils.readResourceAsAString("/asset-examples/echoop.json"))).getHash();
-			assertNull(engine.getVenueState().assets().get(echo), "no built-in's assets are written");
+			assertEquals(0, engine.getVenueState().assets().getAll().count(), "no adapter's assets are written");
 			User venue = engine.getVenueState().users().user(engine.getDIDString());
 			assertNull(venue.resolve(covia.adapter.CoviaAdapter.venueGlobals(
 				covia.lattice.CoviaPath.parse("v/test/ops/echo"))).cursor().getOrDefault(null),

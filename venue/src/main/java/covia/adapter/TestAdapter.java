@@ -23,7 +23,6 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
-import convex.core.util.Utils;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.ATransformCursor;
 import covia.adapter.agent.ContextAssembler;
@@ -395,10 +394,12 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			// Demos and content fixtures — stored in CAS only, not in any catalog.
 			installExampleAsset(BASE+"empty.json");
 			installExampleAsset(BASE+"orch.json");
-			Hash iris=engine.storeAsset(Utils.readResourceAsAString(BASE+"iris.json"),null);
-			engine.putContent(iris,this.getClass().getResourceAsStream(BASE+"iris.csv"));
-			Hash shake=engine.storeAsset(Utils.readResourceAsAString(BASE+"shakespeare.json"),null);
-			engine.putContent(shake,this.getClass().getResourceAsStream(BASE+"hamlet.txt"));
+			// The fixtures' metadata is written with the registration; their
+			// content goes to the content store, addressed by its own hash
+			Hash iris=installExampleAsset(BASE+"iris.json");
+			engine.putContent(installedMetadata(iris),this.getClass().getResourceAsStream(BASE+"iris.csv"));
+			Hash shake=installExampleAsset(BASE+"shakespeare.json");
+			engine.putContent(installedMetadata(shake),this.getClass().getResourceAsStream(BASE+"hamlet.txt"));
 		} catch(Exception e) {
 			log.warn("Failed to install test assets",e);
 		}

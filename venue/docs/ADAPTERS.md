@@ -230,7 +230,8 @@ The significant lifecycle is:
    memory: the venue writes the adapter's assets, and for an enabled one its
    catalog and information, when it publishes the registration. A venue's
    start writes every adapter registered as it starts and the whole catalog
-   in one transaction, each adapter's writes a subtransaction of their own;
+   in one transaction, each adapter's writes a subtransaction of their own,
+   so a start that stops writes none of them;
    a registration after that is one transaction, written before
    registration returns. A disabled adapter's assets are written too.
    **Installed and started are
