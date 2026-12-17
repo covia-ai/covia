@@ -93,6 +93,44 @@ public class AdapterLifecycleTest {
 		} finally { engine.close(); }
 	}
 
+	/**
+	 * A registration on a started venue is written before it returns: the
+	 * adapter's assets, enabled or disabled, and an enabled one's catalog.
+	 */
+	@Test
+	public void registrationOnAStartedVenueIsWrittenBeforeItReturns() throws Exception {
+		Engine engine = boot(Maps.of(Config.ADAPTERS, Maps.of("parked-probe", Maps.of(Config.ENABLED, false))));
+		try {
+			AAdapter live = assetProbe("stored-probe");
+			engine.registerAdapter(live);
+			for (var id : live.getInstalledAssets().keySet()) assertNotNull(engine.getAssets().get(id));
+			assertEquals(Maps.of("hello", "world"), engine.jobs().invokeOperation(
+				"v/ops/stored-probe/echo", Maps.of("hello", "world"), engine.venueContext()).awaitResult(5000));
+
+			AAdapter parked = assetProbe("parked-probe");
+			engine.registerAdapter(parked);
+			assertNull(engine.getAdapter("parked-probe"));
+			for (var id : parked.getInstalledAssets().keySet()) assertNotNull(engine.getAssets().get(id));
+			assertNull(venueRead(engine, "v/ops/parked-probe/echo"), "a disabled adapter's catalog is not published");
+		} finally { engine.close(); }
+	}
+
+	/** An adapter installing one asset of its own, published at {@code v/ops/<name>/echo}. */
+	private static AAdapter assetProbe(String name) {
+		return new AAdapter() {
+			@Override public String getName() { return name; }
+			@Override public String getDescription() { return "Asset write test"; }
+			@Override protected void installAssets() {
+				installAsset(name + "/echo", Maps.of("name", name,
+					"operation", Maps.of("adapter", name + ":echo")));
+			}
+			@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx,
+					AMap<AString, ACell> meta, ACell input) {
+				return CompletableFuture.completedFuture(input);
+			}
+		};
+	}
+
 	private static final String ECHO = "v/test/ops/echo";
 
 	private static Engine boot(AMap<AString, ACell> config) {

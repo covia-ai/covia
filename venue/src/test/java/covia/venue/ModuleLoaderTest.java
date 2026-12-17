@@ -199,6 +199,41 @@ public class ModuleLoaderTest {
 		}
 	}
 
+	/**
+	 * A module whose adapter cannot register stops the launch after the
+	 * built-ins have registered, and nothing of theirs is written: the start
+	 * writes every adapter's assets and the catalog together, or none.
+	 */
+	@Test
+	public void launchStoppedByAModuleWritesNoAdapterAssetsOrCatalog(@TempDir Path dir) throws Exception {
+		Path jar = dir.resolve("brokenproof-module.jar");
+		try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jar))) {
+			String cls = "modtest/BrokenProofAdapter.class";
+			jos.putNextEntry(new ZipEntry(cls));
+			try (InputStream is = ModuleLoaderTest.class.getResourceAsStream("/" + cls)) {
+				jos.write(is.readAllBytes());
+			}
+			jos.closeEntry();
+			jos.putNextEntry(new ZipEntry("META-INF/services/covia.adapter.AAdapter"));
+			jos.write("modtest.BrokenProofAdapter\n".getBytes(StandardCharsets.UTF_8));
+			jos.closeEntry();
+		}
+		Engine engine = TestEngine.application().mount(AKeyPair.generate(), new Config(Maps.of(
+			Config.MODULES, Vectors.of(Strings.create(jar.toString())))));
+		try {
+			assertThrows(ConfigurationException.class, engine::launch);
+			convex.core.data.Hash echo = RT.ensureMap(convex.core.util.JSON.parse(
+				convex.core.util.Utils.readResourceAsAString("/asset-examples/echoop.json"))).getHash();
+			assertNull(engine.getVenueState().assets().get(echo), "no built-in's assets are written");
+			User venue = engine.getVenueState().users().user(engine.getDIDString());
+			assertNull(venue.resolve(covia.adapter.CoviaAdapter.venueGlobals(
+				covia.lattice.CoviaPath.parse("v/test/ops/echo"))).cursor().getOrDefault(null),
+				"nor any catalog entry");
+		} finally {
+			engine.close();
+		}
+	}
+
 	/** A module jar holding only the test-classpath VersionedTestAdapter, named "test". */
 	private static Path buildVersionedTestModuleJar(Path dir) throws Exception {
 		Path jar = dir.resolve("versioned-test-module.jar");

@@ -226,7 +226,14 @@ The significant lifecycle is:
    refusal is logged; the launch goes on.
 3. An adapter that accepted its configuration is installed, enabled or not:
    `install(engine)` binds the engine and private `AdapterState`, then
-   `installAssets()` declares its catalog. **Installed and started are
+   `installAssets()` declares its assets and catalog. Installing is in
+   memory: the venue writes the adapter's assets, and for an enabled one its
+   catalog and information, when it publishes the registration. A venue's
+   start writes every adapter registered as it starts and the whole catalog
+   in one transaction, each adapter's writes a subtransaction of their own;
+   a registration after that is one transaction, written before
+   registration returns. A disabled adapter's assets are written too.
+   **Installed and started are
    separate phases**: an installed adapter owns its jobs whether or not it
    is started. **Configuration and installation are inert**: they start no
    thread, process, network activity or operator code, so an adapter that
@@ -303,8 +310,10 @@ and sends check that it is still running.
 
 An enabled adapter that fails to start is failed: its `start()` failed at
 launch, enable or restart, it refused its configuration or failed to install
-at launch, enable or restart, or it could not take back its settings after
-refusing a change. The engine calls `stop()` to end whatever a failed
+at launch, enable or restart, its writes failed at launch, or it could not
+take back its settings after refusing a change. An adapter whose writes fail
+at launch leaves none of them: none of its assets, catalog entries or
+information are stored, and the other adapters' writes commit. The engine calls `stop()` to end whatever a failed
 `start()` began and reports the failure as the adapter's
 ([ERRORS.md](ERRORS.md)): a Covia exception with a reason as it is, logged at
 WARN, or once at ERROR for an integrity failure; anything else as the
@@ -337,13 +346,14 @@ adapter whose policy depends on whether it runs tracks its own `start()` and
 left until then: the agent adapter wakes agents with queued work whenever it
 starts. An adapter that refused its configuration or failed to
 install is not installed, owns no jobs, and its unfinished jobs are
-recovered as a missing adapter's are, not by its own `recoverJob`.
+recovered as a missing adapter's are, not by its own `recoverJob`. One whose
+writes failed is installed and recovers its own.
 
 The reason is for operators: `venue:adapters` lists the adapter as enabled
 with `status: failed` and the `reason`, and embedders read it from
 `Engine.adapterFailure(name)`. `venue:adapter/restart` (or enable) brings it
 back once the cause is fixed: it offers the adapter its configuration,
-installs it if it never was, publishes it and starts it. Disabling it forgets
+installs it if it never was, writes and publishes it and starts it. Disabling it forgets
 the failure.
 
 `start()` therefore throws a Covia exception whose reason an operator can act

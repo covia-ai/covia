@@ -611,23 +611,27 @@ Agents that declare these tools (or opt into the default pack with `defaultTools
 
 ```
 Engine startup:
-  1. Adapters register and install their primitives
+  1. Adapters register and install their primitives, in memory
      for each adapter:
        adapter.install(engine)
          # Adapter calls installAsset(catalogPath, resourcePath) for each primitive.
-         # installAsset stores immutable meta in /a/<hash> and records the
-         # catalog declaration for publication after every adapter is present.
+         # installAsset records the immutable metadata under its hash and the
+         # catalog declaration; nothing is written until step 2.
 
-  2. Build the venue-owned bootstrap snapshot in one transaction over v/
-     for each catalog declaration:
-       write and read-validate its full v/... path in the transaction's draft
-     write and read-validate v/info/name, did, version, started, protocols
-     replace v/info/adapters with summaries of the registered adapters
+  2. Write every adapter and the bootstrap snapshot in one venue transaction
+     for each adapter, in a subtransaction of its own:
+       store its installed assets in the venue's :assets
+       for each catalog declaration:
+         write and read-validate its full v/... path in the draft
+       write its v/info/adapters and v/adapters/<name> records
+       # An adapter whose writes fail leaves none of them and is failed;
+       # the venue starts without it.
+     write and read-validate v/info/name, did, version, started, protocols, modules
 
   3. Commit the transaction
-     # This is the only visibility point. A build or validation failure
-     # discards the draft and leaves the live venue state unchanged; a
-     # concurrent change to v/ rebuilds the snapshot on the new state.
+     # This is the only visibility point. A failure outside an adapter's
+     # writes discards the draft and leaves the live venue state unchanged; a
+     # concurrent change rebuilds the snapshot on the new state.
 
   4. Connect config-declared MCP servers
      # External connection side effects happen after lattice publication.
