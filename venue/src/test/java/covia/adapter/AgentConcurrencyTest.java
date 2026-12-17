@@ -126,7 +126,7 @@ public class AgentConcurrencyTest {
 		Blob secondTask = Blob.fromHex("1002");
 		java.util.function.BiFunction<Blob, String, Agent.SessionIntake> intake = (task, marker) ->
 			agent.addTaskInSession(sid, ALICE_DID,
-				Maps.of("load", marker), task, Maps.of("marker", marker), true, null);
+				new Agent.Mint(Maps.of("load", marker), null, null), task, Maps.of("marker", marker), true, null);
 		List<Agent.SessionIntake> raced = Rendezvous.all(
 			() -> intake.apply(firstTask, "first"),
 			() -> intake.apply(secondTask, "second"));
@@ -134,8 +134,8 @@ public class AgentConcurrencyTest {
 		Agent.SessionIntake b = raced.get(1);
 		assertEquals(1, (a == Agent.SessionIntake.APPLIED ? 1 : 0)
 			+ (b == Agent.SessionIntake.APPLIED ? 1 : 0));
-		assertEquals(1, (a == Agent.SessionIntake.LOADS_ON_EXISTING ? 1 : 0)
-			+ (b == Agent.SessionIntake.LOADS_ON_EXISTING ? 1 : 0));
+		assertEquals(1, (a == Agent.SessionIntake.MINT_ON_EXISTING ? 1 : 0)
+			+ (b == Agent.SessionIntake.MINT_ON_EXISTING ? 1 : 0));
 		assertEquals(1, agent.getTasks().count());
 		assertNotNull(agent.session(sid).getRecord());
 	}
@@ -154,13 +154,13 @@ public class AgentConcurrencyTest {
 
 		AMap<AString, ACell> loads = Maps.of("seed", Strings.create("initial"));
 		assertEquals(Agent.SessionIntake.APPLIED,
-			agent.appendSessionPending(sid, ALICE_DID, loads, firstEnvelope, true, null));
+			agent.appendSessionPending(sid, ALICE_DID, new Agent.Mint(loads, null, null), firstEnvelope, true, null));
 		assertEquals(Strings.create("initial"), RT.getIn(agent.session(sid).getRecord(),
 			Agent.KEY_FRAMES, CVMLong.ZERO, Fields.LOADS, "seed"));
 		assertEquals(1, agent.session(sid).pending().count());
 
-		assertEquals(Agent.SessionIntake.LOADS_ON_EXISTING,
-			agent.appendSessionPending(sid, ALICE_DID, Maps.empty(),
+		assertEquals(Agent.SessionIntake.MINT_ON_EXISTING,
+			agent.appendSessionPending(sid, ALICE_DID, new Agent.Mint(Maps.empty(), null, null),
 				Maps.of("content", "rejected"), true, null));
 		assertEquals(1, agent.session(sid).pending().count(),
 			"loads against an existing session reject the whole append");

@@ -290,12 +290,44 @@ public class A2A extends ACoviaAPI {
 	 * an agent shares.
 	 */
 	private boolean mayAsk(RequestContext asker, A2ACodec.AgentRef ref) {
+		return mayAsk(asker, Strings.create(ref.gridAddress()));
+	}
+
+	private boolean mayAsk(RequestContext asker, AString resource) {
 		try {
-			engine().requireLocalAccess(asker, Strings.create(ref.gridAddress()), Abilities.AGENT_REQUEST);
+			engine().requireLocalAccess(asker, resource, Abilities.AGENT_REQUEST);
 			return true;
 		} catch (AuthException e) {
 			return false;
 		}
+	}
+
+	/**
+	 * Whether an asker the agent does not admit may still send this request:
+	 * a {@code SendMessage} continuing the session its {@code contextId} names,
+	 * when that session admits the asker ({@code Engine.sessionResource}, the
+	 * session's own {@code accepts}). Anything else, a body that is not such a
+	 * request included, is refused as before, without saying why.
+	 */
+	private boolean mayAskInSession(Context ctx, RequestContext asker, A2ACodec.AgentRef ref) {
+		Map<?, ?> envelope;
+		try {
+			envelope = JsonUtil.OBJECT_MAPPER.fromJson(ctx.body(), Map.class);
+		} catch (JsonParseException e) {
+			return false;
+		}
+		if (envelope == null || !A2AMethods.SEND_MESSAGE_METHOD.equals(envelope.get("method"))) return false;
+		MessageSendParams params;
+		try {
+			params = parseParams(new Rpc(envelope.get("id"), A2AMethods.SEND_MESSAGE_METHOD, envelope.get("params")),
+				MessageSendParams.class);
+		} catch (RuntimeException e) {
+			return false;
+		}
+		Message message = (params != null) ? params.message() : null;
+		if (message == null || message.taskId() != null || message.contextId() == null) return false;
+		Blob sid = HexId.parse(Strings.create(message.contextId()));
+		return sid != null && mayAsk(asker, Engine.sessionResource(Strings.create(ref.gridAddress()), sid));
 	}
 
 	/** True for the venue's public (unauthenticated) caller identity, per AuthMiddleware. */
@@ -349,7 +381,7 @@ public class A2A extends ACoviaAPI {
 		if (agent == null) { buildError(ctx, 404, "Not found"); return; }
 
 		RequestContext asker = askerContext(ctx);
-		if (!mayAsk(asker, ref)) {
+		if (!mayAsk(asker, ref) && !mayAskInSession(ctx, asker, ref)) {
 			denyPerAgentAccess(ctx, asker);
 			return;
 		}

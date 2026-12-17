@@ -229,6 +229,102 @@ public final class Session extends ALatticeComponent<ACell>
 		});
 	}
 
+	/**
+	 * The settings a session may carry in place of its agent's config
+	 * ({@link #effectiveConfig}): agent config keys, each optional. Who may
+	 * add to the session ({@code accepts}) is the first.
+	 */
+	public static final java.util.SortedSet<String> SETTINGS =
+		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(
+			Fields.ACCEPTS.toString())));
+
+	/** Refusal of a session setting that is not one of {@link #SETTINGS}. */
+	public static final String UNKNOWN_SETTING = "'%s' is not a session setting%s; a session may set: %s";
+	/** Refusal of session settings that are not a map. */
+	public static final String SETTINGS_NOT_A_MAP = "%s must be a map of session settings";
+
+	/**
+	 * The settings stored session {@code session} carries in place of its
+	 * agent's config, or null when it carries none.
+	 */
+	public static AMap<AString, ACell> config(ACell session) {
+		AMap<AString, ACell> config = RT.ensureMap(RT.getIn(session, Fields.CONFIG));
+		return (config == null || config.isEmpty()) ? null : config;
+	}
+
+	/** This session's own settings ({@link #config(ACell)}), or null when it has none. */
+	public AMap<AString, ACell> config() {
+		return config(getRecord());
+	}
+
+	/**
+	 * The config that applies in session {@code session}: the agent's config
+	 * with each of the session's own settings in place of the agent's value.
+	 * An agent setting the session does not carry applies as it is.
+	 *
+	 * @param agentConfig the agent's config (may be null)
+	 * @param session the stored session (may be null)
+	 * @return the config for the session, or {@code agentConfig} when the session carries no settings
+	 */
+	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session) {
+		AMap<AString, ACell> own = config(session);
+		if (own == null) return agentConfig;
+		AMap<AString, ACell> merged = (agentConfig != null) ? agentConfig : Maps.empty();
+		for (var entry : own.entrySet()) merged = merged.assoc(entry.getKey(), entry.getValue());
+		return merged;
+	}
+
+	/**
+	 * What is wrong with session settings given as {@code field}, or null when
+	 * they are well-formed: a map whose keys are {@link #SETTINGS}, each value
+	 * valid for its setting or null, which removes the setting.
+	 */
+	public static String settingsProblem(ACell settings, String field) {
+		if (!(settings instanceof AMap<?, ?> map)) return SETTINGS_NOT_A_MAP.formatted(field);
+		for (var entry : map.entrySet()) {
+			String key = RT.str(entry.getKey()).toString();
+			if (!SETTINGS.contains(key)) {
+				return UNKNOWN_SETTING.formatted(key, covia.utils.NearestNames.hint(key, SETTINGS), String.join(", ", SETTINGS));
+			}
+			ACell value = entry.getValue();
+			if (value != null && Fields.ACCEPTS.toString().equals(key)) {
+				String problem = Admission.problem(value);
+				if (problem != null) return field + "." + key + " " + problem;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Settings {@code current} with {@code changes} applied: each setting
+	 * given replaces the session's own, and a null one removes it, so the
+	 * agent's applies again.
+	 */
+	public static AMap<AString, ACell> withSettings(AMap<AString, ACell> current, AMap<AString, ACell> changes) {
+		AMap<AString, ACell> settings = (current != null) ? current : Maps.empty();
+		if (changes == null) return settings;
+		for (var entry : changes.entrySet()) {
+			settings = (entry.getValue() == null)
+				? settings.dissoc(entry.getKey()) : settings.assoc(entry.getKey(), entry.getValue());
+		}
+		return settings;
+	}
+
+	/**
+	 * Applies {@code changes} to the session's own settings ({@link #withSettings}).
+	 *
+	 * @return the session's settings after the change, empty when it has none; null when the session does not exist
+	 */
+	AMap<AString, ACell> updateConfig(AMap<AString, ACell> changes) {
+		AMap<AString, ACell>[] after = new AMap[1];
+		boolean found = update(session -> {
+			AMap<AString, ACell> settings = withSettings(config(session), changes);
+			after[0] = settings;
+			return settings.isEmpty() ? session.dissoc(Fields.CONFIG) : session.assoc(Fields.CONFIG, settings);
+		});
+		return found ? after[0] : null;
+	}
+
 	public boolean setTitle(AString title) {
 		return update(session -> {
 			AMap<AString, ACell> meta = (session.get(K_META) instanceof AMap m)
@@ -486,7 +582,7 @@ public final class Session extends ALatticeComponent<ACell>
 	}
 
 	static AMap<AString, ACell> newSession(AString caller,
-			AMap<AString, ACell> initialLoads, CVMLong created) {
+			AMap<AString, ACell> initialLoads, AMap<AString, ACell> settings, CVMLong created) {
 		AMap<AString, ACell> meta = Maps.of(
 			K_CREATED, created,
 			Fields.UPDATED, created,
@@ -496,11 +592,13 @@ public final class Session extends ALatticeComponent<ACell>
 		if (initialLoads != null && initialLoads.count() > 0) {
 			rootFrame = rootFrame.assoc(K_LOADS, initialLoads);
 		}
-		return Maps.of(
+		AMap<AString, ACell> session = Maps.of(
 			K_C,	   Maps.empty(),
 			K_PENDING, Vectors.empty(),
 			K_FRAMES,  Vectors.of(rootFrame),
 			K_META,	meta);
+		AMap<AString, ACell> own = withSettings(null, settings);
+		return own.isEmpty() ? session : session.assoc(Fields.CONFIG, own);
 	}
 
 	/** Preserve inner frame precedence, including nil masks, when flattening loads. */

@@ -1,0 +1,44 @@
+package covia.venue;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.data.prim.CVMLong;
+import covia.api.Fields;
+
+/**
+ * A session's own settings over its agent's config ({@link Session#effectiveConfig}):
+ * each setting the session carries stands for the agent's, every other applies
+ * as it is, and a session without settings runs on the agent's config itself.
+ */
+public class SessionSettingsTest {
+
+	private static final AMap<AString, ACell> AGENT = Maps.of(
+		Fields.OPERATION, "v/test/ops/echo", Fields.ACCEPTS, "anyone");
+
+	@Test
+	public void sessionSettingsStandForTheAgentsAndNullRemovesThem() {
+		AMap<AString, ACell> bare = Session.newSession(Strings.create("did:key:zStarter"), null, null, CVMLong.ZERO);
+		assertNull(Session.config(bare));
+		assertSame(AGENT, Session.effectiveConfig(AGENT, bare), "no settings: the agent's config itself");
+
+		AMap<AString, ACell> own = Session.newSession(null, null, Maps.of(Fields.ACCEPTS, "owner"), CVMLong.ZERO);
+		AMap<AString, ACell> effective = Session.effectiveConfig(AGENT, own);
+		assertEquals(Strings.create("owner"), effective.get(Fields.ACCEPTS));
+		assertEquals(AGENT.get(Fields.OPERATION), effective.get(Fields.OPERATION));
+
+		AMap<AString, ACell> removed = Session.withSettings(Session.config(own), Maps.of(Fields.ACCEPTS, null));
+		assertTrue(removed.isEmpty(), "null removes a setting, so the agent's applies again");
+		assertEquals(Maps.of(Fields.ACCEPTS, "venue"),
+			Session.withSettings(Session.config(own), Maps.of(Fields.ACCEPTS, "venue")));
+	}
+}
