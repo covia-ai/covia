@@ -637,6 +637,16 @@ What happens next depends on what failed:
   integrity check ([ERRORS.md](ERRORS.md)). The agent is suspended
   with the reason or report as its `error` (#88: an agent whose key is missing
   stops after one cycle).
+- **The session's model cannot be used.** In a session that sets up its own
+  model ([AGENT_SESSIONS.md](AGENT_SESSIONS.md) §4.4), a model that cannot be
+  used (`ModelUnusableException`: the LLM operation or the provider it names
+  does not resolve, or a model call fails with `ConfigurationException`,
+  `UnavailableException` or a failure value) is that session's, not the
+  agent's. It fails the work the cycle took, as an expected failure does, and
+  the agent carries on with its other sessions. Each later message to that
+  session fails the same way in a cycle of its own, so nothing is retried
+  until its settings are changed. Any other reason the agent cannot continue,
+  such as its `systemPrompt` entry, suspends the agent as above.
 
 A suspended agent keeps its queue, whether a fault or a deliberate
 `agent:suspend` stopped it. The task the stopped cycle took stays queued and

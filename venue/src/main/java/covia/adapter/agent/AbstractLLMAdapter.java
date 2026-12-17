@@ -304,7 +304,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			model = resolveModel(engine, operation, RT.ensureString(effective.get(K_MODEL)), effective, ctx);
 		} catch (RuntimeException e) {
 			if (!isExpectedFailure(e)) throw e;
-			throw new CannotContinueException(LLM_OPERATION_UNRESOLVED.formatted(ref, CoviaException.reasonOf(e)), e);
+			throw new ModelUnusableException(LLM_OPERATION_UNRESOLVED.formatted(ref, CoviaException.reasonOf(e)), e);
 		}
 		if (effective.get(K_MODEL) == null && model.modelId() != null) {
 			effective = effective.assoc(K_MODEL, model.modelId());
@@ -580,11 +580,11 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 				throw failure;
 			}
 			// The setup the call runs under is wrong, or the provider cannot be
-			// reached after its own retries: the agent's next call would fail the
-			// same way, so the agent cannot continue. Anything else is about this
+			// reached after its own retries: the next call on this model would
+			// fail the same way, so it cannot be used. Anything else is about this
 			// request and fails only the work (AGENT_LOOP.md §3.4).
 			if (cause instanceof ConfigurationException || cause instanceof UnavailableException) {
-				throw new CannotContinueException(LLM_CALL_FAILED.formatted(llmOperation, reason), cause);
+				throw new ModelUnusableException(LLM_CALL_FAILED.formatted(llmOperation, reason), cause);
 			}
 			if (cause instanceof RuntimeException re) throw re;
 			throw FaultException.within(LLM_CALL.formatted(llmOperation), FaultException.ADAPTER.formatted(getName()), cause);
@@ -596,10 +596,10 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		// guard the tool loop sees no toolCalls and no content and silently emits
 		// an empty response, hiding the real failure. A failure value is only
 		// ever a setup problem — a provider's refusal arrives as a typed failure
-		// above — so the agent cannot continue. Its message is the venue's own.
+		// above — so the model cannot be used. Its message is the venue's own.
 		if (result instanceof AMap && Status.FAILED.equals(RT.getIn(result, Fields.STATUS))) {
 			AString message = RT.ensureString(RT.getIn(result, Fields.MESSAGE));
-			throw new CannotContinueException(LLM_CALL_FAILED.formatted(llmOperation,
+			throw new ModelUnusableException(LLM_CALL_FAILED.formatted(llmOperation,
 				(message != null) ? message.toString() : "no message"), null);
 		}
 		// Keep the persisted agent protocol provider-neutral even when a custom

@@ -46,6 +46,17 @@ public final class Models {
 	private static final AString[] OPERATION_QUALIFIERS = {
 		K_MODEL, K_URL, K_API_KEY, K_PROVIDER_OPTIONS, K_MODEL_PROFILE };
 
+	/** Agent config keys that set up the model a cycle runs on: its operation, and what qualifies it or its use. */
+	public static final java.util.List<AString> MODEL_KEYS = java.util.List.of(
+		K_LLM_OPERATION, K_MODEL, K_URL, K_API_KEY, K_MODEL_OPTIONS, K_MODEL_PROFILE, K_PROVIDER_OPTIONS);
+
+	/** Whether {@code config} sets any of the {@link #MODEL_KEYS}. */
+	public static boolean setsModel(AMap<AString, ACell> config) {
+		if (config == null) return false;
+		for (AString key : MODEL_KEYS) if (config.containsKey(key)) return true;
+		return false;
+	}
+
 	/** The LLM operation of an agent whose config names none. */
 	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-5");
 

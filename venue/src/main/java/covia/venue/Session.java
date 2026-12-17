@@ -237,9 +237,8 @@ public final class Session extends ALatticeComponent<ACell>
 	 * and profile.
 	 */
 	public static final java.util.SortedSet<String> SETTINGS =
-		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.stream.Stream.of(
-			Fields.ACCEPTS, Models.K_LLM_OPERATION, Models.K_MODEL, Models.K_URL, Models.K_API_KEY,
-			Models.K_MODEL_OPTIONS, Models.K_MODEL_PROFILE, Models.K_PROVIDER_OPTIONS)
+		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.stream.Stream.concat(
+			java.util.stream.Stream.of(Fields.ACCEPTS), Models.MODEL_KEYS.stream())
 			.map(AString::toString).toList()));
 
 	/** Refusal of a session setting that is not one of {@link #SETTINGS}. */

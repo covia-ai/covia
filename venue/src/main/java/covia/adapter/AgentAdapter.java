@@ -40,6 +40,7 @@ import covia.adapter.agent.ContextAssembler;
 import covia.adapter.agent.ConversationHistory;
 import covia.adapter.agent.ConversationRenderer;
 import covia.adapter.agent.GoalTreeContext;
+import covia.adapter.agent.ModelUnusableException;
 import covia.adapter.agent.ToolPalette;
 import covia.adapter.agent.ContextInspectable;
 import covia.adapter.agent.CycleRecord;
@@ -4915,7 +4916,7 @@ public class AgentAdapter extends AAdapter {
 					// writes the entry, with the inferences that ran before it.
 					CycleRecord.Failure carried = CycleRecord.Failure.find(cause);
 					Throwable reason = (carried != null && carried.getCause() != null) ? carried.getCause() : cause;
-					cannotContinue = agentCannotContinue(reason);
+					cannotContinue = agentCannotContinue(reason, Session.config(pickedSessionRecord));
 					transitionResult = failedTransition(reason, carried);
 				} finally {
 					activeSteps.remove(key, step);
@@ -5297,10 +5298,15 @@ public class AgentAdapter extends AAdapter {
 	 * than that the work it took failed: the transition said so
 	 * ({@link CannotContinueException}), or the failure is the venue's own (a
 	 * fault, or an integrity failure), logged where it happened, which would
-	 * meet every unit of work the same way (AGENT_LOOP.md §3.4).
+	 * meet every unit of work the same way (AGENT_LOOP.md §3.4). A model that
+	 * cannot be used ({@link ModelUnusableException}) in a session that sets up
+	 * its own ({@code sessionSettings}) meets only that session's work, which
+	 * fails as each unit is taken, so the agent carries on with its others.
 	 */
-	private static boolean agentCannotContinue(Throwable failure) {
-		return CannotContinueException.find(failure) != null || !isExpectedFailure(failure);
+	private static boolean agentCannotContinue(Throwable failure, AMap<AString, ACell> sessionSettings) {
+		if (!isExpectedFailure(failure)) return true;
+		if (ModelUnusableException.find(failure) != null && Models.setsModel(sessionSettings)) return false;
+		return CannotContinueException.find(failure) != null;
 	}
 
 	/**

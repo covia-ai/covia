@@ -120,6 +120,50 @@ public class SessionModelTest {
 		assertEquals(Strings.create("session-model"), RT.getIn(context, Models.K_MODEL), "context: " + context);
 	}
 
+	/** Chats in session {@code sid}; returns the Job, finished. */
+	private Job chatJob(Blob sid) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.SESSION_ID, sid.toHexString(), Fields.MESSAGE, "again"), owner);
+		try { job.awaitResult(10_000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	/**
+	 * A session's own model that cannot be used, whether its operation does
+	 * not resolve or its calls fail with the setup's fault, fails that
+	 * session's work as each message is taken, one cycle each, and leaves the
+	 * agent running its other sessions on its own model.
+	 */
+	@Test
+	public void testAnUnusableSessionModelFailsOnlyThatSession() {
+		Blob plain = newSession(null);
+		Blob unresolved = newSession(null);
+		Blob unavailable = newSession(null);
+		assertEquals(Status.COMPLETE, updateSession(unresolved,
+			Maps.of(Models.K_LLM_OPERATION, "v/test/ops/no-such-llm")).getStatus());
+		assertEquals(Status.COMPLETE, updateSession(unavailable,
+			Maps.of(Models.K_LLM_OPERATION, OTHER_LLM, Models.K_MODEL, "unavailable")).getStatus());
+		for (Blob broken : new Blob[] {unresolved, unavailable}) {
+			long cycles = agent().getTimeline().count();
+			Job failed = chatJob(broken);
+			assertEquals(Status.FAILED, failed.getStatus(), "the session's chat fails: " + failed.getData());
+			assertEquals(Status.FAILED, chatJob(broken).getStatus(), "and its next");
+			assertEquals(cycles + 2, agent().getTimeline().count(), "one cycle each, no retries");
+			assertNotEquals(Agent.SUSPENDED, agent().getStatus(), "the agent is not suspended: " + failed.getErrorMessage());
+			assertEquals(Strings.create("agent-model"), chatIn(plain).get(Models.K_MODEL), "its other sessions carry on");
+		}
+	}
+
+	/** The agent's own model that cannot be used still suspends the agent, from a session that runs on it. */
+	@Test
+	public void testAnUnusableAgentModelStillSuspendsTheAgent() {
+		Blob plain = newSession(null);
+		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, "v/test/ops/no-such-llm")), owner).awaitResult(5000);
+		assertEquals(Status.FAILED, chatJob(plain).getStatus());
+		assertEquals(Agent.SUSPENDED, agent().getStatus(), "the agent is suspended before its caller hears");
+	}
+
 	@Test
 	public void testASessionModelIsValidatedAsTheAgentsIs() {
 		Job refused = engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, AGENT,
