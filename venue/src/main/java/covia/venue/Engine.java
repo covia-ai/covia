@@ -2261,7 +2261,9 @@ public class Engine {
 	}
 
 	/**
-	 * Stores an asset in the venue-level CAS (used by adapter registration).
+	 * Stores an asset in the venue-level CAS, at once. Adapters' installed
+	 * assets are not stored this way: the venue writes them when it publishes
+	 * their registration.
 	 */
 	public Hash storeAsset(AString meta, ACell content) {
 		return storeAsset(meta, RT.ensureMap(JSON.parse(meta)), content);
@@ -2269,8 +2271,7 @@ public class Engine {
 
 	/**
 	 * Stores an asset in the venue-level CAS from its metadata text and that
-	 * text's parse, for a caller that has already parsed it (adapter
-	 * installation parses each built-in text once per JVM). The two must match:
+	 * text's parse, for a caller that has already parsed it. The two must match:
 	 * the text is stored as given, and the map's hash is the asset's id.
 	 *
 	 * @param meta JSON metadata text
