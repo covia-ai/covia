@@ -160,7 +160,7 @@ public class VenueHTTP extends Venue {
 		this.ucans = v;
 	}
 
-	// Package-private test seams (deterministic retry tests):
+	// Package-private test seams (deterministic retry and polling tests):
 	void setSleeper(Sleeper s) { this.sleeper = s; }
 	void setClock(LongSupplier c) { this.clock = c; }
 	void setRng(DoubleSupplier r) { this.rng = r; }
@@ -926,9 +926,9 @@ public class VenueHTTP extends Venue {
 		Blob id=job.getID();
 		if (id==null) throw new IllegalStateException("Job has no ID");
 		long currentDelay = INITIAL_POLL_DELAY;
-		long deadline = System.currentTimeMillis() + timeoutMs;
+		long deadline = clock.getAsLong() + timeoutMs;
 		while (!job.isFinished()) {
-			if (System.currentTimeMillis() > deadline) {
+			if (clock.getAsLong() > deadline) {
 				throw new ResponseException("Job polling timed out after "+timeoutMs+"ms for job: "+id);
 			}
 			try {
@@ -937,7 +937,7 @@ public class VenueHTTP extends Venue {
 			} catch (ExecutionException | TimeoutException e) {
 				throw new ResponseException("Job status polling failed", (Throwable) e);
 			}
-			Thread.sleep(currentDelay);
+			sleeper.sleep(currentDelay);
 			currentDelay = Math.min((long) (currentDelay * BACKOFF_FACTOR), MAX_POLL_DELAY);
 		}
 		return job.isComplete();
