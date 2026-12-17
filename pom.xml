@@ -54,6 +54,7 @@
 		<langchain.version>1.23.0</langchain.version>
 		<mcp.version>2.2.0</mcp.version>
 		<a2a.version>1.5.1.Final</a2a.version>
+		<jackson.version>2.22.4</jackson.version>
 		<!-- CommonMark: the workbench's Markdown renderer and the Telegram
 		     module's Markdown to Telegram HTML conversion. -->
 		<commonmark.version>0.32.0</commonmark.version>
@@ -92,6 +93,19 @@
 		<module>covia-claude-code</module>
 		<module>covia-kubernetes</module>
 	</modules>
+
+	<dependencyManagement>
+		<dependencies>
+			<!-- Align Jackson 2 across venue and optional modules (e.g. covia-discord via JDA) so downstream builds resolve the venue's version. -->
+			<dependency>
+				<groupId>com.fasterxml.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<build>
 		<pluginManagement>
