@@ -946,7 +946,10 @@ Native remote connections share `VenueConnection` with Grid: anonymous by
 default, explicit target-bound caller identity, or an explicitly delegated
 venue relay. Omitting `venue` carries the complete current RequestContext to
 the local agent, and the job keeps that state in its entry, as every recorded
-job does (JOBS.md, A job's state). After a restart such a local proxy follows
+job does (JOBS.md, A job's state). Such a local proxy follows its task by the
+task's own updates as they are made, reading each again as its caller, rather
+than by polling; while its caller cannot read the task, it observes the task
+as a remote proxy does. After a restart such a local proxy follows
 the same task again exactly as it first did, as its caller acts now
 (`JobManager.callerContext`): its status, messages and cancellation reach
 that task, and it finishes with the task's outcome. It ends instead when it
