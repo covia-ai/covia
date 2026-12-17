@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
 - Sessions carry their own settings, applying in that session in place of the agent's: `agent:updateSession` changes them (`set` some, `remove` others) and `sessionConfig` on `agent_request` / `agent_chat` sets them when a session is created, both with the authority `agent:update` needs. The first is `accepts`, who may talk to the agent in that session and add to it, over A2A `contextId` too.
 - An agent session can run on a model of its own: `llmOperation`, `model` and the model's endpoint, key, options and profile are session settings too.

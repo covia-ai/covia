@@ -179,6 +179,8 @@ public class Fields {
 
 	// Venue status
 	public static final StringShort VERSION = Strings.intern("version");
+	/** Venue lattice schema version reported in status (#790). */
+	public static final StringShort VENUE_VERSION = Strings.intern("venueVersion");
 	/** UCAN JWT profile emitted by this venue. Older tokens without an explicit
 	 * profile marker may still be accepted through the compatibility boundary. */
 	public static final StringShort UCAN_PROFILE = Strings.intern("ucanProfile");

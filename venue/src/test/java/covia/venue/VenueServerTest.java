@@ -681,6 +681,8 @@ public class VenueServerTest {
 		assertFalse(version.toString().isEmpty(), "version must not be empty");
 		assertEquals(UCAN.VERSION, status.get(Fields.UCAN_PROFILE),
 			"status must advertise the UCAN JWT profile emitted by the venue");
+		assertEquals(CVMLong.create(VenueState.CURRENT_VERSION), status.get(Fields.VENUE_VERSION),
+			"status must report the venue schema version");
 	}
 	
 	@Test

@@ -3623,6 +3623,7 @@ public class Engine {
 		// jarVersion() prefers the venue's own Maven descriptor, then the jar
 		// manifest's Implementation-Version, else "dev" — never null. See #139, #420.
 		status=status.assoc(Fields.VERSION, Strings.create(jarVersion()));
+		status=status.assoc(Fields.VENUE_VERSION, CVMLong.create(VenueState.CURRENT_VERSION));
 		status=status.assoc(Fields.UCAN_PROFILE, UCAN.VERSION);
 		status=status.assoc(Fields.TIMEZONE, Strings.create(timeZone().getId()));
 
