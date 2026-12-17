@@ -164,6 +164,34 @@ public class SessionModelTest {
 		assertEquals(Agent.SUSPENDED, agent().getStatus(), "the agent is suspended before its caller hears");
 	}
 
+	/** The model the agent's next cycle would call, as {@code agent:context} resolves it. */
+	private ACell contextModel() {
+		return RT.getIn(engine.jobs().invokeOperation("v/ops/agent/context", Maps.of(
+			Fields.AGENT_ID, AGENT, Fields.MESSAGE, "hello"), owner).awaitResult(5000), Models.K_MODEL);
+	}
+
+	/**
+	 * The agent's own config takes what its owner gives, as given: changing
+	 * only the operation keeps the model it names, so a change of provider
+	 * names both, or clears the model with a null, and an operation without a
+	 * model calls its provider's default.
+	 */
+	@Test
+	public void testAgentUpdateTakesProviderAndModelAsGiven() {
+		AString openai = Strings.create("v/ops/langchain/openai");
+		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, openai)), owner).awaitResult(5000);
+		assertEquals(Strings.create("agent-model"), contextModel(), "the model named before is kept");
+
+		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.CONFIG, Maps.of(Models.K_MODEL, null)), owner).awaitResult(5000);
+		assertEquals(Strings.create("gpt-5.6-terra"), contextModel(), "cleared, the provider's default applies");
+
+		engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, AGENT,
+			Fields.CONFIG, Maps.of(Models.K_LLM_OPERATION, "v/models/anthropic/claude-opus-5-5")), owner).awaitResult(5000);
+		assertEquals(Strings.create("claude-opus-5-5"), contextModel(), "a model operation brings its own");
+	}
+
 	@Test
 	public void testASessionModelIsValidatedAsTheAgentsIs() {
 		Job refused = engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, AGENT,
