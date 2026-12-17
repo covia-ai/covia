@@ -1652,16 +1652,47 @@ public final class Skills {
 			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads) {
 		AString name = RT.ensureString(RT.getIn(toolInput, Fields.NAME));
 		AString ref = RT.ensureString(RT.getIn(toolInput, AbstractLLMAdapter.K_REF));
-		if ((name == null) == (ref == null)) {
+		if (name == null && ref == null) {
 			throw new InvalidInputException("skill_load requires exactly one of 'name' or 'ref'");
 		}
 		SkillSources effective = effectiveSources(engine, ctx, sources, effectiveLoads);
-		if (ref != null && !isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
-			ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+		ResolvedSkill skill;
+		if (name != null && ref != null) {
+			// Accept both when they name or resolve to the same skill (#786).
+			if (name.equals(ref)) {
+				skill = resolveByName(engine, ctx, effective, name.toString());
+			} else {
+				ResolvedSkill byName = resolveByName(engine, ctx, effective, name.toString());
+				if (ref.equals(byName.path())) {
+					skill = byName;
+				} else {
+					ResolvedSkill byRef = null;
+					try {
+						if (!isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
+							ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+						}
+						byRef = resolveRef(engine, ctx, ref);
+					} catch (RuntimeException ignored) {
+						// Unresolvable or unauthorised ref — report the conflict below.
+					}
+					if (byRef != null && byName.id() != null && byName.id().equals(byRef.id())) {
+						skill = byName;
+					} else {
+						throw new InvalidInputException(
+							"skill_load takes one of 'name' or 'ref', not both (got name='"
+								+ name + "' and ref='" + ref
+								+ "'). To load '" + name + "', send {\"name\": \"" + name + "\"}.");
+					}
+				}
+			}
+		} else if (ref != null) {
+			if (!isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
+				ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+			}
+			skill = resolveRef(engine, ctx, ref);
+		} else {
+			skill = resolveByName(engine, ctx, effective, name.toString());
 		}
-		ResolvedSkill skill = (ref != null)
-			? resolveRef(engine, ctx, ref)
-			: resolveByName(engine, ctx, effective, name.toString());
 
 		// Same content already loaded under another address → no-op naming it.
 		AString existing = findLoadedDuplicate(engine, ctx, effectiveLoads, skill.id());

@@ -977,12 +977,22 @@ public class LLMAgentAdapterTest {
 	@Test public void testSkillLoadValidation() throws Exception {
 		writeAlphaSkill();
 
-		// Exactly one of name/ref
+		// Neither name nor ref → refusal
 		assertTrue(call(skillFrameTools(), HarnessTools.SKILL_LOAD, Maps.empty())
 			.toString().contains("exactly one"));
-		assertTrue(call(skillFrameTools(), HarnessTools.SKILL_LOAD,
-			Maps.of("name", "alpha", "ref", "w/skills/alpha"))
-			.toString().contains("exactly one"));
+
+		// Both name and ref agreeing on the same skill → accepted (#786)
+		ACell sameName = call(skillFrameTools(), HarnessTools.SKILL_LOAD,
+			Maps.of("name", "alpha", "ref", "alpha"));
+		assertNotNull(RT.getIn(sameName, "loaded"), sameName.toString());
+		ACell samePath = call(skillFrameTools(), HarnessTools.SKILL_LOAD,
+			Maps.of("name", "alpha", "ref", "w/skills/alpha"));
+		assertNotNull(RT.getIn(samePath, "loaded"), samePath.toString());
+
+		// Both name and ref disagreeing → corrective error naming the form to send (#786)
+		String conflict = call(skillFrameTools(), HarnessTools.SKILL_LOAD,
+			Maps.of("name", "alpha", "ref", "w/skills/beta")).toString();
+		assertTrue(conflict.contains("{\"name\": \"alpha\"}"), conflict);
 
 		// Unknown skill → diagnosable error naming it
 		assertTrue(call(skillFrameTools(), HarnessTools.SKILL_LOAD, Maps.of("name", "ghost"))
