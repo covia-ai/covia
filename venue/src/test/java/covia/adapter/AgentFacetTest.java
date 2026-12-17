@@ -125,6 +125,17 @@ class AgentFacetTest {
             .assoc(Fields.CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(ctx.getUserDID(), other.getUserDID()))));
     }
 
+    /** Its backend chooses the model, so a session of an external agent may not set one. */
+    @Test void sessionOfAnExternalAgentSetsNoModel() throws Exception {
+        create();
+        ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
+        Job refused = invoke("update-session", target().assoc(Fields.SESSION_ID, sid)
+            .assoc(Fields.CONFIG, Maps.of(covia.venue.Models.K_MODEL, "claude-opus-5-5")));
+        assertThrows(covia.exception.JobFailedException.class, () -> refused.awaitResult(5000));
+        assertEquals(AgentAdapter.EXTERNAL_MODEL_SETTING.formatted(ctx.getUserDID() + "/g/external"),
+            refused.getErrorMessage());
+    }
+
     private void chat(RequestContext as, AString address, ACell sid, String message) throws Exception {
         engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid,
             Fields.MESSAGE, Strings.create(message)), as).awaitResult(5000);

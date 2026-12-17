@@ -146,6 +146,9 @@ public class AgentAdapter extends AAdapter {
 	public static final String QUERY_UNKNOWN_SESSION = "Unknown sessionId";
 	/** Optional agent-adapter code: a supplied session does not exist. */
 	public static final String UNKNOWN_SESSION_CODE = "agent:unknown-session";
+	/** Refusal of a model setting on a session of an external agent, whose backend chooses its own model. */
+	public static final String EXTERNAL_MODEL_SETTING =
+		"Agent %s is external: its backend chooses its model, so a session of it cannot set one";
 	public static final String SUSPENDED_CODE = "agent:suspended";
 	public static final String SUSPEND_REASON_INVALID = "Suspension reason must be a string";
 	public static final String SUSPEND_AGENT_GONE = "Agent was removed or terminated before suspension";
@@ -3378,6 +3381,10 @@ public class AgentAdapter extends AAdapter {
 		if (agent == null) return;
 		// Checked again as the change is made; first here, so a refused caller learns nothing of the session.
 		requireController(ctx, target, agent.getController(), true);
+		if (externalAgents().isExternal(agent) && Models.setsModel(Session.withSettings(null, changes))) {
+			job.fail(new InvalidInputException(EXTERNAL_MODEL_SETTING.formatted(target.address())));
+			return;
+		}
 
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
