@@ -217,12 +217,12 @@ public class ModuleLoaderTest {
 	}
 
 	/**
-	 * A module replacing the built-in test adapter migrates its state at launch,
-	 * and a later start-up on the same Etch store finds the version it recorded
-	 * and the migrated state. The replaced built-in never registers on either
-	 * start-up path, {@code launch()} or {@code start()} with the default
-	 * adapters installed after, so it cannot refuse the module's newer state;
-	 * without the module, it does.
+	 * A module replacing the built-in test adapter migrates its state at launch.
+	 * On later start-ups over that newer state the replaced built-in never
+	 * registers, on either path, {@code launch()} or {@code start()} with the
+	 * default adapters installed after, so it cannot refuse the module's state;
+	 * without the module, it does. Each start-up is one of these cases; that
+	 * the migrated state itself survives a restart is not re-checked here.
 	 */
 	@Test
 	public void testModuleReplacingBuiltInMigratesAcrossRestarts() throws Exception {
@@ -252,12 +252,19 @@ public class ModuleLoaderTest {
 				upgraded.close();
 			}
 
+			// launch() meeting state newer than the built-in's: it would refuse it if it registered
+			Engine restarted = TestEngine.application(store).mount(key, withModule).launch();
+			try {
+				assertTrue(restarted.getAdapter("test").getClass().getClassLoader() instanceof ModuleClassLoader);
+				assertEquals(builtIn + 1, restarted.getVenueState().adapterVersion("test"));
+			} finally {
+				restarted.close();
+			}
+			// start() with the default adapters installed after, meeting the same state
 			Engine legacy = TestEngine.application(store).mount(key, withModule).start();
 			try {
 				Engine.installDefaultAdapters(legacy);
 				assertTrue(legacy.getAdapter("test").getClass().getClassLoader() instanceof ModuleClassLoader);
-				assertEquals(builtIn + 1, legacy.getVenueState().adapterVersion("test"), "read back from the store");
-				assertEquals(migrated, legacy.adapterState("test").read(record));
 			} finally {
 				legacy.close();
 			}

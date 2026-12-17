@@ -15,8 +15,10 @@ import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Cells;
 import convex.core.data.Maps;
+import convex.core.data.Refs;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.exceptions.MissingDataException;
 import convex.core.lang.RT;
 import convex.etch.EtchStore;
 import convex.lattice.cursor.Cursors;
@@ -131,8 +133,7 @@ public class EtchGcOnStartTest {
 		EtchStore seeded = EtchStore.create(file);
 		try {
 			CoviaApplication application = TestEngine.application(seeded);
-			Engine engine = application.mount(venueKey(), Maps.of(Config.USERS, Maps.of(Config.AUTO_CREATE, true)))
-				.launch();
+			Engine engine = application.mount(venueKey(), config(storePath, false)).launch();
 			try {
 				write(engine, "w/gc-proof", value);
 			} finally {
@@ -151,6 +152,7 @@ public class EtchGcOnStartTest {
 			assertEquals(value, read(collected, "w/gc-proof"), "root state must survive collection");
 			EtchStore store = (EtchStore) collected.getStore();
 			assertFalse(store.isGCInProgress());
+			collected.getEngine().flush();
 			long after = store.getEtch().getDataLength();
 			assertTrue(after < before, "collected store must be smaller: " + after + " vs " + before);
 			assertTrue(before - after > garbage / 2,
@@ -219,6 +221,12 @@ public class EtchGcOnStartTest {
 		File restore = new File(file.getParentFile(), "restore.etch");
 		java.nio.file.Files.copy(backups[0].toPath(), restore.toPath());
 		try (EtchStore restored = EtchStore.create(restore)) {
+			ACell root = restored.getRootData();
+			try {
+				Refs.visitAllRefs(root.getRef(), r -> { });
+			} catch (MissingDataException e) {
+				fail("the checkpoint copy lacks part of its state: " + Refs.printMissingTree(root));
+			}
 			assertEquals(Strings.create("before"), stored(restored, "checkpoint"));
 		}
 		VenueServer reopened = VenueServer.launch(cfg);
