@@ -27,6 +27,22 @@ public final class Models {
 	public static final AString K_MODEL = Strings.intern("model");
 	/** Agent config: the facet's shape again, layered over the operation's for this agent. */
 	public static final AString K_MODEL_PROFILE = Strings.intern("modelProfile");
+	/** Agent config: the endpoint to call, overriding the operation's. */
+	public static final AString K_URL = Strings.intern("url");
+	/** Agent config: the provider key, or an {@code s/} reference to one. */
+	public static final AString K_API_KEY = Strings.intern("apiKey");
+	/** Agent config: provider-native request options, passed through as they are. */
+	public static final AString K_PROVIDER_OPTIONS = Strings.intern("providerOptions");
+
+	/**
+	 * Agent config keys that qualify the LLM operation they were written for:
+	 * the model id, endpoint and key it calls, its provider's native options,
+	 * and the profile of the model it serves. Keys that describe the agent's
+	 * use of a model ({@code maxTokens}, {@code temperature}, {@code cache},
+	 * {@code modelOptions}) are not among them.
+	 */
+	private static final AString[] OPERATION_QUALIFIERS = {
+		K_MODEL, K_URL, K_API_KEY, K_PROVIDER_OPTIONS, K_MODEL_PROFILE };
 
 	/** The LLM operation of an agent whose config names none. */
 	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-5");
@@ -50,6 +66,24 @@ public final class Models {
 	public static AString llmOperation(AMap<AString, ACell> config) {
 		AString op = (config == null) ? null : RT.ensureString(config.get(K_LLM_OPERATION));
 		return (op != null) ? op : DEFAULT_LLM_OPERATION;
+	}
+
+	/**
+	 * What of {@code config} still applies under {@code overrides}, a layer
+	 * merged over it such as a session's own settings. A layer that names a
+	 * different LLM operation replaces the model the config set up, so the
+	 * config's {@link #OPERATION_QUALIFIERS} do not carry over to it: a model
+	 * id, endpoint or key written for one provider would be wrong for another,
+	 * and a layer that can only add to the config could not clear them. A layer
+	 * that names the same operation, or only a {@code model}, keeps them all.
+	 * Returns {@code config} itself when nothing is dropped.
+	 */
+	public static AMap<AString, ACell> inheritedBy(AMap<AString, ACell> config, AMap<AString, ACell> overrides) {
+		if (config == null || overrides == null) return config;
+		AString op = RT.ensureString(overrides.get(K_LLM_OPERATION));
+		if (op == null || op.equals(llmOperation(config))) return config;
+		for (AString key : OPERATION_QUALIFIERS) config = config.dissoc(key);
+		return config;
 	}
 
 	/**

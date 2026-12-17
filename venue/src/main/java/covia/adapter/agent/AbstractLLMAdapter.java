@@ -92,10 +92,10 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final String CONTEXT_TOO_LARGE_ADVICE = "LLM provider rejected the context as too large"
 		+ " (%s, approximately %d encoded bytes). Loaded references are not truncated automatically because"
 		+ " provider tokenisation varies; inspect agent:context and context_unload unused paths, then retry. %s";
-	public static final AString K_URL           = Strings.intern("url");
-	public static final AString K_API_KEY         = Strings.intern("apiKey");
+	public static final AString K_URL           = Models.K_URL;
+	public static final AString K_API_KEY         = Models.K_API_KEY;
 	public static final AString K_CACHE           = Strings.intern("cache");
-	public static final AString K_PROVIDER_OPTIONS = Strings.intern("providerOptions");
+	public static final AString K_PROVIDER_OPTIONS = Models.K_PROVIDER_OPTIONS;
 	public static final AString K_MODEL_OPTIONS = Strings.intern("modelOptions");
 	public static final AString K_TOOLS           = Strings.intern("tools");
 	public static final AString K_RESPONSE_FORMAT = Strings.intern("responseFormat");

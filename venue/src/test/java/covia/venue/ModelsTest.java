@@ -51,6 +51,40 @@ public class ModelsTest {
 		assertEquals(Models.DEFAULT_LLM_OPERATION, Models.llmOperation(null));
 	}
 
+	/** An agent set up for one provider: its model, endpoint, key, native options and profile, and how it uses them. */
+	private static final AMap<AString, ACell> OPENAI_AGENT = Maps.of(
+		Models.K_LLM_OPERATION, "v/ops/langchain/openai", Models.K_MODEL, "gpt-5.6-terra",
+		Models.K_URL, "https://proxy.example/v1", Models.K_API_KEY, "s/PROXY_KEY",
+		Models.K_PROVIDER_OPTIONS, Maps.of("store", CVMBool.FALSE),
+		Models.K_MODEL_PROFILE, Maps.of("budget", Maps.of("bytes", 100000)),
+		"maxTokens", 4000, "temperature", 0.2, "systemPrompt", "Be brief");
+
+	@Test
+	public void testAnotherOperationInheritsOnlyTheUseOfAModel() {
+		AMap<AString, ACell> inherited = Models.inheritedBy(OPENAI_AGENT,
+			Maps.of(Models.K_LLM_OPERATION, "v/models/anthropic/claude-opus-5-5"));
+		assertEquals(OPENAI_AGENT.dissoc(Models.K_MODEL).dissoc(Models.K_URL).dissoc(Models.K_API_KEY)
+			.dissoc(Models.K_PROVIDER_OPTIONS).dissoc(Models.K_MODEL_PROFILE), inherited);
+	}
+
+	@Test
+	public void testTheSameOperationOrAModelAloneInheritsEverything() {
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT, Maps.of(Models.K_MODEL, "gpt-5.4-mini")));
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT,
+			Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/openai", Models.K_MODEL, "gpt-5.4-mini")));
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT, Maps.of("temperature", 0.9)));
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT, null));
+	}
+
+	@Test
+	public void testAnAgentOnTheDefaultOperationComparesWithTheDefault() {
+		AMap<AString, ACell> onDefault = Maps.of(Models.K_MODEL, "claude-opus-5-5");
+		assertSame(onDefault, Models.inheritedBy(onDefault,
+			Maps.of(Models.K_LLM_OPERATION, Models.DEFAULT_LLM_OPERATION)));
+		assertEquals(Maps.empty(), Models.inheritedBy(onDefault,
+			Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/openai")));
+	}
+
 	@Test
 	public void testProfileLayersProviderModelDefinitionAndAgent() {
 		AMap<AString, ACell> provider = profile(Maps.of(Models.K_LLM_OPERATION, PROVIDER));
