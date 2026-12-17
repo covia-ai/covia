@@ -195,7 +195,25 @@ Resolution rules, lifetimes, scoping inheritance, and the split between user scr
 }
 ```
 
-The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendered as hex at API boundaries. `parties` records participants, title is optional and human-facing, and `updated` ratchets from persisted turn timestamps. Authorisation is capability-based; `parties` is not an ambient permission grant.
+The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendered as hex at API boundaries. `parties` records participants, title is optional and human-facing, and `updated` ratchets from persisted turn timestamps. `parties` grants nothing beyond the session itself: it decides who may add to the session, not what anyone may do elsewhere.
+
+**Who may add to a session** (security#52). Admission (`config.accepts`) decides who may ask the agent at all. A caller that names an existing session — `sessionId` on `agent_request`, `agent_chat` or `agent_message`, or A2A `contextId` — must also act for one of these, as admission means acting for ([AUTHORITY.md](./AUTHORITY.md): a principal itself, or an agent whose controller chain leads to it):
+
+- the agent's owner, or its controller;
+- the agent itself;
+- whoever the session's own `accepts` (§4.4) admits, when it has one; otherwise one of the session's `parties` (its starter). A session's `accepts` replaces its parties, so it may leave out the one who started it.
+
+Anyone else gets `agent:unknown-session`, worded as for a session that does not exist, so the refusal says nothing about whose sessions exist. A session the venue chose rather than the caller takes any sender: a channel binding's conversation (the binding keeps the conversation's session and authenticates its members), and the venue's own deliveries into the session that asked (a HITL answer, a tracked call's outcome). A message continuing a task is gated by access to the task's Job instead.
+
+### 4.4 Session settings
+
+A session may carry its own settings, `config` on its record: agent config keys whose values apply in that session in place of the agent's. Every setting is optional; one the session does not carry is the agent's, so a session without settings runs on the agent's config exactly. The settable keys are a fixed list (`Session.SETTINGS`), so a setting the venue reads only from the agent's record, such as `caps`, cannot be given a session value it would not enforce.
+
+| Setting | In the session |
+|---------|----------------|
+| `accepts` | Who may talk to the agent in this session and add to it, in the grammar of the agent's `config.accepts` (`"owner"`, `"venue"`, `"anyone"`, or an array of principal DIDs). It stands for the agent's `accepts` there, wider or narrower: talking within a named session is checked against the session's resource `<owner>/g/<id>/sessions/<sid>`, which a grant or caps over the agent also cover ([UCAN.md](./UCAN.md) §3.1). It replaces the session's parties too, so it can close a session to the one who started it. Without it, the agent's `accepts` admits callers and only those §4.3 lists may add to the session. |
+
+Settings are given when a session is created, as `sessionConfig` on `agent_request` or `agent_chat`, and changed later with `agent:updateSession {agentId, sessionId, config}`: each setting given replaces the session's, a null removes it, and the rest are kept. Either needs what changing the agent's config needs: `agent/write` on the agent and its controller's authority, checked against the controller the record holds as the change is made. Whoever may reconfigure the agent could change its own `accepts` anyway, so letting them open or close one session gives them nothing new. The config a session would run with is validated, and warned about, as `agent:update` validates the agent's. An external agent's sessions (§2.2) take `agent:updateSession` too: the venue, not the backend, decides who may talk in them.
 
 ---
 
@@ -221,15 +239,16 @@ agent_trigger   agentId=X  sessionId=Y?                 — wake the agent. No p
 
 An agent may end a turn without a reply: a final message with nothing in it. That is an outcome, not a failure — the chat completes with an empty `response`, and the turn stays in the conversation as the agent's, so a later reader can see a message went unanswered. It is never sent back to a model as an empty message, which providers reject; the next inference simply sees the messages either side of it.
 
-Session ids are always venue-minted — callers never supply their own. Per-op rules are detailed in §5.5; summary:
+A caller may name the id of a session it creates (`agent_request`, `agent_message`), or let the venue mint one. Per-op rules are detailed in §5.5; summary:
 
 Session-id inputs take the form every id does ([OPERATIONS.md](OPERATIONS.md)). Operation responses use canonical hexadecimal.
 
 - `sessionId` supplied + session known → continue that session (caller echoes the id, A2A/MCP-style)
-- `sessionId` supplied + session unknown → error
+- `sessionId` supplied + session unknown → `agent_request` and `agent_message` create the session under that id; `agent_chat` refuses it
+- `sessionId` supplied + a session the caller may not add to → `agent:unknown-session`, worded as for one that does not exist (see *Who may add to a session*)
 - `sessionId` omitted on `agent_request` / `agent_chat` → venue mints a new session, returns the id
 - `sessionId` omitted on `agent_message` → **error** (messages require a session)
-- `session={title: ..., parties: [...]}` on `agent_request` → create new session with explicit metadata; the response includes the minted id
+- `sessionConfig={...}` on `agent_request` / `agent_chat` → the created session's own settings (§4.4). Creation-time only, like `loads`; change them later with `agent:updateSession`
 - `loads={...}` on `agent_request` / `agent_chat` → declared loads on the minted session's root frame ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §7.2): skills to pre-load, notes, re-run operations, job results, extra tools and skill sources. Mint-time only; the A2A front door and `agent_message` cannot pass it — pre-mint a session with `agent_request`/`agent_chat` and hand out its id
 
 **Why three ops, not flags on one op.** Each op encodes a distinct caller intent (long-running task vs. wait-for-reply vs. notify). The agent doesn't have to declare its mode — the framework already knows what to do with the agent's response based on which queue picked the work. This eliminates the "is this response a task completion or a chat reply or both?" ambiguity that comes from a single intake op + per-call flags.
@@ -478,9 +497,9 @@ The four intake ops play different roles, so they have different rules for missi
 
 | Op | `sessionId` absent | `sessionId` present and known | `sessionId` present and unknown |
 |----|--------------------|-------------------------------|---------------------------------|
-| `agent_request` | Mint new session, return id with task result | Continue that session | Error |
+| `agent_request` | Mint new session, return id with task result | Continue that session | Create the session under that id |
 | `agent_chat` | Mint new session, return id with response | Continue that session | Error |
-| `agent_message` | **Error** — messages require a session | Append to session history, wake agent if sleeping | Error |
+| `agent_message` | **Error** — messages require a session | Append to session history, wake agent if sleeping | Create the session under that id |
 | `agent_trigger` | Wake agent (no session scope) | Wake agent scoped to that session | Error |
 
 **Why the asymmetry.** `agent_request` and `agent_chat` can both mint on missing — but for `agent_chat` that's the *first turn* case, not the typical one. The normal case for `agent_chat` is **continuing an existing session** (sessionId supplied) — that's what conversational interaction looks like once it's underway. Mint-on-missing exists so first contact doesn't require a separate "start session" call. By contrast, `agent_message` is inherently conversational and a message without a conversation doesn't make sense, so it errors on missing.
@@ -771,7 +790,7 @@ A single session with multiple counterparties (e.g. a group chat). If supported,
 ## 10. Open Questions
 
 1. **Session creation authority** — can callers, the framework, and the agent all create sessions? Who owns the id namespace?
-2. **Caps scope** — does each session have its own caps scope, or inherit from agent? Probably inherit by default, with optional per-session attenuation.
+2. **Caps scope** — does each session have its own caps scope, or inherit from agent? Sessions inherit the agent's caps; `caps` is not a session setting (§4.4).
 3. **Sub-sessions** — can a session spawn sub-sessions (e.g. a support session branching to a specialist)? Or is the relationship flat with `meta.parent` references?
 4. **Multi-party** — one session, multiple counterparties? See §9.3.
 5. **Storage limits** — per-session size cap? Per-agent total cap? Auto-archive on overflow?

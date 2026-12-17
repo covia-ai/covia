@@ -398,9 +398,44 @@ public class A2AAgentCardTest {
 				new TaskQueryParams(task.id(), null)), bobJwt)).get("error"), "Bob follows his own task");
 
 		// Anyone accepts does not name is still refused.
+		AKeyPair carolKp = AKeyPair.generate();
+		String carolJwt = bearerFor(carolKp);
 		assertEquals(403, post(endpoint, rpcEnvelope("carol", "SendMessage",
-				new MessageSendParams(userMessage("hello desk"), null, null)),
-				bearerFor(AKeyPair.generate())).statusCode());
+				new MessageSendParams(userMessage("hello desk"), null, null)), carolJwt).statusCode());
+
+		// Opened to Carol by the owner, Bob's session admits her there, and nowhere else.
+		Job opened = client.invokeAndWait(Strings.create("v/ops/agent/update-session"), Maps.of(
+				Fields.AGENT_ID, Strings.create("Desk"),
+				Fields.SESSION_ID, Strings.create(task.contextId()),
+				Fields.CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(bobDid, didOf(carolKp)))));
+		assertEquals(Status.COMPLETE, opened.getStatus(), "update-session: " + opened.getErrorMessage());
+		Message inSession = Message.builder()
+				.role(Message.Role.ROLE_USER)
+				.parts(List.<Part<?>>of(new TextPart("joining", null)))
+				.messageId("msg-" + UUID.randomUUID())
+				.contextId(task.contextId())
+				.build();
+		Map<String, Object> joined = parse(post(endpoint, rpcEnvelope("carol-joins", "SendMessage",
+				new MessageSendParams(inSession, null, null)), carolJwt));
+		assertNull(joined.get("error"), "Carol is admitted to the session: " + joined);
+		Task carols = extractTask(joined);
+		assertEquals(task.contextId(), carols.contextId());
+		assertNull(parse(post(endpoint, rpcEnvelope("carol-get", "GetTask",
+				new TaskQueryParams(carols.id(), null)), carolJwt)).get("error"), "Carol follows her own task there");
+		assertEquals(403, post(endpoint, rpcEnvelope("carol-get-bobs", "GetTask",
+				new TaskQueryParams(task.id(), null)), carolJwt).statusCode(), "but not Bob's");
+		assertEquals(403, post(endpoint, rpcEnvelope("carol-new", "SendMessage",
+				new MessageSendParams(userMessage("hello desk"), null, null)), carolJwt).statusCode(),
+				"but not to the agent");
+		Message notAnId = Message.builder()
+				.role(Message.Role.ROLE_USER)
+				.parts(List.<Part<?>>of(new TextPart("joining", null)))
+				.messageId("msg-" + UUID.randomUUID())
+				.contextId("not-a-session")
+				.build();
+		assertEquals(403, post(endpoint, rpcEnvelope("carol-bad", "SendMessage",
+				new MessageSendParams(notAnId, null, null)), carolJwt).statusCode(),
+				"a contextId that names no session admits no one");
 	}
 
 	@Test

@@ -4476,22 +4476,68 @@ public class Engine {
 	 * considered. False when {@code resource} is not an agent record here.
 	 */
 	private boolean acceptsAdmit(RequestContext ctx, AString resource) {
-		AString caller = (ctx == null) ? null : ctx.getAuthorityDID();
-		if (caller == null || resource == null) return false;
+		if (ctx == null || ctx.getAuthorityDID() == null || resource == null) return false;
 		AString owner = ownerOf(resource);
 		if (owner == null) return false;
 		String rest = resource.toString().substring(owner.toString().length());
 		if (!rest.startsWith("/g/")) return false;
 		String agentId = rest.substring(3);
-		if (agentId.isEmpty() || agentId.indexOf('/') >= 0) return false;
+		String sessionHex = null;
+		int slash = agentId.indexOf('/');
+		if (slash >= 0) {
+			// <owner>/g/<id>/sessions/<sid>: talking within one session, whose
+			// own accepts, when it has one, stands for the agent's.
+			String tail = agentId.substring(slash);
+			agentId = agentId.substring(0, slash);
+			if (!tail.startsWith(SESSIONS_SEGMENT)) return false;
+			sessionHex = tail.substring(SESSIONS_SEGMENT.length());
+			if (sessionHex.isEmpty() || sessionHex.indexOf('/') >= 0) return false;
+		}
+		if (agentId.isEmpty()) return false;
 		User user = venueState.users().user(owner);
 		Agent agent = (user != null) ? user.agent(agentId) : null;
 		if (agent == null) return false;
+		ACell policy = Admission.policy(agent.getConfig());
+		if (sessionHex != null) {
+			Blob sid = covia.grid.HexId.parse(Strings.create(sessionHex));
+			AMap<AString, ACell> own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
+			if (own != null && own.containsKey(Fields.ACCEPTS)) policy = own.get(Fields.ACCEPTS);
+		}
+		return sessionCaller(ctx).admittedBy(policy);
+	}
+
+	/** The path segment under an agent record that names one of its sessions. */
+	private static final String SESSIONS_SEGMENT = "/sessions/";
+
+	/**
+	 * The resource for talking to agent {@code agentAddress} within session
+	 * {@code sid}: {@code <owner>/g/<id>/sessions/<sid>}. A grant or caps over
+	 * the agent cover it, and admission there follows the session's own
+	 * {@code accepts} when it has one ({@link #acceptsAdmit}).
+	 */
+	public static AString sessionResource(AString agentAddress, Blob sid) {
+		return Strings.create(agentAddress + SESSIONS_SEGMENT + sid.toHexString());
+	}
+
+	/**
+	 * The caller of {@code ctx} as admission sees it: whom it acts for
+	 * ({@link #actsFor}) and whether an {@code accepts} policy admits it
+	 * ({@link Admission#admits}), before what narrows it is considered.
+	 */
+	public Agent.SessionCaller sessionCaller(RequestContext ctx) {
+		AString caller = ctx.getAuthorityDID();
 		AString account = ctx.getUserDID();
-		AString web = config.getWebDID();
-		boolean actsForVenue = actsFor(account, caller, getDIDString()) || (web != null && actsFor(account, caller, web));
-		return Admission.admits(Admission.policy(agent.getConfig()), named -> actsFor(account, caller, named),
-			actsForVenue, isPublicPrincipal(caller));
+		return new Agent.SessionCaller() {
+			@Override public boolean actsFor(AString named) {
+				return caller != null && Engine.this.actsFor(account, caller, named);
+			}
+			@Override public boolean admittedBy(ACell accepts) {
+				if (caller == null) return false;
+				AString web = config.getWebDID();
+				boolean actsForVenue = actsFor(getDIDString()) || (web != null && actsFor(web));
+				return Admission.admits(accepts, this::actsFor, actsForVenue, isPublicPrincipal(caller));
+			}
+		};
 	}
 
 	/**

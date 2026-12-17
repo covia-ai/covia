@@ -158,8 +158,15 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	/** Identity of a schedulable thread within an agent — a session or a task.
 	 *  Selects which index {@link #setThreadWakeTime} writes the wakeTime into. */
 	public enum ThreadKind { SESSION, TASK }
-	/** Result of an atomic session intake mutation; MISSING when the agent, or the session, is not there to take it. */
-	public enum SessionIntake { APPLIED, MISSING, LOADS_ON_EXISTING }
+	/**
+	 * What a session intake did. {@code MISSING}: the agent, or the session, is
+	 * not there to take it. {@code MINT_ON_EXISTING}: what only a new session
+	 * takes ({@link Mint}) was given for one that exists. {@code NOT_A_PARTY}:
+	 * the session exists, but the caller who named it may not add to it
+	 * ({@link #mayAddTo}); a caller is told only that the session is unknown,
+	 * as for one that does not exist.
+	 */
+	public enum SessionIntake { APPLIED, MISSING, MINT_ON_EXISTING, NOT_A_PARTY }
 
 	private final AString owner;
 	private final AString agentId;
@@ -456,16 +463,95 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * agent removal or competing session creation from landing between the two
 	 * record changes.
 	 */
-	public SessionIntake addTaskInSession(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, Blob taskId, ACell taskData) {
-		return intakeSession(sid, caller, initialLoads, true, draft -> draft.tasks().add(taskId, taskData));
+	public SessionIntake addTaskInSession(Blob sid, AString caller, Mint mint, Blob taskId, ACell taskData,
+			boolean createIfMissing, SessionCaller named) {
+		return intakeSession(sid, caller, mint, createIfMissing, named,
+			draft -> draft.tasks().add(taskId, taskData));
 	}
 
-	/** Atomically creates/reuses a session and appends one pending envelope. */
-	public SessionIntake appendSessionPending(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, ACell envelope, boolean createIfMissing) {
-		return intakeSession(sid, caller, initialLoads, createIfMissing,
+	/**
+	 * Atomically creates/reuses a session and appends one pending envelope.
+	 *
+	 * @param named the caller that named the session, which decides whether it
+	 *        may add to an existing one ({@link #mayAddTo}); null where the
+	 *        venue chose the session, such as a binding's conversation or the
+	 *        delivery of an answer to the session that asked
+	 */
+	public SessionIntake appendSessionPending(Blob sid, AString caller, Mint mint, ACell envelope,
+			boolean createIfMissing, SessionCaller named) {
+		return intakeSession(sid, caller, mint, createIfMissing, named,
 			draft -> draft.session(sid).appendPending(envelope));
+	}
+
+	/**
+	 * What a session is created with, given only when it is created: the root
+	 * frame's declared loads and the session's own settings
+	 * ({@link Session#SETTINGS}), either of which may be null. Settings come
+	 * with {@code authorise}, which refuses, by throwing, a caller without
+	 * authority over the agent's controller as the record holds it when the
+	 * session is created.
+	 */
+	public record Mint(AMap<AString, ACell> loads, AMap<AString, ACell> settings,
+			java.util.function.Consumer<AString> authorise) {
+		/** Nothing to create a session with. */
+		public static final Mint NONE = new Mint(null, null, null);
+
+		/** Whether there is anything here, which only a new session can take. */
+		public boolean given() { return loads != null || settings != null; }
+	}
+
+	/**
+	 * A caller as session admission sees it ({@code Engine.sessionCaller}).
+	 */
+	public interface SessionCaller {
+		/** Whether the caller acts for {@code principal}: is it, or an agent whose chain of controllers leads to it. */
+		boolean actsFor(AString principal);
+		/** Whether {@code accepts}, an admission policy ({@link Admission}), admits the caller. */
+		boolean admittedBy(ACell accepts);
+	}
+
+	/**
+	 * Whether a caller that named session {@code sid} may add to it
+	 * (security#52): it acts for the agent's owner or controller, or for the
+	 * agent itself; or the session's own {@code accepts}, when it has one,
+	 * admits it; or, when it has none, it acts for one of the session's
+	 * {@code parties}, who started it. A session's {@code accepts} replaces
+	 * its parties, so it may leave out the one who started it.
+	 * Admission to the agent decides who may ask it at all; this decides whose
+	 * conversation a request joins. False for a session that does not exist.
+	 */
+	public boolean mayAddTo(Blob sid, SessionCaller named) {
+		return mayAddToSession(sessions().get(sid), named);
+	}
+
+	/** As {@link #mayAddTo(Blob, SessionCaller)}, for a stored session value. */
+	private boolean mayAddToSession(ACell session, SessionCaller named) {
+		if (!(session instanceof AMap<?, ?>)) return false;
+		if (named.actsFor(owner) || named.actsFor(getController())) return true;
+		if (owner != null && agentId != null
+				&& named.actsFor(covia.grid.Principals.agentDID(owner, agentId))) return true;
+		AMap<AString, ACell> own = Session.config(session);
+		if (own != null && own.containsKey(Fields.ACCEPTS)) return named.admittedBy(own.get(Fields.ACCEPTS));
+		return Session.anyParty(session, named::actsFor);
+	}
+
+	/**
+	 * Applies {@code changes} to session {@code sid}'s own settings, in one
+	 * transaction with {@code check} on the agent's controller as the record
+	 * holds it then, so a change of controller is never bypassed. The check
+	 * comes first, so a caller it refuses learns nothing of the session.
+	 *
+	 * @param check refuses, by throwing, a caller without authority over the agent's controller
+	 * @return the session's settings after the change, empty when it has none; null when the agent or session does not exist
+	 */
+	public AMap<AString, ACell> updateSessionSettings(Blob sid, java.util.function.Consumer<AString> check,
+			AMap<AString, ACell> changes) {
+		return Records.ifPresent(this, () -> transact(draft -> {
+			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return null;
+			check.accept(draft.getController());
+			if (draft.sessions().get(sid) == null) return null;
+			return draft.session(sid).updateConfig(changes);
+		}), null);
 	}
 
 	/**
@@ -473,17 +559,19 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * snapshot. A terminated agent takes nothing: its work was given back when
 	 * it terminated ({@link #terminate}).
 	 */
-	private SessionIntake intakeSession(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, boolean create,
-			java.util.function.Consumer<Agent> change) {
+	private SessionIntake intakeSession(Blob sid, AString caller, Mint mint, boolean create,
+			SessionCaller named, java.util.function.Consumer<Agent> change) {
+		Mint given = (mint != null) ? mint : Mint.NONE;
 		return Records.ifPresent(this, () -> transact(draft -> {
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return SessionIntake.MISSING;
 			Sessions sessions = draft.sessions();
 			ACell raw = sessions.get(sid);
-			if (raw != null && initialLoads != null) return SessionIntake.LOADS_ON_EXISTING;
+			if (raw != null && named != null && !draft.mayAddToSession(raw, named)) return SessionIntake.NOT_A_PARTY;
+			if (raw != null && given.given()) return SessionIntake.MINT_ON_EXISTING;
 			if (raw == null) {
 				if (!create) return SessionIntake.MISSING;
-				sessions.create(sid, caller, initialLoads);
+				if (given.settings() != null) given.authorise().accept(draft.getController());
+				sessions.create(sid, caller, given.loads(), given.settings());
 				raw = sessions.get(sid);
 			}
 			if (!(raw instanceof AMap<?, ?>)) return SessionIntake.MISSING;

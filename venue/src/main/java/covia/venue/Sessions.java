@@ -81,7 +81,15 @@ public final class Sessions extends IndexComponent<Blob, ACell>
 	 * @return whether it was created: false when a session is already under {@code id}
 	 */
 	public boolean create(Blob id, AString caller, AMap<AString, ACell> loads) {
-		AMap<AString, ACell> session = Session.newSession(caller, loads, context.currentTimestamp());
+		return create(id, caller, loads, null);
+	}
+
+	/**
+	 * As {@link #create(Blob, AString, AMap)}, with the session's own settings
+	 * ({@link Session#SETTINGS}), or null for none.
+	 */
+	public boolean create(Blob id, AString caller, AMap<AString, ACell> loads, AMap<AString, ACell> settings) {
+		AMap<AString, ACell> session = Session.newSession(caller, loads, settings, context.currentTimestamp());
 		return transact(draft -> {
 			if (draft.all().get(id) != null) return false;
 			draft.put(id, session);

@@ -119,6 +119,12 @@ class AgentFacetTest {
         return Strings.create(ctx.getUserDID() + "/g/external");
     }
 
+    /** Opens session {@code sid}, which the owner started, to {@code other} as well. */
+    private void openTo(RequestContext other, ACell sid) throws Exception {
+        run("update-session", target().assoc(Fields.SESSION_ID, sid)
+            .assoc(Fields.CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(ctx.getUserDID(), other.getUserDID()))));
+    }
+
     private void chat(RequestContext as, AString address, ACell sid, String message) throws Exception {
         engine.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid,
             Fields.MESSAGE, Strings.create(message)), as).awaitResult(5000);
@@ -149,6 +155,7 @@ class AgentFacetTest {
         AString address = createAccepting(bob);
         ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
         assertNull(probe.from, "the owner starting directly needs no line");
+        openTo(bob, sid);
         chat(ctx, address, sid, "two");
         assertNull(probe.from, "nor going on the same way");
         chat(bob, address, sid, "[From your owner directly]");
@@ -188,6 +195,7 @@ class AgentFacetTest {
         AString address = createAccepting(bob);
         probe.providerSession = null;
         ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("one"))), Fields.SESSION_ID);
+        openTo(bob, sid);
         chat(bob, address, sid, "two");
         assertEquals(fromLine(sid), probe.from);
         chat(ctx, address, sid, "three");

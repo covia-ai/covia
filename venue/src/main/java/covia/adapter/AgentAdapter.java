@@ -125,7 +125,7 @@ public class AgentAdapter extends AAdapter {
 	private boolean externalTurn(Job job, RequestContext ctx, AgentTarget target,
 			Agent agent, String operation, ACell input) {
 		if (!externalAgents().isExternal(agent)) return false;
-		SessionSpec session = resolveSessionForChat(job, input);
+		SessionSpec session = resolveSessionForChat(job, input, ctx, target);
 		if (session != null) job.start(() -> externalAgents().start(job, ctx,
 			target.ownerDID(), target.agentId(), target.address(), agent, operation,
 			input, session.id(), session.supplied()));
@@ -135,6 +135,11 @@ public class AgentAdapter extends AAdapter {
 
 	private static final Logger log = LoggerFactory.getLogger(AgentAdapter.class);
 
+	/** Input on agent_request and agent_chat: the settings a session is created with ({@link Session#SETTINGS}). */
+	public static final AString K_SESSION_CONFIG = Strings.intern("sessionConfig");
+	/** Refusal of what only a new session takes, given for one that exists. */
+	public static final String MINT_ON_EXISTING =
+		"loads and sessionConfig can only be passed when a session is created — this session already exists; change its settings with agent:updateSession";
 	public static final String QUERY_MESSAGE_REQUIRED = "message is required";
 	public static final String QUERY_INVALID_SESSION = "Invalid sessionId format";
 	public static final String QUERY_UNKNOWN_SESSION = "Unknown sessionId";
@@ -437,13 +442,25 @@ public class AgentAdapter extends AAdapter {
 	 */
 	private AgentTarget resolveAgentTarget(RequestContext ctx, AString ref,
 			AString ability, boolean createOwner) {
+		return resolveAgentTarget(ctx, ref, ability, createOwner, null);
+	}
+
+	/**
+	 * As {@link #resolveAgentTarget(RequestContext, AString, AString, boolean)},
+	 * talking within {@code session} when it is not null: {@code ability} is
+	 * required over the session's resource ({@link Engine#sessionResource}),
+	 * which a grant or caps over the agent cover, and where the session's own
+	 * {@code accepts}, when it has one, decides admission.
+	 */
+	private AgentTarget resolveAgentTarget(RequestContext ctx, AString ref,
+			AString ability, boolean createOwner, Blob session) {
 		if (ref == null || ref.isEmpty()) {
 			throw new InvalidInputException("agentId is required");
 		}
 		if (ctx.getUserDID() == null) throw new AuthException(Engine.USER_PATH_UNAUTHENTICATED);
 		AgentAddress agent = AgentAddress.parse(ctx.getUserDID(), engine.expandPath(ref));
 		AString address = agent.address();
-		engine.requireLocalAccess(ctx, address, ability);
+		engine.requireLocalAccess(ctx, (session != null) ? Engine.sessionResource(address, session) : address, ability);
 		Users users = engine.getVenueState().users();
 		User user = createOwner ? users.ensure(agent.owner()) : users.user(agent.owner());
 		return new AgentTarget(agent.owner(), user, agent.agentId(), address);
@@ -521,7 +538,19 @@ public class AgentAdapter extends AAdapter {
 			AString field, AString ability, boolean createOwner) {
 		AString ref = RT.ensureString(RT.getIn(input, field));
 		if (ref == null) throw new InvalidInputException(REQUIRED_FIELD.formatted(field));
-		return resolveAgentTarget(ctx, ref, ability, createOwner);
+		return resolveAgentTarget(ctx, ref, ability, createOwner, talkSession(ability, input));
+	}
+
+	/**
+	 * The session a request to talk to an agent names, whose resource the
+	 * request needs its ability over; null for any other ability, or when no
+	 * well-formed {@code sessionId} is given (the operation refuses a
+	 * malformed one itself).
+	 */
+	private static Blob talkSession(AString ability, ACell input) {
+		if (!Abilities.AGENT_REQUEST.equals(ability) && !Abilities.AGENT_MESSAGE.equals(ability)) return null;
+		ACell given = RT.getIn(input, Fields.SESSION_ID);
+		return (given != null) ? parseId(given) : null;
 	}
 
 	private static AMap<AString, ACell> identify(AgentTarget target, AMap<AString, ACell> result) {
@@ -668,6 +697,7 @@ public class AgentAdapter extends AAdapter {
 		installAsset("agent/park-task",     BASE + "parkTask.json");
 		installAsset("agent/delete-session", BASE + "deleteSession.json");
 		installAsset("agent/rename-session", BASE + "renameSession.json");
+		installAsset("agent/update-session", BASE + "updateSession.json");
 		installAsset("agent/compact-session", BASE + "compactSession.json");
 		installAsset("agent/reload-context", BASE + "reloadContext.json");
 		installAsset("agent/sessions",       BASE + "sessions.json");
@@ -930,6 +960,7 @@ public class AgentAdapter extends AAdapter {
 				case "cancelTask"   -> handleCancelTask(job, input, ctx);
 				case "deleteSession" -> handleDeleteSession(job, input, ctx);
 				case "renameSession" -> handleRenameSession(job, input, ctx);
+				case "updateSession" -> handleUpdateSession(job, input, ctx);
 				case "compactSession" -> handleCompactSession(job, input, ctx);
 				case "reloadContext" -> handleReloadContext(job, input, ctx);
 				case "sessions"      -> handleSessions(job, input, ctx);
@@ -1771,7 +1802,7 @@ public class AgentAdapter extends AAdapter {
 			job.fail("strict requires a responseSchema to enforce");
 			return;
 		}
-		SessionSpec session = resolveOrMintSession(job, input);
+		SessionSpec session = resolveOrMintSession(job, input, ctx, target);
 		if (session == null) return;
 		Blob sid = session.id();
 		AMap<AString, ACell> taskData = withProvenance(Maps.of(
@@ -1790,11 +1821,13 @@ public class AgentAdapter extends AAdapter {
 			.assoc(Fields.OWNER, target.ownerDID())
 			.assoc(Fields.AGENT_ID, agentId));
 		Agent.SessionIntake intake = agent.addTaskInSession(sid,
-			ctx.getAuthorityDID(), session.loads(), taskId, taskData);
-		if (intake == Agent.SessionIntake.LOADS_ON_EXISTING) {
-			job.fail("loads can only be passed when a session is created — this session already exists");
+			ctx.getAuthorityDID(), session.mint(), taskId, taskData,
+			true, namer(ctx));
+		if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
+			job.fail(MINT_ON_EXISTING);
 			return;
 		}
+		if (unknownSession(job, session, intake)) return;
 		if (intake != Agent.SessionIntake.APPLIED) {
 			job.fail("Agent no longer exists: " + agentId);
 			return;
@@ -1880,6 +1913,10 @@ public class AgentAdapter extends AAdapter {
 				if (parent != null) sid = Ids.stored(parent.getData().get(Fields.SESSION_ID));
 			}
 			if (sid == null) throw new InvalidStateException(ExternalAgents.NO_ACTIVE_TURN);
+			if (taskId == null && namer(ctx) != null && !agent.mayAddTo(sid, namer(ctx))) {
+				job.fail(UNKNOWN_SESSION_CODE, QUERY_UNKNOWN_SESSION);
+				return;
+			}
 			externalAgents().deliver(agent, taskId, sid, messageContent);
 			job.setStatus(Status.STARTED);
 			job.completeWith(identify(target, Maps.of(Fields.SESSION_ID, sid,
@@ -1902,7 +1939,7 @@ public class AgentAdapter extends AAdapter {
 				}
 			}
 		} else {
-			session = resolveOrMintSession(job, input);
+			session = resolveOrMintSession(job, input, ctx, target);
 			if (session == null) return;
 			sid = session.id();
 		}
@@ -1917,11 +1954,13 @@ public class AgentAdapter extends AAdapter {
 			}
 		} else {
 			Agent.SessionIntake intake = agent.appendSessionPending(sid,
-				ctx.getAuthorityDID(), session.loads(), queued(envelope), true);
-			if (intake == Agent.SessionIntake.LOADS_ON_EXISTING) {
-				job.fail("loads can only be passed when a session is created — this session already exists");
+				ctx.getAuthorityDID(), session.mint(), queued(envelope), true,
+				namer(ctx));
+			if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
+				job.fail(MINT_ON_EXISTING);
 				return;
 			}
+			if (unknownSession(job, session, intake)) return;
 			if (intake != Agent.SessionIntake.APPLIED) {
 				job.fail("Agent no longer exists: " + agentId);
 				return;
@@ -1979,7 +2018,7 @@ public class AgentAdapter extends AAdapter {
 		}
 		if (externalTurn(job, ctx, target, agent, "chat", input)) return;
 
-		SessionSpec session = resolveSessionForChat(job, input);
+		SessionSpec session = resolveSessionForChat(job, input, ctx, target);
 		if (session == null) return;
 		Blob sid = session.id();
 
@@ -2020,8 +2059,8 @@ public class AgentAdapter extends AAdapter {
 		}
 		if (intake != Agent.SessionIntake.APPLIED) {
 			agentChats.remove(job.getID(), job);
-			if (intake == Agent.SessionIntake.LOADS_ON_EXISTING) {
-				job.fail("loads can only be passed when a session is created — this session already exists");
+			if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
+				job.fail(MINT_ON_EXISTING);
 			} else if (session.supplied()) {
 				job.fail(UNKNOWN_SESSION_CODE, CHAT_UNKNOWN_SESSION.formatted(sid));
 			} else {
@@ -2044,7 +2083,7 @@ public class AgentAdapter extends AAdapter {
 	private Agent.SessionIntake appendChatInput(Job job, Agent agent, AgentTarget target,
 			SessionSpec session, ACell envelope, RequestContext ctx) {
 		if (ctx.getSessionDelivery() == null) return agent.appendSessionPending(session.id(),
-			ctx.getAuthorityDID(), session.loads(), envelope, !session.supplied());
+			ctx.getAuthorityDID(), session.mint(), envelope, !session.supplied(), namer(ctx));
 		ChatIntake taken;
 		try {
 			taken = engine.getVenueState().transact(draft -> {
@@ -2054,7 +2093,7 @@ public class AgentAdapter extends AAdapter {
 					return new ChatIntake(Agent.SessionIntake.MISSING, null);
 				}
 				var intake = current.appendSessionPending(session.id(), ctx.getAuthorityDID(),
-					session.loads(), envelope, !session.supplied());
+					session.mint(), envelope, !session.supplied(), namer(ctx));
 				if (intake != Agent.SessionIntake.APPLIED) return new ChatIntake(intake, null);
 				if (!ctx.getSessionDelivery().accept(draft, session.id(), job.getID())) throw new DuplicateSessionDelivery();
 				Runnable changed = ((covia.venue.VenueJob) job).updateIn(draft, data ->
@@ -3312,6 +3351,55 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	/**
+	 * Changes a session's own settings ({@link Session#SETTINGS}), which apply
+	 * in that session in place of the agent's config: each given replaces the
+	 * session's value and a null removes it. Needs what changing the agent's
+	 * config needs ({@link #requireController}), checked against the
+	 * controller the record holds as the change is made. The config the
+	 * session would then run with is validated, and warned about, as
+	 * {@code agent:update} validates the agent's.
+	 */
+	private void handleUpdateSession(Job job, ACell input, RequestContext ctx) {
+		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
+			Abilities.AGENT_WRITE, false);
+		ACell given = RT.getIn(input, Fields.SESSION_ID);
+		if (given == null) { job.fail("sessionId is required"); return; }
+		Blob sid = parseId(given);
+		if (sid == null) { job.fail("Invalid sessionId format: " + given); return; }
+		ACell changesCell = RT.getIn(input, Fields.CONFIG);
+		if (changesCell == null) { job.fail(REQUIRED_FIELD.formatted(Fields.CONFIG)); return; }
+		String problem = Session.settingsProblem(changesCell, Fields.CONFIG.toString());
+		if (problem != null) { job.fail(new InvalidInputException(problem)); return; }
+		AMap<AString, ACell> changes = RT.ensureMap(changesCell);
+
+		Agent agent = lookupAgent(job, target);
+		if (agent == null) return;
+		// Checked again as the change is made; first here, so a refused caller learns nothing of the session.
+		requireController(ctx, target, agent.getController(), true);
+
+		ACell stored = agent.sessions().get(sid);
+		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
+		AMap<AString, ACell> projected = Session.effectiveConfig(agent.getConfig(),
+			RT.ensureMap(stored).assoc(Fields.CONFIG, Session.withSettings(Session.config(stored), changes)));
+		try {
+			if (projected != null) validateComposedConfig(projected);
+		} catch (InvalidInputException e) {
+			job.fail(e);
+			return;
+		}
+
+		AMap<AString, ACell> settings = agent.updateSessionSettings(sid,
+			controller -> requireController(ctx, target, controller, true), changes);
+		if (settings == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
+
+		AMap<AString, ACell> result = Maps.of(Fields.SESSION_ID, sid, Fields.CONFIG, settings);
+		AVector<ACell> warnings = (projected != null) ? collectConfigWarnings(projected, ctx) : Vectors.empty();
+		if (!warnings.isEmpty()) result = result.assoc(Fields.WARNINGS, warnings);
+		job.setStatus(Status.STARTED);
+		job.completeWith(identify(target, result));
+	}
+
+	/**
 	 * Sets or clears a session's free-form {@code title} (docs/AGENT_SESSIONS.md
 	 * §4.3 — the field the "suggested" session meta shape always documented
 	 * but the framework never implemented). An absent or blank {@code title}
@@ -4359,8 +4447,9 @@ public class AgentAdapter extends AAdapter {
 
 	private static boolean appendSessionEnvelope(Agent agent, Blob sessionId, AString caller,
 			AMap<AString, ACell> envelope) {
+		// The venue chose the session (the one that asked), not the caller: no party check.
 		Agent.SessionIntake intake = agent.appendSessionPending(
-			sessionId, caller, null, envelope, false);
+			sessionId, caller, null, envelope, false, null);
 		return intake == Agent.SessionIntake.APPLIED;
 	}
 
@@ -6480,12 +6569,36 @@ public class AgentAdapter extends AAdapter {
 	 * here; passing it against an existing session is an error, never a
 	 * silent ignore.</p>
 	 */
-	private record SessionSpec(Blob id, AMap<AString, ACell> loads, boolean supplied) {}
+	private record SessionSpec(Blob id, Agent.Mint mint, boolean supplied) {}
 
-	private SessionSpec resolveOrMintSession(Job job, ACell input) {
-		AMap<AString, ACell> initialLoads;
+	/**
+	 * Fails {@code job} as naming an unknown session when the session it names
+	 * is one the caller may not add to ({@link Agent#mayAddTo}, security#52),
+	 * worded as for one that does not exist, so a caller cannot learn whether
+	 * someone else's session exists.
+	 */
+	/**
+	 * The caller of {@code ctx} for the check on who may add to a session
+	 * ({@link Agent#mayAddTo}); null when the venue chose the session the
+	 * request names ({@link RequestContext#isVenueSession}).
+	 */
+	private Agent.SessionCaller namer(RequestContext ctx) {
+		if (ctx.isVenueSession()) return null;
+		return engine.sessionCaller(ctx);
+	}
+
+	private static boolean unknownSession(Job job, SessionSpec session, Agent.SessionIntake intake) {
+		if (intake == Agent.SessionIntake.NOT_A_PARTY) {
+			job.fail(UNKNOWN_SESSION_CODE, CHAT_UNKNOWN_SESSION.formatted(session.id()));
+			return true;
+		}
+		return false;
+	}
+
+	private SessionSpec resolveOrMintSession(Job job, ACell input, RequestContext ctx, AgentTarget target) {
+		Agent.Mint mint;
 		try {
-			initialLoads = mintLoads(input);
+			mint = mint(input, ctx, target);
 		} catch (InvalidInputException e) {
 			job.fail(e);
 			return null;
@@ -6501,7 +6614,27 @@ public class AgentAdapter extends AAdapter {
 		} else {
 			sid = generateSessionId();
 		}
-		return new SessionSpec(sid, initialLoads, sidCell != null);
+		return new SessionSpec(sid, mint, sidCell != null);
+	}
+
+	/**
+	 * What the request creates its session with, if it creates one
+	 * ({@link Agent.Mint}): the optional {@code loads} (the session tier's
+	 * declared loads, #142) and {@code sessionConfig} (the session's own
+	 * settings, {@link Session#SETTINGS}). Settings need what changing the
+	 * agent's config needs ({@link #requireController}), checked as the
+	 * session is created.
+	 *
+	 * @throws InvalidInputException on a malformed value
+	 */
+	private Agent.Mint mint(ACell input, RequestContext ctx, AgentTarget target) {
+		AMap<AString, ACell> loads = mintLoads(input);
+		ACell settings = RT.getIn(input, K_SESSION_CONFIG);
+		if (settings == null) return (loads == null) ? Agent.Mint.NONE : new Agent.Mint(loads, null, null);
+		String problem = Session.settingsProblem(settings, K_SESSION_CONFIG.toString());
+		if (problem != null) throw new InvalidInputException(problem);
+		return new Agent.Mint(loads, RT.ensureMap(settings),
+			controller -> requireController(ctx, target, controller, true));
 	}
 
 	/**
@@ -6521,10 +6654,10 @@ public class AgentAdapter extends AAdapter {
 	 * missing supplied id is rejected; mint-on-missing happens only when the
 	 * caller supplied no {@code sessionId} at all.
 	 */
-	private SessionSpec resolveSessionForChat(Job job, ACell input) {
-		AMap<AString, ACell> initialLoads;
+	private SessionSpec resolveSessionForChat(Job job, ACell input, RequestContext ctx, AgentTarget target) {
+		Agent.Mint mint;
 		try {
-			initialLoads = mintLoads(input);
+			mint = mint(input, ctx, target);
 		} catch (InvalidInputException e) {
 			job.fail(e);
 			return null;
@@ -6533,9 +6666,9 @@ public class AgentAdapter extends AAdapter {
 		if (sidCell != null) {
 			Blob sid = parseId(sidCell);
 			if (sid == null) { job.fail("Invalid sessionId format: " + sidCell); return null; }
-			return new SessionSpec(sid, initialLoads, true);
+			return new SessionSpec(sid, mint, true);
 		}
 		Blob sid = generateSessionId();
-		return new SessionSpec(sid, initialLoads, false);
+		return new SessionSpec(sid, mint, false);
 	}
 }

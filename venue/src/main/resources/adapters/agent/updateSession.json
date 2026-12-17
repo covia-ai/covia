@@ -1,0 +1,57 @@
+{
+	"name": "Update Agent Session",
+	"description": "Changes one session's own settings, which apply in that session in place of the agent's config. Each setting given replaces the session's value; a setting given as null is removed, so the agent's applies again; settings not given are kept. accepts says who may talk to the agent in this session and add to it, in the grammar of the agent's config.accepts (\"owner\", \"venue\", \"anyone\" or an array of principal DIDs); without it, the agent's accepts admits callers and only the session's parties may add to it. Needs what changing the agent's config needs: agent/write on the agent and its controller's authority.",
+	"dateCreated": "2026-12-17T00:00:00Z",
+	"operation": {
+		"adapter": "agent:updateSession",
+		"readOnly": false,
+		"internal": false,
+		"toolName": "agent_update_session",
+		"input": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string",
+					"description": "Agent reference: a bare name for the caller's agent, g/<id>, /g/<id>, <ownerDID>/g/<id>, or the agent's DID <ownerDID>:g:<id>"
+				},
+				"sessionId": {
+					"type": "string",
+					"description": "Hex ID of the session, with or without a 0x prefix"
+				},
+				"config": {
+					"type": "object",
+					"description": "Settings to change: each given value replaces the session's own, and null removes it. Settable: accepts.",
+					"properties": {
+						"accepts": {
+							"description": "Who may talk to the agent in this session and add to it: \"owner\", \"venue\", \"anyone\", or an array of principal DIDs; null removes it"
+						}
+					}
+				}
+			},
+			"required": [
+				"agentId",
+				"sessionId",
+				"config"
+			]
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"agentId": {
+					"type": "string"
+				},
+				"address": {
+					"type": "string",
+					"description": "Canonical <ownerDID>/g/<agentId> address"
+				},
+				"sessionId": {
+					"type": "string"
+				},
+				"config": {
+					"type": "object",
+					"description": "The session's own settings after the change; empty when it has none"
+				}
+			}
+		}
+	}
+}

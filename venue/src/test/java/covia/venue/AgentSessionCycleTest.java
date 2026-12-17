@@ -88,7 +88,7 @@ public class AgentSessionCycleTest {
 	@Test
 	public void invalidCompletionRollsBackAgentAndSessionTogether() {
 		Blob task = Blob.fromHex("01");
-		agent.addTaskInSession(sid, userDid, null, task, Maps.of("input", "work"));
+		agent.addTaskInSession(sid, userDid, null, task, Maps.of("input", "work"), true, null);
 		agent.session(sid).appendPending(envelope("pending"));
 		agent.session(sid).beginCycle(EPOCH_A, null, 0);
 		AMap<AString, ACell> damaged = agent.session(sid).getRecord().assoc(Fields.FRAMES, Strings.create("damaged"));
@@ -319,7 +319,7 @@ public class AgentSessionCycleTest {
 
 	private ACell queueTask(String input) {
 		agent.addTaskInSession(sid, userDid, null, TASK, Maps.of(Fields.INPUT, Strings.create(input),
-			Fields.SESSION_ID, sid));
+			Fields.SESSION_ID, sid), true, null);
 		return agent.getTasks().get(TASK);
 	}
 

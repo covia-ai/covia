@@ -42,6 +42,7 @@ import covia.venue.Admission;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
 import covia.venue.Engine;
+import covia.venue.Session;
 import covia.venue.Ids;
 import covia.venue.RequestContext;
 import covia.venue.Task;
@@ -297,6 +298,181 @@ public class AgentAdapterTest {
 
 		assertNotNull(requestAs(operator, address));
 		assertRequestDenied(bob, address);
+	}
+
+	/** Starts a request in a new session as {@code caller} and returns the session's id. */
+	private Blob sessionStartedBy(RequestContext caller, AString address) {
+		Job started = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "mine")), caller);
+		started.awaitResult(5000);
+		Blob sid = Ids.stored(started.getData().get(Fields.SESSION_ID));
+		assertNotNull(sid, "the request names the session it started");
+		return sid;
+	}
+
+	/** Runs {@code op} in session {@code sid} as {@code caller}; returns the Job, finished. */
+	private Job inSession(String op, RequestContext caller, AString address, Blob sid) {
+		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, address,
+			Fields.SESSION_ID, Strings.create(sid.toHexString()));
+		input = op.equals("request") ? input.assoc(Fields.INPUT, Maps.of("ask", "join"))
+			: input.assoc(Fields.MESSAGE, Strings.create("join"));
+		Job job = engine.jobs().invokeOperation("v/ops/agent/" + op, input, caller);
+		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	private void assertUnknownSession(Job job, String what) {
+		assertEquals(Status.FAILED, job.getStatus(), what);
+		assertEquals(AgentAdapter.UNKNOWN_SESSION_CODE, job.getErrorCode(), what + ": " + job.getErrorMessage());
+	}
+
+	/** A caller acting for {@code principal}, as session admission sees it, admitted by no policy. */
+	private Agent.SessionCaller actingFor(AString principal) {
+		return new Agent.SessionCaller() {
+			@Override public boolean actsFor(AString named) { return engine.actsFor(principal, named); }
+			@Override public boolean admittedBy(ACell accepts) { return false; }
+		};
+	}
+
+	/**
+	 * security#52: admission decides who may ask the agent; a session belongs to
+	 * the principal who started it. Another admitted caller who knows the id
+	 * cannot add to it by request or message, and is told only that the session
+	 * is unknown, as for one that does not exist. Its starter, the agent's owner
+	 * and the agent itself may.
+	 */
+	@Test
+	public void testAdmittedCallerCannotJoinAnotherAskersSession() {
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString carolDID = Strings.create(ALICE_DID + "-carol");
+		RequestContext carol = RequestContext.of(carolDID);
+		AString address = createTaskAgentAs(RequestContext.of(ALICE_DID), "two-askers",
+			Vectors.of(BOB_DID, carolDID));
+		Blob bobs = sessionStartedBy(bob, address);
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("two-askers"));
+		long turns = RT.ensureLong(RT.getIn(agent.session(bobs).getRecord(), "meta", "turns")).longValue();
+
+		for (String op : new String[] {"request", "message"}) {
+			assertUnknownSession(inSession(op, carol, address, bobs), "carol " + op);
+		}
+		assertFalse(agent.mayAddTo(bobs, actingFor(carolDID)));
+		assertEquals(turns, RT.ensureLong(RT.getIn(agent.session(bobs).getRecord(), "meta", "turns")).longValue(),
+			"nothing of carol's reached bob's conversation");
+		// The refusal reads as chat's for a session that does not exist.
+		Blob unknown = Blob.createRandom(new java.util.Random(52), 16);
+		assertEquals(inSession("chat", carol, address, unknown).getErrorMessage().replace(unknown.toHexString(), "ID"),
+			inSession("request", carol, address, bobs).getErrorMessage().replace(bobs.toHexString(), "ID"));
+
+		assertEquals(Status.COMPLETE, inSession("request", bob, address, bobs).getStatus(), "bob continues his own");
+		assertEquals(Status.COMPLETE, inSession("request", RequestContext.of(ALICE_DID), address, bobs).getStatus(),
+			"the owner may add to any of its agent's sessions");
+		AString itself = covia.grid.Principals.agentDID(ALICE_DID, Strings.create("two-askers"));
+		assertTrue(agent.mayAddTo(bobs, actingFor(itself)), "so may the agent itself");
+
+		// What acts for a party may, as admission means it: bob's own agent, not an agent-shaped DID with no record.
+		AString helper = Strings.create("session-helper");
+		engine.getVenueState().users().ensure(BOB_DID).agents().create(helper, null, null, null, BOB_DID);
+		assertEquals(Status.COMPLETE, inSession("request",
+			engine.context(BOB_DID, covia.grid.Principals.agentDID(BOB_DID, helper)), address, bobs).getStatus(),
+			"bob's agent acts for bob");
+		assertFalse(agent.mayAddTo(bobs, actingFor(
+			covia.grid.Principals.agentDID(BOB_DID, Strings.create("unrecorded")))),
+			"an agent-shaped DID with no record acts for no one");
+		assertEquals(Status.COMPLETE, inSession("message", carol, address, sessionStartedBy(carol, address)).getStatus(),
+			"carol has sessions of her own");
+	}
+
+	/** Sets session {@code sid}'s own settings as {@code caller}; returns the Job, finished. */
+	private Job updateSession(RequestContext caller, AString address, Blob sid, AMap<AString, ACell> config) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address,
+			Fields.SESSION_ID, Strings.create(sid.toHexString()), Fields.CONFIG, config), caller);
+		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	/**
+	 * A session's own accepts stands for the agent's in that session: whoever
+	 * it admits may talk to the agent there and add to it, even a caller the
+	 * agent does not admit, and nowhere else. Only who may change the agent's
+	 * config may set it, when the session is created or later; removing it
+	 * brings back the agent's admission and the session's parties.
+	 */
+	@Test
+	public void testSessionAcceptsAdmitsWithinThatSessionOnly() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString daveDID = Strings.create(ALICE_DID + "-dave");
+		RequestContext dave = RequestContext.of(daveDID);
+		AString address = createTaskAgentAs(alice, "shared-session", Vectors.of(BOB_DID));
+
+		// The owner opens a session to dave as it creates it.
+		Job opened = engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(Fields.AGENT_ID, address,
+			Fields.INPUT, Maps.of("ask", "open"), AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID))), alice);
+		opened.awaitResult(5000);
+		Blob shared = Ids.stored(opened.getData().get(Fields.SESSION_ID));
+		assertEquals(Status.COMPLETE, inSession("request", dave, address, shared).getStatus(), "dave joins the shared session");
+		assertEquals(Status.COMPLETE, inSession("message", dave, address, shared).getStatus());
+		assertEquals(Status.COMPLETE, inSession("chat", dave, address, shared).getStatus());
+		assertEquals(Status.FAILED, engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "new")), dave).getStatus(),
+			"but the agent itself does not admit dave");
+		assertEquals(Status.FAILED, inSession("request", dave, address, sessionStartedBy(bob, address)).getStatus(),
+			"nor does any other session");
+
+		// Only who may change the agent's config sets a session's accepts.
+		Blob bobs = sessionStartedBy(bob, address);
+		assertEquals(Status.FAILED, updateSession(bob, address, bobs, Maps.of(Fields.ACCEPTS, "anyone")).getStatus(),
+			"a party may not open its session");
+		assertEquals(Engine.NOT_CONTROLLERS.formatted(address, ALICE_DID), engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "x"),
+				AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, "anyone")), bob).getErrorMessage(),
+			"nor create one open");
+		Job set = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, Vectors.of(BOB_DID, daveDID)));
+		assertEquals(Status.COMPLETE, set.getStatus(), set.getErrorMessage());
+		assertEquals(Vectors.of(BOB_DID, daveDID), RT.getIn(set.awaitResult(), Fields.CONFIG, Fields.ACCEPTS));
+		assertEquals(Status.COMPLETE, inSession("request", dave, address, bobs).getStatus(), "the owner opened bob's session to dave");
+
+		// It replaces the session's parties, so it may leave out the one who started it.
+		Job narrowed = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID)));
+		assertEquals(Status.COMPLETE, narrowed.getStatus(), narrowed.getErrorMessage());
+		assertEquals(Status.FAILED, inSession("request", bob, address, bobs).getStatus(), "bob's session is closed to him");
+		assertFalse(engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("shared-session"))
+			.mayAddTo(bobs, actingFor(BOB_DID)));
+		assertEquals(Status.COMPLETE, inSession("request", alice, address, bobs).getStatus(), "never to the owner");
+
+		// Removing it brings back the agent's admission and the session's parties.
+		Job cleared = updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, null));
+		assertEquals(Status.COMPLETE, cleared.getStatus(), cleared.getErrorMessage());
+		assertTrue(((AMap<?, ?>) RT.getIn(cleared.awaitResult(), Fields.CONFIG)).isEmpty());
+		assertEquals(Status.FAILED, inSession("request", dave, address, bobs).getStatus());
+		assertEquals(Status.COMPLETE, inSession("request", bob, address, bobs).getStatus());
+
+		// Settings are given only when a session is created, and only known ones.
+		assertEquals(AgentAdapter.MINT_ON_EXISTING, engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
+			Fields.AGENT_ID, address, Fields.SESSION_ID, Strings.create(bobs.toHexString()), Fields.INPUT, Maps.of("ask", "x"),
+			AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, "anyone")), alice).getErrorMessage());
+		assertEquals(Session.UNKNOWN_SETTING.formatted("acepts", covia.utils.NearestNames.hint("acepts", Session.SETTINGS),
+			String.join(", ", Session.SETTINGS)), updateSession(alice, address, bobs, Maps.of("acepts", "anyone")).getErrorMessage());
+		assertEquals("config.accepts " + Admission.problem(Strings.create("everyone")),
+			updateSession(alice, address, bobs, Maps.of(Fields.ACCEPTS, "everyone")).getErrorMessage());
+	}
+
+	/**
+	 * A channel binding chooses the session from its own conversation map, so
+	 * whoever in the conversation sent a message may add to it, not only who
+	 * started it (an open binding's unlisted senders are the public principal).
+	 */
+	@Test
+	public void testVenueChosenSessionTakesAnySender() {
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString carolDID = Strings.create(ALICE_DID + "-carol");
+		AString address = createTaskAgentAs(RequestContext.of(ALICE_DID), "shared-chat",
+			Vectors.of(BOB_DID, carolDID));
+		Blob bobs = sessionStartedBy(bob, address);
+		assertUnknownSession(inSession("request", RequestContext.of(carolDID), address, bobs), "as a caller");
+		assertEquals(Status.COMPLETE,
+			inSession("request", RequestContext.of(carolDID).withVenueSession(), address, bobs).getStatus(),
+			"as the binding's conversation");
 	}
 
 	@Test
