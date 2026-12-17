@@ -26,13 +26,14 @@
 			"recommended": {
 				"balanced": "claude-sonnet-5-5",
 				"quality": "claude-opus-5-5",
-				"longRunning": "claude-fable-5-1",
+				"longRunning": "claude-fable-5-2",
 				"economical": "claude-haiku-5-5"
 			},
 			"models": [
 				{"id": "claude-sonnet-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["balanced"]},
 				{"id": "claude-opus-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["quality"]},
-				{"id": "claude-fable-5-1", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["long-running"]},
+				{"id": "claude-fable-5-2", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["long-running"]},
+				{"id": "claude-fable-5-1", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["previous"]},
 				{"id": "claude-haiku-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["economical"]},
 				{"id": "claude-haiku-4-5", "tags": ["previous"]},
 				{"id": "claude-sonnet-5", "tags": ["previous"]},
@@ -112,12 +113,13 @@
 			"default": "openrouter/auto",
 			"recommended": {
 				"balanced": "openrouter/auto",
-				"quality": "anthropic/claude-sonnet-5",
+				"quality": "anthropic/claude-sonnet-5.5",
 				"economical": "google/gemini-3.5-flash"
 			},
 			"models": [
 				{"id": "openrouter/auto", "tags": ["balanced", "automatic"]},
-				{"id": "anthropic/claude-sonnet-5", "tags": ["quality"]},
+				{"id": "anthropic/claude-sonnet-5.5", "tags": ["quality"]},
+				{"id": "anthropic/claude-sonnet-5", "tags": ["previous"]},
 				{"id": "openai/gpt-5.4-mini", "tags": ["coding"]},
 				{"id": "google/gemini-3.5-flash", "tags": ["economical"]},
 				{"id": "deepseek/deepseek-v4-flash", "tags": ["economical"]},
@@ -127,10 +129,10 @@
 		{
 			"name": "ollama",
 			"resource": "/adapters/langchain/ollama.json",
-			"default": "qwen",
-			"recommended": {"balanced": "qwen"},
+			"default": "qwen2.5",
+			"recommended": {"balanced": "qwen2.5"},
 			"models": [
-				{"id": "qwen", "tags": ["local"]}
+				{"id": "qwen2.5", "tags": ["local"]}
 			]
 		}
 	]

@@ -2270,6 +2270,17 @@ public class LangChainAdapterTest {
 		assertNotNull(RT.getIn(anthropic.meta(), Fields.OPERATION, "output"));
 		assertNotNull(engine.resolveAsset(
 			Strings.create("v/models/openrouter/anthropic/claude-sonnet-5"), ctx));
+		assertNotNull(engine.resolveAsset(
+			Strings.create("v/models/anthropic/claude-fable-5-2"), ctx));
+		assertNotNull(engine.resolveAsset(
+			Strings.create("v/models/openrouter/anthropic/claude-sonnet-5.5"), ctx));
+		assertNotNull(engine.resolveAsset(
+			Strings.create("v/models/ollama/qwen2.5"), ctx));
+		Asset ollama = engine.resolveAsset(
+			Strings.create("v/ops/langchain/ollama"), ctx);
+		assertEquals("qwen2.5",
+			RT.getIn(ollama.meta(), Fields.OPERATION, Fields.DEFAULT, "model").toString(),
+			"Ollama default must be tool-capable qwen2.5 (#788)");
 		assertTrue(LangChainAdapter.providerNeedsApiKey("mistral") && LangChainAdapter.providerNeedsApiKey("openrouter"));
 	}
 
