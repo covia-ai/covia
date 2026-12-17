@@ -383,10 +383,21 @@ public class Config {
 	// ========== Server config keys ==========
 
 	/** Key for CORS allowed origins. Accepts a string, vector of strings, or
-	 * {@code false}; default is {@code "loopback"} for a local venue (loopback
-	 * bind, no {@code trustedProxies}) and {@code "*"} otherwise. The {@code "loopback"} sentinel matches literal
+	 * {@code false}; default is {@code "loopback"} and {@link #COVIA_APP_ORIGINS}
+	 * for a local venue (loopback bind, no {@code trustedProxies}) and {@code "*"}
+	 * otherwise. The {@code "loopback"} sentinel matches literal
 	 * localhost/127.0.0.1/::1 origins on any port. */
 	public static final AString CORS_ORIGINS = Strings.intern("corsOrigins");
+
+	/**
+	 * The origins of Covia's hosted apps, allowed by a local venue's default
+	 * {@code corsOrigins} so that a person can use their own venue from them:
+	 * the production app and the preview app that QA and test use. Each is
+	 * named exactly, never by a {@code covia.ai} wildcard, since other
+	 * covia.ai hosts serve content their users upload.
+	 */
+	public static final List<String> COVIA_APP_ORIGINS = List.of(
+		"https://app.covia.ai", "https://preview.covia.ai");
 
 	/** Key for the host names the venue answers to ({@code Host} header):
 	 * an array of names, or {@code "*"} to answer any. Checked by default on a
@@ -2234,11 +2245,12 @@ public class Config {
 	/**
 	 * Parse {@code corsOrigins}. Supported forms:
 	 * <ul>
-	 *   <li>omitted: {@code "loopback"} for a local venue (loopback bind, no
-	 *       {@code trustedProxies}), otherwise {@code "*"} (security#60). A local venue is reachable from
-	 *       any page the person visits, so by default only pages served from
-	 *       their own machine may read its responses; a hosted page that should
-	 *       reach it must be listed.</li>
+	 *   <li>omitted: {@code "loopback"} and {@link #COVIA_APP_ORIGINS} for a
+	 *       local venue (loopback bind, no {@code trustedProxies}), otherwise
+	 *       {@code "*"} (security#60). A local venue is reachable from any page
+	 *       the person visits, so by default only pages served from their own
+	 *       machine and Covia's own apps may read its responses; any other
+	 *       hosted page that should reach it must be listed.</li>
 	 *   <li>{@code "*"}: allow every valid HTTP(S) origin</li>
 	 *   <li>one origin string: allow that origin</li>
 	 *   <li>an array: allow all listed origins; may include {@code "loopback"}</li>
@@ -2251,7 +2263,7 @@ public class Config {
 		ACell raw = config.get(CORS_ORIGINS);
 		if (raw == null) {
 			return isLocalVenue()
-				? new CorsPolicy(true, false, true, List.of())
+				? new CorsPolicy(true, false, true, COVIA_APP_ORIGINS)
 				: new CorsPolicy(true, true, false, List.of());
 		}
 		if (CVMBool.FALSE.equals(raw)) return new CorsPolicy(false, false, false, List.of());

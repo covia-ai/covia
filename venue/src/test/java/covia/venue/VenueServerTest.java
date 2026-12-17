@@ -547,6 +547,20 @@ public class VenueServerTest {
 			assertEquals("http://localhost:3000", local.headers()
 				.firstValue("access-control-allow-origin").orElse(null));
 
+			// Covia's own apps can use the person's local venue...
+			for (String app : Config.COVIA_APP_ORIGINS) {
+				HttpResponse<String> appPreflight = corsPreflight(server, app);
+				assertEquals(app, appPreflight.headers()
+					.firstValue("access-control-allow-origin").orElse(null), app);
+				assertEquals("true", appPreflight.headers()
+					.firstValue("access-control-allow-private-network").orElse(null), app);
+			}
+			// ...but no other covia.ai host, since venues there serve uploaded pages.
+			for (String other : new String[] {"https://venue-1.covia.ai", "http://app.covia.ai", "https://covia.ai"}) {
+				assertTrue(corsGet(server, other).headers()
+					.firstValue("access-control-allow-origin").isEmpty(), other);
+			}
+
 			HttpResponse<String> noOrigin = TestHTTP.CLIENT.send(HttpRequest.newBuilder()
 				.uri(new URI("http://localhost:" + server.port() + "/api/v1/status"))
 				.GET().timeout(Duration.ofSeconds(10)).build(),

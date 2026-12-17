@@ -404,12 +404,14 @@ frontend explicitly:
 
 Supported forms:
 
-- Omitted — `"loopback"` for a **local venue** (a loopback `bindAddress`
-  and no `trustedProxies`), otherwise `"*"`. Any web page the person visits
-  can make their browser call a venue on their own machine, so by default only
-  pages served from that machine may read its responses (security#60). A
-  hosted page that should reach a local venue must be listed, e.g.
-  `["loopback", "https://app.covia.ai"]`.
+- Omitted — for a **local venue** (a loopback `bindAddress` and no
+  `trustedProxies`), `["loopback", "https://app.covia.ai",
+  "https://preview.covia.ai"]`; otherwise `"*"`. Any web page the person
+  visits can make their browser call a venue on their own machine, so by
+  default only pages served from that machine and Covia's own apps may read
+  its responses (security#60). Any other hosted page that should reach a local
+  venue must be listed, and a list given replaces the default, e.g.
+  `["loopback", "https://app.covia.ai", "https://tools.example"]`.
 - `"*"` — allow every valid HTTP(S) origin. The default for a LAN or public
   venue, but permissive for venues holding private data.
 - One origin string — allow exactly that browser origin.
