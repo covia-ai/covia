@@ -73,6 +73,7 @@ import covia.exception.UnsupportedException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.test.IntegrationTest;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -1688,6 +1689,12 @@ public class LangChainAdapterTest {
 			"an unsupported providerOptions map must fail rather than disappear silently");
 	}
 
+	/**
+	 * A hosted provider's configured IO timeout bounds a response that never
+	 * comes: the call fails long before the stalled server would answer.
+	 * Waits out real socket read timeouts, with the provider client's retries.
+	 */
+	@IntegrationTest
 	@Test
 	public void testHostedProviderIoTimeoutBoundsStalledResponse() throws Exception {
 		HttpServer stalled = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

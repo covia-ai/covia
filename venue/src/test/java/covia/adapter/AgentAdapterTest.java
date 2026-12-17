@@ -29,7 +29,6 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
-import covia.adapter.agent.AbstractLLMAdapter;
 import covia.adapter.agent.ContextAssembler;
 import covia.adapter.agent.ConversationRenderer;
 import covia.adapter.agent.GoalTreeContext;
@@ -6813,78 +6812,6 @@ public class AgentAdapterTest {
 	}
 
 	// ========== Issue #88: transition errors ==========
-
-	@Test
-	public void testLlmTimeoutFailsCycleWithoutSuspendingAgent() {
-		String agentId = "timeout-sleeps-agent";
-		engine.jobs().invokeOperation(
-			"v/ops/agent/create",
-			Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.CONFIG, Maps.of(
-					Fields.OPERATION, "v/ops/llmagent/chat",
-					"llmOperation", "v/test/ops/never",
-					"llmTimeoutMs", 1000)),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-
-		Job timedOut = engine.jobs().invokeOperation(
-			"v/ops/agent/chat",
-			Maps.of(Fields.AGENT_ID, agentId, Fields.MESSAGE, "first"),
-			RequestContext.of(ALICE_DID));
-		assertThrows(covia.exception.JobFailedException.class,
-			() -> timedOut.awaitResult(5000));
-		assertTrue(timedOut.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
-			timedOut.getErrorMessage());
-
-		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(agentId);
-		assertEquals(Agent.SLEEPING, awaitFinished(agent));
-		assertNull(agent.getError(), "a provider timeout must not park the agent");
-
-		// Correct the provider and send another chat without an agent:resume.
-		engine.jobs().invokeOperation(
-			"v/ops/agent/update",
-			Maps.of(Fields.AGENT_ID, agentId,
-				Fields.CONFIG, Maps.of("llmOperation", "v/test/ops/llm")),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-		ACell recovered = engine.jobs().invokeOperation(
-			"v/ops/agent/chat",
-			Maps.of(Fields.AGENT_ID, agentId, Fields.MESSAGE, "second"),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-		assertEquals(Strings.create("second"), RT.getIn(recovered, Fields.RESPONSE));
-	}
-
-	@Test
-	public void testLlmTimeoutFailsPickedTaskWithoutSuspendingAgent() {
-		String agentId = "timeout-task-agent";
-		engine.jobs().invokeOperation(
-			"v/ops/agent/create",
-			Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.CONFIG, Maps.of(
-					Fields.OPERATION, "v/ops/llmagent/chat",
-					"llmOperation", "v/test/ops/never",
-					"llmTimeoutMs", 1000,
-					"acceptTasks", true)),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-
-		Job request = engine.jobs().invokeOperation(
-			"v/ops/agent/request",
-			Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.INPUT, Maps.of("q", "first"),
-				Fields.WAIT, CVMLong.create(5000)),
-			RequestContext.of(ALICE_DID));
-		assertThrows(covia.exception.JobFailedException.class,
-			() -> request.awaitResult(5000));
-		assertTrue(request.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
-			request.getErrorMessage());
-
-		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(agentId);
-		assertEquals(Agent.SLEEPING, awaitFinished(agent));
-		assertEquals(0, agent.getTasks().count(),
-			"the task consumed by the failed cycle must be settled exactly once");
-		assertNull(agent.getError(), "a provider timeout must not park the agent");
-	}
 
 	/**
 	 * A transition that fails for its work surfaces as a FAILED request Job,

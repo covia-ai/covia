@@ -28,6 +28,7 @@ import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
+import covia.test.IntegrationTest;
 import covia.venue.Agent;
 import covia.venue.Task;
 import covia.venue.AgentWatch;
@@ -43,8 +44,11 @@ import covia.venue.User;
  * model is told the recorded job it runs as, and when it ends its outcome
  * reaches the task whose cycle made the call as its next input, or else the
  * asking session as a message, after a restart too.
- * {@code v/test/ops/hold} finishes only when the test releases its gate, so
- * the one real wait is the 1 s minimum limit, paid by the end-to-end cases.
+ * {@code v/test/ops/hold} finishes only when the test releases its gate. The
+ * default tests answer a call as one past its limit directly
+ * ({@link AbstractLLMAdapter#stillRunning}) or track it by hand, so none
+ * waits; the one test that the limit itself reaches {@code stillRunning}
+ * waits out its 1 s minimum and is an integration test.
  */
 public class LateToolResultTest {
 
@@ -83,6 +87,13 @@ public class LateToolResultTest {
 			RT.getIn(agent.session(sid).getRecord(), Fields.FRAMES, CVMLong.ZERO))).toString();
 	}
 
+	/**
+	 * Calls that outlive the limit, end to end: the timer answers each with
+	 * the job it is still running as, and when they end each outcome reaches
+	 * the asking session, as the tool result exchange the agent's profile asks
+	 * for. Waits out the real 1 s limit.
+	 */
+	@IntegrationTest
 	@Test
 	public void aCallPastItsLimitDeliversItsOutcomeToTheSession(TestInfo info) {
 		AString did = TestEngine.uniqueDID(info);
@@ -252,20 +263,18 @@ public class LateToolResultTest {
 		RequestContext owner = RequestContext.of(RESTART_OWNER);
 		Engine first = venue.start();
 		Engine.addDemoAssets(first);
-		createAgent(first, owner, agentId, "v/test/ops/toolllm", Strings.intern("acceptTasks"), CVMBool.TRUE);
+		createStepAgent(first, owner, agentId);
+		Agent agent = first.getVenueState().users().user(RESTART_OWNER).agent(agentId);
 		String gateName = agentId + "-" + System.identityHashCode(first);
-		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName);
+		AtomicReference<Blob> mirror = new AtomicReference<>();
+		try (TestAdapter.TestGate cycle = TestAdapter.createGate(gateName);
+				TestAdapter.TestGate callGate = TestAdapter.createGate(gateName + "-call");
 				AgentWatch watch = AgentWatch.open(first, RESTART_OWNER, agentId)) {
-			Job job = first.jobs().invokeOperation("v/ops/agent/request", Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.INPUT, Maps.of("ask", "hold:" + gateName)), owner);
-			watch.awaitRest(1);
-			Agent agent = first.getVenueState().users().user(RESTART_OWNER).agent(agentId);
-			assertTrue(Task.isParked(agent.getTasks().get(job.getID())));
+			Job task = parkOnACall(first, owner, agent, watch, 1, null, cycle, "hold:" + gateName,
+				pastItsLimit(first, owner, agent, callGate, gateName + "-call", "late", mirror));
 			assertEquals(1, agent.getPending().count(), "the late call waits in the pending index");
 			first.syncState();
-			Crashed crashed = new Crashed(venue.crashed(), job.getID(),
-				agent.getPending().entryAt(0).getKey());
+			Crashed crashed = new Crashed(venue.crashed(), task.getID(), mirror.get());
 			first.close();
 			return crashed;
 		}
@@ -277,6 +286,11 @@ public class LateToolResultTest {
 		return e;
 	}
 
+	/**
+	 * A task parked on a late call when the venue stopped: the call's mirror
+	 * fails at the restart, and that failure is the task's next input, so the
+	 * task runs again on it rather than failing as lost.
+	 */
 	@Test
 	public void aRestartDeliversALateCallsFailureToTheTaskWaitingOnIt() throws Exception {
 		Crashed crashed = crashWhileACallRuns("late-restart");
@@ -300,6 +314,7 @@ public class LateToolResultTest {
 		}
 	}
 
+	/** A task parked on a late call whose job is gone at the restart has nothing to wait on, and fails. */
 	@Test
 	public void aTaskWaitingOnADeletedLateCallFailsAtRestart() throws Exception {
 		Crashed crashed = crashWhileACallRuns("late-deleted");
@@ -320,24 +335,22 @@ public class LateToolResultTest {
 		}
 	}
 
+	/** A task whose late call ends after its session has gone has nowhere to take the outcome, and fails. */
 	@Test
 	public void aTaskWaitingOnACallWhoseSessionHasGoneFails(TestInfo info) throws Exception {
 		AString did = TestEngine.uniqueDID(info);
 		RequestContext owner = RequestContext.of(did);
-		createAgent(engine, owner, "late-orphan", "v/test/ops/toolllm", Strings.intern("acceptTasks"), CVMBool.TRUE);
+		createStepAgent(engine, owner, "late-orphan");
 		Agent agent = engine.getVenueState().users().user(did).agent("late-orphan");
 		String gateName = "late-orphan-" + did;
 		Job job;
-		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName);
+		try (TestAdapter.TestGate cycle = TestAdapter.createGate(gateName);
+				TestAdapter.TestGate callGate = TestAdapter.createGate(gateName + "-call");
 				AgentWatch watch = AgentWatch.open(engine, did, "late-orphan")) {
-			job = engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
-				Fields.AGENT_ID, "late-orphan",
-				Fields.INPUT, Maps.of("ask", "hold:" + gateName)), owner);
-			watch.awaitRest(1);
-			ACell task = agent.getTasks().get(job.getID());
-			assertTrue(Task.isParked(task));
-			agent.sessions().remove(Task.sessionId(task));
-			gate.release();
+			job = parkOnACall(engine, owner, agent, watch, 1, null, cycle, "hold:" + gateName,
+				pastItsLimit(engine, owner, agent, callGate, gateName + "-call", "late", new AtomicReference<>()));
+			agent.sessions().remove(Task.sessionId(agent.getTasks().get(job.getID())));
+			callGate.release();
 			TestEngine.awaitJob(job, Job::isFinished, 10_000, () -> "the stranded task did not fail");
 		}
 		assertEquals(AgentAdapter.TASK_OUTCOME_UNDELIVERED, job.getErrorMessage(),
@@ -345,39 +358,36 @@ public class LateToolResultTest {
 		assertEquals(0, agent.getPending().count());
 	}
 
+	/**
+	 * A task whose cycle replies while its call is still running past its
+	 * limit is not settled by that reply: it parks, and the agent sleeps. The
+	 * call's outcome is then the task's next input, not a session message,
+	 * and with nothing left outstanding the reply to it is the task's result.
+	 */
 	@Test
 	public void aTaskWaitsForItsLateCallAndRunsAgainOnItsOutcome(TestInfo info) throws Exception {
 		AString did = TestEngine.uniqueDID(info);
 		RequestContext owner = RequestContext.of(did);
-		createAgent(engine, owner, "late-task", "v/test/ops/toolllm", Strings.intern("acceptTasks"), CVMBool.TRUE);
+		createStepAgent(engine, owner, "late-task");
 		Agent agent = engine.getVenueState().users().user(did).agent("late-task");
 
 		String gateName = "late-task-" + did;
 		Job job;
-		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName);
+		try (TestAdapter.TestGate cycle = TestAdapter.createGate(gateName);
+				TestAdapter.TestGate callGate = TestAdapter.createGate(gateName + "-call");
 				AgentWatch watch = AgentWatch.open(engine, did, "late-task")) {
-			// toolllm calls hold, which outlives the limit; the model then
-			// replies with text, a yield backed by the call still running.
-			job = engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
-				Fields.AGENT_ID, "late-task",
-				Fields.INPUT, Maps.of("ask", "hold:" + gateName)), owner);
-			watch.awaitRest(1);
+			job = parkOnACall(engine, owner, agent, watch, 1, null, cycle, "hold:" + gateName,
+				pastItsLimit(engine, owner, agent, callGate, gateName + "-call", "late-outcome", new AtomicReference<>()));
 			assertEquals(Agent.SLEEPING, agent.getStatus());
-			assertTrue(Task.isParked(agent.getTasks().get(job.getID())),
-				"a task waiting on a late call is parked, not failed");
-			assertFalse(job.isFinished());
-			gate.release();
-
-			// The outcome arrives as the task's next input and runs it again.
-			// toolllm replies with text once more, leaving nothing outstanding,
-			// so that reply is the task's result.
+			assertFalse(job.isFinished(), "a task waiting on a late call is parked, not settled by its reply");
+			callGate.release();
 			watch.awaitRest(2);
 		}
 		assertEquals(Status.COMPLETE, job.getStatus());
 		assertEquals(2, agent.getTimeline().count());
 		assertNull(RT.getIn(agent.getTimeline().get(1), Fields.MESSAGES), "the outcome is not a session message");
 		String shown = conversation(agent, sessionOf(job.getData()));
-		assertTrue(shown.contains("late") && shown.contains("COMPLETE"),
+		assertTrue(shown.contains("late-outcome") && shown.contains("COMPLETE"),
 			"the task's second cycle was shown the late outcome: " + shown);
 	}
 
@@ -385,22 +395,63 @@ public class LateToolResultTest {
 		return Blob.parse(taskJob.get(Fields.SESSION_ID));
 	}
 
+	/** Creates {@code agentId} on the {@code step} transition, taking tasks. */
+	private static void createStepAgent(Engine e, RequestContext owner, String agentId) {
+		e.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, agentId,
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/step", "acceptTasks", true)), owner).awaitResult(5000);
+	}
+
+	/** What tracks a call for a task while its cycle holds, given the task's session and id. */
+	@FunctionalInterface
+	private interface Tracking {
+		void track(Blob session, Blob taskId) throws Exception;
+	}
+
+	/** Tracks {@code call} by hand, as the model's {@link #PARKED_CALL_ID} to {@link #PARKED_TOOL}. */
+	private static Tracking byHand(Engine e, RequestContext owner, Agent agent, Job call) {
+		return (session, taskId) -> ((AgentAdapter) e.getAdapter("agent")).trackCall(owner.getUserDID(),
+			agent.getAgentId(), session, taskId, call,
+			Maps.of(Fields.TOOL_CALL_ID, PARKED_CALL_ID, Fields.TOOL_NAME, PARKED_TOOL));
+	}
+
+	/**
+	 * Starts an unrecorded {@code hold} call at {@code callGate} that finishes
+	 * with {@code result}, and answers it as the task's cycle does a call past
+	 * its limit ({@link AbstractLLMAdapter#stillRunning}), without waiting the
+	 * limit out: the call is mirrored and the mirror tracked for the task. The
+	 * mirror's id goes to {@code mirror}.
+	 */
+	private static Tracking pastItsLimit(Engine e, RequestContext owner, Agent agent, TestAdapter.TestGate callGate,
+			String callGateName, String result, AtomicReference<Blob> mirror) {
+		return (session, taskId) -> {
+			AtomicReference<Job> call = new AtomicReference<>();
+			e.jobs().invokeInternal(Strings.create(HOLD), Maps.of("gate", callGateName, Fields.RESULT, result),
+				owner, call::set);
+			assertTrue(callGate.awaitEntered(10, TimeUnit.SECONDS), "the call did not start");
+			RequestContext cycle = owner.withAgentId(agent.getAgentId()).withSessionId(session).withTaskId(taskId);
+			AString said = ((AbstractLLMAdapter) e.getAdapter("llmagent"))
+				.stillRunning(Strings.create(HOLD), call.get(), cycle, LIMIT_MS);
+			String id = jobNamed(said);
+			assertEquals(String.format(AbstractLLMAdapter.TOOL_STILL_RUNNING, HOLD, LIMIT_MS, id), said.toString(),
+				"the call is tracked for the task's session");
+			assertNotEquals(call.get().getID(), Blob.parse(id), "an unrecorded call is named by its mirror");
+			mirror.set(Blob.parse(id));
+		};
+	}
+
 	/**
 	 * Requests a task of a {@code step} agent, in session {@code sid} or a new
-	 * one, and tracks {@code call} for it while its cycle holds at
-	 * {@code cycle}, as a call that outlives its limit is tracked. The cycle
-	 * then yields, and the task parks on the call.
+	 * one, with {@code script} as its input, which holds the cycle at
+	 * {@code cycle}; while it holds, {@code tracking} tracks a call for the
+	 * task. The cycle then ends, and the task parks on the call.
 	 */
-	private Job parkOnACall(RequestContext owner, Agent agent, AgentWatch watch, int rest, Blob sid,
-			TestAdapter.TestGate cycle, String cycleGate, Job call) throws Exception {
-		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, agent.getAgentId(),
-			Fields.INPUT, "hold:" + cycleGate + " yield");
+	private static Job parkOnACall(Engine e, RequestContext owner, Agent agent, AgentWatch watch, int rest, Blob sid,
+			TestAdapter.TestGate cycle, String script, Tracking tracking) throws Exception {
+		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, agent.getAgentId(), Fields.INPUT, script);
 		if (sid != null) input = input.assoc(Fields.SESSION_ID, Strings.create(sid.toHexString()));
-		Job task = engine.jobs().invokeOperation("v/ops/agent/request", input, owner);
+		Job task = e.jobs().invokeOperation("v/ops/agent/request", input, owner);
 		assertTrue(cycle.awaitEntered(10, TimeUnit.SECONDS), "the task's cycle did not start");
-		Blob taskSession = sessionOf(RT.ensureMap(agent.getTasks().get(task.getID())));
-		((AgentAdapter) engine.getAdapter("agent")).trackCall(owner.getUserDID(), agent.getAgentId(),
-			taskSession, task.getID(), call, Maps.of(Fields.TOOL_CALL_ID, PARKED_CALL_ID, Fields.TOOL_NAME, PARKED_TOOL));
+		tracking.track(sessionOf(RT.ensureMap(agent.getTasks().get(task.getID()))), task.getID());
 		cycle.release();
 		watch.awaitRest(rest);
 		assertTrue(Task.isParked(agent.getTasks().get(task.getID())), "the task parks on its call");
@@ -411,8 +462,7 @@ public class LateToolResultTest {
 	public void anOutcomeRunsTheTaskWaitingOnItNotAnotherInItsSession(TestInfo info) throws Exception {
 		AString did = TestEngine.uniqueDID(info);
 		RequestContext owner = RequestContext.of(did);
-		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "late-pair",
-			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/step", "acceptTasks", true)), owner).awaitResult(5000);
+		createStepAgent(engine, owner, "late-pair");
 		Agent agent = engine.getVenueState().users().user(did).agent("late-pair");
 		String older = "late-older-" + did;
 		String newer = "late-newer-" + did;
@@ -425,9 +475,11 @@ public class LateToolResultTest {
 				Maps.of("gate", older + "-call", Fields.RESULT, "older-outcome"), owner);
 			Job newerCall = engine.jobs().invokeOperation(HOLD,
 				Maps.of("gate", newer + "-call", Fields.RESULT, "newer-outcome"), owner);
-			Job olderTask = parkOnACall(owner, agent, watch, 1, null, olderCycle, older, olderCall);
+			Job olderTask = parkOnACall(engine, owner, agent, watch, 1, null, olderCycle, "hold:" + older + " yield",
+				byHand(engine, owner, agent, olderCall));
 			Blob sid = sessionOf(RT.ensureMap(agent.getTasks().get(olderTask.getID())));
-			Job newerTask = parkOnACall(owner, agent, watch, 2, sid, newerCycle, newer, newerCall);
+			Job newerTask = parkOnACall(engine, owner, agent, watch, 2, sid, newerCycle, "hold:" + newer + " yield",
+				byHand(engine, owner, agent, newerCall));
 
 			// The newer task's call ends first. Its outcome runs that task, though
 			// the older one waits in the same session and would be picked first.

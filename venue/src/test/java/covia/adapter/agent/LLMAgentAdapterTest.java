@@ -25,6 +25,7 @@ import covia.adapter.agent.LLMAgentAdapter;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.test.IntegrationTest;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
 import covia.venue.Engine;
@@ -74,27 +75,36 @@ public class LLMAgentAdapterTest {
 
 	// ========== L3 LLM timeout ==========
 
+	/**
+	 * A model call that never answers (test:never) fails its cycle once
+	 * {@code llmTimeoutMs} runs out, rather than stall the run loop, and the
+	 * timeout counts as a failure of the work, not an unusable model: the
+	 * chat fails and the agent sleeps, not suspended. Waits out the real 1 s
+	 * limit, the smallest the agent accepts.
+	 */
+	@IntegrationTest
 	@Test
-	public void testLlmTimeoutFailsTransition() {
-		// A hung provider call (test:never never completes) must fail the
-		// transition after llmTimeoutMs, not park the run loop forever.
-		LLMAgentAdapter adapter = (LLMAgentAdapter) engine.getAdapter("llmagent");
-		ACell config = Maps.of(
-			"llmOperation", "v/test/ops/never",
-			"llmTimeoutMs", 1000);
-		ACell input = Maps.of(
+	public void testLlmTimeoutFailsTheWorkNotTheAgent() throws Exception {
+		RequestContext owner = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(
 			Fields.AGENT_ID, "llm-timeout-agent",
-			Agent.KEY_CONFIG, config,
-			Fields.MESSAGES, Vectors.of(Maps.of("content", "hang forever")));
+			Fields.CONFIG, Maps.of(
+				Fields.OPERATION, "v/ops/llmagent/chat",
+				"llmOperation", "v/test/ops/never",
+				"llmTimeoutMs", 1000)),
+			owner).awaitResult(5000);
 
-		long start = System.currentTimeMillis();
-		covia.exception.JobFailedException e = assertThrows(
-			covia.exception.JobFailedException.class,
-			() -> step(adapter,RequestContext.of(ALICE_DID), input));
-		assertTrue(e.getMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
-			"expected a timeout failure, got: " + e.getMessage());
-		assertTrue(System.currentTimeMillis() - start < 60_000,
-			"timeout must bound the wait");
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("llm-timeout-agent");
+		try (AgentWatch watch = AgentWatch.open(engine, ALICE_DID, "llm-timeout-agent")) {
+			Job chat = engine.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, "llm-timeout-agent", Fields.MESSAGE, "hang forever"), owner);
+			assertThrows(covia.exception.JobFailedException.class, () -> chat.awaitResult(10_000));
+			assertTrue(chat.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
+				"expected a timeout failure, got: " + chat.getErrorMessage());
+			watch.awaitRest(1);
+		}
+		assertEquals(Agent.SLEEPING, agent.getStatus(), "a timeout does not suspend the agent");
+		assertNull(agent.getError(), "a timeout is not a fault in the agent");
 	}
 
 	@Test
