@@ -134,6 +134,7 @@ Resources are **DID URLs** — the DID identifies the authority (user/owner), th
 | `did:key:zAlice.../w/projects/foo` | Specific workspace key |
 | `did:key:zAlice.../o/` | All operations |
 | `did:key:zAlice.../g/helper` | Specific agent |
+| `did:key:zAlice.../g/helper/sessions/<sid>` | Talking to that agent within one session (`agent/request`, `agent/message`); admission there follows the session's own `accepts` ([AGENT_SESSIONS.md](AGENT_SESSIONS.md#44-session-settings)) |
 | `did:key:zAlice.../s/api-key` | Specific secret |
 | `did:key:zAlice.../x/oauth/google` | Alice's connected Google account (`x/oauth/` for all of them) |
 | `did:key:zAlice.../x/crypto/keys/z6Mk...` | A key in Alice's keyring (`x/crypto/keys/` for all of them) |

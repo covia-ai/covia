@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Sessions carry their own settings, applying in that session in place of the agent's: `agent:updateSession` changes them and `sessionConfig` on `agent_request` / `agent_chat` sets them when a session is created, both with the authority `agent:update` needs. The first is `accepts`, who may talk to the agent in that session and add to it, over A2A `contextId` too.
 - `GET /api/v1/assets?scope=own&expand=metadata` lists the caller's own assets with each one's metadata, as the venue catalogue listing does (#795).
 - Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
 - Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).
@@ -23,7 +24,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
-- **Breaking:** an agent session belongs to who started it. A caller that names a session (`sessionId`, A2A `contextId`) must act for one of its `parties`, the agent's owner or controller, or the agent itself, as admission means acting for; any other admitted caller gets `agent:unknown-session`, as for a session that does not exist (security#52). A channel binding's conversation still takes every sender it admits.
+- **Breaking:** an agent session belongs to who started it. A caller that names a session (`sessionId`, A2A `contextId`) must act for one of its `parties`, the agent's owner or controller, or the agent itself, as admission means acting for, or be admitted by the session's own `accepts`; any other admitted caller gets `agent:unknown-session`, as for a session that does not exist (#741). A channel binding's conversation still takes every sender it admits.
 - An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
 - A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
