@@ -412,6 +412,7 @@ public class AgentAdapterTest {
 		Blob shared = Ids.stored(opened.getData().get(Fields.SESSION_ID));
 		assertEquals(Status.COMPLETE, inSession("request", dave, address, shared).getStatus(), "dave joins the shared session");
 		assertEquals(Status.COMPLETE, inSession("message", dave, address, shared).getStatus());
+		assertEquals(Status.COMPLETE, inSession("chat", dave, address, shared).getStatus());
 		assertEquals(Status.FAILED, engine.jobs().invokeOperation("v/ops/agent/request",
 			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "new")), dave).getStatus(),
 			"but the agent itself does not admit dave");

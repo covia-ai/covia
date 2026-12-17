@@ -536,7 +536,8 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	/**
 	 * Applies {@code changes} to session {@code sid}'s own settings, in one
 	 * transaction with {@code check} on the agent's controller as the record
-	 * holds it then, so a change of controller is never bypassed.
+	 * holds it then, so a change of controller is never bypassed. The check
+	 * comes first, so a caller it refuses learns nothing of the session.
 	 *
 	 * @param check refuses, by throwing, a caller without authority over the agent's controller
 	 * @return the session's settings after the change, empty when it has none; null when the agent or session does not exist
@@ -545,8 +546,8 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 			AMap<AString, ACell> changes) {
 		return Records.ifPresent(this, () -> transact(draft -> {
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return null;
-			if (draft.sessions().get(sid) == null) return null;
 			check.accept(draft.getController());
+			if (draft.sessions().get(sid) == null) return null;
 			return draft.session(sid).updateConfig(changes);
 		}), null);
 	}

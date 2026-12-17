@@ -3351,13 +3351,6 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	/**
-	 * Sets or clears a session's free-form {@code title} (docs/AGENT_SESSIONS.md
-	 * §4.3 — the field the "suggested" session meta shape always documented
-	 * but the framework never implemented). An absent or blank {@code title}
-	 * clears it back to unset — callers wanting the auto-derived
-	 * first-message label (client-side) just don't set one.
-	 */
-	/**
 	 * Changes a session's own settings ({@link Session#SETTINGS}), which apply
 	 * in that session in place of the agent's config: each given replaces the
 	 * session's value and a null removes it. Needs what changing the agent's
@@ -3382,6 +3375,8 @@ public class AgentAdapter extends AAdapter {
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
 		requireNative(agent, "updateSession");
+		// Checked again as the change is made; first here, so a refused caller learns nothing of the session.
+		requireController(ctx, target, agent.getController(), true);
 
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
@@ -3405,6 +3400,13 @@ public class AgentAdapter extends AAdapter {
 		job.completeWith(identify(target, result));
 	}
 
+	/**
+	 * Sets or clears a session's free-form {@code title} (docs/AGENT_SESSIONS.md
+	 * §4.3 — the field the "suggested" session meta shape always documented
+	 * but the framework never implemented). An absent or blank {@code title}
+	 * clears it back to unset — callers wanting the auto-derived
+	 * first-message label (client-side) just don't set one.
+	 */
 	private void handleRenameSession(Job job, ACell input, RequestContext ctx) {
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
 			Abilities.AGENT_WRITE, false);

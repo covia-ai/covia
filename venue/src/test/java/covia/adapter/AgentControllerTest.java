@@ -26,6 +26,7 @@ import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Agent;
 import covia.venue.Engine;
+import covia.venue.Session;
 import covia.venue.RequestContext;
 import covia.venue.SecretStore;
 import covia.venue.TestEngine;
@@ -254,6 +255,33 @@ public class AgentControllerTest {
 		assertRefused(update("bobs", ALICE), Engine.NOT_CONTROLLERS.formatted(address, bob));
 		assertComplete(update(address, bobWith(cap(address, Abilities.AGENT_WRITE))));
 		assertComplete(run("v/ops/agent/delete", Maps.of(Fields.AGENT_ID, "bobs"), ALICE));
+	}
+
+	/**
+	 * A session's own settings need what changing the agent's config needs:
+	 * the owner of an agent Bob controls may not set them, and is told so
+	 * whether or not the session exists; Bob, with agent/write, may.
+	 */
+	@Test
+	public void testOnlyTheControllerSetsASessionsSettings() {
+		String address = alice + "/g/bobs-sessions";
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, address, Fields.CONFIG, config(null)),
+			bobWith(cap(alice + "/g/", Abilities.AGENT_CREATE))));
+		Blob sid = Blob.fromHex("5e5510005e5510005e5510005e551000");
+		agent("bobs-sessions").sessions().create(sid, alice, null);
+		AMap<AString, ACell> open = Maps.of(Fields.ACCEPTS, "anyone");
+
+		assertRefused(updateSession(address, sid, open, ALICE), Engine.NOT_CONTROLLERS.formatted(address, bob));
+		assertRefused(updateSession(address, Blob.fromHex("5e5510015e5510015e5510015e551001"), open, ALICE),
+			Engine.NOT_CONTROLLERS.formatted(address, bob));
+		assertNull(Session.config(agent("bobs-sessions").sessions().get(sid)));
+		assertComplete(updateSession(address, sid, open, bobWith(cap(address, Abilities.AGENT_WRITE))));
+		assertEquals(open, Session.config(agent("bobs-sessions").sessions().get(sid)));
+	}
+
+	private Job updateSession(String address, Blob sid, AMap<AString, ACell> config, RequestContext ctx) {
+		return run("v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address,
+			Fields.SESSION_ID, Strings.create(sid.toHexString()), Fields.CONFIG, config), ctx);
 	}
 
 	/**

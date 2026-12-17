@@ -422,6 +422,15 @@ public class A2AAgentCardTest {
 		assertEquals(403, post(endpoint, rpcEnvelope("carol-new", "SendMessage",
 				new MessageSendParams(userMessage("hello desk"), null, null)), carolJwt).statusCode(),
 				"but not to the agent");
+		Message notAnId = Message.builder()
+				.role(Message.Role.ROLE_USER)
+				.parts(List.<Part<?>>of(new TextPart("joining", null)))
+				.messageId("msg-" + UUID.randomUUID())
+				.contextId("not-a-session")
+				.build();
+		assertEquals(403, post(endpoint, rpcEnvelope("carol-bad", "SendMessage",
+				new MessageSendParams(notAnId, null, null)), carolJwt).statusCode(),
+				"a contextId that names no session admits no one");
 	}
 
 	@Test
