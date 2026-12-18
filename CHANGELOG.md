@@ -10,6 +10,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
+- Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
 - Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.
 - An access token may read, follow, continue and cancel what it asked an agent without any `job` ability; the job's record names the token in `askedWith`.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
@@ -53,6 +55,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A chat message that reached a message relay just as a device's poll ended is kept for the next poll instead of being lost.
 - An A2A task that fails, is rejected or is cancelled says why in its status message, and a job mirroring a failed remote task gives the remote's reason (#630).
 - `grid:run`, `grid:jobResult`, `job:result` and remote agent calls fail with the `errorCode` and `info` of the job they ran or waited for, not only its `error`.
 - A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).

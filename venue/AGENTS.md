@@ -246,5 +246,6 @@ java -jar target/covia.jar [config.json]
   each migration in this build with its code, and how migration is tested
 - `docs/AGENT_LOOP.md`, `docs/AGENT_SESSIONS.md`, `docs/AGENT_TASKS.md`,
   `docs/AGENT_TEMPLATES.md`, `docs/GOAL_TREE.md` — agent architecture
+- `docs/RELAY.md` — the relay: a link a private venue keeps open to a public server, which passes requests down it; how a call ends, MCP through a relay, the wire contract
 - `docs/READ_API.md` — job-free read surface
 - `../AGENTS.md` — project-level guide; `../BUILD.md` — release flow

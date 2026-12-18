@@ -264,6 +264,50 @@ When the venue closes, it closes the sockets still open with code 1001 before
 the server stops. One still opening at that moment may be dropped without a code,
 so a client treats a lost connection as it does a 1001.
 
+### Your own sockets
+
+`covia.venue.socket` is what the venue keeps its own WebSockets with, for an
+application to use too. `SocketConnection.serve(ws, settings, listeners)` inside
+a `routes.ws` handler gives a served socket what `SocketClient` gives an opened
+one: pings, an end to one gone silent, a limit on message size and on what waits
+to be sent, and one message at a time in order.
+
+[RELAY.md](RELAY.md) builds on it, so that a venue nothing can connect to, such
+as one on a person's computer, answers requests from outside through a public
+server of yours.
+
+## MCP
+
+A venue whose config has an `mcp` block serves `/mcp`. An application changes
+what is offered there in one of two ways:
+
+- **Operations.** Register an adapter whose operations name a `toolName`, and add
+  it to `mcp.includeAdapters`. Each call is then a job like any other.
+- **A server of its own.** Pass `VenueServer.launch` (or `launchAsync`) a function
+  that makes one, a subclass of `covia.venue.api.MCP`:
+
+```java
+class AppMcp extends MCP {
+    AppMcp(Engine engine) { super(engine); }
+
+    @Override protected AVector<AMap<AString, ACell>> tools(Context ctx) {
+        return super.tools(ctx).conj(LOOKUP); // or only your own, to replace the venue's
+    }
+
+    @Override protected AMap<AString, ACell> callTool(ToolCall call) throws Exception {
+        return LOOKUP_NAME.equals(call.name()) ? lookup(call.arguments(), call.caller()) : super.callTool(call);
+    }
+}
+
+VenueServer.launch(config, store, routes, beforeStart, VenueClock.SYSTEM, AppMcp::new);
+```
+
+Either way sign-in, the DID allow-list, rate limits and sessions stay the
+venue's. A request with an access token is offered, and reaches, only the
+operations its token lists, so neither method above is asked about one. A tool
+answered in `callTool` runs as your own code: it checks what `call.caller()` may
+do, and leaves no job unless it starts one.
+
 ## Adapters
 
 Register your own adapters with `engine.registerAdapter(adapter)` on a

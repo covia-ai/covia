@@ -229,8 +229,9 @@ authority, and `user`, a call into a user under `admin/sudo`. A route longer
 than eight records keeps its first two and its latest, folding those between
 into one `{elided: <count>}` entry.
 
-A door adds `transport: "http"` to the first record, including for signed
-owner logins, named access tokens and anonymous public requests; an MCP
+A door adds `transport` to the first record: `"http"`, including for signed
+owner logins, named access tokens and anonymous public requests, or `"relay"`
+for a request that came through a [relay](RELAY.md); an MCP
 endpoint adds `protocol: "mcp"` and an A2A endpoint `protocol: "a2a"`. The
 endpoint supplies these facts, never request content, headers claiming a
 source, or a client-supplied URL. When verified, `credentialType` names the
