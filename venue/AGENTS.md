@@ -156,7 +156,7 @@ Adapter-owned state uses `AdapterState`; see
 - Cross-venue tests use the shared `TwoVenueTestServer` (static venues,
   per-test identities) — never spin venues per test
 - That the venue's state survives a restart is tested once, for the whole
-  state (`VenuePersistenceTest`, `docs/PERSISTENCE.md` §7): a feature's tests
+  state (`VenuePersistenceTest`, `docs/PERSISTENCE.md`, Testing): a feature's tests
   never re-check it for their own state, and relaunch only to test what start-up does
 - Launching a venue is the expensive part: tell a feature's story as one
   scenario on one store, and

@@ -33,7 +33,7 @@ import covia.test.DurabilityTest;
  *
  * <ul>
  *   <li>{@link VenueServer#close()} runs the engine's final flush before
- *       {@code nodeServer.close()} (see {@code venue/docs/PERSISTENCE.md} §5.3),
+ *       {@code nodeServer.close()} (see {@code venue/docs/PERSISTENCE.md}),
  *       so writes are durable even without an explicit {@code engine.flush()}.</li>
  *   <li>The etch store file lives at the configured path — not somewhere
  *       else surprising — and is non-empty after a close that included writes.</li>
@@ -108,7 +108,7 @@ public class SoftKillPersistenceTest {
 
 	// ========================================================================
 	// Write WITHOUT explicit flush, then close. The close-time final
-	// flush (Engine.close, PERSISTENCE.md §5.3) is the only thing that makes
+	// flush (Engine.close, PERSISTENCE.md) is the only thing that makes
 	// the write durable. After restart, the write must still be there.
 	// ========================================================================
 	@Test
@@ -121,7 +121,7 @@ public class SoftKillPersistenceTest {
 		try {
 			writeDLFS(server, "test-drive", "rely-on-close.txt", "no-flush-content");
 			// Deliberately do NOT call engine.flush() — server.close() must
-			// run a final flush internally per §5.3.
+			// run a final flush internally.
 		} finally {
 			server.close();
 		}
