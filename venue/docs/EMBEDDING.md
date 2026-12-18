@@ -2,8 +2,8 @@
 
 For applications that run a Covia venue inside their own process, as GetMine
 and Brightside do. This is the supported embedder surface;
-`EmbedderContractTest` exercises it, so a change that breaks it fails Covia's
-own build. Raw lattice paths and other internals can change between minor
+`EmbedderContractTest` and `RelayedMcpTest` exercise it, so a change that breaks
+it fails Covia's own build. Raw lattice paths and other internals can change between minor
 versions; use these entry points instead. An embedder calls these venue
 objects directly; the venue's operations are another route, suited to
 out-of-process clients and agents, and never required of an embedder.
@@ -436,6 +436,7 @@ identity token through an operation", and HELD_KEYS.md.
 
 | 0.12.x | Current |
 |--------|---------|
+| A subclass of `covia.venue.api.MCP` overriding `listTools()` or `toolCall(params)` | Override `tools(ctx)` and `callTool(call)`, which are asked about every call, single or in a batch ([MCP](#mcp)) |
 | `engine.jobs().deleteJob` on an unfinished job removing its record while its work ran on | The job is cancelled first, with the reason `JobManager.JOB_DELETED`, so its adapter's `cancelIn` and `stop` run before the record goes ([JOBS.md](JOBS.md#deletion)) |
 | `Job.resume()` restarting a job in `INPUT_REQUIRED` or `AUTH_REQUIRED` whose adapter answered `canResume` | Refused with `InvalidStateException`: resume is for a `PAUSED` job, and a job waiting for input or authorisation is carried on by a message (COG-8) |
 | A mirror's record naming its call as `mirrorOf` (`JobManager.MIRROR_OF`) | The record does not say that it is a mirror. The venue keeps the call's id in the mirror's entry while the mirror is unfinished (`JobIndex.MIRROR_OF`) |

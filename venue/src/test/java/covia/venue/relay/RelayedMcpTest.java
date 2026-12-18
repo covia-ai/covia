@@ -1,5 +1,7 @@
 package covia.venue.relay;
 
+import static covia.venue.server.VenueRouteFeature.AUTHENTICATED_IDENTITY;
+import static covia.venue.server.VenueRouteFeature.RATE_LIMITED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -41,12 +43,10 @@ import covia.venue.TestHTTP;
 import covia.venue.TestSignal;
 import covia.venue.VenueClock;
 import covia.venue.api.MCP;
-import covia.venue.auth.VenueAuthenticator;
 import covia.venue.server.RelayedRequests;
 import covia.venue.server.VenueServer;
+import covia.venue.socket.SocketSettings;
 import covia.venue.socket.SocketTarget;
-import covia.venue.socket.TestPeers;
-import io.javalin.Javalin;
 import io.javalin.http.Context;
 
 /**
@@ -75,7 +75,7 @@ class RelayedMcpTest {
 	}
 
 	private static final AKeyPair KEY = AKeyPair.generate();
-	private static final AString CALLER = convex.auth.did.DID.forKey(KEY.getAccountKey());
+	private static final AString CALLER = did(KEY);
 	private static final int FAILURES = 3;
 	private static final RelaySettings SETTINGS = RelaySettings.DEFAULT;
 
@@ -96,10 +96,14 @@ class RelayedMcpTest {
 
 	@AfterAll static void close() { venue.close(); }
 
-	private static String token() {
+	private static AString did(AKeyPair key) { return convex.auth.did.DID.forKey(key.getAccountKey()); }
+
+	private static String token() { return token(KEY, venue); }
+
+	private static String token(AKeyPair key, VenueServer server) {
 		long now = System.currentTimeMillis() / 1000;
-		return JWT.signPublic(Maps.of(JWT.SUB, CALLER, JWT.ISS, CALLER, JWT.AUD, venue.getEngine().getDIDString(),
-			JWT.IAT, now, JWT.EXP, now + 300), KEY).toString();
+		return JWT.signPublic(Maps.of(JWT.SUB, did(key), JWT.ISS, did(key), JWT.AUD, server.getEngine().getDIDString(),
+			JWT.IAT, now, JWT.EXP, now + 300), key).toString();
 	}
 
 	private static String request(String method, String params) {
@@ -221,24 +225,49 @@ class RelayedMcpTest {
 		assertTrue(answer.body().contains("Job ID"), answer.body());
 	}
 
-	@Test void aCallCrossesTheWholeWay() throws Exception {
+	/** A public venue with the relay on routes of its own, which a private one links to, signing in as itself. */
+	@Test void aCallCrossesTheWholeWayEitherWay() throws Exception {
 		TestSignal changes = new TestSignal();
-		AString name = Strings.create("did:key:private");
-		RelayServer relay = new RelayServer(SETTINGS, peer -> null);
+		RelayServer relay = new RelayServer(SETTINGS, peer -> CALLER.equals(peer) ? null : "Not a member");
 		relay.changed = changes::signal;
-		Javalin server = TestPeers.serve(config -> {
-			config.routes.wsBeforeUpgrade("/link", ctx -> VenueAuthenticator.setRequestIdentity(ctx, name, name));
-			relay.register(config.routes, "/link");
-		});
-		try (relay; RelayClient client = new RelayClient(
-				() -> new SocketTarget(URI.create("ws://127.0.0.1:" + server.port() + "/link"), Map.of()),
-				SETTINGS, Map.of("mcp", relayed))) {
-			client.start();
-			changes.await("the link", () -> relay.process(name) != null);
-			RelayAnswer answer = relay.call(name, post(token(), WHOAMI)).get(10, TimeUnit.SECONDS);
-			assertEquals(CALLER, RT.getIn(told(answer.body()), "caller"));
+		VenueServer server = VenueServer.launch(Maps.of(Config.PORT, 0, Config.STORE, "memory", Config.BIND_ADDRESS, "127.0.0.1",
+			Config.RATE_LIMIT, Maps.of(Config.ENABLED, true), Config.SHUTDOWN, Maps.of(Config.GRACE_MS, 0)), List.of(routes -> {
+				relay.register(routes, "/app/link", AUTHENTICATED_IDENTITY, RATE_LIMITED);
+				// As behind a proxy that passes no WebSocket
+				routes.wsBeforeUpgrade("/app/polled", ctx -> {
+					ctx.status(502);
+					ctx.skipRemainingHandlers();
+				});
+				relay.register(routes, "/app/polled", AUTHENTICATED_IDENTITY, RATE_LIMITED);
+			}));
+		try (relay) {
+			for (String path : List.of("/app/link", "/app/polled")) {
+				try (RelayClient client = link(server, path, KEY)) {
+					changes.await("the link", () -> relay.process(CALLER) != null);
+					RelayAnswer answer = relay.call(CALLER, post(token(), WHOAMI)).get(10, TimeUnit.SECONDS);
+					assertEquals(CALLER, RT.getIn(told(answer.body()), "caller"));
+					assertEquals(path.endsWith("polled"), client.polling());
+				}
+				changes.await("leaving", () -> !relay.connected(CALLER));
+			}
+
+			AKeyPair stranger = AKeyPair.generate();
+			TestSignal refused = new TestSignal();
+			try (RelayClient client = link(server, "/app/link", stranger)) {
+				client.changed = refused::signal;
+				refused.await("the refusal", () -> client.state() == RelayClient.State.FAILING);
+				assertFalse(relay.connected(did(stranger)));
+			}
 		} finally {
-			server.stop();
+			server.close();
 		}
+	}
+
+	private static RelayClient link(VenueServer server, String path, AKeyPair key) {
+		RelayClient client = new RelayClient(() -> new SocketTarget(URI.create("ws://127.0.0.1:" + server.port() + path),
+				Map.of("Authorization", "Bearer " + token(key, server))),
+			SETTINGS.withSocket(SocketSettings.DEFAULT.withRetry(10, 10)), Map.of("mcp", relayed));
+		client.start();
+		return client;
 	}
 }

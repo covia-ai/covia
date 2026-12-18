@@ -39,6 +39,9 @@ public final class RelayedRequests {
 	/** The address relayed requests are counted against, in place of this machine's. */
 	static final String ADDRESS = "relay";
 
+	/** How long past its caller's wait a request is given up on: the venue ends each in time, unless it is stuck. */
+	private static final long BEYOND_MILLIS = 30_000;
+
 	private static final String MARK = "Covia-Relayed";
 	private static final String SECRET = secret();
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
@@ -86,7 +89,7 @@ public final class RelayedRequests {
 			boolean post = "POST".equalsIgnoreCase(request.method());
 			if (!post && !"DELETE".equalsIgnoreCase(request.method())) return RelayAnswer.error(405, NO_STREAM);
 			HttpRequest.Builder local = HttpRequest.newBuilder(endpoint.get())
-				.timeout(Duration.ofMillis(settings.callMillis() * 2)) // past the venue's own limit, in case it is slow
+				.timeout(Duration.ofMillis(settings.callMillis() + BEYOND_MILLIS))
 				.method(post ? "POST" : "DELETE", HttpRequest.BodyPublishers.ofString(request.body()))
 				.header(MARK, SECRET + " " + wait)
 				// An answer crosses a relay whole, so a stream of progress would reach nobody

@@ -44,6 +44,11 @@ a link opens, at every poll, before every call, and every `checkMillis` while a
 WebSocket is open; a venue it refuses loses its link at once. `drop(venue)` does
 so without waiting to be asked.
 
+`RATE_LIMITED` counts each opening, each poll and each answer posted against the
+venue: allow two posts for a call carried by poll. The venue's default limits do,
+many times over. An answer that a limit refuses is not posted again, and its call
+times out.
+
 The links are in this process's memory. With several public servers, a call must
 reach the one its venue is linked to.
 
@@ -108,7 +113,8 @@ one does, whether the venue's own or an application's
 - **it always signs in.** A venue's public access is for those who can reach it,
   and through a relay anyone might;
 - **it counts apart from this machine.** Refused credentials spend the budget of
-  relayed requests, never that of programs here. `RelayedRequests.isRelayed(ctx)`
+  relayed requests, which all of them share, never that of programs here.
+  `RelayedRequests.isRelayed(ctx)`
   tells an application's own filter that a request is not from this machine,
   whatever its address says. Nothing outside the process can make that mark;
 - **its route says `transport: "relay"`** ([AUTHORITY.md](AUTHORITY.md));
@@ -140,7 +146,7 @@ the venue may not have one. The private side closes with 1000 when it leaves.
 **By poll** the private side posts `{version: 1, wait}` and is answered `{calls:
 […]}`, whole requests, as soon as there are any and within `wait` milliseconds or
 the relay's `pollMillis`. Its first poll adds `fresh: true`, which takes the
-venue's link; `leaving: true` gives it up. It posts each answer by itself, as
+venue's link, and asks for no wait; `leaving: true` gives it up. It posts each answer by itself, as
 `{version: 1, answer: {…}}`.
 
 | Status | To a post |

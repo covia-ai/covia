@@ -347,7 +347,9 @@ public final class RelayClient implements AutoCloseable {
 			boolean fresh = true;
 			long wait = settings.socket().firstRetryMillis();
 			while (!stopped) {
-				AMap<AString, ACell> poll = Maps.of(Fields.VERSION, RelayWire.VERSION, Fields.WAIT, CVMLong.create(settings.pollMillis()));
+				// The first is answered at once, so that this side knows it has the link
+				AMap<AString, ACell> poll = Maps.of(Fields.VERSION, RelayWire.VERSION,
+					Fields.WAIT, CVMLong.create(fresh ? 0 : settings.pollMillis()));
 				if (fresh) poll = poll.assoc(Fields.FRESH, CVMBool.TRUE);
 				HttpResponse<String> response = post(poll, settings.pollMillis() + POST_MILLIS);
 				if (response != null && response.statusCode() == 409) {
