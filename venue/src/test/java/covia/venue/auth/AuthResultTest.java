@@ -69,7 +69,7 @@ class AuthResultTest {
 		auth = new VenueAuthenticator(engine);
 		key = AKeyPair.generate();
 		did = UCAN.toDIDKey(key.getAccountKey());
-		now = System.currentTimeMillis() / 1000;
+		now = engine.currentTimestamp().longValue() / 1000; // the time tokens are checked at, which is held
 		expiry = now + 3600;
 	}
 
