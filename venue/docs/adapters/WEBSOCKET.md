@@ -16,7 +16,8 @@ WebSocket routes the venue serves are in
 | `websocket:close` | Closes a socket and forgets it | `websocket/manage` on the socket |
 
 A socket's resource is `<owner>/x/websocket/<name>`. An agent's sockets are in
-its owner's namespace, so its owner can see and close them. Other authority is in
+its owner's namespace, so its owner can see and close them. `x/websocket` is a
+read-only view of what `list` shows, by name. Other authority is in
 [OUTBOUND.md](../OUTBOUND.md).
 
 ## A socket's life

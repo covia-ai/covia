@@ -45,6 +45,7 @@ Resources are DID URL paths into a user's namespace:
 | `invoke` | Look up and run an arbitrary operation at the granted location; resource authority remains separate |
 | `agent/message` | Send messages to an agent |
 | `outbound/http` | HTTP sends; narrow with method leaves such as `outbound/http/get` and `nb.url` |
+| `outbound/websocket` | Open WebSockets and send on them; narrow with `nb.url`, a `wss` address |
 | `admin/outbound/bypass` | Bypass the address guard on `<venueDID>/outbound`; grants no ordinary HTTP authority |
 | `secret/use` | Use a secret in an operation without seeing it |
 | `secret/extract` | Reveal a secret value (direct owner call only) |

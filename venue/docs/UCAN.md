@@ -205,7 +205,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `outbound` | every `outbound/*` | Ordinary outbound transports on `<ownerDID>/outbound`: HTTP and WebSockets |
 | `outbound/http` | every `outbound/http/*` | HTTP requests; method leaves `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, with destination constraints in `nb.url` ([OUTBOUND.md](OUTBOUND.md)) |
 | `outbound/websocket` | — | Open a WebSocket and send on it, with destination constraints in `nb.url`, a `wss` address ([OUTBOUND.md](OUTBOUND.md)) |
-| `admin/outbound/bypass` | — | Have the venue dial any HTTP, MCP, A2A, model, Convex peer or venue target, unchecked by its outbound guard (`<venueDID>/outbound`); ordinary HTTP permission remains required |
+| `admin/outbound/bypass` | — | Have the venue dial any HTTP, WebSocket, MCP, A2A, model, Convex peer or venue target, unchecked by its outbound guard (`<venueDID>/outbound`); ordinary `outbound` permission remains required |
 | `secret/use` | — | Use a secret's value in an operation without seeing it; bindable to a destination with `nb.url` |
 | `secret/extract` | — | Reveal an owned secret through a direct owner call |
 | `oauth` | every `oauth/*` | All connected-account operations |

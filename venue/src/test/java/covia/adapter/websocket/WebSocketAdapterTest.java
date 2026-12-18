@@ -160,6 +160,9 @@ class WebSocketAdapterTest {
 			assertEquals("two", RT.getIn(two, Fields.MESSAGES, 0, Fields.TEXT).toString());
 			assertEquals(CVMBool.FALSE, RT.getIn(two, "more"));
 
+			ACell viewed = RT.getIn(run("covia/read", Maps.of(Fields.PATH, "x/websocket/feed"), owner), Fields.VALUE);
+			assertEquals(listed(owner).get(0), viewed);
+			assertFalse(viewed.toString().contains("hello"), "its messages are read with receive");
 			refused(ConflictException.class, "connect", connect(url(server)), owner);
 			run("websocket/close", Maps.of(Fields.NAME, NAME), owner);
 			assertEquals(1000, take(server.closes).code());
@@ -181,6 +184,31 @@ class WebSocketAdapterTest {
 			ACell turn = covia.adapter.agent.GoalTreeContext.activeConversation(record.session(agent.getSessionId()).rootFrame()).get(0);
 			assertEquals(adapter.principal("feed"), RT.getIn(turn, Fields.CALLER), "from the socket, never from the agent's owner");
 			assertTrue(turn.toString().contains("wake up"), turn.toString());
+		}
+	}
+
+	/** From the model's tool call to the message that wakes it, in the session it was made in. */
+	@Test void anAgentOpensASocketWithItsOwnToolAndIsWokenByIt(TestInfo info) throws Exception {
+		AString did = did(info);
+		RequestContext owner = RequestContext.of(did);
+		try (TestPeers.Server server = new TestPeers.Server()) {
+			run("agent/create", Maps.of(Fields.AGENT_ID, "caller", Fields.CONFIG, Maps.of(
+				Fields.OPERATION, "v/ops/llmagent/chat", "llmOperation", "v/test/ops/llm",
+				Fields.TOOLS, Vectors.of("v/ops/websocket/connect"), Config.CAPS, socketCaps(url(server)))), owner);
+			Agent agent = engine.getAgent(did, Strings.create("caller"));
+			Blob session = Blob.fromHex("50c4e700000000000000000000000001");
+			agent.sessions().create(session, did, null);
+			ACell step = run("agent/step", Maps.of(Fields.AGENT_ID, "caller", Fields.SESSION_ID, session.toHexString(),
+				"assistant", Maps.of("toolCalls", Vectors.of(Maps.of("id", "c1", "name", "websocket_connect",
+					"arguments", connect(url(server)))))), owner);
+			ACell socket = listed(owner).get(0);
+			assertEquals(Principals.agentDID(did, Strings.create("caller")), RT.getIn(socket, Fields.CALLER), step::toString);
+			assertEquals(session, covia.venue.Ids.stored(RT.getIn(socket, Fields.SESSION_ID)), step::toString);
+			take(server.connections).send("the price moved");
+			AgentWatch.awaitTimeline(engine, did, agent, 1);
+			String conversation = covia.adapter.agent.GoalTreeContext.activeConversation(agent.session(session).rootFrame()).toString();
+			assertTrue(conversation.contains("the price moved"), conversation);
+			assertTrue(conversation.contains(adapter.principal("feed").toString()), conversation);
 		}
 	}
 

@@ -30,6 +30,8 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.Cursors;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
 import covia.adapter.OutboundCredentials;
@@ -272,8 +274,8 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		AString name = requireName(input);
 		engine.requireAuthority(ctx, resource(name), Abilities.WEBSOCKET_MANAGE);
 		AMap<AString, ACell> kept = settings(ctx, input);
-		// Refuse now what every connection would be refused, as the caller and as the socket will act
-		target(ctx, kept);
+		// Refuse now what every connection would be refused, and keep the address as it was checked
+		kept = kept.assoc(Fields.URL, Strings.create(target(ctx, kept).uri().toString()));
 		AString operation = RT.ensureString(kept.get(Fields.OPERATION));
 		if (operation != null) engine.jobs().resolveOperation(operation, ctx);
 		AMap<AString, ACell> state = Engine.stateOf(ctx);
@@ -319,15 +321,28 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	private ACell list(RequestContext ctx) {
-		AString owner = ctx.getUserDID();
 		AVector<ACell> shown = Vectors.empty();
-		for (var entry : sockets(adapterState(), owner).entrySet()) {
-			AString name = entry.getKey();
-			if (!engine.authorityMayCover(ctx, resource(name), Capability.CRUD_READ)) continue;
-			AgentSocket socket = live.get(new Key(owner, name));
-			shown = shown.conj((socket == null) ? view(name, RT.ensureMap(entry.getValue())) : socket.status());
+		for (var entry : statuses(ctx.getUserDID()).entrySet()) {
+			if (engine.authorityMayCover(ctx, resource(entry.getKey()), Capability.CRUD_READ)) shown = shown.conj(entry.getValue());
 		}
 		return Maps.of(K_SOCKETS, shown);
+	}
+
+	/** What {@code list} shows of each of {@code owner}'s sockets, by name. */
+	private AMap<AString, ACell> statuses(AString owner) {
+		AMap<AString, ACell> statuses = Maps.empty();
+		for (var entry : sockets(adapterState(), owner).entrySet()) {
+			AString name = entry.getKey();
+			AgentSocket socket = live.get(new Key(owner, name));
+			statuses = statuses.assoc(name, (socket == null) ? view(name, RT.ensureMap(entry.getValue())) : socket.status());
+		}
+		return statuses;
+	}
+
+	/** What a user sees of its sockets at {@code x/websocket}: what {@code list} shows of each, by name. A snapshot, so read-only. */
+	@Override
+	public AForkableCursor<ACell> latticeView(AString owner, RequestContext ctx) {
+		return (owner == null) ? null : Cursors.create((ACell) statuses(owner));
 	}
 
 	private ACell close(RequestContext ctx, ACell input) {
