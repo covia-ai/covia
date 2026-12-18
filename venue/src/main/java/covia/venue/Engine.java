@@ -3605,7 +3605,7 @@ public class Engine {
 		}
 	}
 
-	private AMap<AString,ACell> STATUS_MAP=Maps.of(Fields.STATUS,Fields.OK);
+	private static final AMap<AString,ACell> STATUS_MAP=Maps.of(Fields.STATUS,Fields.OK);
 
 	public AMap<AString,ACell> getStatus() {
 		AMap<AString,ACell> status=STATUS_MAP;
