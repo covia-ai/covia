@@ -1,8 +1,10 @@
 package covia.adapter;
 
+import java.net.http.HttpClient.Version;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 
 import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
@@ -31,10 +33,23 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	static final String UNSENDABLE_REQUEST =
 		"The request to the model provider could not be built: a header, such as the API key, or the URL holds characters HTTP doesn't allow; check the apiKey input or the secret it comes from";
 
+	private record Timeouts(Duration connect, Duration read) {}
+
+	/**
+	 * One client for each pair of timeouts, which the code fixes, so there are only
+	 * a few. A model is built for every call, and a client of its own would hold a
+	 * selector thread until it was collected and connect afresh each time.
+	 *
+	 * <p>HTTP/1.1, so calls made at once have a connection each: over HTTP/2 they
+	 * would share one, and fail past the number of streams the provider allows.</p>
+	 */
+	private static final ConcurrentHashMap<Timeouts, HttpClient> CLIENTS = new ConcurrentHashMap<>();
+
 	private final Engine engine;
 	private final RequestContext ctx;
 	private final String configured;
-	private final HttpClientBuilder delegate = new JdkHttpClientBuilder();
+	private Duration connectTimeout;
+	private Duration readTimeout;
 
 	/**
 	 * @param configured the provider URL when the operator configured it, such
@@ -48,13 +63,16 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 		this.configured = configured;
 	}
 
-	@Override public Duration connectTimeout() { return delegate.connectTimeout(); }
-	@Override public Duration readTimeout() { return delegate.readTimeout(); }
-	@Override public HttpClientBuilder connectTimeout(Duration timeout) { delegate.connectTimeout(timeout); return this; }
-	@Override public HttpClientBuilder readTimeout(Duration timeout) { delegate.readTimeout(timeout); return this; }
+	@Override public Duration connectTimeout() { return connectTimeout; }
+	@Override public Duration readTimeout() { return readTimeout; }
+	@Override public HttpClientBuilder connectTimeout(Duration timeout) { connectTimeout = timeout; return this; }
+	@Override public HttpClientBuilder readTimeout(Duration timeout) { readTimeout = timeout; return this; }
 
 	@Override public HttpClient build() {
-		HttpClient client = delegate.build();
+		HttpClient client = CLIENTS.computeIfAbsent(new Timeouts(connectTimeout, readTimeout), timeouts ->
+			new JdkHttpClientBuilder()
+				.httpClientBuilder(java.net.http.HttpClient.newBuilder().version(Version.HTTP_1_1))
+				.connectTimeout(timeouts.connect()).readTimeout(timeouts.read()).build());
 		return new HttpClient() {
 			private void require(HttpRequest request) {
 				try {

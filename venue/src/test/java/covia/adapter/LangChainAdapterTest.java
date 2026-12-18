@@ -2825,13 +2825,6 @@ public class LangChainAdapterTest {
 		}
 	}
 
-	/**
-	 * #568: a caller's own stored key goes wherever the caller points it, as
-	 * GetMine does with its token and its proxy. A capped agent's use of its
-	 * owner's key, and anyone's use of someone else's, the venue's included,
-	 * needs a secret/use grant and goes only where that grant's url caveat
-	 * points it.
-	 */
 	/** An Anthropic messages endpoint on loopback that answers "ok" and records the key each call sent. */
 	private static HttpServer anthropicStub(AtomicReference<String> keySeen) throws java.io.IOException {
 		HttpServer proxy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -2850,6 +2843,30 @@ public class LangChainAdapterTest {
 		});
 		proxy.start();
 		return proxy;
+	}
+
+	/** Each call builds a model of its own, and none may leave a client or a connection behind. */
+	@Test
+	public void testModelCallsShareAConnection() throws Exception {
+		java.util.Set<Integer> connections = java.util.concurrent.ConcurrentHashMap.newKeySet();
+		HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		provider.createContext("/", exchange -> {
+			connections.add(exchange.getRemoteAddress().getPort());
+			exchange.getRequestBody().readAllBytes();
+			exchange.sendResponseHeaders(200, 2);
+			try (var out = exchange.getResponseBody()) { out.write("ok".getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+		});
+		provider.start();
+		try {
+			String url = "http://127.0.0.1:" + provider.getAddress().getPort() + "/";
+			for (int call = 0; call < 3; call++) {
+				var client = new ModelHttpClientBuilder(covia.venue.TestEngine.ENGINE, RequestContext.of(covia.venue.TestEngine.ENGINE.getDIDString()), url)
+					.connectTimeout(Duration.ofSeconds(5)).readTimeout(Duration.ofSeconds(5)).build();
+				assertEquals("ok", client.execute(dev.langchain4j.http.client.HttpRequest.builder()
+					.method(dev.langchain4j.http.client.HttpMethod.POST).url(url).body("{}").build()).body());
+			}
+			assertEquals(1, connections.size());
+		} finally { provider.stop(0); }
 	}
 
 	/** Calling the model is the harness's: a capped agent its owner controls thinks with her key. */
@@ -2884,6 +2901,13 @@ public class LangChainAdapterTest {
 		}
 	}
 
+	/**
+	 * #568: a caller's own stored key goes wherever the caller points it, as
+	 * GetMine does with its token and its proxy. A capped agent's use of its
+	 * owner's key, and anyone's use of someone else's, the venue's included,
+	 * needs a secret/use grant and goes only where that grant's url caveat
+	 * points it.
+	 */
 	@Test
 	public void testApiKeyGoesOnlyWhereItsOwnerPointedIt() throws Exception {
 		AtomicReference<String> keySeen = new AtomicReference<>();
