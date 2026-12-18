@@ -77,9 +77,7 @@ public final class RelayClient implements AutoCloseable {
 
 	/** Failed openings in a row before it polls. */
 	private static final int FAILURES = 3;
-	/** How long an open WebSocket has to carry the other side's first word. */
-	static final long SETTLE_MILLIS = 10_000;
-	/** What a poll or an answer has beyond the time the relay holds it. */
+	/** What a poll has beyond the time the relay holds it, and the least an answer has to be posted in. */
 	private static final long POST_MILLIS = 15_000;
 	/** Refusals that are the relay's answer to this venue, which a poll would get too. */
 	private static final Set<Integer> REFUSALS = Set.of(400, 401, 403, 409, 429);
@@ -249,6 +247,11 @@ public final class RelayClient implements AutoCloseable {
 	private boolean polling(Polls by, State now) {
 		synchronized (this) {
 			if (closed || polls != by) return false;
+			if (now == State.CONNECTED && state != State.CONNECTED && socket == null) {
+				// The relay can be reached again. It may be that, and not a block on WebSockets, that failed them
+				if (again != null) again.cancel(false);
+				openSocket();
+			}
 			state = now;
 		}
 		changed.run();
@@ -304,7 +307,7 @@ public final class RelayClient implements AutoCloseable {
 		@Override public void opened(SocketConnection connection) {
 			requests = new RelayWire.Requests(settings);
 			ready = false;
-			settling = clock.schedule(SETTLE_MILLIS, () -> { if (!ready) connection.close(); });
+			settling = clock.schedule(RelayWire.SETTLE_MILLIS, () -> { if (!ready) connection.close(); });
 		}
 
 		@Override public CompletionStage<?> message(SocketConnection connection, String text) {
@@ -383,12 +386,13 @@ public final class RelayClient implements AutoCloseable {
 			try {
 				AVector<ACell> calls = RT.ensureVector(RelayWire.parse(brought).get(Fields.CALLS));
 				if (calls == null) return false;
+				long taken = clock.get().longValue();
 				for (ACell given : calls) {
 					AMap<AString, ACell> call = RT.ensureMap(given);
 					if (call == null) return false;
 					AString id = RelayWire.id(call);
 					AString body = RelayWire.body(call);
-					answer(RelayWire.request(call, body.toString()), body.count(), answer -> reply(id, answer));
+					answer(RelayWire.request(call, body.toString()), body.count(), answer -> reply(id, answer, taken));
 				}
 				return true;
 			} catch (InvalidInputException e) {
@@ -396,9 +400,15 @@ public final class RelayClient implements AutoCloseable {
 			}
 		}
 
-		/** Posts an answer, once: if it does not arrive, the relay tells the caller so when the call's time runs out. */
-		private void reply(AString id, RelayAnswer answer) {
-			HttpResponse<String> response = post(answered(id, answer), POST_MILLIS);
+		/**
+		 * Posts an answer, once: if it does not arrive, the relay tells the caller
+		 * so when the call's time runs out. It has what is left of that time.
+		 *
+		 * @param taken when a poll brought the call
+		 */
+		private void reply(AString id, RelayAnswer answer, long taken) {
+			long left = settings.callMillis() - (clock.get().longValue() - taken);
+			HttpResponse<String> response = post(answered(id, answer), Math.max(POST_MILLIS, left));
 			if (response == null || response.statusCode() != 204) {
 				log.debug("Relay call {}: its answer was not taken ({})", id, (response == null) ? "not sent" : response.statusCode());
 			}

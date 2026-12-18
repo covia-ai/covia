@@ -80,7 +80,8 @@ public final class RelayServer implements AutoCloseable {
 	/** How long a link too old to keep may go on while it is never idle. */
 	static final long RENEW_WITHIN_MILLIS = 60 * 60_000;
 	private static final String RENEWING = "Open a new link", REPLACING = "Replaced by a newer link",
-		DROPPING = "This venue may not have a link", STOPPING = "The relay is stopping";
+		DROPPING = "This venue may not have a link", STOPPING = "The relay is stopping",
+		WAITED = "Nothing was heard on the link";
 
 	private final RelaySettings settings;
 	private final VenueClock clock;
@@ -379,6 +380,12 @@ public final class RelayServer implements AutoCloseable {
 
 		@Override public void opened(SocketConnection opened) {
 			connection = opened;
+			synchronized (RelayServer.this) {
+				timers.add(clock.schedule(RelayWire.SETTLE_MILLIS, () -> {
+					synchronized (RelayServer.this) { if (taken) return; }
+					close(RelayWire.NOT_READY, WAITED);
+				}));
+			}
 			opened.send(RelayWire.print(RelayWire.ready()));
 		}
 

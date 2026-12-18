@@ -37,7 +37,10 @@ final class RelayWire {
 	static final Pattern PROCESS_FORM = Pattern.compile("[A-Za-z0-9-]{8,64}");
 
 	// What the public side closes a link with
-	static final int STOPPING = 4000, RENEW = 4001, REPLACED = 4002, DROPPED = 4003;
+	static final int STOPPING = 4000, RENEW = 4001, REPLACED = 4002, DROPPED = 4003, NOT_READY = 4004;
+
+	/** How long an open WebSocket has to carry the other side's first word. */
+	static final long SETTLE_MILLIS = 10_000;
 
 	static final String MALFORMED = "The other side of the relay sent a message that is not in the relay's form";
 

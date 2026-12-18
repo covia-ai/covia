@@ -67,7 +67,8 @@ class RelayTest {
 	private final List<RelayClient> clients = new ArrayList<>();
 	private final List<Peer> peers = new ArrayList<>();
 	private final BlockingQueue<RelayRequest> asked = new LinkedBlockingQueue<>();
-	private final AtomicInteger openings = new AtomicInteger();
+	private final AtomicInteger opened = new AtomicInteger();
+	private final TestSignal openings = new TestSignal();
 	private static final HttpClient HTTP = HttpClient.newHttpClient();
 
 	/** Pings and checks far off, so each test's clock moves only what it is about. */
@@ -75,6 +76,8 @@ class RelayTest {
 	private volatile String refusal;
 	/** What a WebSocket opening is refused with, as by a proxy that does not pass them, or 0 for none. */
 	private volatile int blocked;
+	/** Whether the whole server is away, as while it restarts. */
+	private volatile boolean away;
 	private volatile Function<RelayRequest, RelayAnswer> handler = request -> YES;
 	/** What a handler a test holds waits for. */
 	private final CompletableFuture<Void> release = new CompletableFuture<>();
@@ -85,13 +88,21 @@ class RelayTest {
 		relay = new RelayServer(settings.withSocket(socket(serverClock)), venue -> refusal);
 		relay.changed = changes::signal;
 		app = TestPeers.serve(config -> {
-			config.routes.before(PATH, RelayTest::signIn);
+			config.routes.before(PATH, ctx -> {
+				if (away) {
+					ctx.status(503);
+					ctx.skipRemainingHandlers();
+				} else {
+					signIn(ctx);
+				}
+			});
 			config.routes.wsBeforeUpgrade(PATH, ctx -> {
-				openings.incrementAndGet();
-				if (blocked == 0) {
+				opened.incrementAndGet();
+				openings.signal();
+				if (blocked == 0 && !away) {
 					signIn(ctx);
 				} else {
-					ctx.status(blocked);
+					ctx.status(away ? 503 : blocked);
 					ctx.skipRemainingHandlers();
 				}
 			});
@@ -172,6 +183,9 @@ class RelayTest {
 		}
 		changes.await("polling", client::polling);
 		awaitLink();
+		// Once polls work it tries a WebSocket at once, and then not for a while
+		openings.await("a fourth opening", () -> opened.get() == 4);
+		awaitTimer(settings.againMillis());
 		return client;
 	}
 
@@ -527,11 +541,33 @@ class RelayTest {
 		assertEquals(YES, get(polled));
 	}
 
+	@Test void aServerThatWasAwayIsLinkedByWebSocketOnceItIsBack() throws Exception {
+		away = true;
+		RelayClient client = client(PATH);
+		for (int opening = 1; opening < 3; opening++) retry();
+		changes.await("polling", client::polling);
+		awaitState(client, State.FAILING); // its polls fail as well
+		away = false;
+		retry();
+		changes.await("a WebSocket", () -> !client.polling());
+		assertEquals(State.CONNECTED, client.state());
+		awaitLink();
+		assertEquals(YES, get(call()));
+	}
+
+	@Test void aPrivateSideThatNeverSaysItIsReadyLosesItsWebSocket() throws Exception {
+		Peer peer = new Peer("process-1");
+		get(peer.greeted);
+		serverClock.advance(RelayWire.SETTLE_MILLIS);
+		assertEquals(RelayWire.NOT_READY, get(peer.ended).code());
+		assertFalse(relay.connected(VENUE));
+	}
+
 	@Test void aWebSocketThatOpensButCarriesNothingCountsAsFailed() throws Exception {
 		RelayClient client = client(SILENT);
 		for (int opening = 1; opening <= 3; opening++) {
-			awaitTimer(RelayClient.SETTLE_MILLIS);
-			clientClock.advance(RelayClient.SETTLE_MILLIS);
+			awaitTimer(RelayWire.SETTLE_MILLIS);
+			clientClock.advance(RelayWire.SETTLE_MILLIS);
 			if (opening == 3) break;
 			retry();
 		}
@@ -545,7 +581,7 @@ class RelayTest {
 		CompletableFuture<RelayAnswer> running = call();
 		take(asked);
 		serverClock.advance(1_000_000);
-		assertEquals(1, openings.get());
+		assertEquals(1, opened.get());
 		release.complete(null);
 		assertEquals(YES, get(running));
 
@@ -554,7 +590,7 @@ class RelayTest {
 		CompletableFuture<RelayAnswer> waiting = call();
 		retry();
 		assertEquals(YES, get(waiting));
-		assertEquals(2, openings.get());
+		assertEquals(2, opened.get());
 	}
 
 	@Test void anOldLinkThatIsNeverIdleIsStillOpenedAfresh() throws Exception {
@@ -586,6 +622,7 @@ class RelayTest {
 		volatile CompletableFuture<Void> reading;
 		private final RelayWire.Requests arriving = new RelayWire.Requests(settings);
 		private final CompletableFuture<Void> greeted = new CompletableFuture<>();
+		private final CompletableFuture<SocketEnd> ended = new CompletableFuture<>();
 		private final HttpClient own = HttpClient.newHttpClient();
 		private final String process;
 		private final SocketConnection connection;
@@ -628,6 +665,9 @@ class RelayTest {
 			return reading;
 		}
 
-		@Override public void closed(SocketEnd end) { greeted.completeExceptionally(new IllegalStateException(end.reason())); }
+		@Override public void closed(SocketEnd end) {
+			ended.complete(end);
+			greeted.completeExceptionally(new IllegalStateException(end.reason()));
+		}
 	}
 }

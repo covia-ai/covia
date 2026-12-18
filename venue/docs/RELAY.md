@@ -88,11 +88,12 @@ made fresh each time. A request's kind picks the function that answers it, on a
 virtual thread of its own; a kind without one is answered 501. `state()` says how
 the link is and `polling()` how it is carried.
 
-It opens a WebSocket. After three failures in a row it polls instead, and tries a
-WebSocket again every `againMillis` or less. A WebSocket that opens and carries
-nothing for ten seconds counts as a failure, as behind a proxy that does not pass
-them. A refusal such as 401 or 403 does not, since a poll would be refused too:
-it tries again after a growing wait.
+It opens a WebSocket. After three failures in a row it polls instead. It tries a
+WebSocket again every `againMillis` or less, and also as soon as polls work after
+failing, since then it was the public side that was away, as when it restarts. A
+WebSocket that opens and carries nothing for ten seconds counts as a failure, as
+behind a proxy that does not pass them. A refusal such as 401 or 403 does not,
+since a poll would be refused too: it tries again after a growing wait.
 
 A venue has one link, its newest. When two processes link as the same venue, the
 later one takes it and the earlier waits about `againMillis` before it tries
@@ -140,8 +141,9 @@ opens, the private side answers with the same, and the link is then in use. A
 request or an answer goes in pieces: the first has every field, the rest `id` and
 `body`, and all but the last `more: true`. `{id, cancelled: true}` ends a request
 whose rest will not come. The public side closes with 4000 when it stops, 4001
-for a fresh link, 4002 when a newer link took the venue's place, and 4003 when
-the venue may not have one. The private side closes with 1000 when it leaves.
+for a fresh link, 4002 when a newer link took the venue's place, 4003 when the
+venue may not have one, and 4004 when the private side has not answered within ten
+seconds. The private side closes with 1000 when it leaves.
 
 **By poll** the private side posts `{version: 1, wait}` and is answered `{calls:
 […]}`, whole requests, as soon as there are any and within `wait` milliseconds or
