@@ -1,0 +1,73 @@
+{
+	"name": "Subscribe to notifications",
+	"description": "Follow future events from one readable source. Repeat to replace the filter. Use digest only in the intended agent session.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:subscribe",
+		"readOnly": false,
+		"toolName": "notify_subscribe",
+		"input": {
+			"type": "object",
+			"properties": {
+				"source": {
+					"type": "object",
+					"properties": {
+						"principal": {
+							"type": "string"
+						},
+						"instance": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"principal"
+					],
+					"additionalProperties": false
+				},
+				"target": {
+					"type": "string",
+					"enum": [
+						"self",
+						"token"
+					],
+					"description": "Choose self for the principal, token for a separate client. Required for token requests."
+				},
+				"types": {
+					"type": "array",
+					"minItems": 1,
+					"maxItems": 100,
+					"items": {
+						"type": "string"
+					}
+				},
+				"digest": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"source"
+			],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"source": {
+					"type": "object",
+					"properties": {
+						"principal": {
+							"type": "string"
+						},
+						"instance": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"principal"
+					],
+					"additionalProperties": false
+				}
+			}
+		}
+	}
+}

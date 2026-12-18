@@ -5177,6 +5177,8 @@ public class AgentAdapter extends AAdapter {
 		AVector<ACell> cycleTurns = turnsToAppend;
 		// Where a task that parks goes in the queue: to the back, as it is now
 		long parkedAt = (pickedTask != null && leanError == null) ? engine.jobs().nextSequence() : 0L;
+		var notifications = engine.getAdapter(covia.adapter.notify.NotificationAdapter.ADAPTER)
+			instanceof covia.adapter.notify.NotificationAdapter adapter ? adapter.finishCycle(tap) : null;
 		Merge merge = engine.getVenueState().transact(draft -> {
 			Handback run = new Handback(callerDID, agentId, writeContexts);
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
@@ -5197,6 +5199,7 @@ public class AgentAdapter extends AAdapter {
 				(results == null) ? cycleEntry : cycleEntry.assoc(Fields.TASK_RESULTS, results),
 				pickedSession, cycleTurns, cycleTokens);
 			run.settleAll(draft, current);
+			if (leanError == null && notifications != null) notifications.accept(draft);
 			return new Merge(record, run, false, parked);
 		});
 		AMap<AString, ACell> merged = merge.record();

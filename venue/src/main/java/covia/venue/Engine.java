@@ -1256,6 +1256,7 @@ public class Engine {
 			new LLMAgentAdapter(),
 			new covia.adapter.agent.GoalTreeAdapter(),
 			new covia.adapter.HITLAdapter(),
+			new covia.adapter.notify.NotificationAdapter(),
 			new covia.adapter.ProjectAdapter(),
 			new covia.adapter.VenueAdapter()));
 	}
