@@ -30,7 +30,7 @@ public final class SlackAdapter extends AWebhookMessagingAdapter<BotSpec> {
 	public static final String API_ERROR = "Slack rejected the message";
 	public static final String INVALID_RESPONSE = "Slack did not return a message timestamp; delivery may be uncertain";
 	public static final String CONNECTION_REFUSED = "Slack did not open a Socket Mode connection";
-	/** Socket Mode ping cadence; a connection silent for two intervals is replaced. */
+	/** Socket Mode ping cadence; a connection silent through two pings is replaced. */
 	public volatile long keepaliveMillis = 30_000;
 	private final SharedConnections<BotSpec> sockets = new SharedConnections<>();
 	@Override public String getName() { return NAME; }

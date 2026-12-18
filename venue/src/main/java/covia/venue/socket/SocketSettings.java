@@ -9,9 +9,9 @@ import covia.venue.VenueClock;
 /**
  * How a WebSocket is kept.
  *
- * @param clock what times pings, silence and reconnecting
+ * @param clock what times pings and reconnecting
  * @param http the client that opens it
- * @param pingMillis how often to ping; a socket silent for two intervals has ended
+ * @param pingMillis how often to ping; a socket silent through two pings ends when the next is due
  * @param maxMessage the longest message accepted, in characters
  * @param maxQueued the most characters that may wait to be sent; one message may always wait
  * @param firstRetryMillis the longest first wait before {@link SocketClient} reconnects after a failure

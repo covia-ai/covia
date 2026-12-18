@@ -121,6 +121,20 @@ class SocketClientTest {
 		assertEquals(1, asked.get());
 	}
 
+	@Test void closingWhileItOpensIsFinal() throws Exception {
+		path = "/held";
+		client.start();
+		take(server.holding);
+		client.close();
+		assertEquals(Kind.CLOSED_HERE, take(heard.ends).kind());
+		server.release.complete(null);
+		take(server.closes);
+		assertEquals(State.CLOSED, client.state());
+		assertTrue(heard.opens.isEmpty());
+		assertTrue(clock.waiting().isEmpty());
+		assertEquals(1, asked.get());
+	}
+
 	@Test void closingWhileWaitingToRetryStopsIt() throws Exception {
 		path = "/refused";
 		client.start();

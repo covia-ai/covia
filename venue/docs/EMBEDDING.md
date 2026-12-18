@@ -261,7 +261,8 @@ is worked out each time you call `callerContext`: ask for it for each message,
 and don't keep it. To end sockets sooner, close them yourself.
 
 When the venue closes, it closes the sockets still open with code 1001 before
-the server stops.
+the server stops. One still opening at that moment may be dropped without a code,
+so a client treats a lost connection as it does a 1001.
 
 ## Adapters
 

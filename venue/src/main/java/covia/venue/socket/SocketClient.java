@@ -160,7 +160,10 @@ public final class SocketClient implements AutoCloseable {
 		boolean refreshed;
 
 		@Override public void opened(SocketConnection opened) {
-			synchronized (SocketClient.this) { if (state != State.CLOSED) state = State.CONNECTED; }
+			synchronized (SocketClient.this) {
+				if (current != this) return; // it has ended already, and its listener heard so
+				if (state != State.CLOSED) state = State.CONNECTED;
+			}
 			listener.opened(opened);
 		}
 

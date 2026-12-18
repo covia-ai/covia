@@ -293,7 +293,7 @@ class WebSocketAdapterTest {
 			assertInstanceOf(SocketTarget.class, take(targets));
 			run("agent/update", Maps.of(Fields.AGENT_ID, "narrowed", Fields.CONFIG, Maps.of(
 				Fields.OPERATION, "v/test/ops/taskcomplete", Config.CAPS, Vectors.empty())), RequestContext.of(owner));
-			server.closeAll();
+			TestPeers.Server.closeNormally(take(server.connections));
 			assertInstanceOf(AuthException.class, take(targets));
 			run("agent/delete", Maps.of(Fields.AGENT_ID, "narrowed"), RequestContext.of(owner));
 			assertEquals(0, listed(RequestContext.of(owner)).count(), "an agent's sockets go with it");

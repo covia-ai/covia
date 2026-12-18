@@ -15,6 +15,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -54,6 +55,8 @@ public final class SocketConnection implements AutoCloseable {
 	/** How long the close frame has to be written before the socket is dropped. */
 	private static final long CLOSE_MILLIS = 2_000;
 	private static final int MAX_REASON = 123;
+	/** How many pings it may stay silent through: it ends when the next is due. */
+	private static final int SILENT_PINGS = 2;
 
 	private record Outgoing(String text, CompletableFuture<Void> written) {}
 
@@ -65,8 +68,8 @@ public final class SocketConnection implements AutoCloseable {
 	private final AtomicBoolean finished = new AtomicBoolean();
 
 	private volatile WebSocket socket;
-	/** When the other side was last heard from, by the settings' clock. */
-	private volatile long heard;
+	/** Pings sent since the other side was last heard from. Counted, not timed, so a change to the computer's clock means nothing. */
+	private final AtomicInteger unheard = new AtomicInteger();
 	/** Whether a message is being handled, so nothing more is read, an answered ping included. */
 	private volatile boolean held;
 	private volatile boolean worked;
@@ -242,12 +245,11 @@ public final class SocketConnection implements AutoCloseable {
 
 	// ========== Hearing ==========
 
-	private long now() { return settings.clock().get().longValue(); }
-
 	private void schedulePing(WebSocket ws) {
 		ping = settings.clock().schedule(settings.pingMillis(), () -> {
 			if (finished.get()) return;
-			if (!held && now() - heard > 2 * settings.pingMillis()) {
+			// Counted before it is sent, so its answer is never missed
+			if (!held && unheard.getAndIncrement() >= SILENT_PINGS) {
 				end(new SocketEnd(SocketEnd.Kind.SILENT, null, SILENT), WebSocket::abort);
 				return;
 			}
@@ -265,7 +267,7 @@ public final class SocketConnection implements AutoCloseable {
 		private final StringBuilder message = new StringBuilder();
 
 		@Override public void onOpen(WebSocket ws) {
-			heard = now();
+			unheard.set(0);
 			socket = ws;
 			if (finished.get()) { // closed while it was opening
 				ws.abort();
@@ -280,7 +282,7 @@ public final class SocketConnection implements AutoCloseable {
 		}
 
 		@Override public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
-			heard = now();
+			unheard.set(0);
 			if (message.length() + data.length() > settings.maxMessage()) {
 				// The JDK client cannot send the codes that mean too big (1009) or unsupported (1003)
 				end(new SocketEnd(SocketEnd.Kind.OVERSIZED, null, OVERSIZED.formatted(settings.maxMessage())), WebSocket::abort);
@@ -308,7 +310,7 @@ public final class SocketConnection implements AutoCloseable {
 						end(reported(failure), WebSocket::abort);
 						return;
 					}
-					heard = now();
+					unheard.set(0);
 					held = false;
 					ws.request(1);
 				});
@@ -320,13 +322,13 @@ public final class SocketConnection implements AutoCloseable {
 		}
 
 		@Override public CompletionStage<?> onPing(WebSocket ws, ByteBuffer data) {
-			heard = now();
+			unheard.set(0);
 			ws.request(1);
 			return null;
 		}
 
 		@Override public CompletionStage<?> onPong(WebSocket ws, ByteBuffer data) {
-			heard = now();
+			unheard.set(0);
 			worked = true;
 			ws.request(1);
 			return null;

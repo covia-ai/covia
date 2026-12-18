@@ -132,6 +132,20 @@ class SocketConnectionTest {
 		assertEquals(0, clock.waiting().size());
 	}
 
+	@Test void closingWhileItOpensEndsItAndLeavesNothingOpen() throws Exception {
+		SocketConnection connection = SocketConnection.open(server.target("/held"), settings, heard);
+		take(server.holding);
+		connection.close();
+		assertEquals(Kind.CLOSED_HERE, end(connection).kind());
+		assertInstanceOf(UnavailableException.class, failure(connection.opened().toCompletableFuture()));
+		server.release.complete(null);
+		take(server.closes); // the server let it in, and it was dropped at once
+		assertFalse(connection.isOpen());
+		assertTrue(heard.opens.isEmpty());
+		assertEquals(1, heard.ends.size());
+		assertTrue(clock.waiting().isEmpty());
+	}
+
 	@Test void messagesUpToTheLimitAreTakenAndLongerOnesEndIt() throws Exception {
 		SocketConnection connection = open(settings.withLimits(50_000, 1 << 20));
 		var peer = take(server.connections);
@@ -170,7 +184,12 @@ class SocketConnectionTest {
 		try (DeafServer deaf = new DeafServer()) {
 			SocketConnection connection = opened(SocketConnection.open(deaf.target(), settings, heard));
 			clock.awaitTimer();
-			while (connection.isOpen()) clock.advance(PING);
+			int pings = 0;
+			while (connection.isOpen()) {
+				clock.advance(100 * PING); // late, as after the computer slept: pings count, not time
+				pings++;
+			}
+			assertTrue(pings > 2, "ended at ping " + pings);
 			assertEquals(Kind.SILENT, end(connection).kind());
 			assertEquals(0, clock.waiting().size());
 		}

@@ -2,6 +2,7 @@ package covia.venue;
 
 import static covia.venue.server.VenueRouteFeature.ADMITTED_USER;
 import static covia.venue.server.VenueRouteFeature.AUTHENTICATED_IDENTITY;
+import static covia.venue.server.VenueRouteFeature.COVIA_MCP;
 import static covia.venue.server.VenueRouteFeature.RATE_LIMITED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -11,12 +12,14 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -28,11 +31,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 
+import convex.auth.ucan.Capability;
 import convex.auth.ucan.UCAN;
 import convex.core.crypto.AKeyPair;
+import convex.core.data.ACell;
 import convex.core.data.AString;
 import convex.core.data.Maps;
+import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.lang.RT;
+import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.grid.auth.VenueAuth;
 import covia.venue.server.AuthMiddleware;
 import covia.venue.server.RequestLog;
@@ -43,15 +52,17 @@ import covia.venue.socket.SocketListener;
 import covia.venue.socket.SocketSettings;
 import covia.venue.socket.SocketTarget;
 import io.javalin.config.RoutesConfig;
+import io.javalin.websocket.WsContext;
 
 /** The venue policy a WebSocket route gets, over one venue with routes as an embedder adds them. */
 @TestInstance(Lifecycle.PER_CLASS)
 class WebSocketRoutesTest {
 
 	private static final String OPEN = "/ws/open", IDENTITY = "/ws/identity", USER = "/ws/user",
-		LIMITED = "/ws/limited", OWN_CHECK = "/ws/own-check";
+		LIMITED = "/ws/limited", OWN_CHECK = "/ws/own-check", TOKENS = "/ws/tokens";
 	private static final String APP = "https://app.example", BASE = "https://venue.example/base";
 	private static final String ANONYMOUS = "anonymous";
+	private static final AString DOCUMENT = Strings.create("w/document");
 
 	private final AtomicInteger ownChecks = new AtomicInteger();
 	private VenueServer server;
@@ -93,12 +104,22 @@ class WebSocketRoutesTest {
 			AUTHENTICATED_IDENTITY);
 		routes.ws(USER, ws -> ws.onMessage(ctx -> ctx.send(caller(AuthMiddleware.callerContext(ctx)))), ADMITTED_USER);
 		routes.ws(LIMITED, ws -> {}, RATE_LIMITED);
+		routes.ws(TOKENS, ws -> ws.onMessage(ctx -> ctx.send(mayRead(ctx))), COVIA_MCP);
 		routes.ws(OWN_CHECK, ws -> {}, AUTHENTICATED_IDENTITY);
 	}
 
 	private static String caller(RequestContext context) {
 		AString user = context.getUserDID();
 		return (user == null) ? ANONYMOUS : user.toString();
+	}
+
+	/** Whether the caller may read the document now, or why it can no longer act. */
+	private String mayRead(WsContext ctx) {
+		try {
+			return String.valueOf(server.getEngine().authorityCovers(AuthMiddleware.callerContext(ctx), DOCUMENT, Capability.CRUD_READ));
+		} catch (AuthException refused) {
+			return "refused";
+		}
 	}
 
 	private static SocketConnection connect(VenueServer venue, String path, Map<String, String> headers, SocketListener listener) {
@@ -111,26 +132,34 @@ class WebSocketRoutesTest {
 		Heard heard = new Heard();
 		try (SocketConnection connection = connect(server, path, headers, heard)) {
 			connection.opened().toCompletableFuture().get(10, TimeUnit.SECONDS);
-			connection.send("who?");
-			String answer = heard.messages.poll(10, TimeUnit.SECONDS);
-			assertNotNull(answer, "no answer");
-			return answer;
+			return ask(connection, heard);
 		}
+	}
+
+	private static String ask(SocketConnection connection, Heard heard) throws Exception {
+		connection.send("who?");
+		String answer = heard.messages.poll(10, TimeUnit.SECONDS);
+		assertNotNull(answer, "no answer");
+		return answer;
 	}
 
 	private static SocketEnd end(SocketConnection connection) throws Exception {
 		return connection.ended().toCompletableFuture().get(10, TimeUnit.SECONDS);
 	}
 
-	private int refused(String path, Map<String, String> headers) throws Exception {
-		SocketEnd end = end(connect(server, path, headers, new Heard()));
+	private int refused(String path, Map<String, String> headers) throws Exception { return refused(server, path, headers); }
+
+	private static int refused(VenueServer venue, String path, Map<String, String> headers) throws Exception {
+		SocketEnd end = end(connect(venue, path, headers, new Heard()));
 		assertEquals(SocketEnd.Kind.REFUSED, end.kind(), end::reason);
 		return end.code();
 	}
 
 	private static Map<String, String> bearer(String token) { return Map.of("Authorization", "Bearer " + token); }
 
-	private String token(AKeyPair key) {
+	private String token(AKeyPair key) { return token(server, key); }
+
+	private static String token(VenueServer server, AKeyPair key) {
 		return VenueAuth.keyPair(key, 300).mintToken(server.getEngine().getDIDString().toString());
 	}
 
@@ -207,14 +236,67 @@ class WebSocketRoutesTest {
 		assertEquals(2, ownChecks.get());
 	}
 
+	/** What the caller may do is read for each message, so a socket does not keep what it opened with. */
+	@Test void anOpenSocketFollowsItsCallersAuthority() throws Exception {
+		RequestContext owner = RequestContext.of(UCAN.toDIDKey(AKeyPair.generate().getAccountKey()));
+		server.getEngine().getVenueState().users().create(owner.getUserDID());
+		AString name = Strings.create("socket-caller");
+		ACell made = run("v/ops/token/create", Maps.of(Fields.NAME, name, Fields.ACCESS, Maps.of("mcp", Maps.of(Fields.TOOLS, Vectors.empty())),
+			Fields.CAPS, Vectors.of(Capability.create(DOCUMENT, Capability.CRUD_READ))), owner);
+		Heard heard = new Heard();
+		try (SocketConnection connection = connect(server, TOKENS, bearer(RT.getIn(made, Fields.TOKEN).toString()), heard)) {
+			connection.opened().toCompletableFuture().get(10, TimeUnit.SECONDS);
+			assertEquals("true", ask(connection, heard));
+			run("v/ops/token/update", Maps.of(Fields.NAME, name,
+				Fields.CAPS, Vectors.of(Capability.create(Strings.create("w/other"), Capability.CRUD_READ))), owner);
+			assertEquals("false", ask(connection, heard));
+			run("v/ops/token/delete", Maps.of(Fields.NAME, name), owner);
+			assertEquals("refused", ask(connection, heard));
+		}
+	}
+
+	private ACell run(String operation, ACell input, RequestContext caller) {
+		return server.getEngine().jobs().invokeOperation(operation, input, caller).awaitResult(5_000);
+	}
+
+	/** A socket is checked at its opening: it outlives its credential, with which no other opens. */
+	@Test void anOpenSocketOutlivesItsCredentialAndFailedSignInsAreThrottled() throws Exception {
+		DrivenClock clock = DrivenClock.at(Instant.now());
+		AKeyPair key = AKeyPair.generate();
+		String did = UCAN.toDIDKey(key.getAccountKey()).toString();
+		VenueServer venue = VenueServer.launch(Maps.of(Config.PORT, 0, Config.STORE, "memory",
+			Config.RATE_LIMIT, Maps.of(Config.ENABLED, true, "authFailureBurst", 1L, "authFailuresPerMinute", 1L)),
+			null, List.of(routes -> routes.ws(IDENTITY, ws -> ws.onMessage(ctx ->
+				ctx.send(caller(AuthMiddleware.callerContext(ctx)))), AUTHENTICATED_IDENTITY)), null, clock);
+		try {
+			Map<String, String> credential = bearer(token(venue, key));
+			Heard heard = new Heard();
+			try (SocketConnection connection = connect(venue, IDENTITY, credential, heard)) {
+				connection.opened().toCompletableFuture().get(10, TimeUnit.SECONDS);
+				assertEquals(did, ask(connection, heard));
+				clock.advance(Duration.ofHours(1).toMillis());
+				assertEquals(401, refused(venue, IDENTITY, credential));
+				assertEquals(did, ask(connection, heard));
+				assertEquals(429, refused(venue, IDENTITY, credential), "its one allowed failure is spent");
+			}
+		} finally {
+			venue.close();
+		}
+	}
+
 	@Test void closingTheVenueTellsItsSockets() throws Exception {
 		BlockingQueue<Integer> heardByRoute = new LinkedBlockingQueue<>();
+		CountDownLatch open = new CountDownLatch(1);
 		VenueServer venue = VenueServer.launch(Maps.of(Config.PORT, 0, Config.STORE, "memory"), List.of(routes ->
-			routes.ws(OPEN, ws -> ws.onClose(ctx -> heardByRoute.add(ctx.status())))));
+			routes.ws(OPEN, ws -> {
+				ws.onConnect(ctx -> open.countDown());
+				ws.onClose(ctx -> heardByRoute.add(ctx.status()));
+			})));
 		SocketConnection connection;
 		try {
 			connection = connect(venue, OPEN, Map.of(), new Heard());
 			connection.opened().toCompletableFuture().get(10, TimeUnit.SECONDS);
+			assertTrue(open.await(10, TimeUnit.SECONDS), "the client hears first that it is open");
 		} finally {
 			venue.close();
 		}

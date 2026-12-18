@@ -37,14 +37,19 @@ public final class TestPeers {
 		return next;
 	}
 
-	/** A real server: {@code /link} accepts, {@code /refused} answers 403 and {@code /moved} redirects to {@code /link}. */
+	/**
+	 * A real server: {@code /link} accepts, {@code /held} accepts once {@link #release} completes,
+	 * {@code /refused} answers 403 and {@code /moved} redirects to {@code /link}.
+	 */
 	public static final class Server implements AutoCloseable {
 		public record Close(int code, String reason) {}
 
 		public final BlockingQueue<WsConnectContext> connections = new LinkedBlockingQueue<>();
 		public final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
 		public final BlockingQueue<Close> closes = new LinkedBlockingQueue<>();
-		private final List<WsConnectContext> open = new CopyOnWriteArrayList<>();
+		/** An entry for each opening that {@code /held} has begun to hold. */
+		public final BlockingQueue<String> holding = new LinkedBlockingQueue<>();
+		public final CompletableFuture<Void> release = new CompletableFuture<>();
 		private final Javalin app = Javalin.create(config -> {
 			config.startup.showJavalinBanner = false;
 			config.routes.wsBeforeUpgrade("/refused", ctx -> {
@@ -57,14 +62,17 @@ public final class TestPeers {
 				ctx.skipRemainingHandlers();
 			});
 			config.routes.ws("/moved", ws -> {});
-			config.routes.ws("/link", ws -> {
-				ws.onConnect(ctx -> {
-					open.add(ctx);
-					connections.add(ctx);
-				});
-				ws.onMessage(ctx -> messages.add(ctx.message()));
-				ws.onClose(ctx -> closes.add(new Close(ctx.status(), ctx.reason())));
+			config.routes.wsBeforeUpgrade("/held", ctx -> {
+				holding.add(ctx.path());
+				release.get(10, TimeUnit.SECONDS);
 			});
+			for (String path : List.of("/link", "/held")) {
+				config.routes.ws(path, ws -> {
+					ws.onConnect(connections::add);
+					ws.onMessage(ctx -> messages.add(ctx.message()));
+					ws.onClose(ctx -> closes.add(new Close(ctx.status(), ctx.reason())));
+				});
+			}
 		}).start("127.0.0.1", 0);
 
 		public SocketTarget target(String path) {
@@ -73,12 +81,8 @@ public final class TestPeers {
 
 		static void close(WsConnectContext ctx, int code, String reason) { ctx.closeSession(code, reason); }
 
-		static void closeNormally(WsConnectContext ctx) { ctx.closeSession(WsCloseStatus.NORMAL_CLOSURE); }
-
-		/** Closes every connection normally; a new one may still open. */
-		public void closeAll() {
-			for (WsConnectContext ctx : open) closeNormally(ctx);
-		}
+		/** Closes a connection taken from {@link #connections}: a client can be open before its server has noted it. */
+		public static void closeNormally(WsConnectContext ctx) { ctx.closeSession(WsCloseStatus.NORMAL_CLOSURE); }
 
 		@Override public void close() { app.stop(); }
 	}
