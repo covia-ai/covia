@@ -425,7 +425,6 @@ public final class FFMPythonBackend implements PythonBackend {
 		}
 	}
 
-	@SuppressWarnings("unchecked")
 	private ACell toConvex(MemorySegment value, int depth, Set<Long> active) {
 		checkDepth(depth);
 		if (value.address() == none.address()) return null;

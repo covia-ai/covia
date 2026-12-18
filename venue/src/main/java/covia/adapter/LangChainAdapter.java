@@ -38,7 +38,6 @@ import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Asset;
-import covia.grid.Status;
 import covia.venue.Engine;
 import covia.venue.Models;
 import covia.venue.RequestContext;
@@ -317,7 +316,6 @@ public class LangChainAdapter extends AAdapter {
 		return (value != null) ? value : fallback;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> modelSpecificProfile(AMap<AString, ACell> providerMeta,
 			AString modelId) {
 		AMap<AString, ACell> byModel = RT.ensureMap(
@@ -1579,7 +1577,6 @@ public class LangChainAdapter extends AAdapter {
 		return toAssistantMessage(ai, null, null);
 	}
 
-	@SuppressWarnings("unchecked")
 	static ACell toAssistantMessage(AiMessage ai, String provider, String modelName) {
 		AMap<AString, ACell> msg = Maps.of(K_ROLE, ROLE_ASSISTANT);
 
@@ -1726,7 +1723,6 @@ public class LangChainAdapter extends AAdapter {
 	 * </ul>
 	 * Never reorders, never drops, never adds content of its own.
 	 */
-	@SuppressWarnings("unchecked")
 	static AVector<ACell> normaliseSystemMessages(AVector<ACell> messages, String systemMode, AString dialect) {
 		return normaliseSystemMessages(messages, Set.of(), systemMode, dialect).messages();
 	}
@@ -2075,7 +2071,6 @@ public class LangChainAdapter extends AAdapter {
 	 * Converts Convex message maps to LangChain4j ChatMessage list.
 	 * Supports all message types: system, user, assistant (with toolCalls), tool.
 	 */
-	@SuppressWarnings("unchecked")
 	static List<ChatMessage> toChatMessages(AVector<ACell> messages) {
 		return toChatMessages(messages, Set.of());
 	}
@@ -2090,7 +2085,6 @@ public class LangChainAdapter extends AAdapter {
 	 * last content block, making it a prompt-cache breakpoint (other providers
 	 * ignore the attribute).
 	 */
-	@SuppressWarnings("unchecked")
 	static List<ChatMessage> toChatMessages(AVector<ACell> messages, Set<Long> cacheMarks) {
 		return toChatMessages(messages, cacheMarks, null, null);
 	}

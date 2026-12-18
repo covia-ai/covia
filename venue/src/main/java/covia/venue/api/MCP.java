@@ -34,7 +34,6 @@ import convex.core.json.JSONReader;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import convex.core.util.Utils;
-import convex.restapi.handler.RequestBody;
 import convex.restapi.mcp.McpProtocol;
 import convex.restapi.mcp.McpServer;
 import convex.restapi.mcp.McpSession;

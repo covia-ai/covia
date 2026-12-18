@@ -196,7 +196,6 @@ public class AcceptTasksTest {
 			AString start = Strings.intern("baseToolStart");
 			AString end = Strings.intern("baseToolEnd");
 			long shift = TaskTools.DEFINITIONS.count();
-			@SuppressWarnings("unchecked")
 			AVector<ACell> oldTools = (AVector<ACell>) TaskTools.DEFINITIONS.concat(RT.ensureVector(current.get(Fields.TOOLS)));
 			writeRendering(agent, sid, current
 				.assoc(Strings.intern("renderVersion"), CVMLong.create(2))

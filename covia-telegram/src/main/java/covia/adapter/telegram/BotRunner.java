@@ -73,8 +73,6 @@ import covia.exception.ResponseException;
 import covia.exception.StillStartingException;
 import covia.exception.UnavailableException;
 import covia.grid.HexId;
-import covia.grid.Job;
-import covia.grid.Status;
 import covia.venue.RequestContext;
 
 /**
@@ -1042,10 +1040,6 @@ final class BotRunner implements MessagingBot<BotSpec> {
 	}
 
 	/** Whether the allow-list names this sender, whom the bot then identifies as its principal. */
-	private boolean listed(User from) {
-		return from != null && listed(from.id(), from.username());
-	}
-
 	private boolean listed(Long fromId, String fromName) {
 		if (fromId != null && spec.allowIds().contains(fromId)) return true;
 		if (fromId == null || fromName == null) return false;

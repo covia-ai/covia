@@ -74,7 +74,6 @@ public final class ToolCallIds {
 	 * Normalises the ids in one canonical message without changing its other
 	 * fields. This also makes old persisted frames safe when they are rendered.
 	 */
-	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> normaliseMessage(AMap<AString, ACell> message) {
 		if (message == null) return null;
 		AString role = RT.ensureString(message.get(AbstractLLMAdapter.K_ROLE));

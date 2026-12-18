@@ -10,7 +10,6 @@ import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
-import covia.api.Fields;
 import covia.venue.Agent.ThreadKind;
 
 /**

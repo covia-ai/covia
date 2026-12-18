@@ -21,7 +21,6 @@ import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
-import covia.venue.Agent;
 import covia.venue.Engine;
 import covia.venue.TestEngine;
 import covia.adapter.AgentAdapter;

@@ -59,7 +59,6 @@ public final class ConversationRenderer {
 	 * turns and {@code maxChars} content characters, always favouring the newest
 	 * content. A zero turn limit is useful for metadata-only scans.
 	 */
-	@SuppressWarnings("unchecked")
 	public static HistoricalView historical(AMap<AString, ACell> frame,
 			int maxTurns, int maxChars) {
 		return historical(frame, maxTurns, maxChars, 0);
@@ -223,7 +222,6 @@ public final class ConversationRenderer {
 		return historical(Maps.of(GoalTreeContext.K_CONVERSATION, entries), maxTurns, maxChars, 0, skip);
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> expandArchives(AVector<ACell> entries, int depth) {
 		if (depth <= 0 || entries == null || entries.isEmpty()) return entries;
 		AVector<ACell> expanded = Vectors.empty();

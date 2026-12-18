@@ -311,7 +311,6 @@ class FrameTools {
 
 	/** A load the call changed is appended to the conversation as it reads now,
 	 *  with any change to the tools it contributes. */
-	@SuppressWarnings("unchecked")
 	private ToolCycleEngine.ToolOutcome loadedOutcome(ToolCycleEngine.ToolCall call,
 			HarnessTools.LoadScope scope, AMap<AString, ACell> before, ACell result) {
 		AString key = RT.ensureString(RT.getIn(result, AbstractLLMAdapter.K_PATH));

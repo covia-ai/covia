@@ -14,7 +14,6 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
-import covia.adapter.agent.ContextInspectable.Inspection;
 import covia.api.Fields;
 import covia.exception.FaultException;
 import covia.exception.InvalidInputException;
@@ -226,7 +225,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 	 * @param ctx request context
 	 * @return the L3 input map
 	 */
-	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> buildFirstIterationL3Input(
 			AMap<AString, ACell> recordConfig, ACell state, ACell task, RequestContext ctx) {
 		return buildFirstIterationL3Input(recordConfig, state, task, null, ctx);
@@ -736,7 +734,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 				failed ? "failed" : "complete", completion.value());
 		}
 
-		@SuppressWarnings("unchecked")
 		private ToolCycleEngine.ToolOutcome subgoal(
 				ToolCycleEngine.ToolCall call) {
 			AString description = RT.ensureString(RT.getIn(call.input(), Fields.DESCRIPTION));
@@ -817,7 +814,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			AVector<ACell> baseTools, Cycle cycle) {
 		AMap<AString, ACell> config = cycle.config();
 		RequestContext harness = cycle.harness();
-		ContextAssembler.Spec cycleSpec = cycle.spec();
 		AVector<ACell> typedRootHarnessTools = cycle.typedRootHarnessTools();
 
 		AVector<ACell> harnessForFrame = harnessForFrame(config, frameIndex, typedRootHarnessTools);
@@ -990,7 +986,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 	 * always offered complete and fail: they are how a subgoal returns. A
 	 * frame at the depth limit is not offered {@code subgoal}.
 	 */
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> harnessForFrame(AMap<AString, ACell> config, int frameIndex,
 			AVector<ACell> typedRootHarnessTools) {
 		AVector<ACell> configHarness = resolveHarnessTools(config);
@@ -1152,7 +1147,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			final AMap<AString, ACell> popResult = resultMap;
 			boolean ok = store.update(f -> {
 				if (f.count() <= parentIndex) return f;
-				@SuppressWarnings("unchecked")
 				AVector<ACell> truncated = (AVector<ACell>) f.slice(0, parentIndex + 1);
 				@SuppressWarnings("unchecked")
 				AMap<AString, ACell> parent = (AMap<AString, ACell>) truncated.get(parentIndex);
@@ -1211,7 +1205,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 		return false;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> concatTools(AVector<ACell> fixed, AVector<ACell> loads) {
 		return (AVector<ACell>) fixed.concat(loads);
 	}
@@ -1344,7 +1337,6 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 	 * @param config agent config (scanned for optional harness tools)
 	 * @return typed harness tools vector, or null if outputs has no complete schema
 	 */
-	@SuppressWarnings("unchecked")
 	public static AVector<ACell> buildTypedRootHarnessTools(
 			AMap<AString, ACell> outputs, AMap<AString, ACell> config) {
 		AMap<AString, ACell> completeSchema = outputsCompleteSchema(outputs);

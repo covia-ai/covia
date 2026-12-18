@@ -148,7 +148,6 @@ public class UCANAdapter extends AAdapter {
 			throw new InvalidInputException("aud (audience DID) is required");
 		}
 
-		@SuppressWarnings("unchecked")
 		AVector<ACell> att = RT.getIn(input, UCAN.ATT);
 		if (att == null || att.count() == 0) {
 			throw new InvalidInputException("att (attenuations) is required and must not be empty");
@@ -357,7 +356,6 @@ public class UCANAdapter extends AAdapter {
 		}
 
 		long now = engine.currentTimestamp().longValue() / 1000;
-		AString venueDID = engine.getDIDString();
 
 		// Full verification (signature at every hop, temporal bounds, chain structure).
 		// JWTs pass through the same narrow legacy-profile compatibility boundary
@@ -392,8 +390,7 @@ public class UCANAdapter extends AAdapter {
 			} else if (!convex.auth.ucan.UCANValidator.checkTemporalBounds(unverified, now)) {
 				reason = "expired or not yet valid (exp/nbf out of bounds)";
 			} else {
-				reason = "verification failed: bad signature or invalid delegation chain"
-					+ (failure != null ? " (" + failure + ")" : "");
+				reason = "verification failed: bad signature or invalid delegation chain";
 			}
 			return Maps.of("valid", false, "reason", reason);
 		}

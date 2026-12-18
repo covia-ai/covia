@@ -59,7 +59,6 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
-import covia.lattice.Covia;
 import covia.venue.Config;
 import covia.venue.CoviaApplication;
 import covia.venue.Engine;
@@ -104,7 +103,7 @@ import io.javalin.router.exception.HttpResponseExceptionMapper;
  */
 public class VenueServer {
 	
-	public static Logger log=LoggerFactory.getLogger(VenueServer.class);;
+	public static Logger log=LoggerFactory.getLogger(VenueServer.class);
 
 	/** POSIX mode for the raw venue seed: readable and writable only by its owner. */
 	private static final Set<PosixFilePermission> OWNER_ONLY_KEY_PERMISSIONS =

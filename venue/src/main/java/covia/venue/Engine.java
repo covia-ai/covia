@@ -1,7 +1,6 @@
 package covia.venue;
 
 import covia.lattice.CoviaPath;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -100,11 +99,9 @@ import covia.exception.UnsupportedException;
 import covia.exception.WrongScopeException;
 import covia.grid.AContent;
 import covia.grid.Asset;
-import covia.grid.Attribution;
 import covia.grid.Grid;
 import covia.grid.HexId;
 import covia.grid.Job;
-import covia.grid.Operation;
 import covia.grid.Venue;
 import covia.grid.auth.VenueAuth;
 import covia.grid.client.VenueHTTP;

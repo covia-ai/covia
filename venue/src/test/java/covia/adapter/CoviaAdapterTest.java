@@ -29,7 +29,6 @@ import covia.grid.Job;
 import convex.lattice.ALatticeComponent;
 import covia.lattice.CoviaPath;
 import covia.lattice.Entry;
-import covia.lattice.Namespace;
 import covia.lattice.ValuePath;
 import covia.lattice.Workspace;
 import covia.venue.Agent;

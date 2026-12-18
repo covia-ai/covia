@@ -517,19 +517,6 @@ public final class Skills {
 			+ ". Load one of these by name, or use a direct ref.";
 	}
 
-	/** True when a resolved map is one skill rather than a directory of skills. */
-	private static boolean isSkillMetadata(ACell value) {
-		if (!(value instanceof AMap<?,?> map)) return false;
-		// The facet/content keys are unambiguous. name+description covers a
-		// contentless pure-toolset or instruction-only skill while avoiding
-		// misclassifying an ordinary directory containing a coincidentally named
-		// entry such as "description".
-		return map.containsKey(K_SKILL)
-			|| map.containsKey(Fields.CONTENT)
-			|| map.containsKey(Fields.OPERATION)
-			|| (map.containsKey(Fields.NAME) && map.containsKey(Fields.DESCRIPTION));
-	}
-
 	/**
 	 * Resolves a skill at a direct address — an asset ref ({@code a/<hash>}),
 	 * a path whose value is a single skill (metadata map, string reference,

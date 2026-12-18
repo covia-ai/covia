@@ -2,7 +2,6 @@ package covia.adapter;
 
 import java.util.concurrent.CompletableFuture;
 
-import convex.auth.ucan.Capability;
 import convex.core.data.ABlob;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -386,7 +385,6 @@ public class AssetAdapter extends AAdapter {
 			Fields.VALUE, content);
 	}
 
-	@SuppressWarnings("unchecked")
 	/**
 	 * The caller's own {@code a/} assets as a job-free listing
 	 * ({@code {items, total, offset, limit}}, each item {@code {id, ref, name,

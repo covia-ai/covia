@@ -24,7 +24,6 @@ import convex.core.lang.RT;
 import convex.core.util.ThreadUtils;
 import convex.core.util.Utils;
 import covia.adapter.callable.CallableAdapter;
-import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.InvalidDefinitionException;
 import covia.exception.JobFailedException;

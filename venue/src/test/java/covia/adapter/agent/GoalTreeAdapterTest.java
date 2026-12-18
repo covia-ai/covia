@@ -583,7 +583,6 @@ public class GoalTreeAdapterTest {
 	@Test
 	public void testResolveHarnessToolsFromConfig() {
 		// Config with some harness tools + an operation path
-		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> config = Maps.of(
 			Strings.intern("tools"), Vectors.of(
 				(ACell) Strings.create("subgoal"),
@@ -606,7 +605,6 @@ public class GoalTreeAdapterTest {
 		assertEquals(0, resolved.count());
 
 		// Empty tools list
-		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> config = Maps.of(
 			Strings.intern("tools"), Vectors.empty());
 		resolved = GoalTreeAdapter.resolveHarnessTools(config);
@@ -1298,7 +1296,6 @@ public class GoalTreeAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testBuildTypedRootHarnessTools() {
 		// Config with harness tools so they get included alongside typed complete/fail
 		AMap<AString, ACell> config = Maps.of(
@@ -1504,7 +1501,6 @@ public class GoalTreeAdapterTest {
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> root1 = (AMap<AString, ACell>) frames1.get(0);
 		AString rootDesc = RT.ensureString(root1.get(Strings.intern("description")));
-		@SuppressWarnings("unchecked")
 		AVector<ACell> conv1 = GoalTreeContext.activeConversation(root1);
 		assertNotNull(conv1);
 		long conv1Count = conv1.count();
@@ -1533,7 +1529,6 @@ public class GoalTreeAdapterTest {
 		AMap<AString, ACell> root2 = (AMap<AString, ACell>) frames2.get(0);
 		assertEquals(rootDesc, RT.ensureString(root2.get(Strings.intern("description"))),
 			"root frame description must be preserved across transitions");
-		@SuppressWarnings("unchecked")
 		AVector<ACell> conv2 = GoalTreeContext.activeConversation(root2);
 		long conv2Count = conv2.count();
 		assertTrue(conv2Count > conv1Count,
@@ -1572,7 +1567,6 @@ public class GoalTreeAdapterTest {
 		assertEquals(1, frames3.count());
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> root3 = (AMap<AString, ACell>) frames3.get(0);
-		@SuppressWarnings("unchecked")
 		AVector<ACell> conv3 = GoalTreeContext.activeConversation(root3);
 		assertTrue(conv3.count() > conv2Count,
 			"conversation must grow after turn 3: " + conv2Count + " -> " + conv3.count());

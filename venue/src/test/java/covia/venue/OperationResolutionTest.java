@@ -22,12 +22,10 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
-import covia.exception.JobFailedException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.lattice.CoviaPath;
-import covia.lattice.ValuePath;
 
 /**
  * Tests for operation resolution: /a/ hash paths, /o/ user-scoped names,

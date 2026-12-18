@@ -25,7 +25,6 @@ import covia.venue.AgentWatch;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.TestEngine;
-import covia.venue.User;
 
 /**
  * A task a cycle leaves open runs again only when something it waits on brings

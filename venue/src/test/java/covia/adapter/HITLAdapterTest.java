@@ -28,7 +28,6 @@ import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
 import covia.grid.Job;
-import covia.grid.Principals;
 import covia.grid.Status;
 import covia.grid.auth.UcanTokens;
 import covia.grid.hitl.Hitl;

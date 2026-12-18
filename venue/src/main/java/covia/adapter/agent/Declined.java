@@ -56,7 +56,6 @@ public final class Declined {
 	 * among them is undone, so nothing loads its content again but the agent;
 	 * a value it was watching already stays hidden until it changes.</p>
 	 */
-	@SuppressWarnings("unchecked")
 	static AMap<AString, ACell> mark(AMap<AString, ACell> frame, ModelDeclinedException declined, CVMLong ts) {
 		AMap<AString, ACell> migrated = GoalTreeContext.migrateFrame(frame);
 		AVector<ACell> history = GoalTreeContext.history(migrated);

@@ -453,7 +453,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * as many turns wins over a late publication. Independent instructions merge.
 	 * A deleted/replaced session or stopped agent returns null.
 	 */
-	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> saveSessionSummary(Blob sid, AMap<AString, ACell> expectedSession,
 			AString instruction, AMap<AString, ACell> summary) {
 		return Records.ifPresent(this, () -> transact(draft -> {
@@ -470,7 +469,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @param route the request's route ({@code RequestContext.getRoute}); null
 	 *        for none, recorded as an empty route
 	 */
-	@SuppressWarnings("unchecked")
 	public boolean claimExternalTurn(Blob sid, Blob jobId, AString caller, AVector<ACell> route,
 			ACell content, boolean create) {
 		return Records.ifPresent(this, () -> transact(draft -> {
@@ -747,7 +745,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @param turns user turns for the presented messages, then the task's input
 	 * @param drainCount how many presented messages leave the session's pending queue
 	 */
-	@SuppressWarnings("unchecked")
 	public CycleStart beginCycle(Blob taskId, ACell pickedTask, Blob sid, ACell epoch,
 			AVector<ACell> turns, long drainCount) {
 		Objects.requireNonNull(epoch);
@@ -1136,7 +1133,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	}
 
 	/** Shallow-merge: incoming keys override existing, existing keys preserved. */
-	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> merge(AMap<AString, ACell> existing, AMap<AString, ACell> incoming) {
 		if (existing == null) return incoming;
 		AMap<AString, ACell> result = existing;
@@ -1169,7 +1165,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 *
 	 * @return The new record (check status to determine if loop should continue)
 	 */
-	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> mergeRunResult(
 			ACell snapshotState,
 			ACell newState,

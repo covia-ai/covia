@@ -37,7 +37,6 @@ import convex.lattice.NoSuchPathException;
 import covia.lattice.Access;
 import covia.lattice.AccessPolicy;
 import covia.lattice.AdapterView;
-import covia.lattice.Covia;
 import covia.lattice.CoviaPath;
 import covia.lattice.Namespace;
 import covia.lattice.Owner;
@@ -142,7 +141,6 @@ import covia.venue.VenueState;
  */
 public class CoviaAdapter extends AAdapter {
 
-	private static final AString SLASH     = Strings.intern("/");
 	private static final AString K_KEYS    = Strings.intern("keys");
 	private static final AString K_COUNT = Strings.intern("count");
 	private static final AString K_TYPE    = Strings.intern("type");
@@ -1071,7 +1069,6 @@ public class CoviaAdapter extends AAdapter {
 	 *
 	 * @return {@code {exists, count}} or {@code {exists, count, groups:{key:{count}}}}
 	 */
-	@SuppressWarnings("unchecked")
 	public ACell handleAggregate(RequestContext ctx, ACell input) {
 		ACell value = readInputValue(ctx, input);
 

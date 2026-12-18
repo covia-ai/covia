@@ -5,7 +5,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -407,7 +406,6 @@ public class A2ACodec {
 	 * shape is {role, parts, messageId?, contextId?, taskId?} — fall back to
 	 * the Task's contextId/taskId if the record didn't carry them.
 	 */
-	@SuppressWarnings("unchecked")
 	public static Message fromMessageRecord(AMap<AString, ACell> record,
 			String defaultContextId, String defaultTaskId) {
 		if (record == null) return null;

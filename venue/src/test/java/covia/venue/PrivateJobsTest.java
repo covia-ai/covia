@@ -14,7 +14,6 @@ import convex.core.data.Blob;
 import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
-import convex.core.data.prim.CVMBool;
 import covia.api.Fields;
 import covia.grid.Job;
 import convex.core.lang.RT;
