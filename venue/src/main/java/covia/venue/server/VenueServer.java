@@ -81,6 +81,7 @@ import io.javalin.config.JavalinConfig;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.BadRequestResponse;
 import io.javalin.http.Context;
+import io.javalin.http.Handler;
 import io.javalin.http.HttpResponseException;
 import io.javalin.http.InternalServerErrorResponse;
 import io.javalin.http.staticfiles.Location;
@@ -179,6 +180,9 @@ public class VenueServer {
 	 * route registrars; empty by default.
 	 */
 	protected final List<Consumer<RoutesConfig>> extraRouteRegistrars = new ArrayList<>();
+
+	/** What applies to every WebSocket route; set when the routes are registered. */
+	private WebSocketPolicy webSockets;
 
 	/** Per-caller request rate limiter; null when rate limiting is disabled. */
 	private RateLimiter rateLimiter;
@@ -1135,11 +1139,13 @@ public class VenueServer {
 			? this.config.getHostname() : String.valueOf(engine.getDIDString());
 		requestLog = new RequestLog(this.config.getTrustedProxies(), venueName);
 		final boolean logAccess = this.config.isAccessLogging();
+		webSockets = new WebSocketPolicy(this.config);
 		Javalin app = Javalin.create(config -> {
 			addOpenApiPlugins(config);
 			// Runs after every request whatever its outcome: writes the access
 			// line when logging.access is on, and always clears the request id.
 			config.requestLogger.http((ctx, ms) -> requestLog.end(ctx, ms, logAccess));
+			config.requestLogger.ws(ws -> ws.onUpgrade((ctx, ms) -> requestLog.end(ctx, ms, logAccess)));
 
 			config.staticFiles.add(staticFiles -> {
 				staticFiles.hostedPath = "/";
@@ -1204,6 +1210,7 @@ public class VenueServer {
 
 		// First, so every later handler and log line sees the request's id.
 		routes.before(requestLog::begin);
+		WebSocketPolicy.before(routes, requestLog::begin);
 
 		routes.exception(HttpResponseException.class, (e, ctx) -> {
 			// A status a route raised itself, such as BadRequestResponse
@@ -1243,6 +1250,7 @@ public class VenueServer {
 		// origin with 400 and then add an allow header anyway. A parsed policy also
 		// lets the loopback sentinel match literal hosts on any port without DNS.
 		routes.before(ctx -> applyCorsPolicy(ctx, corsPolicy, allowPrivateNetwork));
+		webSockets.register(routes);
 
 		// Browser hardening headers are not applied here, or anywhere globally:
 		// the venue's own sign-in page and content endpoints set them as
@@ -1270,11 +1278,13 @@ public class VenueServer {
 		// short-circuits with 429 + Retry-After before any handler runs.
 		if (config.isRateLimitEnabled()) {
 			rateLimiter = new RateLimiter(config.getRateLimitBurst(), config.getRateLimitRps());
-			routes.beforeMatched(ctx -> {
+			Handler limit = ctx -> {
 				if (VenueRouteFeature.usesRateLimit(ctx.routeRoles())) {
 					enforceRateLimit(ctx);
 				}
-			});
+			};
+			routes.beforeMatched(limit);
+			WebSocketPolicy.before(routes, limit);
 			log.info("Rate limiting enabled: {} req/s, burst {} per caller",
 				(long) config.getRateLimitRps(), (long) config.getRateLimitBurst());
 			log.info("Authentication throttle: {} failures/min (burst {}) and {} in flight per client address; "
@@ -1559,6 +1569,11 @@ public class VenueServer {
 		Javalin app = javalin;
 		javalin = null;
 		if (app != null) {
+			try {
+				webSockets.close(); // their handlers see the close against a live engine
+			} catch (RuntimeException e) {
+				recordCloseFailure(launchFailure, "WebSocket close failed", e);
+			}
 			try {
 				app.stop();
 			} catch (RuntimeException e) {

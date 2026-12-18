@@ -2236,6 +2236,25 @@ public class Config {
 	}
 
 	/**
+	 * Whether a page of the given browser origin may open a WebSocket here: one
+	 * {@link #getCorsPolicy} allows, or the venue's own, as its configured
+	 * {@code baseUrl} names it. The request's {@code Host} says nothing, since
+	 * a page can have its own name resolve to this venue.
+	 */
+	public boolean allowsSocketOrigin(String origin) {
+		if (getCorsPolicy().allowedOriginHeader(origin) != null) return true;
+		AString base = RT.ensureString(config.get(BASE_URL));
+		if (base == null) return false;
+		try {
+			URI own = URI.create(base.toString());
+			return ParsedOrigin.parse(own.getScheme() + "://" + own.getRawAuthority(), "baseUrl")
+				.equals(ParsedOrigin.parse(origin, "Origin header"));
+		} catch (IllegalArgumentException e) {
+			return false;
+		}
+	}
+
+	/**
 	 * Parse {@code corsOrigins}. Supported forms:
 	 * <ul>
 	 *   <li>omitted or {@code "*"}: allow every valid HTTP(S) origin</li>
