@@ -1,0 +1,125 @@
+package covia.venue.socket;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+
+import io.javalin.Javalin;
+import io.javalin.websocket.WsCloseStatus;
+import io.javalin.websocket.WsConnectContext;
+
+/** The other side of a socket under test, and a listener that records what it hears. */
+final class TestPeers {
+
+	private TestPeers() {}
+
+	static <T> T take(BlockingQueue<T> queue) throws InterruptedException {
+		T next = queue.poll(10, TimeUnit.SECONDS);
+		assertNotNull(next, "nothing arrived");
+		return next;
+	}
+
+	/** A real server: {@code /link} accepts, {@code /refused} answers 403. */
+	static final class Server implements AutoCloseable {
+		record Close(int code, String reason) {}
+
+		final BlockingQueue<WsConnectContext> connections = new LinkedBlockingQueue<>();
+		final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+		final BlockingQueue<Close> closes = new LinkedBlockingQueue<>();
+		private final Javalin app = Javalin.create(config -> {
+			config.startup.showJavalinBanner = false;
+			config.routes.wsBeforeUpgrade("/refused", ctx -> {
+				ctx.status(403);
+				ctx.skipRemainingHandlers();
+			});
+			config.routes.ws("/refused", ws -> {});
+			config.routes.ws("/link", ws -> {
+				ws.onConnect(connections::add);
+				ws.onMessage(ctx -> messages.add(ctx.message()));
+				ws.onClose(ctx -> closes.add(new Close(ctx.status(), ctx.reason())));
+			});
+		}).start("127.0.0.1", 0);
+
+		SocketTarget target(String path) {
+			return new SocketTarget(URI.create("ws://127.0.0.1:" + app.port() + path), Map.of("X-Token", "t1"));
+		}
+
+		static void close(WsConnectContext ctx, int code, String reason) { ctx.closeSession(code, reason); }
+
+		static void closeNormally(WsConnectContext ctx) { ctx.closeSession(WsCloseStatus.NORMAL_CLOSURE); }
+
+		@Override public void close() { app.stop(); }
+	}
+
+	/** Completes the handshake, then neither reads nor sends anything. */
+	static final class DeafServer implements AutoCloseable {
+		private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+		private final List<Socket> accepted = new CopyOnWriteArrayList<>();
+
+		DeafServer() throws IOException {
+			Thread.ofVirtual().start(() -> {
+				try {
+					while (true) accept(server.accept());
+				} catch (Exception closed) {
+					// the test is over
+				}
+			});
+		}
+
+		private void accept(Socket socket) throws Exception {
+			accepted.add(socket);
+			var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
+			String key = null;
+			for (String line = in.readLine(); line != null && !line.isEmpty(); line = in.readLine()) {
+				if (line.regionMatches(true, 0, "Sec-WebSocket-Key:", 0, 18)) key = line.substring(18).strip();
+			}
+			String accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1")
+				.digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.ISO_8859_1)));
+			socket.getOutputStream().write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+				+ "Sec-WebSocket-Accept: " + accept + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+		}
+
+		SocketTarget target() {
+			return new SocketTarget(URI.create("ws://127.0.0.1:" + server.getLocalPort() + "/"), Map.of());
+		}
+
+		@Override public void close() throws IOException {
+			server.close();
+			for (Socket socket : accepted) socket.close();
+		}
+	}
+
+	static final class Recorder implements SocketListener {
+		final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+		final BlockingQueue<SocketEnd> ends = new LinkedBlockingQueue<>();
+		final BlockingQueue<SocketConnection> opens = new LinkedBlockingQueue<>();
+		volatile Function<String, CompletionStage<?>> handler = text -> CompletableFuture.completedFuture(null);
+
+		@Override public void opened(SocketConnection connection) { opens.add(connection); }
+
+		@Override public CompletionStage<?> message(SocketConnection connection, String text) {
+			messages.add(text);
+			return handler.apply(text);
+		}
+
+		@Override public void closed(SocketEnd end) { ends.add(end); }
+	}
+}
