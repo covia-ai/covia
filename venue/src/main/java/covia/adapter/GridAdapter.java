@@ -17,6 +17,7 @@ import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.InvalidDefinitionException;
 import covia.exception.InvalidInputException;
+import covia.exception.JobFailedException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
@@ -93,6 +94,13 @@ public class GridAdapter extends AAdapter {
 		if (("run".equals(operation) || ("jobResult".equals(operation) && parseTimeoutMs(input) <= 0))
 				&& resolveVenue(meta, input) != null) {
 			job.start(() -> delegate(job, ctx, meta, input));
+		} else if ("jobResult".equals(operation) && resolveVenue(meta, input) != null) {
+			// A bounded wait fails as the remote job did, its code and info included
+			job.start(() -> bridgeToJob(job, invokeJobResult(ctx, meta, input).whenComplete((result, error) -> {
+				if (error != null && unwrap(error) instanceof JobFailedException failed) {
+					job.fail(failed.getErrorCode(), job.report(failed).getMessage(), failed.getInfo());
+				}
+			})));
 		} else {
 			super.invoke(job, ctx, meta, input);
 		}

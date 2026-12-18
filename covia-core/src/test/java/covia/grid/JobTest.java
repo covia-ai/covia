@@ -202,6 +202,10 @@ public class JobTest {
 			assertNull(ModelDeclinedException.find(failure));
 		}
 		assertNull(Job.create(Maps.of(Fields.STATUS, Status.FAILED, Fields.INFO, "not a map")).getInfo());
+		Job declined = Job.create(Maps.of(Fields.STATUS, Status.FAILED, Fields.ERROR, "No answer",
+			Fields.ERROR_CODE, ModelDeclinedException.CODE));
+		assertEquals(Maps.empty(), ModelDeclinedException.find(new JobFailedException(declined)).failureInfo(),
+			"a decline that says nothing more is still one");
 
 		// A record takes what its source has, and nothing is left of what it had
 		AMap<AString, ACell> started = Maps.of(Fields.STATUS, Status.STARTED);
