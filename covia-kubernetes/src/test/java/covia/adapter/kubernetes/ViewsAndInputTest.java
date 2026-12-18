@@ -102,5 +102,7 @@ class ViewsAndInputTest {
 			KubeClient.says("{\"kind\":\"Status\",\"details\":{\"causes\":[{\"field\":\"spec.selector\",\"message\":\"Required value\"}]}}"));
 		assertEquals(KubeClient.SAYS.formatted("upstream down"), KubeClient.says("upstream down"));
 		assertEquals("", KubeClient.says(""));
+		assertEquals("", KubeClient.says(null));
+		assertEquals("", KubeClient.says("{\"kind\":\"Status\",\"code\":503}"), "a Status with nothing to say");
 	}
 }

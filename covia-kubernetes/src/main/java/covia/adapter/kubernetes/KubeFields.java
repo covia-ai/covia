@@ -20,40 +20,21 @@ final class KubeFields {
 	static final AString STRING_DATA = Strings.intern("stringData");
 	static final AString TYPE = Strings.intern("type");
 	static final AString ANNOTATIONS = Strings.intern("annotations");
-	static final AString LABELS = Strings.intern("labels");
 	static final AString MANAGED_FIELDS = Strings.intern("managedFields");
 	static final AString RESOURCE_VERSION = Strings.intern("resourceVersion");
 	static final AString UID = Strings.intern("uid");
 	static final AString CREATION_TIMESTAMP = Strings.intern("creationTimestamp");
 	static final AString GENERATION = Strings.intern("generation");
 	static final AString SELF_LINK = Strings.intern("selfLink");
-	static final AString GENERATE_NAME = Strings.intern("generateName");
 	static final AString CONTINUE = Strings.intern("continue");
-	static final AString SELECTOR = Strings.intern("selector");
-	static final AString MATCH_LABELS = Strings.intern("matchLabels");
 	static final AString MESSAGE = Strings.intern("message");
 	static final AString REASON = Strings.intern("reason");
-	static final AString CODE = Strings.intern("code");
-	static final AString DETAILS = Strings.intern("details");
-	static final AString CAUSES = Strings.intern("causes");
-	static final AString FIELD = Strings.intern("field");
-	static final AString PHASE = Strings.intern("phase");
-	static final AString CONTAINERS = Strings.intern("containers");
-	static final AString CONTAINER_STATUSES = Strings.intern("containerStatuses");
 	static final AString READY = Strings.intern("ready");
-	static final AString GIT_VERSION = Strings.intern("gitVersion");
-	static final AString GROUPS = Strings.intern("groups");
-	static final AString PREFERRED_VERSION = Strings.intern("preferredVersion");
-	static final AString VERSIONS = Strings.intern("versions");
 	static final AString VERSION = Strings.intern("version");
-	static final AString COLUMN_DEFINITIONS = Strings.intern("columnDefinitions");
 	static final AString ROWS = Strings.intern("rows");
-	static final AString CELLS = Strings.intern("cells");
 	static final AString OBJECT = Strings.intern("object");
-	static final AString PRIORITY = Strings.intern("priority");
 	static final AString REPLICAS = Strings.intern("replicas");
 	static final AString TEMPLATE = Strings.intern("template");
-	static final AString PAUSED = Strings.intern("paused");
 
 	/** The pod-template annotation a rollout restart stamps, as {@code kubectl rollout restart} does. */
 	static final AString RESTARTED_AT_ANNOTATION = Strings.intern("kubectl.kubernetes.io/restartedAt");
@@ -131,5 +112,4 @@ final class KubeFields {
 	static final AString CLAIMS = Strings.intern("claims");
 	static final AString SERVICES = Strings.intern("services");
 	static final AString JOBS = Strings.intern("jobs");
-	static final AString ENDPOINTS = Strings.intern("endpoints");
 }
