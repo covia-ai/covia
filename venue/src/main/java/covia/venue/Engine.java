@@ -284,7 +284,10 @@ public class Engine {
 	private volatile Lifecycle lifecycle = Lifecycle.NEW;
 	private boolean launchClaimed;
 	private boolean launchInProgress;
+	/** Ends the launch's wait for its hook when the launch is cancelled or the engine closes. */
 	private final CompletableFuture<Void> launchCancelled = new CompletableFuture<>();
+	/** The readiness future of {@link #launchAsync}, null for a launch on the caller's thread. */
+	private volatile CompletableFuture<Engine> launchReady;
 	public static final String LAUNCH_ALREADY_CLAIMED = "Engine launch requires a new or prepared engine and may be called only once";
 	public static final String START_DURING_LAUNCH = "Engine activation is owned by the in-progress launch";
 
@@ -459,6 +462,7 @@ public class Engine {
 	public CompletableFuture<Engine> launchAsync(Function<Engine, ? extends CompletionStage<?>> beforeStart) {
 		claimLaunch();
 		CompletableFuture<Engine> ready = new CompletableFuture<>();
+		launchReady = ready;
 		ready.whenComplete((engine, failure) -> {
 			if (ready.isCancelled()) launchCancelled.completeExceptionally(new CancellationException());
 		});
@@ -481,8 +485,14 @@ public class Engine {
 		launchInProgress = true;
 	}
 
+	/**
+	 * Reads the readiness future itself: {@link #launchCancelled} follows it in a
+	 * callback, which a thread waiting on the future may still be running when
+	 * {@code cancel} returns to its caller.
+	 */
 	private void checkLaunchCancellation() {
-		if (launchCancelled.isDone()) throw new CancellationException();
+		CompletableFuture<Engine> ready = launchReady;
+		if (launchCancelled.isDone() || (ready != null && ready.isCancelled())) throw new CancellationException();
 	}
 
 	private Engine launchInternal(Function<Engine, ? extends CompletionStage<?>> beforeStart) throws IOException {
