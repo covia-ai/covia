@@ -55,27 +55,61 @@ and adapter identity. Text in the payload cannot set the sender.
 
 ## 2. Who is the target?
 
-Use a principal DID with an optional restriction to one named access
-token. These are three distinct inbox keys, shown in private storage form.
+**Choose the inbox by who should share progress.** A person or agent has
+a principal DID. A session selects where a digest appears. A token limits
+what its holder can do. None of these choices needs to change the others.
+
+### An envoy and a remote client
+
+An envoy is already an agent principal. In Tau, the owner's assistant
+creates both an envoy and a token for the remote client. The token lets
+the client **talk to** the envoy. Requests through it act with the
+assistant's authority narrowed by the token. When the envoy runs, it acts
+as itself. Their matching names have no authority in [Covia](AUTHORITY.md).
+
+For an assistant called `helper` and an envoy called `muse`, these are
+three possible inboxes, shown in private storage form.
 
 ```text
-Person   {principal: "did:example:mike"}
-Agent    {principal: "did:example:mike:g:assistant"}
-Client   {principal: "did:example:mike",
-          token: {owner: "did:example:mike", name: "reviewer", id: "t9"}}
+Assistant   {principal: "did:example:mike:g:helper"}
+Envoy       {principal: "did:example:mike:g:muse"}
+Client      {principal: "did:example:mike:g:helper",
+             token: {owner: "did:example:mike", name: "muse", id: "t9"}}
 ```
 
-A token acts for its issuer. Resolve the [token reference](ACCESS_TOKENS.md)
-on the venue and require the issuer to match `principal`. Bearer rotation
-preserves the inbox. Deleting and recreating the name cannot recover it.
-Keep the internal token id private and never store a bearer in a target.
-A token with delegated access to the principal's inbox shares its read
-state. Address the token explicitly for an independent inbox.
+| Intended behaviour | Proposed target and access |
+|---|---|
+| The envoy handles the work locally | Deliver to the envoy DID. Its client needs no inbox access. |
+| Either party can finish the same work | Deliver to the envoy DID. Explicitly grant the token access to that inbox. Archive by either clears it for both. |
+| Both must see it independently | Deliver once to the envoy and once to the client target. Each has its own read and archive timestamps. |
 
-Default to the acting principal's inbox. Selecting the token-specific
-inbox is explicit. A session, device or transport is a delivery preference.
-Changing it preserves the inbox. A DID identifies a target at this venue.
-Remote forwarding is separate.
+For shared access, propose separate `notify/read` and `notify/update`
+grants on the exact inbox. Read allows polling. Update permits marking
+read and archiving. Neither permits subscription management. Require
+source access too. Never infer a grant from a token name, a single
+reachable agent or permission to chat. A token request must select an
+authorised inbox explicitly. No fallback to the assistant's inbox.
+
+### Token lifetime and identity
+
+Resolve a token-specific target from the live [token reference](ACCESS_TOKENS.md).
+Its principal must be the issuer. Keep the internal token id private and
+never use the bearer as an address. Rotating the bearer preserves the
+reference. Revoking and reissuing a token with the same name creates a
+different reference. The new token can be granted access to the existing
+envoy inbox, but cannot inherit the old token-specific inbox by name.
+
+If the remote client should **act as** the envoy across Covia, a token
+issued by the envoy under its own authority would do that. It changes
+attribution for every request and needs a deliberate provisioning decision.
+An inbox grant alone leaves attribution intact.
+
+A venue-local DID for a token could give a client without an envoy a
+uniform address. As an alias it adds a lookup and still needs a lifetime
+rule. As an acting principal it changes who owns work, appears in routes
+and can receive grants across Covia. Defer that change unless a client
+needs an identity in its own right. A bearer alone cannot establish
+which remote agent presented it.
 
 ## 3. Read, archive and poll
 
@@ -175,8 +209,8 @@ after verifying it against the job.
 
 ## Questions for review
 
-1. Should a token have its own inbox as proposed, or only grant access
-   to a principal's inbox?
+1. If an envoy archives a notice, should its remote client still see it
+   as outstanding? Should that client's progress survive token replacement?
 2. Is archive without reading useful, or should archiving imply read?
 3. Should retention ever override an open delivery, or should even one
    unarchived copy protect the event indefinitely?
