@@ -34,7 +34,7 @@ import covia.venue.server.VenueServer;
 
 /**
  * The surface an embedding application uses, exercised the way GetMine and
- * Brightside use it (venue/docs/EMBEDDING.md). A change that breaks one of
+ * Tau use it (venue/docs/EMBEDDING.md). A change that breaks one of
  * these calls fails here before it reaches an embedder.
  */
 @DurabilityTest
@@ -50,7 +50,7 @@ class EmbedderContractTest {
 	static final Path RECORD_PATH = CoviaPath.parse("embedder/record");
 	static final ACell RECORD = Maps.of("name", "embedded", "count", 3);
 
-	/** An embedder's own adapter, keeping per-user state as GetMine's and Brightside's do. */
+	/** An embedder's own adapter, keeping per-user state as GetMine's and Tau's do. */
 	static final class EmbedderAdapter extends AAdapter {
 		@Override public String getName() { return ADAPTER; }
 		@Override public String getDescription() { return "Embedder contract test"; }

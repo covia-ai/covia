@@ -1,7 +1,8 @@
 # Embedding a Venue
 
-For applications that run a Covia venue inside their own process, as GetMine
-and Brightside do. This is the supported embedder surface;
+For applications that run a Covia venue inside their own process. For a complete
+one to read, see [Tau](https://github.com/covia-ai/tau), an open-source personal
+agent for the desktop; GetMine embeds a venue too. This is the supported embedder surface;
 `EmbedderContractTest` and `RelayedMcpTest` exercise it, so a change that breaks
 it fails Covia's own build. Raw lattice paths and other internals can change between minor
 versions; use these entry points instead. An embedder calls these venue

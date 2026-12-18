@@ -85,7 +85,7 @@ Authority is raised above a base today by signing grants:
 | Holder | Where | How |
 |--------|-------|-----|
 | Embedder code, operator modules | In the process | `engine.venueContext()`, over the venue's own resources |
-| Brightside's gods (bridges, treasury) | In the process, as venue agents | A 300-second grant per call, signed and verified in the process (`VenueGrants`): for an operation a god runs, for a user asking a god, and for acting as a user |
+| [Tau](https://github.com/covia-ai/tau)'s specialist agents, its gods (bridges, treasury) | In the process, as venue agents | A 300-second grant per call, signed and verified in the process (`VenueGrants`): for an operation a god runs, for a user asking a god, and for acting as a user |
 | GetMine administrators | Outside | A one-hour administrative grant, issued on demand (`VenueGrantApi`) and presented over MCP or `X-Covia-Ucans`; privileged operations are catalogued in [ADMIN.md](ADMIN.md) |
 | Provisioning services, standing admin identities | Outside | A grant from `ucan:issue`, as deploy/README.md and CONFIG.md describe |
 
@@ -169,7 +169,7 @@ another allowance its holder holds still covers it.
   through activation, which is recorded like any other.
 - **Passing it on.** Once activated, the venue can issue grants and
   allowances over its users' resources, because the power is its own. For
-  example, it can give a Brightside god an allowance over one folder of one
+  example, it can give a Tau god an allowance over one folder of one
   user's workspace.
 - **Signing.** The venue signs as an owner's custodian only for identities
   whose keys it holds, and never authenticates as a self-sovereign user. COG-17
@@ -188,7 +188,7 @@ here contains it. What this design bounds is how far untrusted principals
 Elevation reaches them only as an allowance they hold, activated explicitly,
 within its ceiling.
 
-Under it, agents an embedder runs in the process (Brightside's gods, for
+Under it, agents an embedder runs in the process (Tau's gods, for
 one) hold allowances, and the embedder's code activates the privileges each
 call needs instead of signing grants to itself. Administrators and
 provisioning services outside the process hold allowances the venue issued.

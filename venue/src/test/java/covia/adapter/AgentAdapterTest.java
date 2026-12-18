@@ -549,7 +549,7 @@ public class AgentAdapterTest {
 	@Test
 	public void testAdmissionOdinShapeOperatorAgentAcceptsOneAssistant() {
 		// A venue-owned administrator that takes requests from exactly one user's
-		// assistant — the Brightside case in #447, without any bridge.
+		// assistant — the Tau case in #447, without any bridge.
 		AString assistant = covia.grid.Principals.agentDID(ALICE_DID, Strings.create("assistant"));
 		AString odin = createTaskAgentAs(engine.venueContext(), "odin-" + System.nanoTime(), Vectors.of(assistant));
 		assertTrue(odin.startsWith(engine.getDIDString() + "/g/"), odin.toString());

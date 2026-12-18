@@ -1821,7 +1821,7 @@ principal has none.
           "params": { "audience": "https://api.example" }
         }
       },
-      "returnTo": ["brightside://connected"],
+      "returnTo": ["tau://connected"],
       "pendingTtlSecs": 600
     }
   }

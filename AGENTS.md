@@ -107,11 +107,11 @@ See [BUILD.md](BUILD.md#development-and-qa) for promotion, acceptance and deploy
 - **CHANGELOG:** one short headline per change, optionally with `(#issue)`.
   List what operators and API users see (operations, abilities, config keys,
   REST, MCP and A2A behaviour, modules), never Java API changes.
-- **Naming embedders:** tracked files name only a public embedder, one that
-  has announced it uses Covia (GetMine) or is open source (Brightside), and
-  only as an example or as a user of a feature. A requirement is stated as
-  Covia's own, never as an embedder's need, and nothing says what an
-  embedder's project should do.
+- **Naming embedders:** [Tau](https://github.com/covia-ai/tau), our open-source
+  personal agent, is the exemplar of building on Covia: name and link it
+  wherever an example helps. Any other embedder is named only if it is public,
+  as GetMine is. A requirement is stated as Covia's own, never as an embedder's
+  need, and nothing says what an embedder's project should do.
 
 ### Adding a New Adapter
 

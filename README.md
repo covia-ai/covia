@@ -179,6 +179,19 @@ Operations are **self-describing** (JSON Schema in/out) and **discoverable**, so
 
 ---
 
+## Built with Covia: Tau
+
+[**Tau**](https://github.com/covia-ai/tau) is an open-source personal agent that
+runs on your own computer, under your own identity. It is a desktop app with a
+Covia venue inside, and shows what that gives an agent product: assistants with
+memory and skills, scoped access for tools such as Claude Code, decisions that
+wait for a person, and a record of every call that left the machine.
+
+Building an agent of your own? Read Tau's source beside
+[Embedding a Venue](venue/docs/EMBEDDING.md).
+
+---
+
 ## How it works
 
 ```
