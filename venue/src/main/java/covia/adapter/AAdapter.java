@@ -439,6 +439,16 @@ public abstract class AAdapter {
 	}
 
 	/**
+	 * Stop what this adapter runs for an agent, {@code <owner>:g:<id>}, after
+	 * the deletion of what it held for the agent has committed
+	 * ({@link #deleteAgentState}). Idempotent, since every deletion of the agent
+	 * calls it, and called on disabled adapters too.
+	 */
+	public void onAgentDeleted(AString agentDID) {
+		// Most adapters run nothing for an agent.
+	}
+
+	/**
 	 * Stop user-owned workers and release external resources after deletion commits.
 	 * Must be idempotent, including when runs overlap, as a repeated deletion or
 	 * the adapter's replacement can make them; failures retain a durable retry marker and bar account

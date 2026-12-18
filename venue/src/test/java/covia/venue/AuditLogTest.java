@@ -256,6 +256,29 @@ public class AuditLogTest {
 	}
 
 	@Test
+	public void aRefusedWebSocketIsARequestLikeAnyOther() throws Exception {
+		String venue = "audit-socket.example";
+		VenueServer server = VenueServer.launch(Maps.of(
+			Config.PORT, 0, Config.STORE, "memory", Config.HOSTNAME, venue,
+			Config.LOGGING, Maps.of(Config.ACCESS, true)), List.of(routes ->
+				routes.ws("/ws/mine", ws -> {}, covia.venue.server.VenueRouteFeature.AUTHENTICATED_IDENTITY)));
+		HttpResponse<String> refused;
+		try {
+			refused = TestHTTP.CLIENT.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/ws/mine"))
+				.header("Sec-WebSocket-Version", "13").build(), HttpResponse.BodyHandlers.ofString());
+			assertEquals(401, refused.statusCode());
+		} finally {
+			server.close(); // after which nothing is still being handled
+		}
+		String id = refused.headers().firstValue(RequestLog.HEADER).orElseThrow();
+		List<Map<String, String>> lines = events(RequestLog.LOGGER, venue).stream()
+			.filter(m -> id.equals(m.get(RequestLog.MDC_KEY))).toList();
+		assertEquals(1, lines.size(), "one line for the request");
+		assertEquals("/ws/mine", lines.get(0).get("path"));
+		assertEquals("401", lines.get(0).get("status"));
+	}
+
+	@Test
 	public void inboundRequestIdOnlyFromATrustedProxyAndOnlyWhenPlain() throws Exception {
 		VenueServer direct = launch("rid-direct.example", false);
 		try {

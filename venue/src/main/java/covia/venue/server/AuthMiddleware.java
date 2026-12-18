@@ -13,6 +13,7 @@ import convex.core.data.AVector;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.adapter.A2AAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
@@ -32,7 +33,9 @@ import covia.venue.auth.AuthResult;
 import covia.venue.auth.VenueAuthenticator;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
+import io.javalin.security.Roles;
 import io.javalin.security.RouteRole;
+import io.javalin.websocket.WsContext;
 
 /**
  * Middleware for extracting caller identity from JWT bearer tokens.
@@ -114,6 +117,7 @@ public class AuthMiddleware {
 			VenueAuthenticator authenticator) {
 		AuthMiddleware mw = new AuthMiddleware(engine, authenticator);
 		routes.beforeMatched(mw::extractMatchedIdentity);
+		WebSocketPolicy.before(routes, mw::extractMatchedIdentity);
 		return mw;
 	}
 
@@ -137,8 +141,11 @@ public class AuthMiddleware {
 			extractIdentity(ctx, true, null, true);
 			return;
 		}
-		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_API)
-				|| VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A)) {
+		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A)) {
+			extractIdentity(ctx, publicAccessEnabled, null, true, A2AAdapter.ACCESS_POINT);
+			return;
+		}
+		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_API)) {
 			extractIdentity(ctx, publicAccessEnabled, null, true);
 			return;
 		}
@@ -393,15 +400,33 @@ public class AuthMiddleware {
 	 */
 	public static RequestContext callerContext(Context ctx) {
 		if (ctx == null) return RequestContext.ANONYMOUS;
-		AString caller = getCallerDID(ctx);
+		return callerContext(getCallerDID(ctx), VenueAuthenticator.engineOf(ctx), getToken(ctx),
+			VenueAuthenticator.resultOf(ctx), ctx.routeRoles());
+	}
+
+	/**
+	 * As {@link #callerContext(Context)}, for a message on an open WebSocket.
+	 * The caller is whoever the request that opened it proved to be; that
+	 * credential is not checked again, and may have expired since. What the
+	 * caller may do is worked out now, so a handler asks for this each time it
+	 * acts and never keeps it.
+	 *
+	 * @param socket the socket's context
+	 * @return the caller's request context with its grant scope applied
+	 */
+	public static RequestContext callerContext(WsContext socket) {
+		Roles roles = socket.endpoint().metadata(Roles.class);
+		return callerContext(socket.attribute(CALLER_DID_ATTR), VenueAuthenticator.engineOf(socket),
+			socket.attribute(TOKEN_ATTR), VenueAuthenticator.resultOf(socket),
+			(roles == null) ? Set.of() : roles.getRoles());
+	}
+
+	private static RequestContext callerContext(AString caller, Engine engine, AMap<AString, ACell> token,
+			AuthResult result, Set<RouteRole> roles) {
 		if (caller == null) return RequestContext.ANONYMOUS;
-		Engine engine = VenueAuthenticator.engineOf(ctx);
 		if (engine == null) throw new ConfigurationException(NO_VENUE);
-		AMap<AString, ACell> token = getToken(ctx);
-		AuthResult result = VenueAuthenticator.resultOf(ctx);
 		AString credentialType = (token != null) ? ACCESS_TOKEN
 			: (result == null || result.credential() == null) ? null : result.credential().type();
-		Set<RouteRole> roles = ctx.routeRoles();
 		AString protocol = VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_MCP) ? MCP
 			: VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A) ? A2A : null;
 		return engine.requestContext(caller, token, HTTP, protocol, credentialType);

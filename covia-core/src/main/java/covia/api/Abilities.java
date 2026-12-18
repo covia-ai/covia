@@ -162,6 +162,13 @@ public final class Abilities {
 	public static final AString OUTBOUND_HTTP_DELETE = Strings.intern("outbound/http/delete");
 	public static final AString OUTBOUND_HTTP_HEAD = Strings.intern("outbound/http/head");
 	public static final AString OUTBOUND_HTTP_OPTIONS = Strings.intern("outbound/http/options");
+	/** Open a WebSocket to another server, and send on it. */
+	public static final AString OUTBOUND_WEBSOCKET = Strings.intern("outbound/websocket");
+
+	/** Open and close WebSockets the venue keeps ({@code x/websocket/<name>}). */
+	public static final AString WEBSOCKET_MANAGE = Strings.intern("websocket/manage");
+	/** Send a message on a WebSocket the venue keeps. */
+	public static final AString WEBSOCKET_SEND = Strings.intern("websocket/send");
 
 	/** The venue-relative MCP management resource guarded by {@link #MCP_MANAGE}:
 	 *  a delegation names it as {@code <venue DID>/v/mcp}. */

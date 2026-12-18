@@ -1,6 +1,5 @@
 package covia.adapter;
 
-import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -43,10 +42,7 @@ import covia.exception.ConfigurationException;
 import covia.exception.AuthException;
 import covia.exception.CapabilityDeniedException;
 import covia.exception.InvalidInputException;
-import covia.exception.NotFoundException;
 import covia.exception.ResponseException;
-import covia.exception.UnavailableException;
-import covia.exception.UnsupportedException;
 import covia.utils.HTTPURLs;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -432,10 +428,8 @@ public class HTTPAdapter extends AAdapter {
 
 	private String credentialValue(CredentialSource source, RequestContext ctx, String destination) {
 		String ref = source.reference();
-		String value = source.bearer() && ref.startsWith(TokenSource.PREFIX)
-			? connectionToken(ctx, ref.substring(TokenSource.PREFIX.length()), destination)
-			: resolveSecret(Strings.create(ref), ctx, source.bearer() ? "bearerSecret" : "secretHeaders", destination);
-		return source.bearer() ? "Bearer " + value : value;
+		return source.bearer() ? OutboundCredentials.bearer(engine, ctx, ref, destination)
+			: OutboundCredentials.secret(engine, ctx, ref, "secretHeaders", destination);
 	}
 
 	/** Re-authorise retained headers; URL-secret grants constrain the whole chain. */
@@ -747,21 +741,6 @@ public class HTTPAdapter extends AAdapter {
 		return (AMap<AString, ACell>) map;
 	}
 
-	/** {@code bearerSecret: "oauth/<provider>"} — a fresh access token for the caller's connected account,
-	 *  released for a request to {@code destination}. */
-	private String connectionToken(RequestContext ctx, String provider, String destination) {
-		TokenSource source = (engine != null) ? engine.findAdapter(TokenSource.class) : null;
-		if (source == null) {
-			throw new UnsupportedException("bearerSecret \"oauth/" + provider
-				+ "\" needs the oauth adapter, which is not registered on this venue");
-		}
-		try {
-			return source.accessToken(ctx, provider, destination);
-		} catch (IOException e) {
-			throw new UnavailableException("Could not obtain an access token for " + provider + ": " + e.getMessage(), e);
-		}
-	}
-
 	/** Inline URL credential placeholder: {s/NAME}, resolved to the stored secret. */
 	private static final Pattern URL_SECRET = Pattern.compile("\\{(s/[^}{]+)\\}");
 
@@ -845,13 +824,7 @@ public class HTTPAdapter extends AAdapter {
 		if (engine == null || ctx == null) {
 			throw new IllegalStateException(field + " requires engine and request context");
 		}
-		String resolved = engine.resolveSecret(reference.toString(), ctx, destination);
-		if (resolved == null) {
-			throw new NotFoundException("Cannot resolve " + field + " reference '"
-				+ reference + "'; store it with secret:set or pass an existing s/<name> reference",
-				reference.toString());
-		}
-		return resolved;
+		return OutboundCredentials.secret(engine, ctx, reference.toString(), field, destination);
 	}
 
 }

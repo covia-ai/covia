@@ -227,6 +227,43 @@ the path as sent. Register the filter with `beforeMatched` and read the matched
 route's roles, `ctx.routeRoles()`, as the venue's own admission does, or the
 path it was registered with, `ctx.endpoints().matchedHttpEndpoint().path`.
 
+### WebSocket routes
+
+A route added with `routes.ws(path, handler, roles…)` opts into the venue's
+policy with the same `VenueRouteFeature` marks as an HTTP one, and each applies
+to the request that opens the socket:
+
+```java
+routes.ws("/api/product/live", ws -> ws.onMessage(message -> {
+    RequestContext caller = AuthMiddleware.callerContext(message);
+    // act as caller
+}), ADMITTED_USER, RATE_LIMITED);
+```
+
+- `AUTHENTICATED_IDENTITY` and `ADMITTED_USER` refuse an opening without a
+  credential the venue accepts; `RATE_LIMITED` counts openings, not messages. A
+  refusal is an HTTP answer with the status and body an HTTP route would give,
+  and no socket opens.
+- `LATTICE_SYNC` does nothing on a socket, since no handler completes a request:
+  one that writes lattice state calls `engine.syncState()` itself.
+- Every WebSocket route, marked or not, refuses a page from a browser origin the
+  venue does not allow ([CONFIG.md](CONFIG.md#browser-origins-cors)). If you sign
+  people in by cookie on one, list your origins in `corsOrigins`: with `"*"`, any
+  page can open it as whoever is signed in.
+- The venue's checks run before a `wsBeforeUpgrade` handler of yours, which can
+  then refuse what they accept.
+
+Inside a handler, `AuthMiddleware.callerContext(message)` is who opened the
+socket, as `VenueAuthenticator.authenticatedIdentity(message)` and
+`authenticatedUser(message)` name them. The credential is checked once, when the
+socket opens, so a socket stays open after it expires. What the caller may do
+is worked out each time you call `callerContext`: ask for it for each message,
+and don't keep it. To end sockets sooner, close them yourself.
+
+When the venue closes, it closes the sockets still open with code 1001 before
+the server stops. One still opening at that moment may be dropped without a code,
+so a client treats a lost connection as it does a 1001.
+
 ## Adapters
 
 Register your own adapters with `engine.registerAdapter(adapter)` on a

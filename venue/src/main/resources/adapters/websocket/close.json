@@ -1,0 +1,33 @@
+{
+  "name": "WebSocket Close",
+  "description": "Closes a WebSocket and forgets it, with the messages it received. Needs websocket/manage on x/websocket/<name>.",
+  "dateCreated": "2026-12-18T00:00:00Z",
+  "operation": {
+    "adapter": "websocket:close",
+    "readOnly": false,
+    "input": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The socket's name in your namespace: [a-z0-9-]{1,64}"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "closed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

@@ -10,7 +10,8 @@ access point is an adapter that accepts tokens (`TokenAccessPoint`); its
 entry in the token, `access.<name>`, is read by that adapter alone and may
 narrow what the token's core allows, never widen it. The venue's MCP endpoint
 is the first access point: an MCP token is an access token accepted at MCP
-alone, whose entry lists the tools it offers.
+alone, whose entry lists the tools it offers. The venue's A2A endpoints are
+the second (`access.a2a: {}`), bounded by the token's core caps.
 
 The tokens are kept by the `token` adapter (`covia.adapter.token`), which
 other adapters use as their infrastructure. The `test` adapter is an access
