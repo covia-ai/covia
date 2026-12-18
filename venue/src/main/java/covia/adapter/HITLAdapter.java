@@ -408,7 +408,7 @@ public class HITLAdapter extends AAdapter {
 	}
 
 	private static AMap<AString, ACell> failed(AMap<AString, ACell> data, String error) {
-		return data.assoc(Fields.STATUS, Status.FAILED).assoc(Fields.ERROR, Strings.create(error)).dissoc(Fields.ERROR_CODE);
+		return Job.withFailure(data.assoc(Fields.STATUS, Status.FAILED), Maps.of(Fields.ERROR, error));
 	}
 
 	/** Fails a request job and ends the asking agent's wait in one transaction. */

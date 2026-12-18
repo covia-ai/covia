@@ -162,16 +162,16 @@ public class JobTest {
 		job.fail(new java.util.concurrent.CompletionException(declined));
 		Job restored = Job.create(job.getData());
 		assertEquals(ModelDeclinedException.CODE, restored.getErrorCode());
-		assertEquals(declined.failureDetails(), restored.getErrorDetails());
+		assertEquals(declined.failureInfo(), restored.getInfo());
 
-		// As another venue's job gives it: the code and details alone
+		// As another venue's job gives it: the code and info alone
 		ModelDeclinedException found = ModelDeclinedException.find(new JobFailedException(restored));
 		assertEquals("No answer", found.getMessage());
-		assertEquals(declined.failureDetails(), found.failureDetails());
+		assertEquals(declined.failureInfo(), found.failureInfo());
 		// In words of an operation's own
 		ModelDeclinedException reworded = ModelDeclinedException.find(new InvalidInputException("Not today", declined));
 		assertEquals("Not today", reworded.getMessage());
-		assertEquals(declined.failureDetails(), reworded.failureDetails());
+		assertEquals(declined.failureInfo(), reworded.failureInfo());
 		assertNull(ModelDeclinedException.find(new InvalidInputException("No answer")), "never read from the wording");
 		assertNull(ModelDeclinedException.find(new FaultException("Broken").initCause(declined)), "a fault is the code's own");
 
@@ -179,7 +179,34 @@ public class JobTest {
 		Job wrapper = Job.create(Maps.of(Fields.STATUS, Status.STARTED));
 		wrapper.fail(new JobFailedException(restored));
 		assertNull(wrapper.getErrorCode());
-		assertNull(wrapper.getErrorDetails());
+		assertNull(wrapper.getInfo());
+	}
+
+	@Test
+	public void errorCodeAndInfoAreEachOptional() {
+		AMap<AString, ACell> info = Maps.of("attempt", 2);
+		Job informed = Job.create(Maps.of(Fields.STATUS, Status.STARTED));
+		informed.fail(null, "Busy", info);
+		assertNull(informed.getErrorCode());
+		assertEquals(info, informed.getInfo(), "info needs no code");
+
+		// As an older venue records a failure, with some fields or none
+		Job plain = Job.create(Maps.of(Fields.STATUS, Status.FAILED, Fields.ERROR, "Broken"));
+		Job bare = Job.create(Maps.of(Fields.STATUS, Status.FAILED));
+		assertEquals("Broken", plain.getErrorMessage());
+		for (Job job : new Job[] {plain, bare}) {
+			JobFailedException failure = assertThrows(JobFailedException.class, job::getOutput);
+			assertEquals(job.getErrorMessage(), failure.getMessage());
+			assertNull(failure.getErrorCode());
+			assertNull(failure.getInfo());
+			assertNull(ModelDeclinedException.find(failure));
+		}
+		assertNull(Job.create(Maps.of(Fields.STATUS, Status.FAILED, Fields.INFO, "not a map")).getInfo());
+
+		// A record takes what its source has, and nothing is left of what it had
+		AMap<AString, ACell> started = Maps.of(Fields.STATUS, Status.STARTED);
+		assertEquals(informed.getData().dissoc(Fields.STATUS), Job.withFailure(Maps.empty(), informed.getData()));
+		assertEquals(started, Job.withFailure(Job.withFailure(started, informed.getData()), bare.getData()));
 	}
 
 	@Test

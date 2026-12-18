@@ -301,10 +301,10 @@ public class VenueJob extends Job {
 		return failIn(draft, null, message, null);
 	}
 
-	/** As {@link #failIn(VenueState, String)}, with a code and its details, as
+	/** As {@link #failIn(VenueState, String)}, with a code and info, as
 	 * {@link #fail(String, String, AMap)} records them. */
-	public Runnable failIn(VenueState draft, String code, String message, AMap<AString, ACell> details) {
-		return updateIn(draft, data -> failed(data, code, message, details));
+	public Runnable failIn(VenueState draft, String code, String message, AMap<AString, ACell> info) {
+		return updateIn(draft, data -> failed(data, code, message, info));
 	}
 
 	/**

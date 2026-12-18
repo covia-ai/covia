@@ -198,7 +198,7 @@ public class GridAdapter extends AAdapter {
 		AString localStatus = Status.PENDING.equals(status) ? Status.STARTED : status;
 		job.update(data -> {
 			AMap<AString, ACell> next = RemoteJobs.observed(data, status).assoc(Fields.STATUS, localStatus);
-			if (Job.isFinished(snapshot)) next = next.assoc(Fields.ERROR, snapshot.get(Fields.ERROR));
+			if (Job.isFinished(snapshot)) next = Job.withFailure(next, snapshot);
 			return next.equals(data) ? null : next;
 		});
 	}

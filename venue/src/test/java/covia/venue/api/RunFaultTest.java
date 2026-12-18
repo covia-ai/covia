@@ -18,11 +18,16 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.Maps;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.TestAdapter;
+import covia.api.Fields;
 import covia.exception.FaultException;
 import covia.exception.IntegrityException;
+import covia.exception.ModelDeclinedException;
 import covia.grid.Job;
 import covia.venue.TestLogs;
 import covia.venue.TestServer;
@@ -83,6 +88,22 @@ public class RunFaultTest {
 		List<ILoggingEvent> errors = List.copyOf(captured.list);
 		assertEquals(1, errors.size(), errors.toString());
 		assertEquals(IntegrityException.class.getName(), errors.get(0).getLoggerName());
+	}
+
+	/** A failed run says what its job recorded: its code and info when it has them, and neither member when not. */
+	@Test
+	public void aFailedRunCarriesItsJobsCodeAndInfo() throws Exception {
+		HttpResponse<String> declined = run("{\"operation\":\"" + OP + "\",\"input\":{\"model\":\"declined\"}}");
+		assertEquals(400, declined.statusCode(), declined.body());
+		ACell body = JSON.parse(declined.body());
+		assertEquals(ModelDeclinedException.CODE, RT.getIn(body, "errorCode").toString());
+		assertEquals(Maps.of("provider", "test", "model", "declined"), RT.getIn(body, "info"));
+		assertEquals(RT.getIn(body, "detail"), RT.getIn(body, "error"));
+
+		AMap<AString, ACell> plain = RT.ensureMap(JSON.parse(
+			run("{\"operation\":\"" + OP + "\",\"input\":{\"model\":\"content\"}}").body()));
+		assertFalse(plain.containsKey(Fields.ERROR_CODE));
+		assertFalse(plain.containsKey(Fields.INFO));
 	}
 
 	private static HttpResponse<String> run(String body) throws Exception {

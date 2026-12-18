@@ -246,13 +246,38 @@ public class A2ACodec {
 
 	/**
 	 * Build a TaskStatus from a Job data record. A working Task's status
-	 * carries the Job's progress as its message.
+	 * carries the Job's progress as its message, and that of a Task that ended
+	 * without completing carries why.
 	 */
 	public static TaskStatus toTaskStatus(AMap<AString, ACell> jobData) {
 		TaskState state = toTaskState(RT.ensureString(jobData.get(Fields.STATUS)));
 		OffsetDateTime ts = extractTimestamp(jobData);
-		Message progress = (state == TaskState.TASK_STATE_WORKING) ? progressMessage(jobData) : null;
-		return new TaskStatus(state, progress, ts);
+		Message message = switch (state) {
+			case TASK_STATE_WORKING -> progressMessage(jobData);
+			case TASK_STATE_FAILED, TASK_STATE_CANCELED, TASK_STATE_REJECTED -> reasonMessage(jobData);
+			default -> null;
+		};
+		return new TaskStatus(state, message, ts);
+	}
+
+	/** Why a Job did not complete, as an agent Message; null when its record gives no reason. */
+	private static Message reasonMessage(AMap<AString, ACell> jobData) {
+		ACell error = jobData.get(Fields.ERROR);
+		String reason = (error == null) ? "" : error.toString();
+		if (reason.isBlank()) return null;
+		return statusMessage(jobData, List.of(new TextPart(reason, null)), extractJobId(jobData).toHexString() + "-error");
+	}
+
+	/** What a Task's status says, as an agent Message of that Task. */
+	private static Message statusMessage(AMap<AString, ACell> jobData, List<Part<?>> parts, String messageId) {
+		String taskId = extractJobId(jobData).toHexString();
+		return Message.builder()
+				.role(Message.Role.ROLE_AGENT)
+				.parts(parts)
+				.messageId(messageId)
+				.contextId(extractContextId(jobData, taskId))
+				.taskId(taskId)
+				.build();
 	}
 
 	// ==================== Progress ====================
@@ -269,14 +294,7 @@ public class A2ACodec {
 		if (text != null) parts.add(new TextPart(text, null));
 		if (data != null) parts.add(new DataPart(JSON.json(data), null));
 		if (parts.isEmpty()) return null;
-		String taskId = extractJobId(jobData).toHexString();
-		return Message.builder()
-				.role(Message.Role.ROLE_AGENT)
-				.parts(parts)
-				.messageId(java.util.UUID.randomUUID().toString())
-				.contextId(extractContextId(jobData, taskId))
-				.taskId(taskId)
-				.build();
+		return statusMessage(jobData, parts, java.util.UUID.randomUUID().toString());
 	}
 
 	/**

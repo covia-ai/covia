@@ -58,7 +58,8 @@ Error codes are **optional and adapter-specific**. Ordinary `job.fail(message)`
 and `job.fail(exception)` produce no `errorCode`. An adapter may opt in with
 `job.fail("adapter:condition", message)`, or an exception type with a code of
 its own (`CoviaException.failureCode`), for a condition it explicitly defines
-and supports as a stable machine-readable contract. The human-readable `error`
+and supports as a stable machine-readable contract, and may add structured
+facts as `info`. The human-readable `error`
 remains available. There is no mandatory taxonomy or inference from prose;
 consumers must handle missing and unfamiliar codes as generic failures. See
 [JOBS.md](JOBS.md#optional-adapter-specific-error-codes) for the job surface

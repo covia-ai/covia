@@ -50,7 +50,7 @@ public class DeclinedInputTest {
 	private static final String REASON = "The stand-in declined";
 	private static final String[] RUNTIMES = {"llmagent", "goaltree"};
 	private static final AString AGENT = Strings.create("helper");
-	private static final AMap<AString, ACell> DETAILS = Maps.of(
+	private static final AMap<AString, ACell> INFO = Maps.of(
 		Fields.PROVIDER, "stand-in", Fields.MODEL, "stand-in-1", Fields.CATEGORY, "cyber");
 
 	/** Answers "read &lt;path&gt;" by calling its read tool, anything else with text, and declines {@link #TRIGGER}. */
@@ -172,7 +172,7 @@ public class DeclinedInputTest {
 	private static void assertDeclined(Job job) {
 		assertEquals(Status.FAILED, job.getStatus(), "a declined call has no answer");
 		assertEquals(ModelDeclinedException.CODE, job.getErrorCode(), job.getErrorMessage());
-		assertEquals(DETAILS, job.getErrorDetails());
+		assertEquals(INFO, job.getInfo());
 	}
 
 	/** The last call was answered, with {@code notices} notices where content was declined. */
@@ -203,7 +203,7 @@ public class DeclinedInputTest {
 		AVector<ACell> timeline = agent(owner).getTimeline();
 		ACell cycle = timeline.get(timeline.count() - 1);
 		assertEquals(Strings.create(ModelDeclinedException.CODE), RT.getIn(cycle, Fields.ERROR_CODE));
-		assertEquals(DETAILS, RT.getIn(cycle, Fields.ERROR_DETAILS));
+		assertEquals(INFO, RT.getIn(cycle, Fields.INFO));
 		assertEquals(2, PROVIDER.sent.get(owner.getUserDID()).size(), "a decline is not tried again");
 
 		Job next = chat(owner, session, "and now?");
@@ -239,7 +239,7 @@ public class DeclinedInputTest {
 		for (ACell entry : history(session, owner)) {
 			String role = String.valueOf(RT.getIn(entry, "role"));
 			if ("tool".equals(role)) {
-				assertEquals(DETAILS, RT.ensureMap(RT.getIn(entry, Fields.DECLINED)).dissoc(Fields.TS));
+				assertEquals(INFO, RT.ensureMap(RT.getIn(entry, Fields.DECLINED)).dissoc(Fields.TS));
 				assertTrue(text(entry).contains(TRIGGER), "the result is kept");
 			} else if ("user".equals(role)) {
 				assertNull(RT.getIn(entry, Fields.DECLINED), "the person's message was answered: " + entry);

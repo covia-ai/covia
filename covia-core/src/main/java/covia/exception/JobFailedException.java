@@ -36,8 +36,8 @@ public class JobFailedException extends CoviaException {
 		return job.getErrorCode();
 	}
 
-	/** What the Job recorded with its {@linkplain #getErrorCode code}, or null. */
-	public AMap<AString, ACell> getErrorDetails() {
-		return job.getErrorDetails();
+	/** The structured facts the Job recorded beside its error, or null when there are none. */
+	public AMap<AString, ACell> getInfo() {
+		return job.getInfo();
 	}
 }

@@ -1048,16 +1048,22 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		return new PollResult(task, raw);
 	}
 
+	/** A remote task that ended without completing, by its state; the remote's own reason follows when it gives one. */
+	public static final String REMOTE_TASK = "Remote task %s";
+
 	private void finishJobWithRemoteTask(Job job, Task remote, ACell rawTaskCell) {
 		AString coviaStatus = A2ACodec.fromTaskState(remote.status().state());
 		if (remote.status().state() == org.a2aproject.sdk.spec.TaskState.TASK_STATE_COMPLETED) {
 			job.completeWith(rawTaskCell, data -> RemoteJobs.observed(data, coviaStatus));
 		} else {
 			// Failed / cancelled / rejected — terminal non-success. Surface the
-			// remote state on the local Job with the task as output.
+			// remote state on the local Job with the task as output, and the
+			// reason the remote gives, if it gives one.
+			String reason = Job.progressMessage(A2ACodec.progressOf(remote.status().message()));
+			String error = REMOTE_TASK.formatted(coviaStatus) + ((reason == null) ? "" : ": " + reason);
 			job.update(current -> RemoteJobs.observed(current, coviaStatus)
 					.assoc(Fields.STATUS, coviaStatus)
-					.assoc(Fields.ERROR, Strings.create("Remote task " + coviaStatus))
+					.assoc(Fields.ERROR, Strings.create(error))
 					.assoc(Fields.OUTPUT, rawTaskCell));
 		}
 	}

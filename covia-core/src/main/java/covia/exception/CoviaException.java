@@ -31,8 +31,8 @@ public class CoviaException extends RuntimeException {
 		return null;
 	}
 
-	/** The {@code errorDetails} that go with {@link #failureCode}, or null for none. */
-	public AMap<AString, ACell> failureDetails() {
+	/** The {@code info} a Job failed with this exception records, or null for none. */
+	public AMap<AString, ACell> failureInfo() {
 		return null;
 	}
 

@@ -158,6 +158,17 @@ public class A2ACodecTest {
 	}
 
 	@Test
+	public void toTaskStatus_aTaskThatDidNotCompleteSaysWhy() {
+		for (AString status : new AString[] {Status.FAILED, Status.REJECTED, Status.CANCELLED}) {
+			Message message = A2ACodec.toTaskStatus(baseJobData(status).assoc(Fields.ERROR, Strings.create("No such file"))).message();
+			assertEquals("No such file", ((TextPart) message.parts().get(0)).text());
+			assertEquals(Message.Role.ROLE_AGENT, message.role());
+			assertEquals(jobId().toHexString(), message.taskId());
+			assertNull(A2ACodec.toTaskStatus(baseJobData(status)).message(), "a record that gives no reason has none to say");
+		}
+	}
+
+	@Test
 	public void toTaskStatus_noMessageWithoutProgressOrOnceFinished() {
 		assertNull(A2ACodec.toTaskStatus(baseJobData(Status.STARTED)).message());
 		AMap<AString, ACell> finished = baseJobData(Status.COMPLETE)

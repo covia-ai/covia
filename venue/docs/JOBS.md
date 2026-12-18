@@ -262,35 +262,41 @@ means "not measured", never zero.
 
 ### Optional adapter-specific error codes
 
-`error` remains the human-readable explanation. `errorCode` is an optional
+A failure is described by up to three fields, as COG-8 defines them. `error`
+is the human-readable explanation, complete on its own. `errorCode` is an optional
 string whose meaning is defined by the producing adapter, not a universal
 Covia error taxonomy. By default there is no code: `job.fail(message)` and
 `job.fail(exception)` leave it absent, and the framework never infers one from
 message wording. Adapters opt in with `job.fail(code, message)`, or by failing
 with an exception whose type defines its code (`CoviaException.failureCode`);
-use an adapter prefix to avoid collisions. `errorDetails` is an optional map of
-the structured facts that go with a code, which the code's producer defines; it
-is never present without one.
+use an adapter prefix to avoid collisions. `info` is an optional map of
+structured facts, which its producer defines: nothing a caller must know is
+only there. Adapters set it with `job.fail(code, message, info)` or an
+exception type's `CoviaException.failureInfo`, with or without a code.
 
 For example, the agent adapter supplies `agent:unknown-session` when chat,
 query or context rejects a supplied session that does not exist. A client that
 understands that specific contract can choose to start a fresh conversation.
 It also supplies `agent:suspended` for a request or chat to a suspended agent
 ([AGENT_LOOP.md](./AGENT_LOOP.md)). A model operation supplies
-`model:declined`, with `errorDetails: {provider, model, category}`, when the
+`model:declined`, with `info: {provider, model, category}`, when the
 model's provider declined to answer
 ([MODELS.md §5.3](./MODELS.md#53-inference-options-and-upstream-support)), and
 so do the agent task, chat, query or summary that made the call. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that
 basis.
 
-The code and details travel with the persisted job record and REST job snapshots.
-`getErrorCode()` and `getErrorDetails()`, on `Job` and `JobFailedException`,
-return them, or `null` when absent. Consumers must treat absent or unfamiliar codes as generic
+The code and info travel with the persisted job record and REST job snapshots,
+and a failed `/run` answers with them beside its `detail`.
+`getErrorCode()` and `getInfo()`, on `Job` and `JobFailedException`,
+return them, or `null` when absent. A record may hold any of the three fields or
+none, so a reader never relies on one being there. Consumers must treat absent or unfamiliar codes as generic
 failures and must not guess from the message. Codes do not change status,
 authorise retries, or automatically propagate through wrapper jobs: a job that
 fails because another failed (`JobFailedException`) does not take its code.
-Recovery remains the application's choice.
+A job that stands for one on another venue, having sent it there or waiting for
+its result, takes that job's three fields as they are (`Job.withFailure`), as a
+mirror does its call's. Recovery remains the application's choice.
 
 ## Job ids
 
@@ -363,8 +369,8 @@ observed id does not reveal the next.
 ### What an adapter adds
 
 A record may hold more than the fields COG-8 defines and the venue's own that
-the sections here describe (`adapter`, `parent`, `progress`, `history`,
-`errorCode`): an adapter adds what the callers of its operations are told.
+the sections here describe (`adapter`, `parent`, `progress`, `history`): an
+adapter adds what the callers of its operations are told.
 What it keeps only for itself goes in the job's entry
 ([The venue's job entries](#the-venues-job-entries)). The bundled adapters and
 the Claude Code module add these, among others an operation documents as its

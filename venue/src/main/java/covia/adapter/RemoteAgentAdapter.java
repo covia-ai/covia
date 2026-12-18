@@ -170,7 +170,7 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 				AMap<AString, ACell> next = observation(data, snapshot, status)
 					.assoc(Fields.STATUS, Status.PENDING.equals(status) ? Status.STARTED : status);
 				if (snapshot.containsKey(Fields.OUTPUT)) next = next.assoc(Fields.OUTPUT, snapshot.get(Fields.OUTPUT));
-				if (Job.isFinished(snapshot)) next = next.assoc(Fields.ERROR, snapshot.get(Fields.ERROR));
+				if (Job.isFinished(snapshot)) next = Job.withFailure(next, snapshot);
 				return next;
 			});
 			// The remote Job's progress, as it is there, replaces this Job's in its record.
