@@ -21,7 +21,7 @@ import covia.venue.RequestContext;
 /**
  * Child-process entry point for {@link KubernetesModuleIT}: boots a venue
  * with only covia.jar on the classpath, loads the shaded module, and applies,
- * lists and reads an object on {@link FakeKubernetes}, proving the module's
+ * lists and reads an object on {@link FakeKubernetes} and reviews the cluster, proving the module's
  * Kubernetes client works from inside the module class loader.
  */
 public final class KubernetesModuleSmokeMain {
@@ -58,6 +58,17 @@ public final class KubernetesModuleSmokeMain {
 			}
 			ACell listed = run(engine, user, "v/ops/kubernetes/list", Maps.of("kind", "configmaps"));
 			if (!listed.toString().contains("smoke")) throw new AssertionError("Bad list result: " + listed);
+			fake.put("""
+				{"apiVersion":"v1","kind":"Node","metadata":{"name":"node-1"},"spec":{"unschedulable":true},
+				 "status":{"conditions":[{"type":"Ready","status":"True"}],"allocatable":{"cpu":"2","memory":"4Gi"}}}""");
+			ACell overview = run(engine, user, "v/ops/kubernetes/overview", Maps.empty());
+			if (!"1".equals(String.valueOf(RT.getIn(overview, Strings.create("nodes"), Strings.create("cordoned"))))) {
+				throw new AssertionError("Bad overview result: " + overview);
+			}
+			ACell health = run(engine, user, "v/ops/kubernetes/health", Maps.empty());
+			if (!String.valueOf(RT.getIn(health, Strings.create("problems"))).contains("node-1")) {
+				throw new AssertionError("Bad health result: " + health);
+			}
 			System.out.println("KUBERNETES_MODULE_SMOKE_OK");
 		} finally {
 			if (engine != null) engine.close();

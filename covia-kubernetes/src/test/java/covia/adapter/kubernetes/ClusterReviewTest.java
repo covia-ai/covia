@@ -51,7 +51,7 @@ class ClusterReviewTest {
 	private static final RequestContext OWNER_CTX = RequestContext.of(OWNER);
 	private static final RequestContext OTHER_CTX = RequestContext.of(OTHER);
 	/** More pods in one namespace than one page of a list holds. */
-	private static final int CROWD = Survey.PAGE + 1;
+	private static final int CROWD = KubeClient.PAGE + 1;
 
 	@TempDir static Path dir;
 	private static FakeKubernetes fake;
@@ -191,7 +191,7 @@ class ClusterReviewTest {
 			if ("crowd".equals(row.get(0).toString())) crowd = row;
 		}
 		assertEquals(CVMLong.create(CROWD), crowd.get(pods), "every page of the pod list was read");
-		assertTrue(fake.requests().stream().anyMatch(r -> r.startsWith("GET /api/v1/pods?") && r.contains("continue=" + Survey.PAGE)));
+		assertTrue(fake.requests().stream().anyMatch(r -> r.startsWith("GET /api/v1/pods?") && r.contains("continue=" + KubeClient.PAGE)));
 	}
 
 	@Test
@@ -237,6 +237,52 @@ class ClusterReviewTest {
 			}
 		}
 		assertTrue(nodes, unchecked.toString());
+	}
+
+	@Test
+	void aGrantOnOneNamespaceIsEnoughForACallThatNamesIt() {
+		RequestContext kitchen = OWNER_CTX.withCaps(Vectors.of(
+			Capability.create(Abilities.OUTBOUND, Abilities.OUTBOUND_HTTP),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/kitchen"), KubernetesAdapter.ABILITY_READ),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/kitchen"), KubernetesAdapter.ABILITY_WRITE)));
+		assertEquals("kitchen", str(adapter.health(kitchen, in("cluster", "ops", "namespace", "kitchen")), "namespace"));
+		assertEquals("1", str(adapter.list(kitchen, in("cluster", "ops", "kind", "pods", "namespace", "kitchen")), "count"));
+		ACell applied = adapter.apply(kitchen, in("cluster", "ops", "manifest", """
+			apiVersion: v1
+			kind: ConfigMap
+			metadata:
+			  name: menu
+			  namespace: kitchen
+			"""));
+		assertTrue(str(applied, "applied").contains("menu"), applied.toString());
+		assertThrows(AuthException.class, () -> adapter.list(kitchen, in("cluster", "ops", "kind", "pods", "namespace", "shop")));
+	}
+
+	@Test
+	void aListAcrossNamespacesReadsThoseTheCallerMayRead() {
+		RequestContext twoNamespaces = OWNER_CTX.withCaps(Vectors.of(
+			Capability.create(Abilities.OUTBOUND, Abilities.OUTBOUND_HTTP),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/shop"), KubernetesAdapter.ABILITY_READ),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/kitchen"), KubernetesAdapter.ABILITY_READ)));
+		ACell result = adapter.list(twoNamespaces, in("cluster", "ops", "kind", "pods", "allNamespaces", true));
+		assertEquals(Vectors.of(Strings.create("kitchen"), Strings.create("shop")), RT.getIn(result, KubeFields.NAMESPACES));
+		assertEquals("2", str(result, "count"));
+	}
+
+	@Test
+	void aListOfSeveralNamespacesNamesThoseWithMoreItems() {
+		RequestContext twoNamespaces = OWNER_CTX.withCaps(Vectors.of(
+			Capability.create(Abilities.OUTBOUND, Abilities.OUTBOUND_HTTP),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/crowd"), KubernetesAdapter.ABILITY_READ),
+			Capability.create(Strings.create(OWNER + "/kubernetes/ops/shop"), KubernetesAdapter.ABILITY_READ)));
+		AMap<AString, ACell> query = in("cluster", "ops", "kind", "pods", "allNamespaces", true, "limit", 2);
+		ACell result = adapter.list(twoNamespaces, query);
+		assertEquals("3", str(result, "count"), "two of the crowd and the one in shop");
+		assertEquals(KubernetesAdapter.NOTE_MORE_IN.formatted("crowd"), str(result, "note"));
+		assertNull(RT.getIn(result, KubeFields.CONTINUE), "no one token continues several lists");
+		InvalidInputException refused = assertThrows(InvalidInputException.class,
+			() -> adapter.list(twoNamespaces, query.assoc(KubeFields.CONTINUE, Strings.create("2"))));
+		assertEquals(KubernetesAdapter.CONTINUE_ONE.formatted(List.of("crowd", "shop")), refused.getMessage());
 	}
 
 	@Test

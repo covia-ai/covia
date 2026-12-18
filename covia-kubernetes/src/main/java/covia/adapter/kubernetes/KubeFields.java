@@ -115,6 +115,8 @@ final class KubeFields {
 	static final AString ROLES = Strings.intern("roles");
 	static final AString CPU = Strings.intern("cpu");
 	static final AString MEMORY = Strings.intern("memory");
+	static final AString CPU_REQUESTED = Strings.intern("cpuRequested");
+	static final AString MEMORY_REQUESTED = Strings.intern("memoryRequested");
 	static final AString KUBELET_VERSIONS = Strings.intern("kubeletVersions");
 	static final AString EXTENSIONS = Strings.intern("extensions");
 	static final AString GROUP = Strings.intern("group");

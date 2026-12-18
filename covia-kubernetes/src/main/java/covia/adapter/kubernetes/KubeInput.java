@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -138,6 +140,31 @@ final class KubeInput {
 	boolean flag(String key) {
 		Boolean b = bool(key);
 		return b != null && b;
+	}
+
+	/** Whether the call asks for every namespace: by flag, or by naming {@code all} or {@code *}. */
+	boolean everyNamespace() {
+		String ns = string("namespace");
+		return flag("allNamespaces") || "*".equals(ns) || "all".equalsIgnoreCase(ns);
+	}
+
+	private static final Pattern DURATION = Pattern.compile("(\\d{1,9})\\s*([smhd]?)");
+
+	/** An optional length of time, as a number of seconds or a duration such as {@code 10m}, within bounds; else refused with {@code refusal}. */
+	Long seconds(String key, String refusal, long min, long max) {
+		ACell v = raw(key);
+		if (v == null) return null;
+		String text = v instanceof CVMLong || v instanceof AString ? v.toString().trim().toLowerCase(Locale.ROOT) : "";
+		Matcher m = DURATION.matcher(text);
+		if (!m.matches()) throw new InvalidInputException(refusal);
+		long seconds = Long.parseLong(m.group(1)) * switch (m.group(2)) {
+			case "m" -> 60;
+			case "h" -> 3600;
+			case "d" -> 86400;
+			default -> 1;
+		};
+		if (seconds < min || seconds > max) throw new InvalidInputException(refusal);
+		return seconds;
 	}
 
 	/** An optional whole number within bounds; numeric text is taken too. */

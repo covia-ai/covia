@@ -1,5 +1,8 @@
 package covia.adapter.kubernetes;
 
+import static covia.adapter.kubernetes.KubeObject.list;
+import static covia.adapter.kubernetes.KubeObject.str;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -11,7 +14,8 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import convex.core.data.ACell;
-import convex.core.data.AVector;
+import convex.core.data.AMap;
+import convex.core.data.AString;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.AAdapter;
@@ -90,6 +94,8 @@ final class KubeClient implements AutoCloseable {
 	/** How long discovered kinds are trusted before an unknown kind triggers a fresh discovery. */
 	static final long CATALOG_FRESH_MILLIS = 30_000;
 	static final long CATALOG_MAX_AGE_MILLIS = 300_000;
+	/** Objects asked for in one page of a list read whole. */
+	static final int PAGE = 500;
 	/** Longest message from the cluster quoted in a failure. */
 	static final int MAX_QUOTED = 1500;
 
@@ -284,6 +290,23 @@ final class KubeClient implements AutoCloseable {
 		return json(send(ctx, "GET", path, query, null, null, accept == null ? JSON_TYPE : accept, action), action);
 	}
 
+	/** The objects of {@code type} in {@code namespace}, or everywhere when null, page by page, up to {@code max} of them. */
+	List<AMap<AString, ACell>> listAll(RequestContext ctx, ResourceType type, String namespace, String fieldSelector,
+			String accept, int max) {
+		List<AMap<AString, ACell>> items = new ArrayList<>();
+		String next = null;
+		do {
+			ACell page = getJson(ctx, type.collectionPath(namespace), query("fieldSelector", fieldSelector,
+				"limit", Integer.toString(PAGE), "continue", next), accept, "list " + type.allIn(namespace));
+			for (ACell cell : list(page, "items")) {
+				AMap<AString, ACell> item = RT.castMap(cell);
+				if (item != null && items.size() < max) items.add(item);
+			}
+			next = str(page, "metadata", "continue");
+		} while (next != null && items.size() < max);
+		return items;
+	}
+
 	ACell json(Answer answer, String action) {
 		try {
 			return JSON.parse(answer.text());
@@ -323,13 +346,12 @@ final class KubeClient implements AutoCloseable {
 		String message;
 		try {
 			ACell status = JSON.parse(body);
-			message = Manifests.str(RT.getIn(status, KubeFields.MESSAGE));
-			AVector<ACell> causes = RT.ensureVector(RT.getIn(status, KubeFields.DETAILS, KubeFields.CAUSES));
-			if (message == null && causes != null && causes.count() > 0) {
+			message = str(status, "message");
+			if (message == null) {
 				List<String> parts = new ArrayList<>();
-				for (long i = 0; i < causes.count(); i++) {
-					String field = Manifests.str(RT.getIn(causes.get(i), KubeFields.FIELD));
-					String m = Manifests.str(RT.getIn(causes.get(i), KubeFields.MESSAGE));
+				for (ACell cause : list(status, "details", "causes")) {
+					String field = str(cause, "field");
+					String m = str(cause, "message");
 					if (m != null) parts.add(field == null ? m : field + ": " + m);
 				}
 				message = String.join("; ", parts);
@@ -337,7 +359,7 @@ final class KubeClient implements AutoCloseable {
 		} catch (RuntimeException notJson) {
 			message = body.strip();
 		}
-		if (message == null || message.isBlank()) return "";
+		if (message.isBlank()) return "";
 		if (message.length() > MAX_QUOTED) message = message.substring(0, MAX_QUOTED) + "…";
 		return SAYS.formatted(message);
 	}
@@ -350,32 +372,37 @@ final class KubeClient implements AutoCloseable {
 		long age = System.currentTimeMillis() - catalogLoadedAt;
 		if (!refresh && c != null && age < CATALOG_MAX_AGE_MILLIS) return c;
 		String action = "list the kinds it serves";
+		record Group(String name, String version) {}
+		List<Group> groups = new ArrayList<>();
+		groups.add(new Group("", "v1"));
+		for (ACell g : list(getJson(ctx, "/apis", null, null, action), "groups")) {
+			String version = str(g, "preferredVersion", "version");
+			for (ACell v : list(g, "versions")) if (version == null) version = str(v, "version");
+			if (str(g, "name") != null && version != null) groups.add(new Group(str(g, "name"), version));
+		}
+		List<Supplier<ACell>> reads = new ArrayList<>();
+		for (Group g : groups) reads.add(() -> kindsIn(ctx, g.name(), g.version(), action));
+		List<ACell> found = Reads.all(reads);
 		List<ResourceType> types = new ArrayList<>();
-		ResourceCatalog.addDiscovered(types, "", "v1", getJson(ctx, "/api/v1", null, null, action));
-		ACell groups = getJson(ctx, "/apis", null, null, action);
-		AVector<ACell> list = RT.ensureVector(RT.getIn(groups, KubeFields.GROUPS));
-		if (list != null) for (long i = 0; i < list.count(); i++) {
-			ACell g = list.get(i);
-			String group = Manifests.str(RT.getIn(g, KubeFields.NAME));
-			String version = Manifests.str(RT.getIn(g, KubeFields.PREFERRED_VERSION, KubeFields.VERSION));
-			if (version == null) {
-				AVector<ACell> versions = RT.ensureVector(RT.getIn(g, KubeFields.VERSIONS));
-				if (versions != null && versions.count() > 0) version = Manifests.str(RT.getIn(versions.get(0), KubeFields.VERSION));
-			}
-			if (group == null || version == null) continue;
-			try {
-				ResourceCatalog.addDiscovered(types, group, version,
-					getJson(ctx, "/apis/" + group + "/" + version, null, null, action));
-			} catch (UnavailableException | ResponseException | NotFoundException e) {
-				// An aggregated API whose backing service is down: its kinds are left out.
-				// A cluster that cannot be reached at all fails the discovery.
-				if (e.getCause() instanceof IOException) throw e;
-			}
+		for (int i = 0; i < groups.size(); i++) {
+			ResourceCatalog.addDiscovered(types, groups.get(i).name(), groups.get(i).version(), found.get(i));
 		}
 		c = new ResourceCatalog(types);
 		catalog = c;
 		catalogLoadedAt = System.currentTimeMillis();
 		return c;
+	}
+
+	/** One group's discovery document; null for an aggregated API whose backing service is down, so its kinds are left out. */
+	private ACell kindsIn(RequestContext ctx, String group, String version, String action) {
+		if (group.isEmpty()) return getJson(ctx, "/api/" + version, null, null, action);
+		try {
+			return getJson(ctx, "/apis/" + group + "/" + version, null, null, action);
+		} catch (UnavailableException | ResponseException | NotFoundException e) {
+			// A cluster that cannot be reached at all fails the discovery
+			if (e.getCause() instanceof IOException) throw e;
+			return null;
+		}
 	}
 
 	/** The kind {@code kind} names, rediscovering once when it is unknown and the catalog is not fresh. */
@@ -392,7 +419,7 @@ final class KubeClient implements AutoCloseable {
 
 	/** The server's version, such as {@code v1.35.2}. */
 	String version(RequestContext ctx) {
-		return Manifests.str(RT.getIn(getJson(ctx, "/version", null, null, "report its version"), KubeFields.GIT_VERSION));
+		return str(getJson(ctx, "/version", null, null, "report its version"), "gitVersion");
 	}
 
 	static List<Pair> query(String... nameValues) {

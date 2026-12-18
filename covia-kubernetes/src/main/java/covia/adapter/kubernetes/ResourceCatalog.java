@@ -1,5 +1,10 @@
 package covia.adapter.kubernetes;
 
+import static covia.adapter.kubernetes.KubeObject.isTrue;
+import static covia.adapter.kubernetes.KubeObject.list;
+import static covia.adapter.kubernetes.KubeObject.str;
+import static covia.adapter.kubernetes.KubeObject.strings;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -9,11 +14,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import convex.core.data.ACell;
-import convex.core.data.AString;
 import convex.core.data.AVector;
-import convex.core.data.Strings;
-import convex.core.data.prim.CVMBool;
-import convex.core.lang.RT;
 import covia.exception.InvalidInputException;
 
 /**
@@ -25,12 +26,6 @@ import covia.exception.InvalidInputException;
  */
 final class ResourceCatalog {
 
-	static final AString K_RESOURCES = Strings.intern("resources");
-	static final AString K_NAME = Strings.intern("name");
-	static final AString K_KIND = Strings.intern("kind");
-	static final AString K_NAMESPACED = Strings.intern("namespaced");
-	static final AString K_SINGULAR = Strings.intern("singularName");
-	static final AString K_SHORT_NAMES = Strings.intern("shortNames");
 	/** The discovery name of a kind's scale subresource, after its resource name. */
 	static final String SCALE_SUFFIX = "/scale";
 
@@ -59,33 +54,20 @@ final class ResourceCatalog {
 	 * {@code pods/log} but noting which kinds have a {@code scale} one.
 	 */
 	static void addDiscovered(List<ResourceType> out, String group, String version, ACell resourceList) {
-		AVector<ACell> resources = RT.ensureVector(RT.getIn(resourceList, K_RESOURCES));
-		if (resources == null) return;
+		AVector<ACell> resources = list(resourceList, "resources");
 		Set<String> scalable = new HashSet<>();
-		for (long i = 0; i < resources.count(); i++) {
-			String name = str(RT.getIn(resources.get(i), K_NAME));
+		for (ACell r : resources) {
+			String name = str(r, "name");
 			if (name != null && name.endsWith(SCALE_SUFFIX)) scalable.add(name.substring(0, name.length() - SCALE_SUFFIX.length()));
 		}
-		for (long i = 0; i < resources.count(); i++) {
-			ACell r = resources.get(i);
-			String name = str(RT.getIn(r, K_NAME));
-			String kind = str(RT.getIn(r, K_KIND));
+		for (ACell r : resources) {
+			String name = str(r, "name");
+			String kind = str(r, "kind");
 			if (name == null || kind == null || name.contains("/")) continue;
-			List<String> shortNames = new ArrayList<>();
-			AVector<ACell> sn = RT.ensureVector(RT.getIn(r, K_SHORT_NAMES));
-			if (sn != null) for (long j = 0; j < sn.count(); j++) {
-				String s = str(sn.get(j));
-				if (s != null) shortNames.add(s);
-			}
-			String singular = str(RT.getIn(r, K_SINGULAR));
-			boolean namespaced = RT.getIn(r, K_NAMESPACED) instanceof CVMBool b && b.booleanValue();
+			String singular = str(r, "singularName");
 			out.add(new ResourceType(group, version, kind, name, singular == null ? "" : singular,
-				List.copyOf(shortNames), namespaced, scalable.contains(name)));
+				List.copyOf(strings(r, "shortNames")), isTrue(r, "namespaced"), scalable.contains(name)));
 		}
-	}
-
-	private static String str(ACell cell) {
-		return cell instanceof AString s && !s.isEmpty() ? s.toString() : null;
 	}
 
 	/**

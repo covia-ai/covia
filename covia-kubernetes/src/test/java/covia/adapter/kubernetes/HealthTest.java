@@ -46,7 +46,7 @@ class HealthTest {
 		}
 		Set<String> covered = new HashSet<>();
 		for (Survey.Part p : Survey.PARTS) if (!unread.contains(p)) covered.add(p.kind() + "/");
-		return new Survey(Survey.Scope.cluster(), byKind, covered, List.of());
+		return new Survey(Scope.cluster(), byKind, covered, List.of());
 	}
 
 	private static Report judge(String... objects) {
@@ -196,6 +196,28 @@ class HealthTest {
 	}
 
 	@Test
+	void podsThatCannotRunAreSaidToBeSoWhileEnoughOthersServe() {
+		Finding f = only(judge(deployment("web", 1, 1, 1), replicaSet("web-5d8f", "web"),
+			pod("web-5d8f-a", "ReplicaSet", "web-5d8f", READY),
+			pod("web-5d8f-b", "ReplicaSet", "web-5d8f", crashLooping())));
+		assertEquals(Level.PROBLEM, f.level());
+		assertEquals(Health.PODS_CANNOT_RUN, f.problem());
+	}
+
+	@Test
+	void aFailedJobIsAProblemUntilItsCronJobSucceedsAgain() {
+		String cron = """
+			{"kind":"CronJob","metadata":{"name":"nightly","namespace":"shop"},"status":{"lastSuccessfulTime":"%s"}}""";
+		String failed = """
+			{"kind":"Job","metadata":{"name":"nightly-1","namespace":"shop",
+			 "ownerReferences":[{"kind":"CronJob","name":"nightly","controller":true}]},
+			 "status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","lastTransitionTime":"%s"}]}}"""
+			.formatted(ago(2 * HOUR));
+		assertEquals("Job", only(judge(cron.formatted(ago(3 * HOUR)), failed)).kind(), "it last succeeded before this failure");
+		assertTrue(judge(cron.formatted(ago(HOUR)), failed).findings().isEmpty(), "a later run succeeded");
+	}
+
+	@Test
 	void aPodOfItsOwnIsJudgedOnItsOwn() {
 		Finding evicted = only(judge(pod("lone", null, null,
 			"{\"phase\":\"Failed\",\"reason\":\"Evicted\",\"message\":\"The node was low on resource: memory.\"}")));
@@ -267,6 +289,46 @@ class HealthTest {
 	}
 
 	@Test
+	void aServiceWhoseWorkloadIsScaledToNothingNamesIt() {
+		Finding f = only(judge("""
+			{"kind":"Deployment","metadata":{"name":"web","namespace":"shop","generation":1},
+			 "spec":{"replicas":0,"template":{"metadata":{"labels":{"app":"api","tier":"front"}}}},"status":{"observedGeneration":1}}""", """
+			{"kind":"Service","metadata":{"name":"api","namespace":"shop"},"spec":{"selector":{"app":"api"}}}"""));
+		assertEquals(Level.PROBLEM, f.level());
+		assertEquals(Health.SCALED_TO_NOTHING.formatted("Deployment web"), f.problem());
+	}
+
+	@Test
+	void aServicePortNoContainerHasIsAProblemThoughItsPodsAreReady() {
+		// Kubernetes lists such pods as ready endpoints, in a slice without ports
+		String svc = """
+			{"kind":"Service","metadata":{"name":"api","namespace":"shop"},
+			 "spec":{"selector":{"app":"api"},"ports":[{"port":80,"targetPort":"http"}]}}""";
+		String slice = """
+			{"kind":"EndpointSlice","metadata":{"name":"api-x","namespace":"shop","labels":{"kubernetes.io/service-name":"api"}},
+			 "endpoints":[{"addresses":["10.0.0.9"],"conditions":{"ready":true}}],"ports":%s}""";
+		String pod = """
+			{"kind":"Pod","metadata":{"name":"api-1","namespace":"shop","labels":{"app":"api"},"creationTimestamp":"%s"},"status":%s}"""
+			.formatted(ago(HOUR), READY);
+		Finding f = only(judge(svc, slice.formatted("[]"), pod));
+		assertEquals(Level.PROBLEM, f.level());
+		assertEquals(Health.NO_SUCH_PORT.formatted("app=api", "http"), f.problem());
+		assertTrue(judge(svc, slice.formatted("[{\"name\":\"\",\"port\":8080}]"), pod).findings().isEmpty());
+	}
+
+	@Test
+	void readyPodsThatAreNotYetEndpointsAreNotCalledUnready() {
+		String svc = "{\"kind\":\"Service\",\"metadata\":{\"name\":\"api\",\"namespace\":\"shop\"},\"spec\":{\"selector\":{\"app\":\"api\"}}}";
+		String pod = """
+			{"kind":"Pod","metadata":{"name":"api-1","namespace":"shop","labels":{"app":"api"},"creationTimestamp":"%s"},
+			 "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True","lastTransitionTime":"%s"}],
+			  "containerStatuses":[{"name":"app","ready":true,"state":{"running":{}}}]}}""".formatted(ago(HOUR), ago(5));
+		Finding f = only(judge(svc, pod));
+		assertEquals(Level.IN_PROGRESS, f.level(), "its controller is about to add it");
+		assertEquals(Health.NOT_ENDPOINTS.formatted(1, "app=api"), f.problem());
+	}
+
+	@Test
 	void aNodeNotReadyUnderPressureOrCordonedIsOneProblem() {
 		Finding f = only(judge("""
 			{"kind":"Node","metadata":{"name":"node-2"},"spec":{"unschedulable":true},
@@ -304,6 +366,22 @@ class HealthTest {
 	}
 
 	@Test
+	void aLongListOfProblemsIsCutAndSaysHowManyThereAre() {
+		String[] nodes = new String[Health.MAX_FINDINGS + 3];
+		for (int i = 0; i < nodes.length; i++) {
+			nodes[i] = "{\"kind\":\"Node\",\"metadata\":{\"name\":\"node-" + i + "\"},\"spec\":{\"unschedulable\":true},"
+				+ "\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}";
+		}
+		Survey survey = survey(Set.of(), nodes);
+		Report report = Health.judge(survey, NOW, HOUR);
+		assertEquals(nodes.length, report.at(Level.PROBLEM).size(), "all are counted");
+		AMap<AString, ACell> result = Health.render(survey, report);
+		assertEquals(Health.MAX_FINDINGS, RT.ensureVector(result.get(KubeFields.PROBLEMS)).count());
+		assertEquals(Health.NOTE_MORE_FINDINGS.formatted(Health.MAX_FINDINGS, nodes.length, "problems").strip(),
+			result.get(KubeFields.NOTE).toString());
+	}
+
+	@Test
 	void aHealthyClusterHasNoFindingsAndSaysWhatItChecked() {
 		Report r = judge(deployment("web", 1, 1, 1), replicaSet("web-5d8f", "web"), pod("web-5d8f-a", "ReplicaSet", "web-5d8f", READY),
 			"{\"kind\":\"Node\",\"metadata\":{\"name\":\"node-1\"},\"status\":{\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\"}]}}");
@@ -311,6 +389,12 @@ class HealthTest {
 		assertEquals(1L, r.checked().get(KubeFields.WORKLOADS));
 		assertEquals(1L, r.checked().get(KubeFields.PODS));
 		assertEquals(1L, r.checked().get(KubeFields.NODES));
+	}
+
+	@Test
+	void onlyWhatWasReadIsSaidToBeChecked() {
+		Report r = Health.judge(survey(Set.of(Survey.NODES, Survey.JOBS)), NOW, HOUR);
+		assertEquals(Set.of(KubeFields.WORKLOADS, KubeFields.PODS, KubeFields.CLAIMS, KubeFields.SERVICES), r.checked().keySet());
 	}
 
 	@Test

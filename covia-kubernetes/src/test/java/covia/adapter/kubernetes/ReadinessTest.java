@@ -75,6 +75,18 @@ class ReadinessTest {
 			+ "\"desiredNumberScheduled\":3,\"updatedNumberScheduled\":2,\"numberAvailable\":3}}"));
 		assertEquals(State.MET, ready(DAEMON_SET, "{" + meta + ",\"status\":{\"observedGeneration\":1,"
 			+ "\"desiredNumberScheduled\":3,\"updatedNumberScheduled\":3,\"numberAvailable\":3}}"));
+		assertEquals(State.MET, ready(DAEMON_SET, "{" + meta + ",\"spec\":{\"updateStrategy\":{\"type\":\"OnDelete\"}},"
+			+ "\"status\":{\"observedGeneration\":1,\"desiredNumberScheduled\":3,\"updatedNumberScheduled\":1,\"numberAvailable\":3}}"),
+			"its pods are updated only as someone deletes them");
+	}
+
+	@Test
+	void aPausedRolloutSaysItIsPaused() {
+		String json = "{\"metadata\":{\"generation\":1},\"spec\":{\"replicas\":3,\"paused\":true},\"status\":{\"observedGeneration\":1,"
+			+ "\"replicas\":3,\"updatedReplicas\":1,\"availableReplicas\":3}}";
+		Readiness.Verdict v = Readiness.judge(Goal.READY, DEPLOYMENT, JSON.parse(json));
+		assertEquals(State.WAITING, v.state());
+		assertTrue(v.detail().endsWith(Readiness.PAUSED), v.detail());
 	}
 
 	@Test
@@ -139,5 +151,10 @@ class ReadinessTest {
 			{"status":{"phase":"Pending","initContainerStatuses":[{"name":"migrate","ready":false,"state":{"running":{}}}],
 			 "containerStatuses":[{"name":"app","ready":false,"state":{"waiting":{"reason":"PodInitializing"}}}]}}"""));
 		assertTrue(init.contains("migrate"), "an unfinished init container explains the rest: " + init);
+		// A readiness gate, or a node that stopped answering, makes a pod unready while its containers stay ready
+		String gated = Readiness.podProblem(JSON.parse("""
+			{"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False","reason":"ReadinessGatesNotReady"}],
+			 "containerStatuses":[{"name":"app","ready":true,"state":{"running":{}}}]}}"""));
+		assertTrue(gated != null && gated.contains("ReadinessGatesNotReady"), gated);
 	}
 }
