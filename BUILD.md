@@ -73,7 +73,7 @@ The two heavy groups are off by default, including when selecting a single test.
 Integration tests cover components working together, background activity and
 external services; small synchronous helper tests stay in the default suite.
 Unreachable services cause a skip (`covia.test.Reachable`); failures after a
-connection opens count normally. See [venue testing rules](venue/CLAUDE.md#testing).
+connection opens count normally. See [venue testing rules](venue/AGENTS.md#testing).
 
 Real speech-model tests have a separate opt-in. Normal tests, integration tests,
 QA and release builds do not download speech models. To run the model checks

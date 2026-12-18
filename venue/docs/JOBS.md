@@ -3,7 +3,7 @@
 The venue-side contract for Jobs as implemented. The protocol-level
 specification is **COG-8: Jobs** (covia-docs); this document is the
 implementation companion: what the code guarantees, where, and why.
-The REST surface is tabulated in `venue/CLAUDE.md` (API Endpoints) and is
+The REST surface is tabulated in `venue/docs/REFERENCE.md` (API Endpoints) and is
 not duplicated here.
 
 ## Who relies on what
