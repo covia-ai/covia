@@ -34,21 +34,23 @@ class ServedSocketTest {
 	private final Recorder served = new Recorder();
 	private final Recorder client = new Recorder();
 	private final BlockingQueue<String> tokens = new LinkedBlockingQueue<>();
+	private final HttpClient deaf = HttpClient.newHttpClient();
 	private Javalin app;
 
 	@BeforeEach void start() {
 		SocketSettings settings = SocketSettings.DEFAULT.withClock(clock).withPing(PING).withLimits(100, 1_000);
-		app = Javalin.create(config -> {
-			config.startup.showJavalinBanner = false;
-			config.concurrency.useVirtualThreads = true;
+		app = TestPeers.serve(config -> {
 			config.routes.ws("/link", ws -> SocketConnection.serve(ws, settings, opening -> {
 				tokens.add(String.valueOf(opening.header("X-Token")));
 				return served;
 			}));
-		}).start("127.0.0.1", 0);
+		});
 	}
 
-	@AfterEach void stop() { app.stop(); }
+	@AfterEach void stop() {
+		deaf.shutdownNow();
+		app.stop();
+	}
 
 	private URI address() { return URI.create("ws://127.0.0.1:" + app.port() + "/link"); }
 
@@ -62,7 +64,7 @@ class ServedSocketTest {
 
 	/** Opens a socket that says it is open and then reads nothing, so it answers no ping. */
 	private WebSocket openDeaf() throws Exception {
-		return HttpClient.newHttpClient().newWebSocketBuilder().buildAsync(address(), new WebSocket.Listener() {
+		return deaf.newWebSocketBuilder().buildAsync(address(), new WebSocket.Listener() {
 			@Override public void onOpen(WebSocket ws) {}
 		}).get(10, TimeUnit.SECONDS);
 	}

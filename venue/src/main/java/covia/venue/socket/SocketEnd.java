@@ -11,6 +11,9 @@ import java.util.Objects;
  */
 public record SocketEnd(Kind kind, Integer code, String reason) {
 
+	/** The code of a side that closes it because it has finished. */
+	public static final int NORMAL = 1000;
+
 	public enum Kind {
 		/** The server answered the opening request with an HTTP status instead of opening it. */
 		REFUSED,

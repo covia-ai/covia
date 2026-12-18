@@ -20,9 +20,14 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.eclipse.jetty.server.HttpConnectionFactory;
+import org.eclipse.jetty.server.ServerConnector;
+
 import io.javalin.Javalin;
+import io.javalin.config.JavalinConfig;
 import io.javalin.websocket.WsCloseStatus;
 import io.javalin.websocket.WsConnectContext;
 
@@ -38,6 +43,26 @@ public final class TestPeers {
 	}
 
 	/**
+	 * A server on a free loopback port whose handlers run on virtual threads, as
+	 * a venue's do. It has one selector: Jetty's default is half the cores, each a
+	 * virtual thread that holds its carrier, so a few servers at once would leave
+	 * no carrier for anything else in the process.
+	 */
+	public static Javalin serve(Consumer<JavalinConfig> configure) {
+		return Javalin.create(config -> {
+			config.startup.showJavalinBanner = false;
+			config.concurrency.useVirtualThreads = true;
+			config.jetty.addConnector((server, http) -> {
+				ServerConnector connector = new ServerConnector(server, 1, 1, new HttpConnectionFactory(http));
+				connector.setHost("127.0.0.1");
+				connector.setPort(0);
+				return connector;
+			});
+			configure.accept(config);
+		}).start();
+	}
+
+	/**
 	 * A real server: {@code /link} accepts, {@code /held} accepts once {@link #release} completes,
 	 * {@code /refused} answers 403 and {@code /moved} redirects to {@code /link}.
 	 */
@@ -50,8 +75,7 @@ public final class TestPeers {
 		/** An entry for each opening that {@code /held} has begun to hold. */
 		public final BlockingQueue<String> holding = new LinkedBlockingQueue<>();
 		public final CompletableFuture<Void> release = new CompletableFuture<>();
-		private final Javalin app = Javalin.create(config -> {
-			config.startup.showJavalinBanner = false;
+		private final Javalin app = serve(config -> {
 			config.routes.wsBeforeUpgrade("/refused", ctx -> {
 				ctx.status(403);
 				ctx.skipRemainingHandlers();
@@ -73,7 +97,7 @@ public final class TestPeers {
 					ws.onClose(ctx -> closes.add(new Close(ctx.status(), ctx.reason())));
 				});
 			}
-		}).start("127.0.0.1", 0);
+		});
 
 		public SocketTarget target(String path) {
 			return new SocketTarget(URI.create("ws://127.0.0.1:" + app.port() + path), Map.of("X-Token", "t1"));

@@ -425,4 +425,18 @@ public class Fields {
 	/** On the callers gate: the principals and namespaces it admits. */
 	public static final StringShort CALLERS = Strings.intern("callers");
 
+	// The relay link (venue/docs/RELAY.md)
+	/** Each side's first word on a WebSocket: it can carry calls. */
+	public static final StringShort READY = Strings.intern("ready");
+	/** On a relayed request: what it is for, such as {@code mcp}. */
+	public static final StringShort KIND = Strings.intern("kind");
+	/** On a post to a relay: the answer it brings, in place of a poll. */
+	public static final StringShort ANSWER = Strings.intern("answer");
+	/** On a piece of a request or an answer: more of its body follows. */
+	public static final StringShort MORE = Strings.intern("more");
+	/** On a poll: the first one since the venue last had a link. */
+	public static final StringShort FRESH = Strings.intern("fresh");
+	/** On a poll: the last one, as the venue is going. */
+	public static final StringShort LEAVING = Strings.intern("leaving");
+
 }

@@ -2,7 +2,6 @@ package covia.adapter.relay;
 
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -10,7 +9,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 import convex.core.data.ACell;
@@ -22,6 +20,7 @@ import convex.core.data.Vectors;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.utils.LongPoll;
 import covia.venue.AdapterState;
 
 /**
@@ -106,7 +105,7 @@ public final class MessageRelay {
 
 	private static final class Mailbox {
 		final ArrayDeque<Queued> queue = new ArrayDeque<>();
-		CompletableFuture<List<Inbound>> waiter;
+		final LongPoll<List<Inbound>> poll = new LongPoll<>(List.of());
 		long lastPollMs = Long.MIN_VALUE / 2;
 	}
 
@@ -270,23 +269,17 @@ public final class MessageRelay {
 	 */
 	public Offer offer(AString principal, String sender, Inbound message, ACell address) {
 		long now = clock.getAsLong();
-		CompletableFuture<List<Inbound>> wake;
-		List<Inbound> ready;
-		Offer outcome;
 		synchronized (boxes) {
 			Mailbox box = boxes.computeIfAbsent(principal, k -> new Mailbox());
-			boolean open = box.waiter != null || now - box.lastPollMs <= OPEN_WINDOW_MS;
+			boolean open = box.poll.isWaiting() || now - box.lastPollMs <= OPEN_WINDOW_MS;
 			if (!open && holdMs <= OPEN_WINDOW_MS) return Offer.NOT_OPEN;
 			if (box.queue.size() >= MAX_QUEUE) box.queue.pollFirst();
 			box.queue.addLast(new Queued(message, now + Math.max(holdMs, OPEN_WINDOW_MS)));
 			targets.put(message.id(), new Target(principal, sender, address, message.timestampSec()));
-			outcome = open ? Offer.DELIVERED : Offer.HELD;
-			wake = box.waiter;
-			box.waiter = null;
-			ready = wake == null ? null : drain(box, now);
+			// Kept for the next poll unless one takes it: a poll may give up at this very moment
+			if (box.poll.offer(waiting(box, now))) box.queue.clear();
+			return open ? Offer.DELIVERED : Offer.HELD;
 		}
-		if (wake != null) wake.complete(ready);
-		return outcome;
 	}
 
 	/**
@@ -295,40 +288,24 @@ public final class MessageRelay {
 	 */
 	public CompletableFuture<List<Inbound>> poll(AString principal, long waitMs) {
 		long now = clock.getAsLong();
-		CompletableFuture<List<Inbound>> superseded;
-		CompletableFuture<List<Inbound>> waiter;
 		synchronized (boxes) {
 			Mailbox box = boxes.computeIfAbsent(principal, k -> new Mailbox());
 			box.lastPollMs = now;
-			List<Inbound> ready = drain(box, now);
+			List<Inbound> ready = waiting(box, now);
+			box.queue.clear();
 			if (!ready.isEmpty() || waitMs <= 0) return CompletableFuture.completedFuture(ready);
-			superseded = box.waiter;
-			waiter = new CompletableFuture<>();
-			box.waiter = waiter;
+			return box.poll.await(waitMs).whenComplete((r, e) -> {
+				synchronized (boxes) { box.lastPollMs = clock.getAsLong(); }
+			});
 		}
-		if (superseded != null) superseded.complete(List.of());
-		waiter.completeOnTimeout(List.of(), waitMs, TimeUnit.MILLISECONDS);
-		waiter.whenComplete((r, e) -> {
-			synchronized (boxes) {
-				Mailbox box = boxes.get(principal);
-				if (box == null) return;
-				box.lastPollMs = clock.getAsLong();
-				if (box.waiter == waiter) box.waiter = null;
-			}
-		});
-		return waiter;
 	}
 
 	/** End a principal's waiting poll early, so it reads its link again. */
 	public void wake(AString principal) {
-		CompletableFuture<List<Inbound>> waiter;
 		synchronized (boxes) {
 			Mailbox box = boxes.get(principal);
-			if (box == null) return;
-			waiter = box.waiter;
-			box.waiter = null;
+			if (box != null) box.poll.end();
 		}
-		if (waiter != null) waiter.complete(List.of());
 	}
 
 	/** Forget a principal's waiting messages (it unlinked) and end its poll. */
@@ -360,23 +337,14 @@ public final class MessageRelay {
 
 	/** Release every waiting poll (the relay is stopping). */
 	public void close() {
-		List<CompletableFuture<List<Inbound>>> waiters = new ArrayList<>();
 		synchronized (boxes) {
-			for (Mailbox box : boxes.values()) {
-				if (box.waiter != null) waiters.add(box.waiter);
-				box.waiter = null;
-			}
+			for (Mailbox box : boxes.values()) box.poll.end();
 		}
-		for (var w : waiters) w.complete(List.of());
 	}
 
-	private static List<Inbound> drain(Mailbox box, long now) {
-		List<Inbound> out = new ArrayList<>();
-		while (!box.queue.isEmpty()) {
-			Queued q = box.queue.pollFirst();
-			if (q.expiresAtMs() > now) out.add(q.message());
-		}
-		return out;
+	/** The messages in a mailbox that have not expired, oldest first. */
+	private static List<Inbound> waiting(Mailbox box, long now) {
+		return box.queue.stream().filter(q -> q.expiresAtMs() > now).map(Queued::message).toList();
 	}
 
 	private static AMap<AString, ACell> map(ACell value) {
