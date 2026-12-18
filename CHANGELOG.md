@@ -34,6 +34,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- Calls to a model provider share connections instead of opening one for each call.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
 - An A2A task whose result has text in `output` returns it as a text part, followed by the data part with the whole result.
 - A holder of `outbound` may open WebSockets as well as make HTTP requests.
