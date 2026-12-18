@@ -3249,18 +3249,18 @@ else the first allowed namespace, else `default`.
 `kubernetes/write` (apply, delete, secret, scale, restart) on `<owner>/kubernetes/<cluster>/<namespace>`
 for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
 cluster-wide objects, which also covers every namespace; `kubernetes` covers
-both abilities. A call is refused before anything is sent to the cluster
-unless its caller holds a grant on the cluster, its default namespace, an
-allow-listed one, or a namespace the call names (in `namespace`, or in the
-objects of a manifest). So a caller granted only some other namespace names it
-in every call, and `clusters` does not list the cluster to them. Every request to the API server also needs the
-caller's outbound HTTP authority for its URL (`outbound/http/<method>`, see
-[OUTBOUND.md](OUTBOUND.md)); the API server is the operator's endpoint, so it
-passes the address policy. Redirects are not followed. The venue's own
-Kubernetes credentials are the ceiling: grants divide what that account may
-do. Write access to a namespace lets a caller run any pod the account may
-create there, and so reach that namespace's Secrets, so give the venue an
-account limited to what any granted caller may do.
+both abilities. A call is refused before anything is sent to the cluster unless
+its caller holds a grant on the cluster, its default namespace, an allow-listed
+one, or a namespace the call names (in `namespace`, or in the objects of a
+manifest). So a caller granted only some other namespace names it in every call,
+and `clusters` does not list the cluster to them. Every request to the API
+server also needs the caller's outbound HTTP authority for its URL
+(`outbound/http/<method>`, see [OUTBOUND.md](OUTBOUND.md)); the API server is
+the operator's endpoint, so it passes the address policy. Redirects are not
+followed. The venue's own Kubernetes credentials are the ceiling: grants divide
+what that account may do. Write access to a namespace lets a caller run any pod
+the account may create there, and so reach that namespace's Secrets, so give the
+venue an account limited to what any granted caller may do.
 
 **A limited account.** A ServiceAccount bound to the `edit` role in one
 namespace may manage workloads there and nothing elsewhere. Its long-lived
