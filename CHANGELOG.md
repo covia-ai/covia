@@ -10,6 +10,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- The `notify` adapter keeps shared notification history with subscriptions, polling, session digests and independent read and archive actions.
+
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).

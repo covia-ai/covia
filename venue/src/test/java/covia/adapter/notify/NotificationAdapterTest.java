@@ -12,6 +12,7 @@ import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -24,6 +25,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AAdapter;
+import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
 import covia.grid.Principals;
@@ -139,14 +141,27 @@ class NotificationAdapterTest {
 		}
 	}
 
-	private RequestContext client() {
+	private RequestContext client(ACell caps) {
 		ACell issued = run(alice, "mcp/create-token", "name", "reader", "tools", Vectors.of("v/ops/notify/poll",
-			"v/ops/notify/subscribe", "v/ops/notify/archive"), "caps", "unrestricted");
+			"v/ops/notify/subscribe", "v/ops/notify/archive"), "caps", caps);
 		return engine.tokenContext(engine.tokens().lookup(RT.getIn(issued, "token").toString()));
 	}
 
+	@Test void scopedClientCannotUseIssuerInboxOrArchiveWithReadOnlyRights() {
+		RequestContext client = client(Vectors.of(
+			Capability.create(Strings.create("x/notify/feed"), Abilities.NOTIFY_READ),
+			Capability.create(Strings.create("x/notify/client"), Abilities.NOTIFY_READ),
+			Capability.create(Strings.create("x/notify/client"), Abilities.NOTIFY_SUBSCRIBE),
+			Capability.create(Strings.create("v/ops/notify/"), Abilities.INVOKE)));
+		run(client, "notify/subscribe", "source", feed, "target", "token");
+		ACell id = post("scoped");
+		assertEquals(1, items(run(client, "notify/poll", "target", "token")).count());
+		assertThrows(JobFailedException.class, () -> run(client, "notify/poll", "target", "self"));
+		assertThrows(JobFailedException.class, () -> run(client, "notify/archive", "target", "token", "ids", Vectors.of(id)));
+	}
+
 	@Test void clientIdentityIsIndependentAndCannotBeReclaimedByName() {
-		RequestContext token = client();
+		RequestContext token = client(Config.UNRESTRICTED);
 		call("subscribe", "source", feed);
 		run(token, "notify/subscribe", "source", feed, "target", "token");
 		ACell id = post("both");
@@ -156,7 +171,7 @@ class NotificationAdapterTest {
 		assertEquals(1, items(call("poll")).count());
 		post("old");
 		run(alice, "mcp/delete-token", "name", "reader");
-		assertTrue(items(run(client(), "notify/poll", "target", "token")).isEmpty());
+		assertTrue(items(run(client(Config.UNRESTRICTED), "notify/poll", "target", "token")).isEmpty());
 	}
 
 	@Test void clockRollbackAndBoundedPruning() {
