@@ -10,7 +10,7 @@ normative specs are the COGs in covia-docs (`docs/protocol/cogs/`);
 | Path | Contents |
 |------|----------|
 | `covia-core/` | Grid client library and shared types (`Asset`, `Job`, `Operation`, `Venue`, `Status`), constants in `covia.api` (`Fields`, `Abilities`), auth strategies, `VenueHTTP` |
-| `venue/` | The venue runtime, built as `venue/target/covia.jar` (main class `covia.venue.MainVenue`); guide in `venue/CLAUDE.md`, design docs in `venue/docs/` |
+| `venue/` | The venue runtime, built as `venue/target/covia.jar` (main class `covia.venue.MainVenue`); guide in `venue/AGENTS.md`, design docs in `venue/docs/` |
 | `covia-sql`, `covia-telegram`, `covia-discord`, `covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents`, `covia-speech`, `covia-claude-code`, `covia-kubernetes`, `covia-python-adapter` | Optional venue modules: shaded `-module.jar`s loaded through config, not in `covia.jar` |
 | `covia-python/` | Java FFM bridge to embedded CPython |
 | `workbench/` | Shared Swing components (`covia.gui.markdown`, `covia.gui.components`) and a REPL demo |
@@ -97,7 +97,7 @@ See [BUILD.md](BUILD.md#development-and-qa) for promotion, acceptance and deploy
   human-readable reason when it does not (`CapabilityChecker.allows`,
   `UcanJwtValidator.Validation`, `VenueAuthenticator.Verdict`), so the reason
   reaches the caller unchanged.
-- **Tests:** JUnit 6; fixtures and rules are in `venue/CLAUDE.md` (Testing).
+- **Tests:** JUnit 6; fixtures and rules are in `venue/AGENTS.md` (Testing).
   A passing build prints nothing but Maven's `[INFO]`, `[WARNING]` and
   `[ERROR]` lines: a test that provokes an ERROR log wraps it in
   `TestLogs.quiet` in an `@Isolated` class.
@@ -118,11 +118,11 @@ See [BUILD.md](BUILD.md#development-and-qa) for promotion, acceptance and deploy
 `venue/docs/ADAPTERS.md` is the canonical contract: `AAdapter`, configuration,
 catalog publication, `AdapterState`, capabilities, lifecycle, module packaging
 and required tests. Operation metadata is covered there and in
-`venue/docs/OPERATIONS.md`; the adapter tables are in `venue/CLAUDE.md`.
+`venue/docs/OPERATIONS.md`; the adapter tables are in `venue/docs/REFERENCE.md`.
 
 ## Where things are documented
 
-- `venue/CLAUDE.md`: venue architecture, adapter and API tables, testing.
+- `venue/AGENTS.md`: venue architecture, guidelines, and testing; adapter and API tables in `venue/docs/REFERENCE.md`.
 - `venue/docs/`: one design doc per subsystem, among them `ADAPTERS.md`,
   `JOBS.md`, `UCAN.md`, `AUTH.md`, `PERSISTENCE.md`, `SKILLS.md`,
   `AGENT_LOOP.md`, `EMBEDDING.md`, `GRID_LATTICE_DESIGN.md` (lattice layout,
@@ -135,8 +135,9 @@ and required tests. Operation metadata is covered there and in
 ## Skills
 
 Skills live in `skills/` (tracked). Each `SKILL.md` describes itself, so no
-list is kept here. Claude Code reads them through `.claude/skills` and Codex
-through `.agents/skills`, gitignored junctions made once per checkout:
+list is kept here. Claude Code reads them through `.claude/skills`, and Codex
+and Antigravity through `.agents/skills`, gitignored junctions made once per
+checkout:
 
 ```bash
 # Windows (from the covia root)
