@@ -213,7 +213,9 @@ class HealthTest {
 			 "ownerReferences":[{"kind":"CronJob","name":"nightly","controller":true}]},
 			 "status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded","lastTransitionTime":"%s"}]}}"""
 			.formatted(ago(2 * HOUR));
-		assertEquals("Job", only(judge(cron.formatted(ago(3 * HOUR)), failed)).kind(), "it last succeeded before this failure");
+		Finding job = only(judge(cron.formatted(ago(3 * HOUR)), failed));
+		assertEquals("Job", job.kind(), "it last succeeded before this failure");
+		assertEquals(2 * HOUR, job.forSeconds(), "since it failed");
 		assertTrue(judge(cron.formatted(ago(HOUR)), failed).findings().isEmpty(), "a later run succeeded");
 	}
 

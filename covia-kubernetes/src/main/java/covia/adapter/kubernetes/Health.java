@@ -315,7 +315,8 @@ final class Health {
 		String owner = ownerName(job);
 		if (isSo(job, "Failed")) {
 			ACell failed = conditionOf(job, "Failed");
-			if (!madeGood(job, failed)) find(Level.PROBLEM, "Job", job, owner, FAILED + Readiness.reasonOf(failed), null, List.of());
+			if (madeGood(job, failed)) return;
+			find(Level.PROBLEM, "Job", job, owner, FAILED + Readiness.reasonOf(failed), ageOf(millis(str(failed, "lastTransitionTime"))), List.of());
 			return;
 		}
 		if (isSo(job, "Complete")) return;
