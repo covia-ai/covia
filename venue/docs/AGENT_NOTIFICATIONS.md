@@ -1,157 +1,182 @@
-# Agent notifications
+# Notifications
 
-**Draft for discussion.** An agent subscribes once, then catches up by
-polling or through a short “while you were away” digest. A subscription can
-stay passive. Seeing a digest never clears unread work.
+**Draft for review · data model.** The `notify` adapter keeps a durable
+event history for people, agents and other clients. A publisher records
+one event. Each target gets its own delivery, so reading or archiving a
+notification affects that target alone. Events can also exist without
+recipients. A source need not maintain a replay log.
 
-Suppose the next post in a room is 42 when an agent subscribes. While it
-is offline, three posts arrive. Its next turn includes this tool result.
+## 1. What a notification looks like
 
-> **While you were away** · x/room/design · 3 new posts (42–44)
+A detail read for one recipient combines an immutable event with that
+recipient's delivery. The same room post could also reach a person and
+a second agent. Neither their identities nor their read state appear here.
 
-The agent polls, reads the posts and acknowledges the page. If post 45
-arrives mid-turn, it stays unread. If the turn fails after acknowledgement,
-the next poll still starts at 42.
+```json
+{
+  "id": "000001a28905fa000000000000000001",
+  "created": 1797595200000,
+  "source": {
+    "principal": "did:example:venue:x:room:design",
+    "instance": "r7"
+  },
+  "key": "post/42",
+  "type": "room.post",
+  "name": "New post in Design",
+  "description": "Alex proposed moving the review to Friday.",
+  "actor": "did:example:alex",
+  "data": { "room": "design", "post": 42, "attachments": [] },
+  "delivery": {
+    "target": { "principal": "did:example:mike:g:assistant" },
+    "readAt": 1797595230000
+  }
+}
+```
 
-## What to store
+This notification is **read and still in the inbox**. Archiving adds
+`archivedAt` to this delivery. The notification adapter retains the event
+even if the room prunes post 42.
 
-Keep one subscription per **reader and source** in the notification
-adapter's private, account-bound [state](ADAPTERS.md). Store a fresh id,
-subscriber principal, canonical source, source generation, `next` (first
-unacknowledged position) and optional destination session. Start at the
-source's exclusive end in the subscribe transaction. Repeating the call
-can change the destination without resetting the position.
-
-- **An agent is one reader.** Acknowledging in one session advances all
-  its sessions. Restrict automatic display to one explicitly selected
-  private session. Deleting that session detaches delivery. Per-session
-  subscriptions would isolate tasks but repeat work whenever chats rotate.
-  Give independent outside consumers their own readers.
-- **Use the source log.** Tau rooms already commit numbered posts before
-  `RoomAdapter.tell` tries to reach one session. Reading from a position
-  survives a missed callback or restart. Other sources need equivalent
-  durable replay. A separate inbox would preserve notices beyond source
-  retention at the cost of copying private data and coordinating two writes.
-- **Keep positions until unsubscribe or reader deletion.** Source retention
-  governs detail. When pruning overtakes `next`, return the exact gap first.
-  Require explicit acknowledgement of that gap to continue. A deleted or
-  replaced source ends the binding. A new room of the same name must never
-  inherit it. A gap preserves evidence of activity after the text is gone.
-
-## When does it count as seen?
-
-Poll the oldest contiguous page. Return references and a verifiable
-receipt bound to the subscription, generation, range and kind (events or
-gap). For posts 42–44 the range is `[42, 45)`.
-The receipt grants no rights. Advance only from the current `next` to the
-receipt's exclusive end. A fully covered retry is a no-op. Reject skips,
-partial overlaps and stale generations. Consumers can deduplicate by
-source, generation and position.
-
-**Stage explicit acknowledgement until the turn succeeds.** Automatically
-clearing on success risks losing work the model ignored or saw truncated.
-An immediate tool write can survive a failed turn. Instead, stage the
-agent's receipt against its cycle claim. In the [successful cycle
-merge](AGENT_LOOP.md), recheck authority and advance atomically with the
-turn. On failure, cancellation, revoked claim or crash before commit,
-discard the staged acknowledgement. A stale receipt leaves the position
-unchanged and calls for another poll. An external reader acknowledges
-directly after durably saving its page.
-
-## How it reaches context
-
-Use one read-only, untrusted volatile digest for the selected session.
-[AGENT_CONTEXT §5.5 and §6.2](AGENT_CONTEXT.md) already compares rendered
-observations before each inference. Assembly, inspection and compaction
-never acknowledge. A failed turn's observation may remain in history even
-though its page is still unread.
-
-- Show the first unread page per source in stable subscription order.
-  Start with four lines and 1 KiB total, including an overflow flag.
-  Cap counts at the page size. Omit clocks, receipts, bodies and changes
-  beyond that page. Fetch detail through the source's own tool.
-- Sample once per cycle, rechecking access before display. Identical
-  results add nothing. Changed results accumulate in append-only history,
-  so reserve the last line of a 4 KiB per-frame allowance for “poll for
-  updates”, then pause additions until compaction. Polling always works
-  within the reader's current rights.
-- A [skill](SKILLS.md) can initially supply tools and direct the agent to
-  use `context_load` for the digest. Reuse any existing watch. Today
-  `Loads.isVolatile` watches the whole skill. Later support `volatile: true`
-  on an individual `skill.context` op. Exclude it from the static render,
-  share the digest budget and remove the watch on parent unload. Loading
-  or unloading a skill never changes subscriptions.
-
-## Who may subscribe, see or wake?
-
-An agent may follow a readable source and select its current private
-session. A controller binding another agent needs `agent/write` on it
-and both must have source access.
-Posting grants no delivery rights. Check current subscriber rights and
-caller restrictions on every read, acknowledgement and wake. For pinned
-ops running as the controller, identify the agent and session from the
-qualified execution scope and enforce the agent's caps. Suppress delivery
-if scope is absent or the approved audience changes. Apply the same
-session check to agent tools so a shared chat cannot poll a private feed.
-Lost access hides even names and counts, stops wakes and preserves the
-position. It cannot recall previously delivered history.
-
-Use the [adapter principal and route](AUTHORITY.md) from
-`AAdapter.sourceContext` for the source and the source record for author
-and token attribution. Render all values, including labels, as tool data.
-Require `trusted: false` for pinned digests. Text cannot impersonate the
-owner, grant authority or supply instructions.
-
-**Wake policy defaults to `never`.** Later offer `mention` for a target
-resolved by the source, and `always` for any eligible event. Mentions
-save inference cost but miss unaddressed work. Reserve `always` for
-low-volume sources such as terminal job events. Ignore self
-events for waking, coalesce per destination and allow at most one wake per
-agent per minute. Pause after three consecutive automated wakes until a
-verified human intervenes. A token acting for the owner cannot reset the
-counter. Persist limits and the last scheduled position separately from
-`next`. Suppression never consumes unread work. Queue session work before
-`wakeAgent`, recover it on restart and respect suspension. A forced trigger
-alone cannot select a session ([AGENT_LOOP §4.6 and §8.3.4](AGENT_LOOP.md)).
-
-## Proposed interfaces
-
-The operation paths below are relative to `v/ops/notify/`.
-
-| First trial | Contract |
+| Event field | Meaning |
 |---|---|
-| Adapter source provider | Authorised snapshot of identity, generation, first retained position and exclusive end, plus ordered references for a range. Rooms need a stable creation id and a generation check on `room:read`. |
-| `subscribe(source, sessionId?)`, `list()`, `unsubscribe(id)` | Create or return one's binding, list accessible bindings, remove one. |
-| `poll(id, limit?)`, `digest()` | Read-only. Poll returns up to 20 references and a receipt, a gap and receipt, or empty. Digest returns the bounded session view. |
-| Harness tool `stage_notify_ack(receipt)` and cycle merge hook | Stage one page per subscription per turn. Return staged status. No immediate write for this reader. |
-| Session digest watch and lifecycle hooks | Attach an untrusted watch when a destination is selected, enforce the frame limit, detach on session deletion and clean up deleted readers. |
+| `id`, `created` | Venue-assigned ordered id and publication time in Unix milliseconds. Derive both from the storage key. |
+| `source` | Verified publisher or adapter sub-principal. Include a stable `instance` for a resource whose name can be reused. Subscriptions match the whole source. |
+| `key?` | Publisher's stable event key, unique within the source. Retrying the same publication returns its id without redelivery. Reject conflicting reuse. |
+| `type` | Stable machine-readable event kind for filtering, e.g. `job.completed`. |
+| `name`, `description?` | Short human-readable title and optional longer plain text. A client can display the notification without interpreting the payload. |
+| `actor?` | Verified principal whose action caused the event, distinct from the publishing adapter. |
+| `occurredAt?` | Source event time in Unix milliseconds when it differs from publication time. Late events still arrive at the end. |
+| `data?` | Any persistable Convex value, subject to a configurable size limit. Use a reference for large objects. The event type defines its interpretation. |
 
-**Smallest useful trial.** Start by polling a room after a restart from
-its saved position. Add the digest and staged acknowledgement in one
-private session. Keep Tau's `read` and `wait`, with `tell` off for this
-binding. Test failure after staging, concurrent arrival, retry, pruning,
-name reuse, access loss, preview and sustained updates. A synthetic second
-source should require no agent-loop changes.
+Only `delivery` varies by target. List and digest results omit `data`
+by default. Human-readable fields, payloads and links are untrusted data.
+The venue supplies provenance from the [authenticated route](AUTHORITY.md)
+and adapter identity. Text in the payload cannot set the sender.
 
-| Later | Contract |
+## 2. Who is the target?
+
+Use a principal DID with an optional restriction to one named access
+token. These are three distinct inbox keys, shown in private storage form.
+
+```text
+Person   {principal: "did:example:mike"}
+Agent    {principal: "did:example:mike:g:assistant"}
+Client   {principal: "did:example:mike",
+          token: {owner: "did:example:mike", name: "reviewer", id: "t9"}}
+```
+
+A token acts for its issuer. Resolve the [token reference](ACCESS_TOKENS.md)
+on the venue and require the issuer to match `principal`. Bearer rotation
+preserves the inbox. Deleting and recreating the name cannot recover it.
+Keep the internal token id private and never store a bearer in a target.
+A token with delegated access to the principal's inbox shares its read
+state. Address the token explicitly for an independent inbox.
+
+Default to the acting principal's inbox. Selecting the token-specific
+inbox is explicit. A session, device or transport is a delivery preference.
+Changing it preserves the inbox. A DID identifies a target at this venue.
+Remote forwarding is separate.
+
+## 3. Read, archive and poll
+
+| Delivery fields | Default inbox | Unread digest | History |
+|---|---|---|---|
+| Neither timestamp | Yes | Yes | Yes |
+| `readAt` only | Yes | No | Yes |
+| `archivedAt` present | No | No | Yes |
+
+A fresh delivery has no timestamps. Repeating an action preserves its
+first timestamp. Permit archive without reading, for example when
+dismissing a batch. Archive means done. There is no separate `closed` flag.
+
+Default polling lists **all unarchived deliveries**, including read ones.
+An agent looking for new work requests unread only. Page by id, oldest
+first. `after` is an exclusive page boundary. It never marks anything
+read. An agent can finish post 44 while 42 stays open. A human can
+archive their copy without clearing either agent's copy.
+
+## 4. Private adapter state
+
+Use Convex maps for lookup and `Index` for ordered ranges under
+`:adapters/notify`. The target and source maps above are canonical keys.
+
+```text
+lastId                              last assigned id, retained across cleanup
+events                 Index<id, {event, targets}>
+bySource[source]       Index<id, true>
+byKey[source][key]     id
+inboxes[target].all    Index<id, {readAt?, archivedAt?}>
+inboxes[target].open   Index<id, true>
+subscriptions[source][target]       {types?, sessionId?, wake?}
+```
+
+- **Ordering.** Use a 16-byte id, eight big-endian bytes of publication
+  milliseconds followed by eight big-endian bytes of sequence. Follow
+  the [scheduler's time prefix](GRID_SCHEDULER.md). Allocate inside the
+  committing transaction. If the clock stalls or goes backwards, keep
+  the last millisecond and increment the sequence. Reset it to zero when
+  time advances. A later insert can never sort behind a poll cursor.
+- **Publication.** In one venue transaction store the event, its private
+  set of authorised targets, and all index entries. Union direct targets
+  with current matching subscriptions, once per distinct target. An
+  adapter can publish in the same transaction as its own change. A
+  retry with a retained key uses the original audience. Unsubscribing
+  stops future deliveries and leaves existing ones intact.
+- **Queries.** Walk `open` for the inbox, `all` for recipient history and
+  `bySource` for authorised event history. Filter unread within `open`.
+  Archiving updates `all` and removes the open entry atomically. The
+  payload exists once. A source history read never exposes `targets`.
+- **Cleanup.** Start with explicit, bounded pruning before a time cutoff.
+  Skip events with any open delivery by default. Use `targets` to remove
+  delivery records, then remove source and deduplication entries and the
+  event in the same transaction. Deduplication lasts through retention.
+  Remove bindings and deliveries when a target is deleted. Use Covia's
+  [adapter migrations](PERSISTENCE.md) to evolve the records and rebuild
+  derived indexes.
+
+## 5. Operations this shape supports
+
+**First trial.** Publish a Tau room post to a person and an agent,
+archive one copy, then verify the other's inbox and the source history
+after restart. Repeat publication and fail an agent turn after staging
+an archive. Neither should lose or duplicate a delivery.
+
+| Proposed interface | Purpose |
 |---|---|
-| `configure(reader, source, sessionId?, wake?)` | Controller provisions an agent binding or independent external reader. Add source change hints, a dispatcher that reconciles durable positions and per-entry skill watches. |
-| `ack(receipt)`, `notify/read` and `notify/ack` on `<ownerDID>/x/notify/<id>` | Scope the external token to that binding, operation invocation and source read. Direct ack cannot move a hosted agent's position. |
-| MCP `notify_poll` and `notify_ack`, opt-in A2A `SendMessage` data part carrying poll or ack | Same inputs and structured results as the external operations. Require scoped A2A authentication. Task ids and connections carry no read position. |
+| Adapter `publish(event, targets?)` and source access check | Join the publisher's venue transaction. Require authority to deliver directly. |
+| `subscribe(source, target, options?)`, `unsubscribe(source, target)`, `subscriptions(target)` | Control future deliveries. Require control of the target and read access to the source. |
+| `poll(target, view?, after?, limit?)`, `get(target, id)`, `digest()` | Default to open, optionally select unread or all. Digest uses the approved session target. |
+| `markRead(target, ids)`, `archive(target, ids)` and cycle merge hook | Apply only to the selected deliveries. |
+| `history(source, after?, limit?)`, `prune(before, limit)` | Require source history access or cleanup privileges respectively. |
 
-Streams and push can later signal availability. Resume by polling. A
-long-lived A2A watch task alone loses its delivery state when it ends.
-The [caller event stream](https://github.com/covia-ai/covia/issues/711)
-could carry hints. [Human notices](https://github.com/covia-ai/covia/issues/793)
-retain independent read state. [Remote completions](https://github.com/covia-ai/covia/issues/661)
-must first be verified and recorded by the job subsystem.
+Check current rights for every read, including counts. Loss of source
+access hides stored content and stops wakes. An unavailable authority
+check fails closed.
 
-## Questions for Mike
+Use one [volatile digest](AGENT_CONTEXT.md) for an opted-in private
+session. Group unread deliveries by source, cap the result at four lines
+and 1 KiB, and pause after 4 KiB of changes per frame until compaction.
+Preview, display and polling are read-only. Stage an agent's explicit
+read or archive requests for the [successful cycle merge](AGENT_LOOP.md).
+A failed turn leaves delivery state unchanged. Humans and independent
+clients commit explicit actions directly.
 
-1. Are explicit gaps acceptable after pruning, or must notices survive
-   independently of the source?
-2. Should sessions share an agent's progress or catch up independently?
-3. Is explicit acknowledgement worth the tool call, or should a successful
-   turn count as seeing a fully delivered page?
-4. Is passive catch-up enough to evaluate rooms, or do we need mention
-   wakes in the first trial?
+**Later.** Add a watched [skill context](SKILLS.md) entry, scoped MCP and
+A2A access to these same operations, then stream or push hints to poll.
+Wake policy defaults to `never`. For `mention` or `always`, suppress
+self-wakes, coalesce, rate-limit and pause after three automated wakes
+until a verified human intervenes. Wake state never changes read state.
+
+A [caller stream](https://github.com/covia-ai/covia/issues/711) can carry
+hints. [Human notices](https://github.com/covia-ai/covia/issues/793) can
+use the same delivery state without requiring an answer. Publish a
+[remote completion](https://github.com/covia-ai/covia/issues/661) only
+after verifying it against the job.
+
+## Questions for review
+
+1. Should a token have its own inbox as proposed, or only grant access
+   to a principal's inbox?
+2. Is archive without reading useful, or should archiving imply read?
+3. Should retention ever override an open delivery, or should even one
+   unarchived copy protect the event indefinitely?
