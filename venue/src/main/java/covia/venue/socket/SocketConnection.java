@@ -119,7 +119,7 @@ public final class SocketConnection implements AutoCloseable {
 		return connection;
 	}
 
-	/** Completes once it is open and {@link SocketListener#opened} has returned; fails if it ends first. */
+	/** Completes once it is open, {@link SocketListener#opened} has returned and its silence counts; fails if it ends first. */
 	public CompletionStage<Void> opened() { return opened.minimalCompletionStage(); }
 
 	/** Completes when it ends, however it ends, or when it could not be opened. Never fails. */
@@ -300,12 +300,11 @@ public final class SocketConnection implements AutoCloseable {
 				ws.abort();
 				return;
 			}
+			schedulePing(ws);
 			handle(ws, () -> {
 				listener.opened(SocketConnection.this);
-				opened.complete(null);
 				return null;
-			});
-			schedulePing(ws);
+			}, () -> opened.complete(null));
 		}
 
 		@Override public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
@@ -323,12 +322,12 @@ public final class SocketConnection implements AutoCloseable {
 			String text = message.toString();
 			message.setLength(0);
 			worked = true;
-			handle(ws, () -> listener.message(SocketConnection.this, text));
+			handle(ws, () -> listener.message(SocketConnection.this, text), () -> {});
 			return null;
 		}
 
-		/** Runs a listener call, and reads on once it is done. */
-		private void handle(WebSocket ws, Supplier<CompletionStage<?>> call) {
+		/** Runs a listener call, and once it is done says so and reads on. */
+		private void handle(WebSocket ws, Supplier<CompletionStage<?>> call, Runnable handled) {
 			held = true;
 			CompletableFuture.supplyAsync(call, AAdapter.VIRTUAL_EXECUTOR)
 				.thenCompose(done -> (done == null) ? CompletableFuture.completedFuture(null) : done)
@@ -339,6 +338,7 @@ public final class SocketConnection implements AutoCloseable {
 					}
 					unheard.set(0);
 					held = false;
+					handled.run();
 					ws.request(1);
 				});
 		}

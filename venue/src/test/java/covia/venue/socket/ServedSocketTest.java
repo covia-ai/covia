@@ -142,7 +142,7 @@ class ServedSocketTest {
 
 	@Test void silenceEndsIt() throws Exception {
 		openDeaf();
-		take(served.opens);
+		take(served.opens).opened().toCompletableFuture().get(10, TimeUnit.SECONDS);
 		clock.advance(PING);
 		clock.advance(PING);
 		assertTrue(served.ends.isEmpty());
