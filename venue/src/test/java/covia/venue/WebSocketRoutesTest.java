@@ -2,6 +2,7 @@ package covia.venue;
 
 import static covia.venue.server.VenueRouteFeature.ADMITTED_USER;
 import static covia.venue.server.VenueRouteFeature.AUTHENTICATED_IDENTITY;
+import static covia.venue.server.VenueRouteFeature.COVIA_A2A;
 import static covia.venue.server.VenueRouteFeature.COVIA_MCP;
 import static covia.venue.server.VenueRouteFeature.RATE_LIMITED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -59,10 +60,11 @@ import io.javalin.websocket.WsContext;
 class WebSocketRoutesTest {
 
 	private static final String OPEN = "/ws/open", IDENTITY = "/ws/identity", USER = "/ws/user",
-		LIMITED = "/ws/limited", OWN_CHECK = "/ws/own-check", TOKENS = "/ws/tokens";
+		LIMITED = "/ws/limited", OWN_CHECK = "/ws/own-check", TOKENS = "/ws/tokens", A2A_TOKENS = "/ws/a2a";
 	private static final String APP = "https://app.example", BASE = "https://venue.example/base";
 	private static final String ANONYMOUS = "anonymous";
 	private static final AString DOCUMENT = Strings.create("w/document");
+	private static final ACell MCP_ACCESS = Maps.of("mcp", Maps.of(Fields.TOOLS, Vectors.empty())), A2A_ACCESS = Maps.of("a2a", Maps.empty());
 
 	private final AtomicInteger ownChecks = new AtomicInteger();
 	private VenueServer server;
@@ -105,6 +107,7 @@ class WebSocketRoutesTest {
 		routes.ws(USER, ws -> ws.onMessage(ctx -> ctx.send(caller(AuthMiddleware.callerContext(ctx)))), ADMITTED_USER);
 		routes.ws(LIMITED, ws -> {}, RATE_LIMITED);
 		routes.ws(TOKENS, ws -> ws.onMessage(ctx -> ctx.send(mayRead(ctx))), COVIA_MCP);
+		routes.ws(A2A_TOKENS, ws -> ws.onMessage(ctx -> ctx.send(mayRead(ctx))), COVIA_A2A);
 		routes.ws(OWN_CHECK, ws -> {}, AUTHENTICATED_IDENTITY);
 	}
 
@@ -241,10 +244,8 @@ class WebSocketRoutesTest {
 		RequestContext owner = RequestContext.of(UCAN.toDIDKey(AKeyPair.generate().getAccountKey()));
 		server.getEngine().getVenueState().users().create(owner.getUserDID());
 		AString name = Strings.create("socket-caller");
-		ACell made = run("v/ops/token/create", Maps.of(Fields.NAME, name, Fields.ACCESS, Maps.of("mcp", Maps.of(Fields.TOOLS, Vectors.empty())),
-			Fields.CAPS, Vectors.of(Capability.create(DOCUMENT, Capability.CRUD_READ))), owner);
 		Heard heard = new Heard();
-		try (SocketConnection connection = connect(server, TOKENS, bearer(RT.getIn(made, Fields.TOKEN).toString()), heard)) {
+		try (SocketConnection connection = connect(server, TOKENS, reader(owner, name, MCP_ACCESS), heard)) {
 			connection.opened().toCompletableFuture().get(10, TimeUnit.SECONDS);
 			assertEquals("true", ask(connection, heard));
 			run("v/ops/token/update", Maps.of(Fields.NAME, name,
@@ -253,6 +254,29 @@ class WebSocketRoutesTest {
 			run("v/ops/token/delete", Maps.of(Fields.NAME, name), owner);
 			assertEquals("refused", ask(connection, heard));
 		}
+	}
+
+	/** Each token has an owner of its own, since the venue lets a caller open one socket a second. */
+	@Test void anAccessTokenOpensOnlyTheRoutesItIsFor() throws Exception {
+		Map<String, String> mcp = reader(newUser(), Strings.create("for-mcp"), MCP_ACCESS);
+		Map<String, String> a2a = reader(newUser(), Strings.create("for-a2a"), A2A_ACCESS);
+		assertEquals("true", ask(TOKENS, mcp));
+		assertEquals("true", ask(A2A_TOKENS, a2a));
+		assertEquals(401, refused(A2A_TOKENS, mcp));
+		assertEquals(401, refused(TOKENS, a2a));
+	}
+
+	private RequestContext newUser() {
+		AString did = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		server.getEngine().getVenueState().users().create(did);
+		return RequestContext.of(did);
+	}
+
+	/** The header of a new access token of {@code owner}'s, which may read the document. */
+	private Map<String, String> reader(RequestContext owner, AString name, ACell access) {
+		ACell made = run("v/ops/token/create", Maps.of(Fields.NAME, name, Fields.ACCESS, access,
+			Fields.CAPS, Vectors.of(Capability.create(DOCUMENT, Capability.CRUD_READ))), owner);
+		return bearer(RT.getIn(made, Fields.TOKEN).toString());
 	}
 
 	private ACell run(String operation, ACell input, RequestContext caller) {
