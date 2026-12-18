@@ -40,6 +40,8 @@ public final class SocketConnection implements AutoCloseable {
 	public static final String OVERSIZED = "A WebSocket message exceeds the size limit of %d characters";
 	public static final String BINARY = "The other side sent a binary message, and only text is supported";
 	public static final String BROKEN = "The WebSocket connection failed: %s";
+	/** No detail: the client's own message quotes the header it refuses, which may hold a credential. */
+	public static final String NOT_ACCEPTED = "The WebSocket's address, headers or subprotocols are not valid";
 	public static final String NOT_OPEN = "The WebSocket is not open";
 	public static final String BAD_CODE = "A WebSocket can be closed with code 1000, or 3000 to 4999";
 	public static final String BAD_REASON = "The reason for closing a WebSocket may be at most 123 bytes";
@@ -226,6 +228,7 @@ public final class SocketConnection implements AutoCloseable {
 			int status = refused.getResponse().statusCode();
 			return new SocketEnd(SocketEnd.Kind.REFUSED, status, REFUSED.formatted(status));
 		}
+		if (cause instanceof IllegalArgumentException) return new SocketEnd(SocketEnd.Kind.FAILED, null, NOT_ACCEPTED);
 		String detail = cause.getMessage();
 		return new SocketEnd(SocketEnd.Kind.FAILED, null, BROKEN.formatted((detail == null) ? cause.getClass().getSimpleName() : detail));
 	}

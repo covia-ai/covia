@@ -1249,6 +1249,7 @@ public class Engine {
 			new AgentAdapter(),
 			new SecretAdapter(),
 			new covia.adapter.SchedulerAdapter(),
+			new covia.adapter.websocket.WebSocketAdapter(),
 			new UserAdapter(),
 			new UCANAdapter(),
 			new DLFSAdapter(),
@@ -4175,6 +4176,7 @@ public class Engine {
 		}
 		venueState.execute(draft -> registered.forEach((name, adapter) ->
 			adapter.deleteAgentState(agentDID, draft.adapterState(name))));
+		registered.values().forEach(adapter -> adapter.onAgentDeleted(agentDID));
 	}
 
 	private void finishCoreUserDeletion(AString did, covia.grid.Job deletingJob) {
@@ -6212,10 +6214,30 @@ public class Engine {
 			case "OPTIONS" -> Abilities.OUTBOUND_HTTP_OPTIONS;
 			default -> throw new covia.exception.UnsupportedException(OUTBOUND_METHOD_UNSUPPORTED + method);
 		};
+		requireOutbound(ctx, ability, url, configured);
+	}
+
+	/**
+	 * Authorises opening a WebSocket to an address the caller chose, or sending
+	 * on one open to it: {@link Abilities#OUTBOUND_WEBSOCKET} on the caller's
+	 * {@code outbound}, whose {@code nb.url} is a {@code wss} address, and the
+	 * address policy.
+	 *
+	 * @return the address to connect to
+	 * @throws InvalidInputException when the address is malformed or refused by the address policy
+	 * @throws covia.exception.AuthException when the caller's authority does not cover it
+	 */
+	public java.net.URI requireOutboundSocket(RequestContext ctx, String url) {
+		java.net.URI uri = covia.utils.HTTPURLs.normalizeSocket(url);
+		requireOutbound(ctx, Abilities.OUTBOUND_WEBSOCKET, uri.toString(), null);
+		return uri;
+	}
+
+	private void requireOutbound(RequestContext ctx, AString ability, String url, String configured) {
 		// Protocol clients can legitimately encode separators in resource ids.
 		// Check the exact transmitted URL; address policy needs only its origin.
 		java.net.URI destination;
-		try { destination = java.net.URI.create(url); }
+		try { destination = java.net.URI.create(covia.utils.HTTPURLs.httpForm(url)); }
 		catch (IllegalArgumentException e) { throw new InvalidInputException(covia.utils.HTTPURLs.INVALID_URL); }
 		String origin = covia.utils.HTTPURLs.normalize(destination.getScheme() + "://" + destination.getRawAuthority() + "/").toString();
 		try {

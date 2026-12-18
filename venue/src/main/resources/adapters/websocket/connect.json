@@ -1,0 +1,110 @@
+{
+  "name": "WebSocket Connect",
+  "description": "Opens a WebSocket to another server and keeps it open under a name, connecting again whenever it ends and after a venue restart, until it is closed with v/ops/websocket/close. Waits up to 15 seconds and says how the first connection went; a socket that could not connect yet is kept and keeps trying. Messages it receives can be read with v/ops/websocket/receive. Opened by an agent in a session, they also arrive in that session and wake the agent, unless notify is false or an operation is given. It acts with your authority as it stands at each connection and each message. Needs websocket/manage on x/websocket/<name> and outbound/websocket on outbound for the address.",
+  "dateCreated": "2026-12-18T00:00:00Z",
+  "operation": {
+    "adapter": "websocket:connect",
+    "readOnly": false,
+    "input": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "A name for the socket, unique in your namespace: [a-z0-9-]{1,64}"
+        },
+        "url": {
+          "type": "string",
+          "description": "The wss address to connect to. Never put a credential in it: use bearerSecret or secretHeaders."
+        },
+        "bearerSecret": {
+          "type": "string",
+          "description": "A stored secret to send as a bearer token, s/NAME, or a connected account, oauth/<provider>. Read afresh at each connection."
+        },
+        "secretHeaders": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers whose whole value is a stored secret: header name to s/NAME."
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Other request headers, such as Origin. Headers that carry credentials are refused here."
+        },
+        "protocols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Subprotocols to offer, the preferred one first."
+        },
+        "notify": {
+          "type": "boolean",
+          "description": "Whether messages arrive in the agent session that opens the socket and wake the agent. Defaults to true for an agent, unless operation is given."
+        },
+        "operation": {
+          "type": "string",
+          "description": "An operation to run for each message, such as v/ops/agent/request or o/my-pipeline. It runs as you, one message at a time, given input with message (the text received) and socket (this name) added."
+        },
+        "input": {
+          "type": "object",
+          "description": "Fixed input for operation."
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "description": "The address it connects to, without its query"
+        },
+        "state": {
+          "type": "string",
+          "description": "connecting, connected, retrying (the last connection failed, and it is trying again) or closed",
+          "enum": [
+            "connecting",
+            "connected",
+            "retrying",
+            "closed"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "description": "What went wrong last, when something has since it last connected"
+        },
+        "last": {
+          "type": "integer",
+          "description": "The id of the latest message received, 0 when there is none: pass it as receive's after to read only what comes next"
+        },
+        "caller": {
+          "type": "string",
+          "description": "The principal that opened it, as which it acts"
+        },
+        "created": {
+          "type": "integer",
+          "description": "When it was opened, in epoch milliseconds"
+        },
+        "operation": {
+          "type": "string",
+          "description": "The operation each message runs"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "The agent session each message arrives in"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "name": "WebSocket List",
+  "description": "Lists the WebSockets kept in your namespace, with the state of each. Shows those you hold websocket/read on.",
+  "dateCreated": "2026-12-18T00:00:00Z",
+  "operation": {
+    "adapter": "websocket:list",
+    "readOnly": true,
+    "input": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "sockets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "description": "The address it connects to, without its query"
+              },
+              "state": {
+                "type": "string",
+                "description": "connecting, connected, retrying (the last connection failed, and it is trying again) or closed",
+                "enum": [
+                  "connecting",
+                  "connected",
+                  "retrying",
+                  "closed"
+                ]
+              },
+              "error": {
+                "type": "string",
+                "description": "What went wrong last, when something has since it last connected"
+              },
+              "last": {
+                "type": "integer",
+                "description": "The id of the latest message received, 0 when there is none: pass it as receive's after to read only what comes next"
+              },
+              "caller": {
+                "type": "string",
+                "description": "The principal that opened it, as which it acts"
+              },
+              "created": {
+                "type": "integer",
+                "description": "When it was opened, in epoch milliseconds"
+              },
+              "operation": {
+                "type": "string",
+                "description": "The operation each message runs"
+              },
+              "sessionId": {
+                "type": "string",
+                "description": "The agent session each message arrives in"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

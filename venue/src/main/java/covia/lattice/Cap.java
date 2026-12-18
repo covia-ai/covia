@@ -179,13 +179,18 @@ public final class Cap extends ALatticeComponent<AMap<AString, ACell>>
 	 * under it. Path-bound grants use the outbound normal form, defensively
 	 * even for non-HTTP adapters; ambiguous paths are not covered. Origin-only
 	 * grants accept protocol-generated encoded identifiers. Query and fragment
-	 * never matter, and invalid origins are never covered.
+	 * never matter, and invalid origins are never covered. A WebSocket's
+	 * address is matched the same way, and its scheme, {@code ws} or
+	 * {@code wss}, is only ever covered by itself.
 	 */
 	public static boolean urlCovers(String prefix, String destination) {
 		if (prefix == null || destination == null) return false;
 		try {
-			java.net.URI p = covia.utils.HTTPURLs.normalize(prefix);
-			java.net.URI raw = java.net.URI.create(destination);
+			String from = covia.utils.HTTPURLs.httpForm(prefix);
+			String to = covia.utils.HTTPURLs.httpForm(destination);
+			if (from.equals(prefix) != to.equals(destination)) return false; // a WebSocket and an HTTP request
+			java.net.URI p = covia.utils.HTTPURLs.normalize(from);
+			java.net.URI raw = java.net.URI.create(to);
 			java.net.URI d = covia.utils.HTTPURLs.normalize(raw.getScheme() + "://" + raw.getRawAuthority() + "/");
 			if (p.getScheme() == null || p.getHost() == null || d.getScheme() == null || d.getHost() == null) return false;
 			if (!p.getScheme().equalsIgnoreCase(d.getScheme()) || !p.getHost().equalsIgnoreCase(d.getHost())) return false;

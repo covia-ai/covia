@@ -27,23 +27,24 @@ import io.javalin.websocket.WsCloseStatus;
 import io.javalin.websocket.WsConnectContext;
 
 /** The other side of a socket under test, and a listener that records what it hears. */
-final class TestPeers {
+public final class TestPeers {
 
 	private TestPeers() {}
 
-	static <T> T take(BlockingQueue<T> queue) throws InterruptedException {
+	public static <T> T take(BlockingQueue<T> queue) throws InterruptedException {
 		T next = queue.poll(10, TimeUnit.SECONDS);
 		assertNotNull(next, "nothing arrived");
 		return next;
 	}
 
 	/** A real server: {@code /link} accepts, {@code /refused} answers 403. */
-	static final class Server implements AutoCloseable {
-		record Close(int code, String reason) {}
+	public static final class Server implements AutoCloseable {
+		public record Close(int code, String reason) {}
 
-		final BlockingQueue<WsConnectContext> connections = new LinkedBlockingQueue<>();
-		final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
-		final BlockingQueue<Close> closes = new LinkedBlockingQueue<>();
+		public final BlockingQueue<WsConnectContext> connections = new LinkedBlockingQueue<>();
+		public final BlockingQueue<String> messages = new LinkedBlockingQueue<>();
+		public final BlockingQueue<Close> closes = new LinkedBlockingQueue<>();
+		private final List<WsConnectContext> open = new CopyOnWriteArrayList<>();
 		private final Javalin app = Javalin.create(config -> {
 			config.startup.showJavalinBanner = false;
 			config.routes.wsBeforeUpgrade("/refused", ctx -> {
@@ -52,19 +53,27 @@ final class TestPeers {
 			});
 			config.routes.ws("/refused", ws -> {});
 			config.routes.ws("/link", ws -> {
-				ws.onConnect(connections::add);
+				ws.onConnect(ctx -> {
+					open.add(ctx);
+					connections.add(ctx);
+				});
 				ws.onMessage(ctx -> messages.add(ctx.message()));
 				ws.onClose(ctx -> closes.add(new Close(ctx.status(), ctx.reason())));
 			});
 		}).start("127.0.0.1", 0);
 
-		SocketTarget target(String path) {
+		public SocketTarget target(String path) {
 			return new SocketTarget(URI.create("ws://127.0.0.1:" + app.port() + path), Map.of("X-Token", "t1"));
 		}
 
 		static void close(WsConnectContext ctx, int code, String reason) { ctx.closeSession(code, reason); }
 
 		static void closeNormally(WsConnectContext ctx) { ctx.closeSession(WsCloseStatus.NORMAL_CLOSURE); }
+
+		/** Closes every connection normally; a new one may still open. */
+		public void closeAll() {
+			for (WsConnectContext ctx : open) closeNormally(ctx);
+		}
 
 		@Override public void close() { app.stop(); }
 	}
