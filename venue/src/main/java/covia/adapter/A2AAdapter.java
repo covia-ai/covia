@@ -32,6 +32,7 @@ import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.remote.ARemoteAgentAdapter;
 import covia.adapter.remote.RemoteInteraction;
+import covia.adapter.token.TokenAccessPoint;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -69,9 +70,25 @@ import covia.venue.api.A2ACodec;
  * the card-driven transport configuration here, and going direct keeps
  * error handling explicit.</p>
  */
-public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
+public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implements TokenAccessPoint {
 
 	public static final Logger log = LoggerFactory.getLogger(A2AAdapter.class);
+
+	/** This access point's name, the key of what an access token keeps for the venue's A2A endpoints. */
+	public static final AString ACCESS_POINT = Strings.intern("a2a");
+
+	public static final String ACCESS_ENTRY_INVALID = "access.a2a must be an empty object";
+
+	/**
+	 * A token's {@code access.a2a} entry: an empty object. What the token may
+	 * ask and reach over A2A is bounded by its core {@code caps}.
+	 */
+	@Override
+	public AMap<AString, ACell> tokenEntry(RequestContext ctx, ACell requested) {
+		AMap<AString, ACell> entry = RT.ensureMap(requested);
+		if (entry == null || !entry.isEmpty()) throw new InvalidInputException(ACCESS_ENTRY_INVALID);
+		return Maps.empty();
+	}
 
 	private static final String AGENT_CARD_PATH = "/.well-known/agent-card.json";
 	private static final String A2A_RPC_PATH = "/a2a";
