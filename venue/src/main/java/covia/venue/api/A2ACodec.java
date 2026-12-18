@@ -344,10 +344,14 @@ public class A2ACodec {
 	private static List<Artifact> toArtifacts(AMap<AString, ACell> jobData) {
 		ACell output = jobData.get(Fields.OUTPUT);
 		if (output == null) return List.of();
-		Part<?> part = toPart(output);
+		List<Part<?>> parts = new ArrayList<>(2);
+		if (output instanceof AMap<?, ?> && RT.getIn(output, Fields.OUTPUT) instanceof AString text && !text.isEmpty()) {
+			parts.add(new TextPart(text.toString(), null));
+		}
+		parts.add(toPart(output));
 		Artifact artifact = Artifact.builder()
 				.artifactId(extractJobId(jobData).toHexString())
-				.parts(List.of(part))
+				.parts(parts)
 				.build();
 		return List.of(artifact);
 	}

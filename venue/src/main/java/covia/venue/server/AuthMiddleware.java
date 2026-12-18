@@ -13,6 +13,7 @@ import convex.core.data.AVector;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.adapter.A2AAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
@@ -137,8 +138,11 @@ public class AuthMiddleware {
 			extractIdentity(ctx, true, null, true);
 			return;
 		}
-		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_API)
-				|| VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A)) {
+		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A)) {
+			extractIdentity(ctx, publicAccessEnabled, null, true, A2AAdapter.ACCESS_POINT);
+			return;
+		}
+		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_API)) {
 			extractIdentity(ctx, publicAccessEnabled, null, true);
 			return;
 		}

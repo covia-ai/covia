@@ -758,12 +758,42 @@ public class A2A extends ACoviaAPI {
 			A2ACodec.AgentRef ref, RequestContext asker) {
 		Blob taskId = parseTaskId(ctx, id, taskIdHex);
 		if (taskId == null) return null;
+		AString address = Strings.create(ref.gridAddress());
 		AMap<AString, ACell> data = readableJob(taskId, asker, asker.getUserDID());
-		if (data == null || !Strings.create(ref.gridAddress()).equals(data.get(Fields.ADDRESS))) {
+		if (data == null && asker.isNarrowed() && mayAsk(asker, ref)) {
+			data = ownAgentTaskRecord(taskId, asker.getUserDID(), address);
+		}
+		if (data == null || !address.equals(data.get(Fields.ADDRESS))) {
 			writeError(ctx, id, A2AErrorCodes.TASK_NOT_FOUND, AGENT_TASK_NOT_FOUND);
 			return null;
 		}
 		return new TaskRecord(taskId, data);
+	}
+
+	/**
+	 * A task record in {@code account} belonging to {@code address}, for a
+	 * narrowed caller (such as a scoped access token) already admitted to that
+	 * agent via {@code agent/request}. Never discloses jobs of any other agent
+	 * or account.
+	 */
+	private AMap<AString, ACell> ownAgentTaskRecord(Blob taskId, AString account, AString address) {
+		if (account == null) return null;
+		Job live = engine().jobs().getJob(taskId);
+		if (live != null) {
+			if (live instanceof covia.venue.VenueJob vj && !account.equals(vj.accountDID())) return null;
+			AMap<AString, ACell> data = live.getData();
+			if (data != null && address.equals(data.get(Fields.ADDRESS))
+					&& (live instanceof covia.venue.VenueJob || account.equals(JobManager.accountOf(data)))) {
+				return data;
+			}
+			return null;
+		}
+		User user = engine().getVenueState().users().user(account);
+		AMap<AString, ACell> stored = (user == null) ? null : user.jobs().getRecord(taskId);
+		if (stored != null && address.equals(stored.get(Fields.ADDRESS))) {
+			return stored;
+		}
+		return null;
 	}
 
 	/** A job's record when {@code rctx} may read it, else null. */
