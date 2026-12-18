@@ -85,7 +85,7 @@ By contributing, you agree that your contributions are your own work and are lic
 - **Prefer editing** existing files over adding new ones; fix or extend an existing operation before introducing a new class or abstraction.
 - **Commit messages:** describe what changed in plain terms — no internal step/phase labels in the subject line.
 
-Adding an adapter or working in the venue module? See the *"Adding a New Adapter"* section of `AGENTS.md` and `venue/CLAUDE.md`.
+Adding an adapter or working in the venue module? See the *"Adding a New Adapter"* section of `AGENTS.md` and `venue/AGENTS.md`.
 
 ## Working with a coding assistant
 

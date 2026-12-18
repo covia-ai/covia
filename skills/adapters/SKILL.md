@@ -10,7 +10,7 @@ argument-hint: "<list|inspect|run|enable|disable|configure|load|unload|restart|s
 
 An **adapter** bridges operations to an execution backend (LLMs, HTTP, files, lattice CRUD, agents, SQL, Python …). Each adapter publishes **operations** into the venue catalog under `v/ops/<adapter>/<op>` (the `test` adapter publishes under `v/test/ops/`). Adapters are either compiled into `covia.jar` or arrive in a **module** jar loaded at boot (`modules` config) or at runtime (`v/ops/venue/module/load`).
 
-The canonical adapter table lives in `venue/CLAUDE.md` ("Adapter Reference"). Groups, for orientation:
+The canonical adapter table lives in `venue/docs/REFERENCE.md` ("Adapter Reference"). Groups, for orientation:
 
 | Group | Adapters |
 |-------|----------|
@@ -19,7 +19,7 @@ The canonical adapter table lives in `venue/CLAUDE.md` ("Adapter Reference"). Gr
 | Agents | `agent`, `llmagent`, `goaltree`, `skills`, `hitl` |
 | Federation | `grid`, `ucan` |
 | Admin | `user`, `venue` (runtime adapter/module lifecycle) |
-| Modules (not in covia.jar) | `sql` (covia-sql), `python` (covia-python-adapter), `telegram` (covia-telegram), `discord` (covia-discord), `sonnylabs` (covia-sonnylabs), `speech` (covia-speech), `claudecode` (covia-claude-code) |
+| Modules (not in covia.jar) | `sql` (covia-sql), `python` (covia-python-adapter), `telegram` (covia-telegram), `discord` (covia-discord), `whatsapp` (covia-whatsapp), `slack` (covia-slack), `sonnylabs` (covia-sonnylabs), `documents` (covia-documents), `speech` (covia-speech), `claudecode` (covia-claude-code), `kubernetes` (covia-kubernetes) |
 | Testing | `test` |
 
 **Kernel adapters** — `covia`, `agent`, `dlfs`, `hitl`, `http`, `file`, `grid`, `venue` — are adapters the standard venue commonly depends on. The marker is informational: venue-authorised configuration and module lifecycle operations may still replace, disable or remove them.
