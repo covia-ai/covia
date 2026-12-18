@@ -16,17 +16,21 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.eclipse.jetty.websocket.api.exceptions.MessageTooLargeException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import covia.adapter.AAdapter;
 import covia.exception.FaultException;
 import covia.exception.UnavailableException;
+import io.javalin.websocket.WsConfig;
+import io.javalin.websocket.WsContext;
 
 /**
- * One outbound text WebSocket: pings, silence detection, messages put together
+ * One text WebSocket, opened from here or served to another: pings, silence detection, messages put together
  * up to a size limit, and sends made one at a time. It does not reconnect;
  * {@link SocketClient} does.
  */
@@ -60,6 +64,7 @@ public final class SocketConnection implements AutoCloseable {
 
 	private record Outgoing(String text, CompletableFuture<Void> written) {}
 
+	/** Where it was opened to; null for one this side serves. */
 	private final SocketTarget target;
 	private final SocketSettings settings;
 	private final SocketListener listener;
@@ -83,6 +88,28 @@ public final class SocketConnection implements AutoCloseable {
 		this.target = Objects.requireNonNull(target, "target");
 		this.settings = Objects.requireNonNull(settings, "settings");
 		this.listener = Objects.requireNonNull(listener, "listener");
+	}
+
+	/** One the other side opened: {@link ServedSocket} brings it what it hears. */
+	private SocketConnection(SocketSettings settings, SocketListener listener) {
+		this.target = null;
+		this.settings = Objects.requireNonNull(settings, "settings");
+		this.listener = Objects.requireNonNull(listener, "listener");
+	}
+
+	/**
+	 * Handles the sockets that others open on a route of the venue as
+	 * {@link #open} handles one opened from here, with the same pings, limits and
+	 * ordering:
+	 *
+	 * <pre>{@code
+	 * routes.ws(path, ws -> SocketConnection.serve(ws, settings, opening -> listener), roles);
+	 * }</pre>
+	 *
+	 * @param listeners the listener for each socket, given the request that opened it
+	 */
+	public static void serve(WsConfig ws, SocketSettings settings, Function<WsContext, SocketListener> listeners) {
+		ServedSocket.serve(ws, settings, opening -> new SocketConnection(settings, listeners.apply(opening)).new Events());
 	}
 
 	/** Starts opening a WebSocket and returns at once: {@link #opened} and {@link #ended} say how it went. */
@@ -254,7 +281,7 @@ public final class SocketConnection implements AutoCloseable {
 				return;
 			}
 			ws.sendPing(ByteBuffer.allocate(0)).exceptionally(failure -> {
-				log.debug("WebSocket ping to {} not sent: {}", target, failure.toString());
+				log.debug("WebSocket ping to {} not sent: {}", (target == null) ? "a client" : target, failure.toString());
 				return ws;
 			});
 			schedulePing(ws);
@@ -341,7 +368,9 @@ public final class SocketConnection implements AutoCloseable {
 		}
 
 		@Override public void onError(WebSocket ws, Throwable error) {
-			end(failed(error), WebSocket::abort);
+			SocketEnd end = (error instanceof MessageTooLargeException)
+				? new SocketEnd(SocketEnd.Kind.OVERSIZED, null, OVERSIZED.formatted(settings.maxMessage())) : failed(error);
+			end(end, WebSocket::abort);
 		}
 	}
 }
