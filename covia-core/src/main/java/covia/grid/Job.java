@@ -580,12 +580,29 @@ public class Job {
 	}
 
 	/**
-	 * The structured facts a failed job recorded with its {@linkplain
-	 * #getErrorCode code}, whose meaning the code's producer defines.
-	 * @return The details, or null when there are none
+	 * The structured facts recorded beside this job's outcome, such as those
+	 * that go with its {@linkplain #getErrorCode code}, which their producer
+	 * defines.
+	 * @return The facts, or null when there are none
 	 */
-	public AMap<AString, ACell> getErrorDetails() {
-		return (getErrorCode() == null) ? null : RT.ensureMap(getData().get(Fields.ERROR_DETAILS));
+	public AMap<AString, ACell> getInfo() {
+		return RT.ensureMap(getData().get(Fields.INFO));
+	}
+
+	/** What a record says of why its work did not complete, each of them optional. */
+	private static final AString[] FAILURE_FIELDS = { Fields.ERROR, Fields.ERROR_CODE, Fields.INFO };
+
+	/**
+	 * {@code record} with the {@code error}, {@code errorCode} and {@code info}
+	 * of {@code source}, for a record that takes another's outcome. A field the
+	 * source does not have is absent from the result.
+	 */
+	public static AMap<AString, ACell> withFailure(AMap<AString, ACell> record, AMap<AString, ACell> source) {
+		for (AString field : FAILURE_FIELDS) {
+			ACell value = source.get(field);
+			record = (value == null) ? record.dissoc(field) : record.assoc(field, value);
+		}
+		return record;
 	}
 
 	/**
@@ -872,27 +889,27 @@ public class Job {
 	}
 
 	/**
-	 * Fails with a code and the structured facts that go with it.
+	 * Fails with an optional code and structured facts, committed with the message.
 	 * @param code Optional producer-defined code; null leaves the field absent
-	 * @param message Human-readable explanation
-	 * @param details What the code's definition says it carries; null, or no code, leaves the field absent
+	 * @param message Human-readable explanation, complete without the other two
+	 * @param info Optional structured facts, which their producer defines; null leaves the field absent
 	 */
-	public void fail(String code, String message, AMap<AString, ACell> details) {
+	public void fail(String code, String message, AMap<AString, ACell> info) {
 		if (isFinished()) return;
-		update(job -> failed(job, code, message, details));
+		update(job -> failed(job, code, message, info));
 	}
 
-	/** Job data as a failure leaves it: the status, the reason, and the code and details when there are any. */
+	/** Job data as a failure leaves it: the status, the reason, and the code and info when there are any. */
 	protected static AMap<AString, ACell> failed(AMap<AString, ACell> job, String code, String message,
-			AMap<AString, ACell> details) {
+			AMap<AString, ACell> info) {
 		job = job.assoc(Fields.STATUS, Status.FAILED).assoc(Fields.ERROR, Strings.create(message));
 		job = (code == null) ? job.dissoc(Fields.ERROR_CODE) : job.assoc(Fields.ERROR_CODE, Strings.create(code));
-		return (code == null || details == null) ? job.dissoc(Fields.ERROR_DETAILS) : job.assoc(Fields.ERROR_DETAILS, details);
+		return (info == null) ? job.dissoc(Fields.INFO) : job.assoc(Fields.INFO, info);
 	}
 
 	/** Fail this Job with what it {@linkplain #report reports} of {@code cause},
 	 * retained, not persisted, for result-oriented in-process callers. The Job
-	 * records the code and details the exception's type defines, if any
+	 * records the code and info the exception's type defines, if any
 	 * ({@link CoviaException#failureCode}). */
 	public void fail(Throwable cause) {
 		fail(cause, UnaryOperator.identity());
@@ -903,8 +920,8 @@ public class Job {
 		CoviaException reported = (cause == null) ? null : report(cause);
 		String detail = (reported == null) ? "Operation failed" : reported.getMessage();
 		String code = (reported == null) ? null : reported.failureCode();
-		AMap<AString, ACell> details = (reported == null) ? null : reported.failureDetails();
-		commitUpdate(job -> failed(decorate.apply(job), code, detail, details), reported, null);
+		AMap<AString, ACell> info = (reported == null) ? null : reported.failureInfo();
+		commitUpdate(job -> failed(decorate.apply(job), code, detail, info), reported, null);
 	}
 
 	/** The error a cancellation with no reason records; the job's id follows when it has one. */

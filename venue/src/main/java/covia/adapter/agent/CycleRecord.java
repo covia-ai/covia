@@ -366,7 +366,7 @@ public final class CycleRecord {
 		public String failureCode() { return reported().failureCode(); }
 
 		@Override
-		public AMap<AString, ACell> failureDetails() { return reported().failureDetails(); }
+		public AMap<AString, ACell> failureInfo() { return reported().failureInfo(); }
 
 		private CoviaException reported() { return (CoviaException) getCause(); }
 

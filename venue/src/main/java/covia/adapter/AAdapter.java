@@ -29,6 +29,7 @@ import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.CoviaException;
 import covia.exception.FaultException;
+import covia.exception.JobFailedException;
 import covia.exception.UnavailableException;
 import covia.grid.Assets;
 import covia.grid.Job;
@@ -1198,6 +1199,21 @@ public abstract class AAdapter {
 	protected void bridgeToJob(Job job, CompletableFuture<ACell> future) {
 		runs(job, future);
 		completeFromJobFuture(job, future);
+	}
+
+	/**
+	 * As {@link #bridgeToJob}, for a Job whose result is another Job's, which
+	 * it ran or waited for: when that Job did not complete, this one fails with
+	 * its error, code and info.
+	 */
+	protected final void bridgeResultToJob(Job job, CompletableFuture<ACell> future) {
+		// Cancelling the Job cancels the future itself, so a run it started ends too
+		runs(job, future);
+		completeFromJobFuture(job, future.whenComplete((result, error) -> {
+			if (error != null && unwrap(error) instanceof JobFailedException failed) {
+				job.fail(failed.getErrorCode(), job.report(failed).getMessage(), failed.getInfo());
+			}
+		}));
 	}
 
 	// ===== Ending a job: its links and its running work =====

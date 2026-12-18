@@ -211,6 +211,11 @@ On a stream (`SendStreamingMessage`, `SubscribeToTask`), a refusal before the
 stream opens is an ordinary JSON-RPC response. A failure after it opens arrives
 as one `-32603` error event, and the stream closes.
 
+A task that ends failed, rejected or cancelled carries the reason, its job's
+`error`, as its status message. In the other direction, a job that mirrors a
+remote task fails with the task's final state followed by the remote's status
+message, when it gives one.
+
 Two answers are HTTP rather than JSON-RPC. Access to a per-agent endpoint is
 refused before the body is read: 404 for an anonymous caller, 403 for an
 authenticated one (see Resolution and authorisation). An Agent Card request

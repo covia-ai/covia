@@ -21,7 +21,7 @@ public class ModelDeclinedException extends ResponseException {
 	/** The {@code errorCode} of a Job that failed because a model provider declined. */
 	public static final String CODE = "model:declined";
 
-	private final transient AMap<AString, ACell> details;
+	private final transient AMap<AString, ACell> info;
 
 	/**
 	 * @param provider the provider that declined
@@ -29,21 +29,21 @@ public class ModelDeclinedException extends ResponseException {
 	 * @param category the provider's own name for the kind of decline, or null when it gives none
 	 */
 	public ModelDeclinedException(String message, String provider, String model, String category) {
-		this(message, details(provider, model, category), null);
+		this(message, info(provider, model, category), null);
 	}
 
-	private ModelDeclinedException(String message, AMap<AString, ACell> details, Throwable cause) {
+	private ModelDeclinedException(String message, AMap<AString, ACell> info, Throwable cause) {
 		super(message);
-		this.details = details;
+		this.info = info;
 		if (cause != null) initCause(cause);
 	}
 
-	private static AMap<AString, ACell> details(String provider, String model, String category) {
-		AMap<AString, ACell> details = Maps.empty();
-		if (provider != null) details = details.assoc(Fields.PROVIDER, Strings.create(provider));
-		if (model != null) details = details.assoc(Fields.MODEL, Strings.create(model));
-		if (category != null) details = details.assoc(Fields.CATEGORY, Strings.create(category));
-		return details;
+	private static AMap<AString, ACell> info(String provider, String model, String category) {
+		AMap<AString, ACell> info = Maps.empty();
+		if (provider != null) info = info.assoc(Fields.PROVIDER, Strings.create(provider));
+		if (model != null) info = info.assoc(Fields.MODEL, Strings.create(model));
+		if (category != null) info = info.assoc(Fields.CATEGORY, Strings.create(category));
+		return info;
 	}
 
 	@Override
@@ -53,8 +53,8 @@ public class ModelDeclinedException extends ResponseException {
 
 	/** {@code {provider, model, category}}, each present when known. */
 	@Override
-	public AMap<AString, ACell> failureDetails() {
-		return details;
+	public AMap<AString, ACell> failureInfo() {
+		return info;
 	}
 
 	/**
@@ -68,24 +68,24 @@ public class ModelDeclinedException extends ResponseException {
 		Throwable reported = unwrap(failure);
 		for (Throwable t = reported; t != null; t = t.getCause()) {
 			if (FaultException.isFault(t)) return null;
-			AMap<AString, ACell> details = null;
+			AMap<AString, ACell> info = null;
 			if (t instanceof ModelDeclinedException declined) {
 				if (t == reported) return declined;
-				details = declined.details;
+				info = declined.info;
 			} else if (t instanceof JobFailedException failed && CODE.equals(failed.getErrorCode())) {
-				AMap<AString, ACell> recorded = failed.getErrorDetails();
-				details = text(recorded, Fields.PROVIDER, text(recorded, Fields.MODEL, text(recorded, Fields.CATEGORY, Maps.empty())));
+				AMap<AString, ACell> recorded = failed.getInfo();
+				info = text(recorded, Fields.PROVIDER, text(recorded, Fields.MODEL, text(recorded, Fields.CATEGORY, Maps.empty())));
 			}
-			if (details == null) continue;
+			if (info == null) continue;
 			String reason = reasonOf(reported);
-			return new ModelDeclinedException((reason != null) ? reason : t.getMessage(), details, reported);
+			return new ModelDeclinedException((reason != null) ? reason : t.getMessage(), info, reported);
 		}
 		return null;
 	}
 
-	/** {@code details} with {@code recorded}'s {@code key}, when it is a string. */
-	private static AMap<AString, ACell> text(AMap<AString, ACell> recorded, AString key, AMap<AString, ACell> details) {
+	/** {@code info} with {@code recorded}'s {@code key}, when it is a string. */
+	private static AMap<AString, ACell> text(AMap<AString, ACell> recorded, AString key, AMap<AString, ACell> info) {
 		AString value = RT.ensureString(RT.getIn(recorded, key));
-		return (value == null) ? details : details.assoc(key, value);
+		return (value == null) ? info : info.assoc(key, value);
 	}
 }

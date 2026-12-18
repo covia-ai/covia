@@ -206,8 +206,8 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 			if (Status.INPUT_REQUIRED.equals(j.getStatus()) || Status.COMPLETE.equals(j.getStatus())) {
 				result.complete(j.getData().get(Fields.OUTPUT));
 			} else if (j.isFinished()) {
-				result.completeExceptionally(new JobFailedException(
-					j.getErrorMessage() == null ? INTERACTION_ENDED : j.getErrorMessage()));
+				result.completeExceptionally(j.getErrorMessage() == null
+					? new JobFailedException(INTERACTION_ENDED) : new JobFailedException(j));
 			}
 		};
 		job.subscribe(listener);

@@ -52,6 +52,8 @@ class RemoteDelegationTest {
 		volatile boolean malformed;
 		volatile boolean wrongId;
 		volatile String a2aCancelState;
+		/** What the remote job says beside its id once it has ended, as JSON members; null while it runs. */
+		volatile String ended;
 		/** A peer of the shared venue, whose own context may dial loopback. */
 		CancellationPeer(String protocol) throws Exception { this(protocol, TestEngine.ENGINE, false); }
 		/** A peer with a venue of its own, for a test that closes the venue. */
@@ -86,12 +88,14 @@ class RemoteDelegationTest {
 				} catch (InterruptedException e) { Thread.currentThread().interrupt(); exchange.close(); return; }
 				String state = cancel ? cancelStatus : "STARTED";
 				String responseId = cancel && wrongId ? "ffeeddccbbaa99887766554433221100" : ID;
-				String body = "{\"id\":\"" + responseId + "\",\"status\":\"" + state + "\"}";
+				String body = "{\"id\":\"" + responseId + "\"," + (ended != null ? ended : "\"status\":\"" + state + "\"") + "}";
 				if (a2a) {
 					String taskState = state.equals("STARTED") ? "WORKING" : state.equals("COMPLETE") ? "COMPLETED" : "CANCELED";
 					if (cancel && a2aCancelState != null) taskState = a2aCancelState;
 					body = "{\"jsonrpc\":\"2.0\",\"id\":\"reply\",\"result\":{\"task\":{\"id\":\"" + responseId
 						+ "\",\"contextId\":\"ctx\",\"status\":{\"state\":\"TASK_STATE_" + taskState + "\"}}}}";
+					if (ended != null) body = "{\"jsonrpc\":\"2.0\",\"id\":\"reply\",\"result\":{\"task\":{\"id\":\"" + ID
+						+ "\",\"contextId\":\"ctx\"," + ended + "}}}";
 					if (cancel && rpcReject) body = "{\"jsonrpc\":\"2.0\",\"id\":\"reply\",\"error\":{\"code\":-32002,\"message\":\"private-token\"}}";
 				}
 				if (cancel && malformed) body = "invalid private-token response";
@@ -144,6 +148,45 @@ class RemoteDelegationTest {
 			assertEquals(Status.CANCELLED, child.getStatus());
 			assertEquals(1, peer.cancels.get());
 		}
+	}
+
+	@Test void gridTakesTheRemoteFailureWhole() throws Exception { takesTheRemoteFailureWhole("grid"); }
+	@Test void remoteagentTakesTheRemoteFailureWhole() throws Exception { takesTheRemoteFailureWhole("remoteagent"); }
+
+	private void takesTheRemoteFailureWhole(String protocol) throws Exception {
+		try (CancellationPeer peer = new CancellationPeer(protocol)) {
+			peer.ended = "\"status\":\"FAILED\",\"error\":\"Declined\",\"errorCode\":\"model:declined\",\"info\":{\"model\":\"m\"}";
+			Job job = failed(peer);
+			assertEquals("Declined", job.getErrorMessage());
+			assertEquals("model:declined", job.getErrorCode());
+			assertEquals(Maps.of(Fields.MODEL, "m"), job.getInfo());
+
+			// A venue that records none of them
+			peer.ended = "\"status\":\"FAILED\"";
+			Job bare = failed(peer);
+			for (AString field : new AString[] {Fields.ERROR, Fields.ERROR_CODE, Fields.INFO}) {
+				assertFalse(bare.getData().containsKey(field), field.toString());
+			}
+		}
+	}
+
+	@Test void aFailedRemoteTasksReasonIsTheJobs() throws Exception {
+		try (CancellationPeer peer = new CancellationPeer("a2a")) {
+			String said = A2AAdapter.REMOTE_TASK.formatted(Status.FAILED);
+			peer.ended = "\"status\":{\"state\":\"TASK_STATE_FAILED\"}";
+			assertEquals(said, failed(peer).getErrorMessage());
+			peer.ended = "\"status\":{\"state\":\"TASK_STATE_FAILED\",\"message\":{\"messageId\":\"m1\","
+				+ "\"role\":\"ROLE_AGENT\",\"parts\":[{\"text\":\"No such file\"}]}}";
+			assertEquals(said + ": No such file", failed(peer).getErrorMessage());
+		}
+	}
+
+	/** A job whose remote work has failed as the peer says. */
+	private static Job failed(CancellationPeer peer) {
+		Job job = peer.submit();
+		assertThrows(java.util.concurrent.ExecutionException.class, () -> job.future().get(10, TimeUnit.SECONDS));
+		assertEquals(Status.FAILED, job.getStatus());
+		return job;
 	}
 
 	@Test void gridShutdownSendsNothingNewButCancels() throws Exception { shutdownSendsNothingNewButCancels("grid"); }

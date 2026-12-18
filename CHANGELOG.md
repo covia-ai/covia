@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
@@ -46,7 +47,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
-- A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `errorDetails: {provider, model, category}`, and later calls carry a notice in its place (#805).
+- An A2A task that fails, is rejected or is cancelled says why in its status message, and a job mirroring a failed remote task gives the remote's reason (#630).
+- `grid:run`, `grid:jobResult`, `job:result` and remote agent calls fail with the `errorCode` and `info` of the job they ran or waited for, not only its `error`.
+- A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).
 - A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
 - The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
 - A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.

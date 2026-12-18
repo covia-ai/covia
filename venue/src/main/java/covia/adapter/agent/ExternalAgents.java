@@ -200,7 +200,7 @@ public final class ExternalAgents {
 						}
 						parent.completeWith(result);
 					} else if (Status.CANCELLED.equals(j.getStatus())) parent.cancel();
-					else parent.fail(j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage());
+					else parent.fail(j.getErrorCode(), j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage(), j.getInfo());
 				} else {
 					// The parent records the child's status when it changes, and
 					// its progress in place of the parent's own.

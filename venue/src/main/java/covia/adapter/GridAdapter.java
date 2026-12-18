@@ -98,6 +98,12 @@ public class GridAdapter extends AAdapter {
 		}
 	}
 
+	/** A run or a wait for a result fails as the job it ran or waited for did. */
+	@Override
+	protected void bridgeToJob(Job job, CompletableFuture<ACell> future) {
+		bridgeResultToJob(job, future);
+	}
+
 	private void delegate(Job job, RequestContext ctx, ACell meta, ACell input) {
 		AString operation = RT.ensureString(RT.getIn(input, Fields.OPERATION));
 		boolean existing = "jobResult".equals(getSubOperation(RT.ensureMap(meta)));
@@ -198,7 +204,7 @@ public class GridAdapter extends AAdapter {
 		AString localStatus = Status.PENDING.equals(status) ? Status.STARTED : status;
 		job.update(data -> {
 			AMap<AString, ACell> next = RemoteJobs.observed(data, status).assoc(Fields.STATUS, localStatus);
-			if (Job.isFinished(snapshot)) next = next.assoc(Fields.ERROR, snapshot.get(Fields.ERROR));
+			if (Job.isFinished(snapshot)) next = Job.withFailure(next, snapshot);
 			return next.equals(data) ? null : next;
 		});
 	}

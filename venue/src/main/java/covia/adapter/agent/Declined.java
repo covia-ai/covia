@@ -75,7 +75,7 @@ public final class Declined {
 		}
 		if (positions.isEmpty()) return frame;
 
-		AMap<AString, ACell> mark = declined.failureDetails().assoc(K_ENTRIES, positions).assoc(Fields.TS, ts);
+		AMap<AString, ACell> mark = declined.failureInfo().assoc(K_ENTRIES, positions).assoc(Fields.TS, ts);
 		AVector<ACell> all = RT.ensureVector(migrated.get(Fields.DECLINED));
 		migrated = migrated.assoc(Fields.DECLINED, (all == null) ? Vectors.of(mark) : all.conj(mark));
 		return GoalTreeContext.forgetObservations(undoLoads(migrated, marked), marked);

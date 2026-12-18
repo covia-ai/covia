@@ -411,11 +411,11 @@ provider reports, and a provider `error`, fail the call whatever this option
 says.
 
 A call the provider declines fails with `errorCode: "model:declined"` and
-`errorDetails: {provider, model, category}`, where `category` is the provider's
+`info: {provider, model, category}`, where `category` is the provider's
 own name for the kind of decline (Anthropic gives one) and is absent when there
 is none. Neither they nor the message carry the provider's free text. A model
 operation that wraps another passes the failure on by failing with the exception
-it received (`ModelDeclinedException`), whose code and details its own job then
+it received (`ModelDeclinedException`), whose code and info its own job then
 records. In an agent's session the declined content is not sent again
 ([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
 

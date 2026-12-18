@@ -105,6 +105,20 @@ class GridTransportTest {
 		}
 	}
 
+	@Test void aBoundedWaitFailsAsTheRemoteJobDid() {
+		try (Peer peer = new Peer()) {
+			peer.remote.fail("test:failure", "Broken", Maps.of("attempt", 2));
+			peer.lookup.complete(peer.remote);
+			Job result = invoke("jobResult", Maps.of(Fields.VENUE, peer.did,
+				Fields.ID, peer.remote.getID().toHexString(), Fields.TIMEOUT, 60_000));
+			assertThrows(Exception.class, () -> result.awaitResult(5000));
+			assertEquals(Status.FAILED, result.getStatus());
+			assertEquals("Broken", result.getErrorMessage());
+			assertEquals("test:failure", result.getErrorCode());
+			assertEquals(peer.remote.getInfo(), result.getInfo());
+		}
+	}
+
 	@Test void callerTimeoutDoesNotCancelTheRemoteJobOrItsFuture() {
 		try (Peer peer = new Peer()) {
 			Job result = invoke("jobResult", Maps.of(Fields.VENUE, peer.did,

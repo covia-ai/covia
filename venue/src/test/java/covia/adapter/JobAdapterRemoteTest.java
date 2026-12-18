@@ -114,10 +114,11 @@ class JobAdapterRemoteTest {
 		try {
 			await(wait, j -> Status.INPUT_REQUIRED.equals(RT.getIn(RemoteJobs.descriptor(j), RemoteJobs.REMOTE_STATUS)));
 			assertEquals(Status.STARTED, wait.getStatus(), "the result wait does not itself accept input");
-			target.fail("test:failure", "test failure");
+			target.fail("test:failure", "test failure", Maps.of("attempt", 2));
 			assertThrows(Exception.class, () -> wait.awaitResult(5000));
 			assertEquals(Status.FAILED, wait.getStatus());
 			assertEquals(target.getErrorCode(), wait.getErrorCode());
+			assertEquals(target.getInfo(), wait.getInfo());
 		} finally { wait.cancel(); target.cancel(); }
 	}
 

@@ -999,11 +999,10 @@ public class CoviaAPI extends ACoviaAPI {
 				// venue's own failure (a fault the job reported, or its data
 				// failing an integrity check), or the operation's stated reason.
 				CoviaException reported = run.job().report(cause);
-				if (CoviaException.isVenueFailure(reported)) {
-					buildError(ctx, 500, reported.getMessage());
-				} else {
-					buildError(ctx, 400, "Error running operation: " + reported.getMessage());
-				}
+				boolean venueFailure = CoviaException.isVenueFailure(reported);
+				ApiErrors.write(ctx, venueFailure ? 500 : 400,
+					venueFailure ? reported.getMessage() : "Error running operation: " + reported.getMessage(),
+					run.job().getErrorCode(), run.job().getInfo());
 			} else if (cause instanceof AuthException) {
 				buildError(ctx, 403, cause.getMessage());
 			} else if (cause instanceof ShuttingDownException) {

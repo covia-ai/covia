@@ -608,13 +608,13 @@ public class AgentAdapter extends AAdapter {
 
 	/** Fails the session's chats the agent has taken; chats still queued keep waiting. */
 	private void failTakenChats(AgentKey key, Blob sid, String error, AString code,
-			AMap<AString, ACell> details, AMap<AString, ACell> cycleTokens) {
+			AMap<AString, ACell> info, AMap<AString, ACell> cycleTokens) {
 		if (sid == null) return;
 		ConcurrentHashMap<Blob, Job> waiters = sessionChats(key, sid);
 		if (waiters == null) return;
 		for (Job chat : removeTakenChats(waiters).values()) {
 			if (cycleTokens != null) attachTokens(chat, cycleTokens);
-			chat.fail((code == null) ? null : code.toString(), error, details);
+			chat.fail((code == null) ? null : code.toString(), error, info);
 		}
 	}
 
@@ -3805,9 +3805,9 @@ public class AgentAdapter extends AAdapter {
 		return (sid != null) ? envelope.assoc(Fields.SESSION_ID, sid) : envelope;
 	}
 
-	/** {@code record} with the code and details the failed {@code source} carries, if any. */
+	/** {@code record} with the code and info the failed {@code source} carries, if any. */
 	private static AMap<AString, ACell> withFailureCode(AMap<AString, ACell> record, ACell source) {
-		for (AString key : new AString[] {Fields.ERROR_CODE, Fields.ERROR_DETAILS}) {
+		for (AString key : new AString[] {Fields.ERROR_CODE, Fields.INFO}) {
 			ACell value = RT.getIn(source, key);
 			if (value != null) record = record.assoc(key, value);
 		}
@@ -3964,7 +3964,7 @@ public class AgentAdapter extends AAdapter {
 				ACell err = completion.get(Fields.ERROR);
 				AString code = RT.ensureString(completion.get(Fields.ERROR_CODE));
 				end(draft, agent, taskId, request, (code == null) ? null : code.toString(),
-					(err == null) ? "Task failed" : err.toString(), RT.ensureMap(completion.get(Fields.ERROR_DETAILS)));
+					(err == null) ? "Task failed" : err.toString(), RT.ensureMap(completion.get(Fields.INFO)));
 				return;
 			}
 			AString outputPath = (request == null) ? null
@@ -5307,7 +5307,7 @@ public class AgentAdapter extends AAdapter {
 		// stays queued, and the agent carries on with it.
 		if (leanError != null && !cannotContinue) {
 			failTakenChats(key, pickedSession, leanError.toString(), RT.ensureString(RT.getIn(transitionResult, Fields.ERROR_CODE)),
-				RT.ensureMap(RT.getIn(transitionResult, Fields.ERROR_DETAILS)), cycleTokens);
+				RT.ensureMap(RT.getIn(transitionResult, Fields.INFO)), cycleTokens);
 		}
 
 		// An agent that cannot continue — its model setup is wrong, its
@@ -5353,8 +5353,8 @@ public class AgentAdapter extends AAdapter {
 	/**
 	 * A failed transition as the merge records it: why it failed, and, from a
 	 * failure that carries its cycle record (#392), the inferences that ran
-	 * before it. A failure whose type defines a code carries it, and its
-	 * details, to the work the cycle took. A fault's report says itself that
+	 * before it. A failure whose type defines a code or info carries them to
+	 * the work the cycle took. A fault's report says itself that
 	 * the transition failed and where.
 	 */
 	private AMap<AString, ACell> failedTransition(Throwable reason, CycleRecord.Failure carried) {
@@ -5362,9 +5362,9 @@ public class AgentAdapter extends AAdapter {
 		String failure = covia.exception.FaultException.isFault(reason) ? reason.getMessage()
 			: TRANSITION_FAILED + ((said != null) ? said : describeFailure(reason));
 		AMap<AString, ACell> failed = Maps.of(Fields.ERROR, Strings.create(failure));
-		if (reason instanceof covia.exception.CoviaException typed && typed.failureCode() != null) {
-			failed = failed.assoc(Fields.ERROR_CODE, Strings.create(typed.failureCode()));
-			if (typed.failureDetails() != null) failed = failed.assoc(Fields.ERROR_DETAILS, typed.failureDetails());
+		if (reason instanceof covia.exception.CoviaException typed) {
+			if (typed.failureCode() != null) failed = failed.assoc(Fields.ERROR_CODE, Strings.create(typed.failureCode()));
+			if (typed.failureInfo() != null) failed = failed.assoc(Fields.INFO, typed.failureInfo());
 		}
 		if (carried == null) return failed;
 		failed = failed.assoc(Fields.CYCLE, carried.result().cycle());
