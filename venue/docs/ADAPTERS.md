@@ -212,6 +212,19 @@ shared normaliser for configured endpoints and URL prefixes. Do not merely check
 a transformed URL and then pass the original spelling to an HTTP library.
 
 
+### Outbound WebSockets
+
+An adapter that talks to a provider over a WebSocket uses `covia.venue.socket`
+rather than the JDK client directly. `SocketConnection.open(target, settings,
+listener)` is one connection: it pings, ends one gone silent or sending too
+much, sends in order, and reads the next message only when the listener has
+handled the last. `SocketClient` keeps one open, connecting again after a random,
+growing wait. It asks its supplier for a `SocketTarget` before each connection,
+which is where an adapter checks authority and resolves credentials, so each
+connection is checked as things stand then. Check a caller-chosen address with
+`Engine.requireOutboundSocket(ctx, url)`. `OutboundCredentials` resolves a
+caller's `s/NAME` and `oauth/<provider>` references.
+
 ## Lifecycle and configuration
 
 The significant lifecycle is:
@@ -861,7 +874,8 @@ left by tombstones from older venues as well.
 adapter keeps under an agent's own DID (`<owner>:g:<id>`), such as the crypto
 adapter's keyrings. `Engine.deleteAgentState` runs it for every registered
 adapter, enabled or disabled, in one transaction each time the agent is
-deleted, under the same rules as `deleteUserState`. A module adapter not loaded
+deleted, under the same rules as `deleteUserState`. `onAgentDeleted(agentDID)`
+follows once that has committed: stop what runs for the agent there. A module adapter not loaded
 at the time is not called and keeps what it holds. State kept for an agent
 under its owner's DID goes with the owner.
 

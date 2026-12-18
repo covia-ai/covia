@@ -1,6 +1,6 @@
 {
   "name": "WebSocket List",
-  "description": "Lists the WebSockets kept in your namespace, with the state of each. Shows those you hold websocket/read on.",
+  "description": "Lists the WebSockets kept in your namespace, with the state of each. Shows those you hold crud/read on (x/websocket/<name>).",
   "dateCreated": "2026-12-18T00:00:00Z",
   "operation": {
     "adapter": "websocket:list",

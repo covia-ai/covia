@@ -134,7 +134,7 @@ class WebSocketAdapterTest {
 
 	private static AVector<ACell> socketCaps(String url) {
 		return Vectors.of(cap("x/websocket/", Abilities.WEBSOCKET_MANAGE), cap("x/websocket/", Abilities.WEBSOCKET_SEND),
-			cap("x/websocket/", Abilities.WEBSOCKET_READ), egress(url));
+			cap("x/websocket/", Capability.CRUD_READ), egress(url));
 	}
 
 	@Test void anOwnerSendsAndReadsTheReply(TestInfo info) throws Exception {
@@ -247,7 +247,7 @@ class WebSocketAdapterTest {
 			RequestContext opener = agent(owner, "opener", socketCaps(url));
 			run("websocket/connect", connect(url).assoc(Strings.create("notify"), CVMBool.FALSE), opener);
 			refused(AuthException.class, "send", Maps.of(Fields.NAME, NAME, Fields.MESSAGE, "x"),
-				agent(owner, "reader", Vectors.of(cap("x/websocket/", Abilities.WEBSOCKET_READ))));
+				agent(owner, "reader", Vectors.of(cap("x/websocket/", Capability.CRUD_READ))));
 			refused(AuthException.class, "send", Maps.of(Fields.NAME, NAME, Fields.MESSAGE, "x"),
 				agent(owner, "no-egress", Vectors.of(cap("x/websocket/", Abilities.WEBSOCKET_SEND))));
 			assertEquals(1, listed(RequestContext.of(owner)).count(), "the owner sees its agents' sockets");
@@ -363,6 +363,12 @@ class WebSocketAdapterTest {
 			assertTrue(RT.getIn(opened, Fields.ERROR).toString().contains("403"), opened.toString());
 			refused(covia.exception.UnavailableException.class, "send", Maps.of(Fields.NAME, NAME, Fields.MESSAGE, "x"), owner);
 		}
+	}
+
+	@Test void itsStoredStateIsTheCurrentVersions() {
+		ACell state = Maps.of("users", Maps.of("did:key:z6MkExample", Maps.of(NAME, Maps.of(Fields.URL, "wss://feed.example.com/",
+			Fields.CREATED, 1, Fields.CONTEXT, Maps.of(Fields.FRAME, Maps.of(Fields.AUTHORITY, "did:key:z6MkExample"))))));
+		assertNull(adapter.checkStateMigration(java.util.List.of(state)));
 	}
 
 	@Test void configurationIsChecked() {

@@ -37,7 +37,7 @@ public final class TestPeers {
 		return next;
 	}
 
-	/** A real server: {@code /link} accepts, {@code /refused} answers 403. */
+	/** A real server: {@code /link} accepts, {@code /refused} answers 403 and {@code /moved} redirects to {@code /link}. */
 	public static final class Server implements AutoCloseable {
 		public record Close(int code, String reason) {}
 
@@ -52,6 +52,11 @@ public final class TestPeers {
 				ctx.skipRemainingHandlers();
 			});
 			config.routes.ws("/refused", ws -> {});
+			config.routes.wsBeforeUpgrade("/moved", ctx -> {
+				ctx.redirect("/link");
+				ctx.skipRemainingHandlers();
+			});
+			config.routes.ws("/moved", ws -> {});
 			config.routes.ws("/link", ws -> {
 				ws.onConnect(ctx -> {
 					open.add(ctx);

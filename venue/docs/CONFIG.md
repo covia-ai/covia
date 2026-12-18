@@ -482,6 +482,12 @@ Set `false` to turn them off. `Strict-Transport-Security` is deliberately not
 among them: add it at the TLS terminator (`deploy/Caddyfile` or equivalent),
 which knows the origin is https.
 
+`corsOrigins` also decides which pages may open a WebSocket on the venue, on any
+route: browsers do not stop a page opening one to another site, so the venue
+refuses an `Origin` that the setting does not allow with 403. The venue's own
+pages are allowed by the origin of its configured `baseUrl`. A client that sends
+no `Origin`, which is any client but a browser, is unaffected.
+
 The startup posture line shows the effective `corsOrigins`; `"*"` is the right
 value for a public venue (see *Production profile*).
 
@@ -791,6 +797,9 @@ handler verifies the credential and mapping, then publishes the result with
 `AuthMiddleware.setRequestIdentity(ctx, authenticatedIdentity, venueUserDID)`.
 That method only attributes the request: it does not verify credentials, admit
 a user, or persist anything.
+
+These features apply to WebSocket routes too, except `LATTICE_SYNC`; see
+[EMBEDDING.md](EMBEDDING.md#websocket-routes).
 
 Native Covia REST, MCP, and A2A routes carry internal policy roles and retain
 their normal admission, rate-limit, and sync behavior. Application routes do
@@ -1536,6 +1545,10 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   be positive integers. The venue limit is published at
   `v/adapters/preferences/config`; per-user limits are not. See
   [PREFERENCES.md](PREFERENCES.md).
+- `websocket.maxPerUser` — the most WebSockets one user and their agents may
+  keep open (default `20`), a positive integer. Lowering it closes none.
+  Addresses pass the outbound guard (see `http.allowedHosts`). See
+  [adapters/WEBSOCKET.md](adapters/WEBSOCKET.md).
 - `orchestrator.maxItems` — maximum number of elements accepted by one
   `foreach` step (default `50`). The complete input is rejected before any
   iteration starts when this limit is exceeded. Set explicitly to `null` for no

@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -310,7 +311,7 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 
 	private CompletableFuture<ACell> receive(RequestContext ctx, ACell input) {
 		AString name = requireName(input);
-		engine.requireAuthority(ctx, resource(name), Abilities.WEBSOCKET_READ);
+		engine.requireAuthority(ctx, resource(name), Capability.CRUD_READ);
 		long after = number(input, K_AFTER, 0, Long.MAX_VALUE, 0);
 		long limit = number(input, Fields.LIMIT, 1, AgentSocket.MAX_KEPT, DEFAULT_LIMIT);
 		long wait = number(input, Fields.WAIT, 0, MAX_WAIT_MILLIS, 0);
@@ -322,7 +323,7 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		AVector<ACell> shown = Vectors.empty();
 		for (var entry : sockets(adapterState(), owner).entrySet()) {
 			AString name = entry.getKey();
-			if (!engine.authorityMayCover(ctx, resource(name), Abilities.WEBSOCKET_READ)) continue;
+			if (!engine.authorityMayCover(ctx, resource(name), Capability.CRUD_READ)) continue;
 			AgentSocket socket = live.get(new Key(owner, name));
 			shown = shown.conj((socket == null) ? view(name, RT.ensureMap(entry.getValue())) : socket.status());
 		}

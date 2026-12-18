@@ -202,8 +202,9 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/venue/restart` | — | Restart a standalone venue process or hand off to a successor jar |
 | `admin/venue/gc` | — | Garbage-collect the venue's Etch store online (`<venueDID>/store`) |
 | `admin/venue/compact` | — | Reserved for compacting the venue's store (`<venueDID>/store`); no operation checks it yet |
-| `outbound` | every `outbound/*` | Ordinary outbound transports on `<ownerDID>/outbound`; currently HTTP |
+| `outbound` | every `outbound/*` | Ordinary outbound transports on `<ownerDID>/outbound`: HTTP and WebSockets |
 | `outbound/http` | every `outbound/http/*` | HTTP requests; method leaves `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, with destination constraints in `nb.url` ([OUTBOUND.md](OUTBOUND.md)) |
+| `outbound/websocket` | — | Open a WebSocket and send on it, with destination constraints in `nb.url`, a `wss` address ([OUTBOUND.md](OUTBOUND.md)) |
 | `admin/outbound/bypass` | — | Have the venue dial any HTTP, MCP, A2A, model, Convex peer or venue target, unchecked by its outbound guard (`<venueDID>/outbound`); ordinary HTTP permission remains required |
 | `secret/use` | — | Use a secret's value in an operation without seeing it; bindable to a destination with `nb.url` |
 | `secret/extract` | — | Reveal an owned secret through a direct owner call |
@@ -227,6 +228,8 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/token/<access point>` | - | Work directly on access tokens that carry that access point, such as `admin/token/mcp`; a token carrying several needs each leaf, and fetching a kept bearer also needs the token's source authority |
 | `callable/call` | - | Call a callable without passing its gate (`<owner>/x/callable/<name>`; [CALLABLES.md](./CALLABLES.md)) |
 | `callable/manage` | - | Create, change or delete a callable (`<owner>/x/callable/<name>`); changing one also needs its source authority |
+| `websocket/manage` | - | Open or close a WebSocket the venue keeps (`<owner>/x/websocket/<name>`); `crud/read` on it lists it and reads its messages ([adapters/WEBSOCKET.md](adapters/WEBSOCKET.md)) |
+| `websocket/send` | - | Send on a WebSocket the venue keeps, with the sender's own `outbound/websocket` for its address |
 | `schedule/manage` | - | Cancel or trigger a scheduled event (`<owner>/x/schedule/<id>`); `crud/read` on it lists it ([GRID_SCHEDULER.md](GRID_SCHEDULER.md) §5) |
 | `hitl/request` | - | Deliver a human-in-the-loop question to another user's inbox; asking within one's own user family needs no capability |
 | `user/config` | - | Change a user's settings (`user:update-config`, `user:set-config`) on `<did>/config`, or one setting on `<did>/config/<setting>`; a user holds it for their own ([GRID_LATTICE_DESIGN.md](GRID_LATTICE_DESIGN.md#user-config-record)) |
@@ -901,6 +904,7 @@ record is an entry no grant of theirs covers.
 | `secret:extract` | `{ with: "s/<name>", can: "secret/extract" }`, plus the direct-owner restriction in *Secret extraction* above |
 | Any venue HTTP send, including model and bound-tool requests | `<ownerDID>/outbound` × `outbound/http/<method>`, checked at each send against the actual URL; [OUTBOUND.md](OUTBOUND.md) defines harness and infrastructure authority |
 | Any adapter sending a secret (`apiKey`, `bearerSecret`, `secretHeaders`, `{s/NAME}`, an operation's `secretKey`, MCP `auth`, A2A auth) | `{ with: "<ownerDID>/s/<name>", can: "secret/use" }`, its `nb.url` checked against the request's destination |
+| `websocket:connect` / `close`, `send`, `receive` / `list` | `websocket/manage`, `websocket/send`, `crud/read` on `<owner>/x/websocket/<name>`; opening and sending also need `outbound/websocket` for the address ([adapters/WEBSOCKET.md](adapters/WEBSOCKET.md)) |
 | `http:*` with `bearerSecret: "oauth/<provider>"` | `{ with: "<ownerDID>/x/oauth/<provider>", can: "oauth/use" }`, its `nb.url` checked against the request's destination |
 | `oauth:status` | `{ with: "x/oauth/", can: "crud/read" }`, or `x/oauth/<provider>` for one provider |
 | `oauth:connect` | `{ with: "x/oauth/<provider>", can: "oauth/connect" }` |

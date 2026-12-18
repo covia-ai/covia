@@ -96,6 +96,14 @@ class SocketConnectionTest {
 		assertEquals(0, clock.waiting().size());
 	}
 
+	/** The new address would be one nobody had checked. */
+	@Test void aRedirectIsARefusalAndIsNotFollowed() throws Exception {
+		SocketEnd end = end(SocketConnection.open(server.target("/moved"), settings, heard));
+		assertEquals(Kind.REFUSED, end.kind(), end::reason);
+		assertEquals(302, end.code());
+		assertTrue(server.connections.isEmpty());
+	}
+
 	@Test void anAddressThatCannotBeOpenedFailsWithoutThrowing() throws Exception {
 		SocketConnection connection = SocketConnection.open(
 			new SocketTarget(URI.create("http://127.0.0.1/"), Map.of()), settings, heard);

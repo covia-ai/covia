@@ -169,8 +169,6 @@ public final class Abilities {
 	public static final AString WEBSOCKET_MANAGE = Strings.intern("websocket/manage");
 	/** Send a message on a WebSocket the venue keeps. */
 	public static final AString WEBSOCKET_SEND = Strings.intern("websocket/send");
-	/** See a WebSocket the venue keeps and the messages it received. */
-	public static final AString WEBSOCKET_READ = Strings.intern("websocket/read");
 
 	/** The venue-relative MCP management resource guarded by {@link #MCP_MANAGE}:
 	 *  a delegation names it as {@code <venue DID>/v/mcp}. */
