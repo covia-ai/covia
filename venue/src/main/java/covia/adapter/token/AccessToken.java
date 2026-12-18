@@ -147,4 +147,13 @@ public final class AccessToken extends ALatticeComponent<AMap<AString, ACell>>
 	static AMap<AString, ACell> reference(AString owner, AString name, AString id) {
 		return Maps.of(Fields.OWNER, owner, Fields.NAME, name, Fields.ID, id);
 	}
+	/**
+	 * How a record anyone may be shown names the token {@code reference} is
+	 * of: its name, and a one-way hash of the whole reference, so that a token
+	 * reusing the name is told apart while its id stays out of view.
+	 */
+	public static AMap<AString, ACell> mark(AMap<AString, ACell> reference) {
+		return Maps.of(Fields.TOKEN, reference.get(Fields.NAME), Fields.FINGERPRINT, reference.getHash());
+	}
+
 }

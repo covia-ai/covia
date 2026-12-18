@@ -33,6 +33,10 @@ there, so it serves only to exercise the rules with a second access point.
   and events it schedules act later with the same authority, the token read
   at the time of action ([JOBS.md](JOBS.md#a-jobs-state), A job's state). A step
   it makes an agent take goes on narrowed by the token too.
+- **What it asks an agent is its to follow.** A token needs no Job ability to
+  read, follow, continue or cancel what it asked an agent, while it may still
+  ask that agent ([JOBS.md](JOBS.md#job-capabilities)). Rotating its bearer
+  changes nothing; a new token of the same name has none of them.
 - **What it creates stands on its own.** Tokens and callables a request
   through a token creates are its issuer's, with caps within what the request
   may do itself (`Engine.capsDenial`), and keep those caps once the token is

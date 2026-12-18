@@ -898,7 +898,7 @@ record is an entry no grant of theirs covers.
 | Job status/result, REST GET/SSE, Grid Job reads and A2A GetTask | `job/read` on `<owner>/j/<id>` |
 | Job cancel/pause/resume/delete, including REST controls | `job/manage` on `<owner>/j/<id>`; response is an acknowledgement |
 | Job message delivery and task-specific agent continuation | `job/message` on `<owner>/j/<id>`; agent routes also enforce agent access |
-| A2A CancelTask / continuation | `job/read` plus `job/manage` / `job/message`, because A2A returns a Task record |
+| A2A CancelTask / continuation | `job/read` plus `job/manage` / `job/message`, because A2A returns a Task record. An access token needs none of these on what it asked an agent (JOBS.md, Job capabilities) |
 | `GET /api/v1/jobs`, and the caller's job count in `/status` | `{ with: "j/", can: "job/read" }`; `/status` leaves out the count without it |
 | `secret:delete` | `{ with: "s/<name>", can: "crud/delete" }` |
 | `secret:extract` | `{ with: "s/<name>", can: "secret/extract" }`, plus the direct-owner restriction in *Secret extraction* above |

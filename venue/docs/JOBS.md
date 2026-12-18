@@ -139,6 +139,14 @@ An unscoped authenticated owner has these rights by default. An agent, scoped
 session or access token must have the required effective authority: creator
 attribution supplies no bypass. Creating or invoking work grants no continuing
 Job permissions; its direct invocation response is still returned to the caller.
+The one exception is what an access token asks of an agent (`agent:request`,
+`agent:chat`): asking is of no use without the answer. While the token stands
+and its caps still let it ask that agent, it may read, follow and cancel those
+jobs on any route with no Job ability, and send them more if its caps cover
+`agent/message` there. Deleting one still needs `job/manage`. Its own are those
+the record's `askedWith` names ([What an adapter adds](#what-an-adapter-adds))
+and whose `caller` is the token's issuer, so what an agent asks while a token
+drives it is not among them (`AccessControl.askedIt`).
 A separate principal can present the owner's valid UCAN grant without sudo or
 impersonation. Expiry and token restrictions apply at use, and result delivery
 and SSE updates recheck read permission.
@@ -154,8 +162,8 @@ sharing a Job reference.
 
 Lifecycle controls return `{id, accepted: true}`. They do not return input,
 output, history or a status snapshot. Acceptance is not proof of remote cessation;
-use a separate read if authorized. A2A methods that return a full Task require
-`job/read` in addition to their action right. Task-specific agent cancellation
+use a separate read if authorized. A2A methods that return a full Task need to be
+able to read it in addition to their action right. Task-specific agent cancellation
 and continuation also check `job/manage` and `job/message` respectively; agent
 administration and an adapter's internal execution remain separate operations.
 
@@ -381,6 +389,7 @@ own:
 |---|---|---|
 | `delegation`, `cancellation` | An adapter that hands the work to another venue or agent | What the caller can follow of that work ([Remote delegation](#remote-delegation)) |
 | `agentId`, `address`, `sessionId` | `agent`, and an external agent's adapter | The agent a request or chat reached, its address, and the session the job belongs to ([AGENT_SESSIONS.md](AGENT_SESSIONS.md)) |
+| `askedWith` | `agent`, and an external agent's adapter | The access token a request or chat came through, `{token: <name>, fingerprint}`; absent when it came through none. The fingerprint is a one-way hash of the token's reference, so a token reusing the name is told apart and the token's id is not shown |
 | `tokens` | `agent` | The token usage the model reported for the agent's work on the job |
 | `steps` | `orchestrator` | Each step's job record as it stands, without that step's own `steps` |
 | `session` | `claudecode` | The Claude Code session the job's conversation is in, which a later call or the agent's next turn resumes |

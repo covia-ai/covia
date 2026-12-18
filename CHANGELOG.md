@@ -10,7 +10,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
-- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask.
+- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.
+- An access token may read, follow, continue and cancel what it asked an agent without any `job` ability; the job's record names the token in `askedWith`.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).

@@ -322,6 +322,50 @@ public class McpTokenAuthorityTest {
 		assertNotNull(engine.jobs().getJobData(made.getID(), jobReader));
 	}
 
+	/**
+	 * What a token asks an agent is its to read and cancel by any route, with
+	 * no job ability, whichever way the agent runs; no other token's, and not
+	 * its to delete. Any other job it starts it reaches only by its caps.
+	 */
+	@Test
+	public void aTokenFollowsWhatItAskedAnAgent(TestInfo info) {
+		AString alice = TestEngine.uniqueDID(info);
+		RequestContext owner = RequestContext.of(alice);
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "worker",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true)), owner));
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy",
+			"agent", Maps.of(Fields.ADAPTER, "remoteagent", Fields.AGENT_ID, "worker")), owner));
+		AVector<ACell> tools = Vectors.of("v/ops/agent/request");
+		AVector<ACell> caps = Vectors.of(cap("v/", Abilities.INVOKE), cap("g/", Abilities.AGENT_REQUEST));
+		RequestContext asker = engine.tokenContext(issue(owner, "asker", tools, caps).ref());
+		RequestContext other = engine.tokenContext(issue(owner, "other", tools, caps).ref());
+
+		for (String agentId : new String[] {"worker", "proxy"}) {
+			Job ask = engine.jobs().invokeOperation("v/ops/agent/request",
+				Maps.of(Fields.AGENT_ID, agentId, Fields.INPUT, Maps.of("task", "wait")), asker);
+			try {
+				TestEngine.awaitJob(ask, j -> j.getData().containsKey(Fields.ADDRESS), 10000, () -> agentId + " never took it");
+				AMap<AString, ACell> record = engine.jobs().getJobData(ask.getID(), asker);
+				assertNotNull(record, agentId);
+				assertTrue(AccessControl.askedIt(asker, alice, record));
+				assertFalse(AccessControl.askedIt(asker, alice, record.assoc(Fields.CALLER,
+					Principals.agentDID(alice, Strings.create("worker")))), "what an agent asks while a token drives it is the agent's");
+				assertThrows(AuthException.class, () -> engine.jobs().getJobData(ask.getID(), other), agentId);
+				assertThrows(AuthException.class, () -> engine.jobs().cancelJob(ask.getID(), other), agentId);
+				assertThrows(AuthException.class, () -> engine.jobs().deliverMessage(ask.getID(), Maps.empty(), asker),
+					"to send it more needs agent/message");
+				assertThrows(AuthException.class, () -> engine.jobs().deleteJob(ask.getID(), asker), agentId);
+				assertFalse(ask.isFinished(), () -> "a refused call changes nothing: " + ask.getData());
+				engine.jobs().cancelJob(ask.getID(), asker);
+				assertEquals(Status.CANCELLED, ask.getStatus());
+			} finally { ask.cancel(); }
+		}
+
+		Job echo = run("v/test/ops/echo", Maps.of("echo", "mine"), asker);
+		assertEquals(Status.COMPLETE, echo.getStatus(), echo::getErrorMessage);
+		assertThrows(AuthException.class, () -> engine.jobs().getJobData(echo.getID(), asker));
+	}
+
 	@Test
 	public void aTokensReachIntoAnotherUserIsWithinItsCaps(TestInfo info) {
 		AString alice = TestEngine.uniqueDID(info);

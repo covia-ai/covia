@@ -1691,6 +1691,9 @@ public class JobManager {
 	public boolean deleteJob(Blob id, RequestContext ctx, AString owner) {
 		Authorized read = authorized(id, ctx, owner, Abilities.JOB_MANAGE);
 		if (read == null) return false;
+		if (!engine.getAccessControl().canDeleteJob(ctx, read.account(), read.data())) {
+			throw new AuthException(JOB_ACCESS_DENIED + id + " (" + Abilities.JOB_MANAGE + ")");
+		}
 		// No effect on a job that has finished, or that finishes first
 		if (read.live() != null) read.live().cancel(JOB_DELETED);
 		AString ownerDID = read.account();

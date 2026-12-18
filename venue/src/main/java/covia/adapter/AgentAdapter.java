@@ -64,6 +64,7 @@ import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
 import covia.lattice.CapabilityChecker;
+import covia.venue.AccessControl;
 import covia.venue.Admission;
 import covia.venue.Agent;
 import covia.venue.AgentAddress;
@@ -1849,10 +1850,7 @@ public class AgentAdapter extends AAdapter {
 		// Record the session on the task Job so consumers can recover it for the
 		// task's whole lifecycle (the A2A layer maps A2A contextId = session).
 		// Job.completeWith preserves existing fields, so this survives completion.
-		job.update(data -> data
-			.assoc(Fields.AGENT_ID, agentId)
-			.assoc(Fields.ADDRESS, target.address())
-			.assoc(Fields.SESSION_ID, sid));
+		job.update(data -> AccessControl.recordAsk(data, ctx, agentId, target.address(), sid));
 
 		// Each accepted request guarantees a processing attempt, so bypass the
 		// optional-work launch gate.
@@ -2049,8 +2047,8 @@ public class AgentAdapter extends AAdapter {
 			Fields.MESSAGE,    messageContent,
 			Fields.JOB_ID,     job.getID()), ctx);
 		// Local delivery includes provenance in the admission transaction below.
-		if (ctx.getSessionDelivery() == null) job.update(data -> data.assoc(Fields.AGENT_ID, agentId)
-			.assoc(Fields.ADDRESS, target.address()).assoc(Fields.SESSION_ID, sid));
+		if (ctx.getSessionDelivery() == null) job.update(data ->
+			AccessControl.recordAsk(data, ctx, agentId, target.address(), sid));
 		Agent.SessionIntake intake;
 		try {
 			intake = appendChatInput(job, agent, target, session, envelope, ctx);
@@ -2104,8 +2102,7 @@ public class AgentAdapter extends AAdapter {
 				if (intake != Agent.SessionIntake.APPLIED) return new ChatIntake(intake, null);
 				if (!ctx.getSessionDelivery().accept(draft, session.id(), job.getID())) throw new DuplicateSessionDelivery();
 				Runnable changed = ((covia.venue.VenueJob) job).updateIn(draft, data ->
-					data.assoc(Fields.AGENT_ID, target.agentId()).assoc(Fields.ADDRESS, target.address())
-						.assoc(Fields.SESSION_ID, session.id()));
+					AccessControl.recordAsk(data, ctx, target.agentId(), target.address(), session.id()));
 				if (changed == null) throw new InvalidStateException(DELIVERY_JOB_UNAVAILABLE);
 				return new ChatIntake(intake, changed);
 			});

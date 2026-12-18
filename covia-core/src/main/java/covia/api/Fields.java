@@ -412,6 +412,10 @@ public class Fields {
 	public static final StringShort ISSUER = Strings.intern("issuer");
 	/** On an access token update: issue a new bearer, so the old one stops working. */
 	public static final StringShort ROTATE = Strings.intern("rotate");
+	/** On the job of a request to an agent: the access token it came through, as {@code {token, fingerprint}}. */
+	public static final StringShort ASKED_WITH = Strings.intern("askedWith");
+	/** A one-way hash that tells an access token from any other without showing its id. */
+	public static final StringShort FINGERPRINT = Strings.intern("fingerprint");
 
 	// Callables (venue/docs/CALLABLES.md)
 	/** A callable, by reference; in kept authority, the callable whose call left the work running. */

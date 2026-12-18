@@ -111,8 +111,9 @@ per-agent `SendMessage` invokes `agent:request`, which an agent takes only when
 its config sets `acceptTasks: true` (`AGENT_TASKS.md` §2); the resulting
 Covia task Job is the A2A Task, and its session is the A2A `contextId`. `GetTask`,
 `CancelTask`, `SubscribeToTask` and a `taskId` continuation on the same
-per-agent endpoint reach only the asker's own tasks for that agent; anything
-else is refused alike (`A2A.AGENT_TASK_NOT_FOUND`).
+per-agent endpoint reach only the asker's own tasks for that agent, which for
+an access token are those that token started; anything else is refused alike
+(`A2A.AGENT_TASK_NOT_FOUND`).
 
 Per-agent exposure is private by default. Whoever may ask the agent may use
 its endpoint: the owner, a caller the agent's `config.accepts` admits

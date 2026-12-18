@@ -5622,7 +5622,7 @@ public class Engine {
 	}
 
 	/** The access token that carried {@code ctx}, which narrows it, or null when none did. */
-	private static AMap<AString, ACell> presentedToken(RequestContext ctx) {
+	static AMap<AString, ACell> presentedToken(RequestContext ctx) {
 		AVector<ACell> tokens = ctx.getTokens();
 		return tokens.isEmpty() ? null : RT.ensureMap(tokens.get(tokens.count() - 1));
 	}

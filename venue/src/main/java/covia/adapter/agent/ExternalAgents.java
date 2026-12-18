@@ -112,8 +112,7 @@ public final class ExternalAgents {
 			throw new NotFoundException(UNKNOWN_SESSION, sid.toHexString());
 		ACell content = RT.getIn(input, "chat".equals(operation) ? Fields.MESSAGE : Fields.INPUT);
 		engine.jobs().updateAdapterData(job, d -> d.assoc(OWNER, owner).assoc(KIND, Strings.create(operation)));
-		job.update(d -> d.assoc(Fields.AGENT_ID, id).assoc(Fields.ADDRESS, address)
-			.assoc(Fields.SESSION_ID, sid));
+		job.update(d -> AccessControl.recordAsk(d, caller, id, address, sid));
 		if (job.isFinished()) return;
 		if (!agent.claimExternalTurn(sid, job.getID(), caller.getAuthorityDID(), caller.getRoute(), content, !supplied))
 			throw new ConflictException(SESSION_BUSY);

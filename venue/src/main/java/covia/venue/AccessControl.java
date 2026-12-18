@@ -5,8 +5,10 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Blob;
 import convex.core.data.Strings;
+import covia.adapter.token.AccessToken;
 import covia.api.Fields;
 import covia.api.Abilities;
+import covia.grid.Attribution;
 
 /** Shared resource checks for Job APIs and scheduled events. */
 public class AccessControl {
@@ -28,9 +30,27 @@ public class AccessControl {
 	 * token. Being the record's caller is not a grant. Other principals need a
 	 * valid delegation.
 	 *
+	 * <p>The one exception is what an access token asks of an agent: asking is
+	 * of no use without the answer, so a token reads, follows, continues and
+	 * cancels its own asks while it may still ask that agent
+	 * ({@link #followsItsAsk}).</p>
+	 *
 	 * @param account the account the job's record is kept in
 	 */
 	public boolean canAccessJob(RequestContext ctx, AString account, AMap<AString, ACell> jobData, AString ability) {
+		return hasJobAuthority(ctx, account, jobData, ability) || followsItsAsk(ctx, account, jobData, ability);
+	}
+
+	/**
+	 * Whether the caller may delete the Job: only with
+	 * {@link Abilities#JOB_MANAGE} over it, since the record is its account's
+	 * to keep, whoever's ask it was.
+	 */
+	boolean canDeleteJob(RequestContext ctx, AString account, AMap<AString, ACell> jobData) {
+		return hasJobAuthority(ctx, account, jobData, Abilities.JOB_MANAGE);
+	}
+
+	private boolean hasJobAuthority(RequestContext ctx, AString account, AMap<AString, ACell> jobData, AString ability) {
 		if (ctx == null || jobData == null) return false;
 		AString owner = account;
 		if (owner == null || ctx.getUserDID() == null) return false;
@@ -38,6 +58,55 @@ public class AccessControl {
 		if (!(jobData.get(Fields.ID) instanceof Blob id))
 			return owner.equals(ctx.getUserDID()) && isOwnerOutright(ctx) && !ctx.isNarrowed();
 		return reaches(ctx, owner, JobManager.resource(owner, id), ability, Strings.create(engine.config().getBaseUrl()));
+	}
+
+	/**
+	 * {@code record}, a job's, as that of a request {@code ctx} makes of the
+	 * agent at {@code address}: the agent, the session, and the access token
+	 * the request came through, if one did ({@link AccessToken#mark}). Every
+	 * job that asks an agent is recorded so, its agent and token in one update.
+	 */
+	public static AMap<AString, ACell> recordAsk(AMap<AString, ACell> record, RequestContext ctx,
+			AString agentId, AString address, Blob sessionId) {
+		AMap<AString, ACell> asked = record.assoc(Fields.AGENT_ID, agentId)
+			.assoc(Fields.ADDRESS, address).assoc(Fields.SESSION_ID, sessionId);
+		AMap<AString, ACell> token = tokenOf(ctx);
+		return (token == null) ? asked : asked.assoc(Fields.ASKED_WITH, token);
+	}
+
+	/**
+	 * Whether {@code record} is of something the request's access token asked
+	 * of an agent: it was asked through that token, and by the principal the
+	 * request acts as, so not by an agent the token set to work.
+	 *
+	 * @param account the account the record is kept in
+	 */
+	public static boolean askedIt(RequestContext ctx, AString account, AMap<AString, ACell> record) {
+		AMap<AString, ACell> token = tokenOf(ctx);
+		return token != null && token.equals(record.get(Fields.ASKED_WITH))
+			&& ctx.getAuthorityDID().equals(Attribution.caller(record, account));
+	}
+
+	/** The access token {@code ctx} came through, as a record names it; null for none, or within a callable's call. */
+	private static AMap<AString, ACell> tokenOf(RequestContext ctx) {
+		AMap<AString, ACell> token = (ctx.getCallable() != null) ? null : Engine.presentedToken(ctx);
+		return (token == null) ? null : AccessToken.mark(token);
+	}
+
+	/**
+	 * Whether the job is the request's token's own ask ({@link #askedIt}) and
+	 * the token may still ask that agent, there or in that session: to send it
+	 * more needs {@link Abilities#AGENT_MESSAGE}, anything else
+	 * {@link Abilities#AGENT_REQUEST}. So emptying a token's caps ends its
+	 * access to what it asked before.
+	 */
+	private boolean followsItsAsk(RequestContext ctx, AString account, AMap<AString, ACell> jobData, AString ability) {
+		if (ctx == null || jobData == null || !askedIt(ctx, account, jobData)) return false;
+		if (!(jobData.get(Fields.ADDRESS) instanceof AString address)) return false;
+		AString talk = Abilities.JOB_MESSAGE.equals(ability) ? Abilities.AGENT_MESSAGE : Abilities.AGENT_REQUEST;
+		if (engine.authorityCovers(ctx, address, talk)) return true;
+		Blob session = Ids.stored(jobData.get(Fields.SESSION_ID));
+		return session != null && engine.authorityCovers(ctx, Engine.sessionResource(address, session), talk);
 	}
 
 	/**

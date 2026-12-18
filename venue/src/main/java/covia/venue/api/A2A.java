@@ -47,6 +47,7 @@ import covia.exception.NotFoundException;
 import covia.grid.HexId;
 import covia.grid.Job;
 import covia.grid.Venue;
+import covia.venue.AccessControl;
 import covia.venue.Agent;
 import covia.venue.Engine;
 import covia.venue.Ids;
@@ -348,8 +349,8 @@ public class A2A extends ACoviaAPI {
 	/** The session of one of the asker's own tasks of the agent at {@code address}, or null. */
 	private Blob taskSession(String taskIdHex, AString address, RequestContext asker) {
 		Blob taskId = Blob.parse(taskIdHex);
-		AMap<AString, ACell> data = (taskId != null) ? readableJob(taskId, asker, asker.getUserDID()) : null;
-		if (data == null || !address.equals(data.get(Fields.ADDRESS))) return null;
+		AMap<AString, ACell> data = (taskId != null) ? ownTask(taskId, address, asker) : null;
+		if (data == null) return null;
 		ACell sid = data.get(Fields.SESSION_ID);
 		return (sid != null) ? HexId.parse(sid) : null;
 	}
@@ -748,10 +749,9 @@ public class A2A extends ACoviaAPI {
 
 	/**
 	 * The task a per-agent by-id call addresses, or null after writing the
-	 * refusal: one of the asker's own jobs whose recorded agent address is this
-	 * agent's. Ownership confines the asker to its own jobs; the address confines
-	 * the endpoint to this agent's. An unknown id, someone else's job and a job
-	 * that is no task of this agent are refused alike
+	 * refusal: one of the asker's own tasks of this agent ({@link #ownTask}). An
+	 * unknown id, someone else's job and a job that is no task of this agent are
+	 * refused alike
 	 * ({@link #AGENT_TASK_NOT_FOUND}): the endpoint is no oracle for other jobs.
 	 */
 	private TaskRecord agentTask(Context ctx, Object id, String taskIdHex,
@@ -759,11 +759,8 @@ public class A2A extends ACoviaAPI {
 		Blob taskId = parseTaskId(ctx, id, taskIdHex);
 		if (taskId == null) return null;
 		AString address = Strings.create(ref.gridAddress());
-		AMap<AString, ACell> data = readableJob(taskId, asker, asker.getUserDID());
-		if (data == null && asker.isNarrowed() && mayAsk(asker, ref)) {
-			data = ownAgentTaskRecord(taskId, asker.getUserDID(), address);
-		}
-		if (data == null || !address.equals(data.get(Fields.ADDRESS))) {
+		AMap<AString, ACell> data = ownTask(taskId, address, asker);
+		if (data == null) {
 			writeError(ctx, id, A2AErrorCodes.TASK_NOT_FOUND, AGENT_TASK_NOT_FOUND);
 			return null;
 		}
@@ -771,29 +768,17 @@ public class A2A extends ACoviaAPI {
 	}
 
 	/**
-	 * A task record in {@code account} belonging to {@code address}, for a
-	 * narrowed caller (such as a scoped access token) already admitted to that
-	 * agent via {@code agent/request}. Never discloses jobs of any other agent
-	 * or account.
+	 * The record of the task {@code taskId} when it is one of the asker's own
+	 * tasks of the agent at {@code address}, or null: a job in the asker's
+	 * account it may read and, when an access token or a callable narrows the
+	 * asker, one that token asked ({@link AccessControl#askedIt}), whatever
+	 * else its caps let it read.
 	 */
-	private AMap<AString, ACell> ownAgentTaskRecord(Blob taskId, AString account, AString address) {
-		if (account == null) return null;
-		Job live = engine().jobs().getJob(taskId);
-		if (live != null) {
-			if (live instanceof covia.venue.VenueJob vj && !account.equals(vj.accountDID())) return null;
-			AMap<AString, ACell> data = live.getData();
-			if (data != null && address.equals(data.get(Fields.ADDRESS))
-					&& (live instanceof covia.venue.VenueJob || account.equals(JobManager.accountOf(data)))) {
-				return data;
-			}
-			return null;
-		}
-		User user = engine().getVenueState().users().user(account);
-		AMap<AString, ACell> stored = (user == null) ? null : user.jobs().getRecord(taskId);
-		if (stored != null && address.equals(stored.get(Fields.ADDRESS))) {
-			return stored;
-		}
-		return null;
+	private AMap<AString, ACell> ownTask(Blob taskId, AString address, RequestContext asker) {
+		AString account = asker.getUserDID();
+		AMap<AString, ACell> data = readableJob(taskId, asker, account);
+		if (data == null || !address.equals(data.get(Fields.ADDRESS))) return null;
+		return (asker.isNarrowed() && !AccessControl.askedIt(asker, account, data)) ? null : data;
 	}
 
 	/** A job's record when {@code rctx} may read it, else null. */
