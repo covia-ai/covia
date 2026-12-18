@@ -9,6 +9,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +74,9 @@ import covia.venue.api.A2A;
 import covia.venue.api.ApiErrors;
 import covia.venue.api.CoviaAPI;
 import covia.venue.api.MCP;
+import covia.venue.relay.RelayAnswer;
+import covia.venue.relay.RelayRequest;
+import covia.venue.relay.RelaySettings;
 import covia.venue.api.UserAPI;
 import covia.venue.auth.LoginProviders;
 import covia.venue.auth.VenueAuthenticator;
@@ -717,7 +721,24 @@ public class VenueServer {
 	public static VenueServer launch(AMap<AString,ACell> config, AStore store,
 			List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock) {
-		return launchInternal(config, store, extraRoutes, beforeStart, null, Objects.requireNonNull(clock, "clock"));
+		return launch(config, store, extraRoutes, beforeStart, clock, null);
+	}
+
+	/**
+	 * Launches with an MCP server of the caller's choosing in place of the
+	 * venue's own. The rest is as for
+	 * {@link #launch(AMap, AStore, List, Function, VenueClock)}.
+	 *
+	 * @param mcp Makes what serves {@code /mcp}: a subclass of {@link MCP}, as
+	 *        EMBEDDING.md describes, or null for the venue's own. Called once, before
+	 *        adapters are installed, when the config has an {@code mcp} block.
+	 * @return Launched Venue Server instance.
+	 */
+	public static VenueServer launch(AMap<AString,ACell> config, AStore store,
+			List<Consumer<RoutesConfig>> extraRoutes,
+			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock,
+			Function<Engine, ? extends MCP> mcp) {
+		return launchInternal(config, store, extraRoutes, beforeStart, null, Objects.requireNonNull(clock, "clock"), mcp);
 	}
 
 	/** Launches on a virtual thread; completes when the venue is serving requests. */
@@ -739,7 +760,7 @@ public class VenueServer {
 	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config,
 			List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
-		return launchAsyncInternal(config, null, extraRoutes, beforeStart);
+		return launchAsyncInternal(config, null, extraRoutes, beforeStart, VenueClock.SYSTEM, null);
 	}
 
 	/**
@@ -749,17 +770,30 @@ public class VenueServer {
 	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config, AStore store,
 			List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
-		return launchAsyncInternal(config, Objects.requireNonNull(store, "store"), extraRoutes, beforeStart);
+		return launchAsyncInternal(config, Objects.requireNonNull(store, "store"), extraRoutes, beforeStart, VenueClock.SYSTEM, null);
+	}
+
+	/**
+	 * Async launch with everything a caller may choose, as
+	 * {@link #launch(AMap, AStore, List, Function, VenueClock, Function)}.
+	 * @see #launchAsync(AMap, List, Function)
+	 */
+	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config, AStore store,
+			List<Consumer<RoutesConfig>> extraRoutes,
+			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock,
+			Function<Engine, ? extends MCP> mcp) {
+		return launchAsyncInternal(config, store, extraRoutes, beforeStart, Objects.requireNonNull(clock, "clock"), mcp);
 	}
 
 	private static CompletableFuture<VenueServer> launchAsyncInternal(AMap<AString,ACell> config,
 			AStore adoptedStore, List<Consumer<RoutesConfig>> extraRoutes,
-			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
+			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock,
+			Function<Engine, ? extends MCP> mcp) {
 		CompletableFuture<VenueServer> ready = new CompletableFuture<>();
 		CompletableFuture<Void> cancelled = new CompletableFuture<>();
 		Thread startup = Thread.ofVirtual().name("venue-startup").unstarted(() -> {
 			try {
-				VenueServer server = launchInternal(config, adoptedStore, extraRoutes, beforeStart, cancelled, VenueClock.SYSTEM);
+				VenueServer server = launchInternal(config, adoptedStore, extraRoutes, beforeStart, cancelled, clock, mcp);
 				// Cancellation can race the final listener start. Never orphan a server.
 				if (!ready.complete(server)) server.close();
 			} catch (Throwable failure) {
@@ -778,13 +812,13 @@ public class VenueServer {
 	private static VenueServer launchInternal(AMap<AString,ACell> config,
 			AStore adoptedStore, List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
-		return launchInternal(config, adoptedStore, extraRoutes, beforeStart, null, VenueClock.SYSTEM);
+		return launchInternal(config, adoptedStore, extraRoutes, beforeStart, null, VenueClock.SYSTEM, null);
 	}
 
 	private static VenueServer launchInternal(AMap<AString,ACell> config,
 			AStore adoptedStore, List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart,
-			CompletableFuture<?> cancelled, VenueClock clock) {
+			CompletableFuture<?> cancelled, VenueClock clock, Function<Engine, ? extends MCP> mcp) {
 		if (config==null) {
 			config=Maps.of(
 					Fields.NAME,"Test Venue",
@@ -804,6 +838,7 @@ public class VenueServer {
 			server = new VenueServer(config, adoptedStore, clock);
 			checkCancellation(cancelled);
 			if (extraRoutes != null) server.extraRouteRegistrars.addAll(extraRoutes);
+			if (mcp != null && server.mcp != null) server.mcp = Objects.requireNonNull(mcp.apply(server.engine), "mcp");
 
 			// Complete every fallible bootstrap phase before publishing an HTTP
 			// listener. A caller must never observe a half-populated venue.
@@ -1411,7 +1446,7 @@ public class VenueServer {
 		if ("OPTIONS".equalsIgnoreCase(ctx.method().toString())) return;
 		AString did = AuthMiddleware.getVenueUserDID(ctx);
 		String key = (did != null) ? did.toString()
-			: "ip:" + config.getTrustedProxies().clientIp(ctx.ip(), ctx.header("X-Forwarded-For"));
+			: "ip:" + RelayedRequests.clientAddress(ctx, config.getTrustedProxies());
 		if (!rateLimiter.tryAcquire(key)) {
 			long retry = rateLimiter.retryAfterSeconds(key);
 			ctx.header("Retry-After", Long.toString(retry));
@@ -1510,6 +1545,28 @@ public class VenueServer {
 	/** The MCP endpoint, or null when the venue has no {@code mcp} config block. */
 	public MCP getMcp() {
 		return mcp;
+	}
+
+	/**
+	 * What answers MCP requests that come through a relay, for a
+	 * {@link covia.venue.relay.RelayClient} to be given: it passes each to this
+	 * venue's own {@code /mcp}, whichever server that has. Such a request always
+	 * signs in, is counted apart from requests of this machine's, and says in
+	 * its route that a relay carried it. The listening GET is refused, and an
+	 * answer is always whole.
+	 *
+	 * @param settings the relay client's settings
+	 */
+	public Function<RelayRequest, RelayAnswer> relayedMcp(RelaySettings settings) {
+		return RelayedRequests.mcp(this::localMcp, settings);
+	}
+
+	/** The address of this venue's MCP endpoint from this machine. */
+	private URI localMcp() {
+		String host = config.getBindAddress();
+		if (host == null || host.equals("0.0.0.0")) host = "127.0.0.1";
+		if (host.equals("::")) host = "::1";
+		return URI.create("http://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + port() + "/mcp");
 	}
 
 	/**

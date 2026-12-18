@@ -48,6 +48,7 @@ import covia.venue.JobManager;
 import covia.venue.LocalVenue;
 import covia.venue.RequestContext;
 import covia.venue.server.AuthMiddleware;
+import covia.venue.server.RelayedRequests;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 import jakarta.servlet.http.HttpServletResponse;
@@ -193,6 +194,11 @@ public class MCP extends McpServer {
 
 	/** Adapter-set version the current {@link #toolRegistry} was built from. */
 	private volatile long toolRegistryVersion = -1;
+
+	/** The MCP server of a venue, as its config's {@code mcp} block says. */
+	public MCP(Engine engine) {
+		this(new LocalVenue(engine), engine.config().getMCPConfig());
+	}
 
 	public MCP(Venue venue, AMap<AString, ACell> mcpConfig) {
 		super(buildServerInfo(venue, mcpConfig));
@@ -434,10 +440,11 @@ public class MCP extends McpServer {
 	// ==================== Tool listing (dynamic, from adapters) ====================
 
 	@Override
-	protected AMap<AString, ACell> listTools() {
-		AVector<AMap<AString, ACell>> toolsVector = Vectors.empty();
-		AMap<AString, ACell> token = AuthMiddleware.getToken(McpServer.getCurrentContext());
+	protected final AMap<AString, ACell> listTools() {
+		Context ctx = McpServer.getCurrentContext();
+		AMap<AString, ACell> token = AuthMiddleware.getToken(ctx);
 		if (token != null) {
+			AVector<AMap<AString, ACell>> toolsVector = Vectors.empty();
 			for (var entry : tokenTools(token).entrySet()) {
 				TokenTool tool = entry.getValue();
 				AMap<AString, ACell> built = buildToolEntry(entry.getKey(), tool.operation().meta());
@@ -447,6 +454,19 @@ public class MCP extends McpServer {
 			}
 			return Maps.of("tools", toolsVector);
 		}
+		return Maps.of("tools", tools(ctx));
+	}
+
+	/**
+	 * The tools offered to a caller, as {@code tools/list} describes them: the
+	 * venue's operations that the config exposes. A subclass that answers other
+	 * tools in {@link #callTool(ToolCall)} lists them here. Not asked for a
+	 * request with an access token, which is offered what the token lists.
+	 *
+	 * @param ctx the request, or null for a call made without one
+	 */
+	protected AVector<AMap<AString, ACell>> tools(Context ctx) {
+		AVector<AMap<AString, ACell>> toolsVector = Vectors.empty();
 		for (var entry : registry().entrySet()) {
 			AString toolName = entry.getKey();
 			AString opRef = entry.getValue();
@@ -460,7 +480,7 @@ public class MCP extends McpServer {
 					toolName, opRef, e.getMessage());
 			}
 		}
-		return Maps.of("tools", toolsVector);
+		return toolsVector;
 	}
 
 	/** Why a request through an MCP token may not present UCANs. */
@@ -689,77 +709,132 @@ public class MCP extends McpServer {
 	}
 
 	@Override
-	protected AMap<AString, ACell> toolCall(ACell paramsCell) {
+	protected final AMap<AString, ACell> toolCall(ACell paramsCell) {
 		// A call in a batch: answered in the batch's response, so it cannot stream.
 		return callTool(paramsCell, McpServer.getCurrentContext(), null, null);
 	}
 
+	/** One call of a tool, whether it came alone or in a batch. */
+	public static final class ToolCall {
+		private final AMap<AString, ACell> params;
+		private final Context ctx;
+		private final ToolStream stream;
+		private final ACell requestId;
+
+		private ToolCall(AMap<AString, ACell> params, Context ctx, ToolStream stream, ACell requestId) {
+			this.params = params;
+			this.ctx = ctx;
+			this.stream = stream;
+			this.requestId = requestId;
+		}
+
+		/** The tool's name as the caller gave it, or null when it gave none. */
+		public AString name() { return RT.ensureString(params.get(Fields.NAME)); }
+
+		/** What the caller gave the tool, or null. */
+		public ACell arguments() { return params.get(Fields.ARGUMENTS); }
+
+		/** The caller, as it may act now. */
+		public RequestContext caller() { return AuthMiddleware.callerContext(ctx); }
+
+		/** The request it came in, or null for a call made without one. */
+		public Context request() { return ctx; }
+	}
+
 	/**
-	 * Runs a tool and waits for it as long as the caller does (see the class
-	 * notes). Null when the caller has gone, so there is nothing to answer.
+	 * Answers a tool call: a result or an error as {@link McpProtocol} makes
+	 * them. The venue's own runs the operation the tool names. A subclass
+	 * answers its own tools here and passes the rest to this one, or answers
+	 * all of them to replace the venue's. The caller has signed in, where the
+	 * venue requires it. Not asked about a request with an access token, which
+	 * reaches only the operations that token lists.
+	 *
+	 * @throws Exception reported to the caller as this venue's fault, by its type
+	 *         alone, unless it is one a caller can act on
 	 */
+	protected AMap<AString, ACell> callTool(ToolCall call) throws Exception {
+		return callOperation(call);
+	}
+
 	private AMap<AString, ACell> callTool(ACell paramsCell, Context ctx, ToolStream stream, ACell requestId) {
 		AMap<AString, ACell> params = RT.ensureMap(paramsCell);
 		if (params == null) return protocolError(-32602, "params must be an object");
-
+		ToolCall call = new ToolCall(params, ctx, stream, requestId);
 		try {
-			AString toolName = RT.getIn(params, Fields.NAME);
-			// A request through an MCP token reaches only the tools that token offers
-			AMap<AString, ACell> token = AuthMiddleware.getToken(ctx);
-			TokenTool bound = (token == null || toolName == null) ? null : tokenTools(token).get(toolName);
-			AString opRef = (token != null) ? ((bound == null) ? null : bound.opRef())
-				: (toolName != null) ? registry().get(sanitiseToolName(toolName)) : null;
-			ACell arguments = RT.getIn(params, Fields.ARGUMENTS);
-			if (opRef != null) {
-				RequestContext rctx = AuthMiddleware.callerContext(ctx);
-
-				// Authentication selected the caller before dispatch. The `ucans`
-				// argument carries additive grants only.
-				AVector<ACell> ucans = AuthMiddleware.bodyUcans(arguments);
-				if (token != null && ucans != null) return toolError(UCANS_WITH_TOKEN);
-				rctx = engine().withTransportGrants(rctx, ucans);
-				// `ucans` is transport authority, not operation input. Never let
-				// raw proof JWTs enter durable Job records, adapter logs, or agent
-				// timelines merely because MCP carries them inside tool arguments.
-				if (ucans != null && arguments instanceof AMap<?, ?> map) {
-					@SuppressWarnings("unchecked")
-					AMap<AString, ACell> argMap = (AMap<AString, ACell>) map;
-					arguments = argMap.dissoc(Fields.UCANS);
-				}
-
-				if (engine().config().isFixMcpStrings()) {
-					arguments = coerceJsonStringArgs(arguments, opRef);
-				}
-
-				AString caller = callerKey(ctx);
-				AtomicInteger inFlight = callsInFlight.computeIfAbsent(caller, k -> new AtomicInteger());
-				if (inFlight.incrementAndGet() > maxConcurrentToolCalls) {
-					inFlight.decrementAndGet();
-					return toolError("Too many tool calls in progress (at most " + maxConcurrentToolCalls
-						+ " at once); wait for one to finish");
-				}
-				String cancelKey = (requestId == null || ctx == null) ? null : cancelKey(caller, ctx, requestId);
-				JobManager.Run run = null;
-				try {
-					run = (bound != null)
-						? engine().jobs().startToolOperation(opRef, bound.operation(), arguments, rctx)
-						: engine().jobs().startToolOperation(opRef, arguments, rctx);
-					if (cancelKey != null) cancellable.put(cancelKey, run.result());
-					return await(run, authenticated(ctx) ? toolCallTimeoutMs : anonymousToolCallTimeoutMs, stream);
-				} finally {
-					inFlight.decrementAndGet();
-					if (cancelKey != null && run != null) cancellable.remove(cancelKey, run.result());
-				}
-			} else {
-				return protocolError(-32602, "Unknown tool: " + toolName);
-			}
+			return (AuthMiddleware.getToken(ctx) == null) ? callTool(call) : callOperation(call);
 		} catch (Exception e) {
 			// A failure is reported where it happened; anything not yet reported
 			// is the venue's own in handling the tool call, logged here and named
 			// only by its type
 			return toolError(FaultException.within(
-				TOOL_CALL.formatted(RT.getIn(params, Fields.NAME)), FaultException.VENUE, e).getMessage());
+				TOOL_CALL.formatted(call.name()), FaultException.VENUE, e).getMessage());
 		}
+	}
+
+	/**
+	 * Runs a tool's operation and waits for it as long as the caller does (see
+	 * the class notes). Null when the caller has gone, so there is nothing to
+	 * answer.
+	 */
+	private AMap<AString, ACell> callOperation(ToolCall call) throws Exception {
+		Context ctx = call.ctx;
+		AString toolName = call.name();
+		// A request through an MCP token reaches only the tools that token offers
+		AMap<AString, ACell> token = AuthMiddleware.getToken(ctx);
+		TokenTool bound = (token == null || toolName == null) ? null : tokenTools(token).get(toolName);
+		AString opRef = (token != null) ? ((bound == null) ? null : bound.opRef())
+			: (toolName != null) ? registry().get(sanitiseToolName(toolName)) : null;
+		ACell arguments = call.arguments();
+		if (opRef != null) {
+			RequestContext rctx = AuthMiddleware.callerContext(ctx);
+
+			// Authentication selected the caller before dispatch. The `ucans`
+			// argument carries additive grants only.
+			AVector<ACell> ucans = AuthMiddleware.bodyUcans(arguments);
+			if (token != null && ucans != null) return toolError(UCANS_WITH_TOKEN);
+			rctx = engine().withTransportGrants(rctx, ucans);
+			// `ucans` is transport authority, not operation input. Never let
+			// raw proof JWTs enter durable Job records, adapter logs, or agent
+			// timelines merely because MCP carries them inside tool arguments.
+			if (ucans != null && arguments instanceof AMap<?, ?> map) {
+				@SuppressWarnings("unchecked")
+				AMap<AString, ACell> argMap = (AMap<AString, ACell>) map;
+				arguments = argMap.dissoc(Fields.UCANS);
+			}
+
+			if (engine().config().isFixMcpStrings()) {
+				arguments = coerceJsonStringArgs(arguments, opRef);
+			}
+
+			AString caller = callerKey(ctx);
+			AtomicInteger inFlight = callsInFlight.computeIfAbsent(caller, k -> new AtomicInteger());
+			if (inFlight.incrementAndGet() > maxConcurrentToolCalls) {
+				inFlight.decrementAndGet();
+				return toolError("Too many tool calls in progress (at most " + maxConcurrentToolCalls
+					+ " at once); wait for one to finish");
+			}
+			String cancelKey = (call.requestId == null || ctx == null) ? null : cancelKey(caller, ctx, call.requestId);
+			JobManager.Run run = null;
+			try {
+				run = (bound != null)
+					? engine().jobs().startToolOperation(opRef, bound.operation(), arguments, rctx)
+					: engine().jobs().startToolOperation(opRef, arguments, rctx);
+				if (cancelKey != null) cancellable.put(cancelKey, run.result());
+				return await(run, waitMs(ctx), call.stream);
+			} finally {
+				inFlight.decrementAndGet();
+				if (cancelKey != null && run != null) cancellable.remove(cancelKey, run.result());
+			}
+		} else {
+			return protocolError(-32602, "Unknown tool: " + toolName);
+		}
+	}
+
+	/** How long a tool's result is waited for: no longer than the caller of a relayed request does. */
+	private long waitMs(Context ctx) {
+		long limit = authenticated(ctx) ? toolCallTimeoutMs : anonymousToolCallTimeoutMs;
+		Long relayed = RelayedRequests.waitMillis(ctx);
+		return (relayed == null) ? limit : Math.min(limit, relayed);
 	}
 
 	/**
