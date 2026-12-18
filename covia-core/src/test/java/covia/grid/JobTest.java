@@ -26,6 +26,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.JobFailedException;
 import covia.exception.JobPollingFailedException;
+import covia.exception.ModelDeclinedException;
 import covia.exception.UnsupportedException;
 
 /** Isolated because a fault case silences the global fault logger. */
@@ -152,6 +153,33 @@ public class JobTest {
 		exceptional.fail(new InvalidInputException("Unknown session"));
 		assertFalse(exceptional.getData().containsKey(Fields.ERROR_CODE));
 		assertNull(exceptional.getErrorCode());
+	}
+
+	@Test
+	public void aFailureWhoseTypeHasACodeIsToldApartHoweverItArrives() {
+		ModelDeclinedException declined = new ModelDeclinedException("No answer", "provider", "model", "category");
+		Job job = Job.create(Maps.of(Fields.STATUS, Status.STARTED));
+		job.fail(new java.util.concurrent.CompletionException(declined));
+		Job restored = Job.create(job.getData());
+		assertEquals(ModelDeclinedException.CODE, restored.getErrorCode());
+		assertEquals(declined.failureDetails(), restored.getErrorDetails());
+
+		// As another venue's job gives it: the code and details alone
+		ModelDeclinedException found = ModelDeclinedException.find(new JobFailedException(restored));
+		assertEquals("No answer", found.getMessage());
+		assertEquals(declined.failureDetails(), found.failureDetails());
+		// In words of an operation's own
+		ModelDeclinedException reworded = ModelDeclinedException.find(new InvalidInputException("Not today", declined));
+		assertEquals("Not today", reworded.getMessage());
+		assertEquals(declined.failureDetails(), reworded.failureDetails());
+		assertNull(ModelDeclinedException.find(new InvalidInputException("No answer")), "never read from the wording");
+		assertNull(ModelDeclinedException.find(new FaultException("Broken").initCause(declined)), "a fault is the code's own");
+
+		// A wrapped job's code stays that job's
+		Job wrapper = Job.create(Maps.of(Fields.STATUS, Status.STARTED));
+		wrapper.fail(new JobFailedException(restored));
+		assertNull(wrapper.getErrorCode());
+		assertNull(wrapper.getErrorDetails());
 	}
 
 	@Test

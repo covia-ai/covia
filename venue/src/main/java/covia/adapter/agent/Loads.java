@@ -78,6 +78,13 @@ public final class Loads {
 	private static final AString BAND_OBSERVATION = Strings.intern("observation");
 	private static final String OBSERVATION_PREFIX = "loads:";
 
+	/** Whether observation {@code id} is of a value that the agent loaded, in {@code loads}. */
+	static boolean agentObserves(AMap<AString, ACell> loads, AString id) {
+		String text = id.toString();
+		return text.startsWith(OBSERVATION_PREFIX)
+			&& isAgentManaged(loads.get(Strings.create(text.substring(OBSERVATION_PREFIX.length()))));
+	}
+
 	/** The entry-source fields a spec may declare (AGENT_CONTEXT.md §6.2). */
 	static final AString K_REF      = Fields.REF;
 	static final AString K_TEXT     = Fields.TEXT;

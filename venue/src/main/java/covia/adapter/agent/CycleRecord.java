@@ -361,6 +361,15 @@ public final class CycleRecord {
 
 		public Result result() { return result; }
 
+		/** The failure's own code, which the transition's Job records as the failure itself would. */
+		@Override
+		public String failureCode() { return reported().failureCode(); }
+
+		@Override
+		public AMap<AString, ACell> failureDetails() { return reported().failureDetails(); }
+
+		private CoviaException reported() { return (CoviaException) getCause(); }
+
 		/**
 		 * Wraps when a record is open on this thread; otherwise the failure
 		 * passes through, for the transition's Job to report. A fault is

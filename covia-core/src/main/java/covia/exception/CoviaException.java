@@ -1,5 +1,9 @@
 package covia.exception;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+
 /**
  * Base class for Covia client and server custom exceptions. Its message is
  * written for the caller. A failure the caller can cause or act on is one of
@@ -16,6 +20,20 @@ public class CoviaException extends RuntimeException {
 
 	public CoviaException(String message, Throwable cause) {
 		super(message, cause);
+	}
+
+	/**
+	 * The {@code errorCode} a Job failed with this exception records, or null
+	 * for none. Only an exception type with a code of its own defines one: a
+	 * {@link JobFailedException} does not, since its code is its own Job's.
+	 */
+	public String failureCode() {
+		return null;
+	}
+
+	/** The {@code errorDetails} that go with {@link #failureCode}, or null for none. */
+	public AMap<AString, ACell> failureDetails() {
+		return null;
 	}
 
 	/**

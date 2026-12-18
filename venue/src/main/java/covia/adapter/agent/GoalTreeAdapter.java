@@ -890,7 +890,7 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			ContextAssembler.Prompt prompt = ContextAssembler.assemble(inference);
 
 			// The model call is the harness's, not the agent's (UCAN.md §5.4).
-			ACell assistant = invokeLevel3(frameModel, prompt, harness);
+			ACell assistant = callModel(frameModel, prompt, harness, frameTools);
 			if (isLengthLimited(assistant)) {
 				if (retriedAfterTruncation) {
 					log.warn("Frame[{}] response reached its output token limit again — failing the frame",

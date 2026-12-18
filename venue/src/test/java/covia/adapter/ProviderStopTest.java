@@ -21,6 +21,7 @@ import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
+import covia.exception.ModelDeclinedException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.TestEngine;
@@ -130,13 +131,24 @@ class ProviderStopTest {
 	void aRefusalFailsTheCallWithItsReasonNotItsText() {
 		String details = ",\"stop_details\":{\"type\":\"refusal\",\"category\":\"cyber\",\"explanation\":\"" + FREE_TEXT + "\"}";
 		String declined = ProviderStop.DECLINED.formatted("anthropic", SONNET, " (refusal, category cyber)");
-		assertEquals(declined, failure("anthropic", SONNET, anthropic("[]", "refusal", details), null));
+		response.set(anthropic("[]", "refusal", details));
+		Job refused = call("anthropic", SONNET, null);
+		assertEquals(Status.FAILED, refused.getStatus());
+		assertEquals(declined, refused.getErrorMessage());
+		assertEquals(ModelDeclinedException.CODE, refused.getErrorCode());
+		assertEquals(Maps.of(Fields.PROVIDER, "anthropic", Fields.MODEL, SONNET, Fields.CATEGORY, "cyber"),
+			refused.getErrorDetails());
+		assertFalse(refused.getData().toString().contains(FREE_TEXT), "the job holds the provider's free text");
 		assertEquals(declined, failure("anthropic", SONNET,
 			anthropic("[{\"type\":\"text\",\"text\":\"partial\"}]", "refusal", details), null),
 			"partial output before a refusal is not an answer");
 
-		assertEquals(ProviderStop.DECLINED.formatted("openai", GPT, " (content_filter)"),
-			failure("openai", GPT, openAi("\"partial\"", "content_filter"), null));
+		response.set(openAi("\"" + FREE_TEXT + "\"", "content_filter"));
+		Job filtered = call("openai", GPT, null);
+		assertEquals(ProviderStop.DECLINED.formatted("openai", GPT, " (content_filter)"), filtered.getErrorMessage());
+		assertEquals(ModelDeclinedException.CODE, filtered.getErrorCode());
+		assertEquals("openai", String.valueOf(RT.getIn(filtered.getErrorDetails(), Fields.PROVIDER)));
+		assertFalse(filtered.getData().toString().contains(FREE_TEXT), "the job holds the provider's free text");
 		assertEquals(ProviderStop.NO_ANSWER.formatted("openai", GPT, " (error)"),
 			failure("openai", GPT, openAi("null", "error"), null));
 	}

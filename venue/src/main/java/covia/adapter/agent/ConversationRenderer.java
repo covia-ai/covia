@@ -295,12 +295,16 @@ public final class ConversationRenderer {
 		// A legacy frame renders as it will once migrated, so that migration never
 		// changes what the model is given: summaries name their turns either way.
 		if (frame != null && !frame.containsKey(GoalTreeContext.K_HISTORY)) frame = GoalTreeContext.migrateFrame(frame);
-		AVector<ACell> conversation = GoalTreeContext.activeConversation(frame);
+		AVector<ACell> conversation = GoalTreeContext.activeConversation(Declined.withNotices(frame, dialect));
 		if (conversation == null || conversation.count() == 0) return Vectors.empty();
 
 		AVector<ACell> messages = Vectors.empty();
+		boolean noticed = false; // a run of declined entries has shown its notice as a user message
 		for (long i = 0; i < conversation.count(); i++) {
 			ACell entry = conversation.get(i);
+			if (RT.getIn(entry, Fields.DECLINED) == null) noticed = false;
+			else if (noticed && repeatsNotice(entry)) continue;
+			else if (GoalTreeContext.ROLE_USER.equals(RT.getIn(entry, GoalTreeContext.K_ROLE))) noticed = true;
 			if (GoalTreeContext.isSegment(entry)) {
 				messages = messages.conj(renderSegment(entry, dialect));
 			} else if (GoalTreeContext.isLiveTurn(entry)) {
@@ -308,6 +312,15 @@ public final class ConversationRenderer {
 			}
 		}
 		return messages;
+	}
+
+	/** Whether a declined entry adds nothing to the notice before it: venue text
+	 *  with no sender to name, no call to answer and no tools to remove. */
+	private static boolean repeatsNotice(ACell entry) {
+		AMap<AString, ACell> turn = RT.ensureMap(entry);
+		return GoalTreeContext.isLiveTurn(turn) && !GoalTreeContext.ROLE_TOOL.equals(turn.get(GoalTreeContext.K_ROLE))
+			&& turn.get(Fields.CALLER) == null
+			&& turn.get(HarnessTools.K_TOOL_REMOVAL) == null;
 	}
 
 	/**
@@ -410,7 +423,10 @@ public final class ConversationRenderer {
 			// Historical views are bounded text projections, not model requests.
 			message = message.assoc(Fields.CONTENT, convex.core.util.JSON.print(message.get(Fields.CONTENT)));
 		}
-		return (message != null) ? message.dissoc(Fields.PROVIDER_STATE) : null;
+		if (message == null) return null;
+		ACell declined = RT.getIn(value, Fields.DECLINED);
+		if (declined != null) message = message.assoc(Fields.DECLINED, declined);
+		return message.dissoc(Fields.PROVIDER_STATE);
 	}
 
 	@SuppressWarnings("unchecked")

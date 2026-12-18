@@ -9,6 +9,7 @@ import convex.core.data.AString;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.exception.ModelDeclinedException;
 import covia.exception.ResponseException;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
@@ -22,8 +23,8 @@ import dev.langchain4j.model.output.FinishReason;
  * (MODELS.md §5.3). The provider's own value is read from its response where
  * the provider library keeps it; otherwise the library's own classification
  * is used. A response the provider declined to give ({@code content_filter})
- * or ended without one ({@code error}) is not a reply: the call fails with a
- * reason that names the provider, its own value and, for Anthropic, the
+ * or ended without one ({@code error}) is not a reply: the call fails, the
+ * first as a {@link ModelDeclinedException}, with a reason that names the provider, its own value and, for Anthropic, the
  * category, never the provider's free text.
  */
 final class ProviderStop {
@@ -104,7 +105,10 @@ final class ProviderStop {
 		boolean empty = LangChainAdapter.saysNothing(reply) && (reason == null || STOP.equals(reason));
 		if (empty) reason = Strings.create(emptyResponse);
 		String note = note(empty);
-		if (CONTENT_FILTER.equals(reason)) return new ResponseException(DECLINED.formatted(provider, model, note));
+		if (CONTENT_FILTER.equals(reason)) {
+			return new ModelDeclinedException(DECLINED.formatted(provider, model, note), provider, model,
+				(category == null) ? null : category.toString());
+		}
 		if (ERROR.equals(reason)) return new ResponseException(NO_ANSWER.formatted(provider, model, note));
 		return null;
 	}

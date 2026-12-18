@@ -95,7 +95,8 @@ public final class Skills {
 	private static final AString K_TS      = Strings.intern("ts");
 	private static final AString K_CONTENT_ID = Strings.intern("contentId");
 	private static final AString K_LOADED  = Strings.intern("loaded");
-	private static final AString K_EXISTING = Strings.intern("existing");
+	/** In a load's result, the key its content was loaded under already. */
+	static final AString K_EXISTING = Strings.intern("existing");
 	private static final AString K_ROLE    = Strings.intern("role");
 	private static final AString K_CONTENT = Strings.intern("content");
 	private static final AString ROLE_SYSTEM = Strings.intern("system");

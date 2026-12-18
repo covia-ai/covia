@@ -134,6 +134,12 @@ public class Fields {
 	public static final StringShort ERROR = Strings.intern("error");
 	/** Optional adapter-specific failure code; absent for unclassified failures. */
 	public static final StringShort ERROR_CODE = Strings.intern("errorCode");
+	/** The structured facts that go with a failure's {@link #ERROR_CODE}, as the code's producer defines them. */
+	public static final StringShort ERROR_DETAILS = Strings.intern("errorDetails");
+	/** The kind of decline a model provider named, in a declined call's error details. */
+	public static final StringShort CATEGORY = Strings.intern("category");
+	/** On a session frame, the entries a model provider declined; on a history entry as read, its own mark. */
+	public static final StringShort DECLINED = Strings.intern("declined");
 	
 	// MCP stuff
 	public static final StringShort ADAPTER = Strings.intern("adapter");

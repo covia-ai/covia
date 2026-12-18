@@ -75,6 +75,7 @@ sessions[sessionId]
       ├─ contextStart             Long (active suffix start)
       ├─ loads?                   Loads
       ├─ observations?            Map<String, Observation>
+      ├─ declined?                Vector<{entries, provider?, model?, category?, ts}>  (§1.4)
       └─ renderedContext?         RenderedContext
 ```
 
@@ -266,6 +267,7 @@ The label renderer therefore handles only blocks that genuinely travel as instru
 | Trusted operator context | `[Pinned context: <label>]` | `<pinned-context label="…">` | `## Pinned context: <label>` |
 | Late system message (§3.2.1) | `[system: …]` | `<system>` | `## System` |
 | Compacted conversation segment (assistant memory): the first and last turn it stands for, by position in the frame's history, so `agent:history` can read exactly those back | `[Compacted: turns <from>–<to>] <summary>` | `<compacted from="…" to="…">` | `## Compacted: turns <from>–<to>` |
+| In place of an entry a model provider declined (§1.4): always this text. A tool result and a summary hold the text without the label | `[Declined] A message here was declined by the model provider and is not shown.` | `<declined>…</declined>` | `## Declined` |
 | Ancestor context (goal tree) | `[Ancestor Context]` | `<ancestors>` | `## Ancestor context` |
 | Tool-failure diagnostic | `[Tool failure: <name>] <reason>` | `<tool-failure name="…">` | `## Tool failure: <name>` |
 | Who a turn comes from (COG-20 §4): before every incoming user turn with a recorded caller except the owner's when where it came from has not changed (When it appears, below); its provenance text, worded for the agent | `[From <who> via <adapter> (<text>); acting as <who> via <adapter> (<text>) …]` | `<from>…</from>` | `## From …` |
@@ -611,6 +613,51 @@ tool manifest, inference tail or context selection, reproducing every past
 model request, replaying external side effects, or resuming at arbitrary past
 execution points. Retained conversation and compaction history must remain
 complete without becoming a sequence of full execution checkpoints.
+
+### 1.4 Entries a model provider declined
+
+A provider that declines a call declines it again for as long as the content
+that caused it is sent. The previous call was answered, so the cause is among
+what the conversation has gained since. When a call fails as declined
+([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)), the
+runtime marks those entries: the cycle's input when its first call is declined,
+the tool results when a later one is, and with them any context the venue
+appended or summary a compaction wrote in between. An assistant entry is never
+marked, so every tool call keeps its result. The declined call is not retried;
+its task or chat fails ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+
+History is append-only, so the entries are unchanged and the frame records the
+mark:
+
+```text
+Frame
+  declined?: [{entries: [position, …], provider?, model?, category?, ts}, …]
+```
+
+Each position is an entry's in the frame's history, and an entry a compaction
+repeats is declined where its original is. The mark lasts as long as the
+session, whichever model it runs on later.
+
+**What a model is shown.** Every rendering of history for a model shows the
+fixed notice of §1.2 in place of a marked entry: a cycle's calls, `agent:query`
+and `agent:summarise`, a subgoal's ancestor context, and `agent:history`,
+`agent:sessionRead` and `agent:sessions` when an agent reads. A message keeps
+its sender's `From` element, a tool result its call, and a summary the turns it
+names. Entries the venue wrote next to a declined message do not repeat the
+notice.
+
+**What a person is shown.** Anyone else reading the history gets each entry as it
+was sent, with `declined: {provider?, model?, category?, ts}` on the marked ones.
+
+**Loads and watched context.** A load the agent made in marked entries
+(`skill_load`, `context_load`, `more_tools`) is undone: the tools it added go,
+no later rendering or compaction loads its content again, and the agent may load
+it again itself. Runtime notices, and watched values declared by the config or
+with the session, are observed afresh by the next call, so the agent does not
+lose them. A value the agent was already watching stays hidden until it changes.
+Pinned context that is not watched is in the frame's rendered prefix, not its
+history, so it is never marked; a provider that declines that declines every
+call until the operator changes it.
 
 ---
 

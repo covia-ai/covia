@@ -44,6 +44,7 @@ import covia.adapter.agent.ModelUnusableException;
 import covia.adapter.agent.ToolPalette;
 import covia.adapter.agent.ContextInspectable;
 import covia.adapter.agent.CycleRecord;
+import covia.adapter.agent.Declined;
 import covia.adapter.agent.Skills;
 import covia.adapter.agent.ContextLoader;
 import covia.adapter.agent.Loads;
@@ -606,13 +607,14 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	/** Fails the session's chats the agent has taken; chats still queued keep waiting. */
-	private void failTakenChats(AgentKey key, Blob sid, String error, AMap<AString, ACell> cycleTokens) {
+	private void failTakenChats(AgentKey key, Blob sid, String error, AString code,
+			AMap<AString, ACell> details, AMap<AString, ACell> cycleTokens) {
 		if (sid == null) return;
 		ConcurrentHashMap<Blob, Job> waiters = sessionChats(key, sid);
 		if (waiters == null) return;
 		for (Job chat : removeTakenChats(waiters).values()) {
 			if (cycleTokens != null) attachTokens(chat, cycleTokens);
-			chat.fail(error);
+			chat.fail((code == null) ? null : code.toString(), error, details);
 		}
 	}
 
@@ -2699,7 +2701,7 @@ public class AgentAdapter extends AAdapter {
 		}
 		if (session == null || !isVisibleToPolicies(ctx, access, sid, session)) return sessionNotFound();
 
-		ConversationHistory.Page page = readHistory(ConversationHistory.open(Session.rootFrame(session)), start, end, limit);
+		ConversationHistory.Page page = readHistory(ConversationHistory.open(readableFrame(ctx, session)), start, end, limit);
 		// Entries as stored, less the route, which only the From element shows
 		AMap<AString, ACell> result = Maps.of(
 			K_FOUND, CVMBool.TRUE,
@@ -2762,7 +2764,7 @@ public class AgentAdapter extends AAdapter {
 			if (summary == null) return sessionNotFound();
 		}
 
-		AMap<AString, ACell> frame = Session.rootFrame(summary.session());
+		AMap<AString, ACell> frame = readableFrame(ctx, summary.session());
 		ConversationRenderer.HistoricalView view = ConversationRenderer.historical(
 			frame, maxTurns, maxChars, archiveDepth, skip);
 		AMap<AString, ACell> result = Maps.of(
@@ -2794,7 +2796,7 @@ public class AgentAdapter extends AAdapter {
 			throw new InvalidInputException("current is only for an agent reading the session it is in");
 		}
 		AMap<AString, ACell> session = access.agent().session(sid).getRecord();
-		AMap<AString, ACell> frame = Session.rootFrame(session);
+		AMap<AString, ACell> frame = readableFrame(ctx, session);
 		if (frame == null) return sessionNotFound();
 		ACell from = RT.getIn(input, K_FROM_TURN), to = RT.getIn(input, K_TO_TURN);
 		if ((from == null) != (to == null)) throw new InvalidInputException("from and to go together");
@@ -2813,6 +2815,16 @@ public class AgentAdapter extends AAdapter {
 			Fields.MESSAGES, view.messages(),
 			K_TRUNCATED, CVMBool.create(view.truncated()),
 			K_OLDER, CVMBool.create(view.older()));
+	}
+
+	/**
+	 * A session's conversation as {@code ctx} reads it back: what an agent reads
+	 * goes to its model, so it gets a notice for each entry a model provider
+	 * declined; anyone else gets the entry as it was sent, marked
+	 * ({@link Declined#forReading}).
+	 */
+	private AMap<AString, ACell> readableFrame(RequestContext ctx, AMap<AString, ACell> session) {
+		return Declined.forReading(Session.rootFrame(session), covia.venue.Provenance.Reader.of(engine, ctx).isAgent());
 	}
 
 	/** A session id the caller named, which must be well formed. */
@@ -2879,7 +2891,7 @@ public class AgentAdapter extends AAdapter {
 		Blob excluded = access.excludedSession();
 		if (session == null || (excluded != null && sid.equals(excluded))
 				|| !isVisibleToPolicies(ctx, access, sid, session)) return null;
-		ConversationRenderer.HistoricalView view = ConversationRenderer.historical(Session.rootFrame(session), 0, 0);
+		ConversationRenderer.HistoricalView view = ConversationRenderer.historical(readableFrame(ctx, session), 0, 0);
 		if (view.turnCount() == 0) return null;
 		AMap<AString, ACell> meta = RT.ensureMap(session.get(K_META));
 		long created = longValue((meta != null) ? meta.get(K_CREATED) : null, 0);
@@ -3793,10 +3805,19 @@ public class AgentAdapter extends AAdapter {
 		return (sid != null) ? envelope.assoc(Fields.SESSION_ID, sid) : envelope;
 	}
 
+	/** {@code record} with the code and details the failed {@code source} carries, if any. */
+	private static AMap<AString, ACell> withFailureCode(AMap<AString, ACell> record, ACell source) {
+		for (AString key : new AString[] {Fields.ERROR_CODE, Fields.ERROR_DETAILS}) {
+			ACell value = RT.getIn(source, key);
+			if (value != null) record = record.assoc(key, value);
+		}
+		return record;
+	}
+
 	/** A resolved task's outcome as a timeline entry's {@code taskResults} records it. */
 	private static AMap<AString, ACell> taskResult(AMap<AString, ACell> completion) {
 		return Status.FAILED.equals(RT.ensureString(completion.get(Fields.STATUS)))
-			? Maps.of(Fields.STATUS, Status.FAILED, Fields.ERROR, completion.get(Fields.ERROR))
+			? withFailureCode(Maps.of(Fields.STATUS, Status.FAILED, Fields.ERROR, completion.get(Fields.ERROR)), completion)
 			: Maps.of(Fields.STATUS, Status.COMPLETE, Fields.OUTPUT, completion.get(Fields.OUTPUT));
 	}
 
@@ -3941,7 +3962,9 @@ public class AgentAdapter extends AAdapter {
 			Job request = engine.jobs().getJob(taskId);
 			if (Status.FAILED.equals(RT.ensureString(completion.get(Fields.STATUS)))) {
 				ACell err = completion.get(Fields.ERROR);
-				end(draft, agent, taskId, request, (err == null) ? "Task failed" : err.toString());
+				AString code = RT.ensureString(completion.get(Fields.ERROR_CODE));
+				end(draft, agent, taskId, request, (code == null) ? null : code.toString(),
+					(err == null) ? "Task failed" : err.toString(), RT.ensureMap(completion.get(Fields.ERROR_DETAILS)));
 				return;
 			}
 			AString outputPath = (request == null) ? null
@@ -4003,10 +4026,15 @@ public class AgentAdapter extends AAdapter {
 
 		/** The task leaves the agent and its request fails with {@code error}. */
 		private void end(VenueState draft, Agent agent, Blob taskId, Job request, String error) {
+			end(draft, agent, taskId, request, null, error, null);
+		}
+
+		private void end(VenueState draft, Agent agent, Blob taskId, Job request, String code, String error,
+				AMap<AString, ACell> details) {
 			agent.removeTask(taskId);
 			settled.add(taskId);
-			AgentAdapter.settle(draft, request, after, recorded -> recorded.failIn(draft, error),
-				live -> live.fail(error));
+			AgentAdapter.settle(draft, request, after, recorded -> recorded.failIn(draft, code, error, details),
+				live -> live.fail(code, error, details));
 		}
 
 		/** Releases the settled requests' callers and starts the writes that could not join the transaction. */
@@ -5057,6 +5085,7 @@ public class AgentAdapter extends AAdapter {
 			K_END, CVMLong.create(endTs),
 			Fields.OP, transitionOp,
 			Fields.RESULT, result);
+		if (leanError != null) timelineEntry = withFailureCode(timelineEntry, transitionResult);
 		// Only include non-empty collections to avoid bloat. The timeline is a
 		// view outside the runtime, so routes stay out of it
 		if (formattedTasks != null && formattedTasks.count() > 0) {
@@ -5158,8 +5187,8 @@ public class AgentAdapter extends AAdapter {
 			}
 			boolean parked = false;
 			if (failsPickedTask) {
-				current.resolveTask(pickedTask.getKey(), -1, completion(pickedTask.getKey(),
-					pickedTask.getValue(), Status.FAILED, Fields.ERROR, leanError));
+				current.resolveTask(pickedTask.getKey(), -1, withFailureCode(completion(pickedTask.getKey(),
+					pickedTask.getValue(), Status.FAILED, Fields.ERROR, leanError), transitionResult));
 			} else if (pickedTask != null && leanError == null) {
 				parked = settleOpenTask(current, pickedTask, leanResponse, wakeRequested, startTs, parkedAt);
 			}
@@ -5277,7 +5306,8 @@ public class AgentAdapter extends AAdapter {
 		// task above, and here the chats it was answering. Work it never took
 		// stays queued, and the agent carries on with it.
 		if (leanError != null && !cannotContinue) {
-			failTakenChats(key, pickedSession, leanError.toString(), cycleTokens);
+			failTakenChats(key, pickedSession, leanError.toString(), RT.ensureString(RT.getIn(transitionResult, Fields.ERROR_CODE)),
+				RT.ensureMap(RT.getIn(transitionResult, Fields.ERROR_DETAILS)), cycleTokens);
 		}
 
 		// An agent that cannot continue — its model setup is wrong, its
@@ -5323,14 +5353,19 @@ public class AgentAdapter extends AAdapter {
 	/**
 	 * A failed transition as the merge records it: why it failed, and, from a
 	 * failure that carries its cycle record (#392), the inferences that ran
-	 * before it. A fault's report says itself that the transition failed and
-	 * where.
+	 * before it. A failure whose type defines a code carries it, and its
+	 * details, to the work the cycle took. A fault's report says itself that
+	 * the transition failed and where.
 	 */
 	private AMap<AString, ACell> failedTransition(Throwable reason, CycleRecord.Failure carried) {
 		String said = covia.exception.CoviaException.reasonOf(reason);
 		String failure = covia.exception.FaultException.isFault(reason) ? reason.getMessage()
 			: TRANSITION_FAILED + ((said != null) ? said : describeFailure(reason));
 		AMap<AString, ACell> failed = Maps.of(Fields.ERROR, Strings.create(failure));
+		if (reason instanceof covia.exception.CoviaException typed && typed.failureCode() != null) {
+			failed = failed.assoc(Fields.ERROR_CODE, Strings.create(typed.failureCode()));
+			if (typed.failureDetails() != null) failed = failed.assoc(Fields.ERROR_DETAILS, typed.failureDetails());
+		}
 		if (carried == null) return failed;
 		failed = failed.assoc(Fields.CYCLE, carried.result().cycle());
 		return (carried.result().tokens() == null) ? failed : failed.assoc(Fields.TOKENS, carried.result().tokens());
@@ -5350,7 +5385,7 @@ public class AgentAdapter extends AAdapter {
 		handBackResolved(ownerDID, agentId);
 		ConcurrentHashMap<Blob, ConcurrentHashMap<Blob, Job>> agentChats = activeChats.get(key);
 		if (agentChats != null) {
-			for (Blob sid : agentChats.keySet()) failTakenChats(key, sid, error, null);
+			for (Blob sid : agentChats.keySet()) failTakenChats(key, sid, error, null, null, null);
 		}
 		noteSuspended(key, agent);
 	}

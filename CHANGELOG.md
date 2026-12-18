@@ -46,6 +46,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `errorDetails: {provider, model, category}`, and later calls carry a notice in its place (#805).
 - A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
 - The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
 - A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.

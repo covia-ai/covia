@@ -298,8 +298,13 @@ public class VenueJob extends Job {
 	 * @return the notification, or null when the record is missing or the Job has finished
 	 */
 	public Runnable failIn(VenueState draft, String message) {
-		return updateIn(draft, data -> data.assoc(Fields.STATUS, covia.grid.Status.FAILED)
-			.assoc(Fields.ERROR, Strings.create(message)).dissoc(Fields.ERROR_CODE));
+		return failIn(draft, null, message, null);
+	}
+
+	/** As {@link #failIn(VenueState, String)}, with a code and its details, as
+	 * {@link #fail(String, String, AMap)} records them. */
+	public Runnable failIn(VenueState draft, String code, String message, AMap<AString, ACell> details) {
+		return updateIn(draft, data -> failed(data, code, message, details));
 	}
 
 	/**

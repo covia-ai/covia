@@ -17,6 +17,19 @@ public final class ToolCallIds {
 	private static final Pattern VALID = Pattern.compile("[A-Za-z0-9_-]+");
 	private static final int HASH_CHARS = 40;
 
+	/** Loaded context, appended as the exchange that fetched it. */
+	static final String CONTEXT = "context";
+	/** Context the operator pinned. */
+	static final String CONTEXT_PINNED = "context-pinned";
+	/** A watched value. */
+	static final String CONTEXT_OBSERVATION = "context-observation";
+	/** Completed job results. */
+	static final String JOB_RESULTS = "job-results";
+
+	/** The id of a call the venue wrote into a conversation itself. */
+	private static final Pattern VENUE_CALL = Pattern.compile("(?:" + String.join("|",
+		CONTEXT, CONTEXT_PINNED, CONTEXT_OBSERVATION, JOB_RESULTS) + ")-[0-9a-f]{" + HASH_CHARS + "}");
+
 	private ToolCallIds() {}
 
 	/** True when an id can be sent unchanged to every supported provider. */
@@ -41,6 +54,20 @@ public final class ToolCallIds {
 		if (identity == null) throw new IllegalArgumentException("tool-call id identity is required");
 		String hash = identity.getHash().toHexString();
 		return Strings.create(prefix + "-" + hash.substring(0, Math.min(HASH_CHARS, hash.length())));
+	}
+
+	/**
+	 * Whether a message's tool calls are all ones the venue wrote into the
+	 * conversation to show a result, rather than a model's. False for no calls.
+	 */
+	static boolean allSynthetic(ACell toolCalls) {
+		AVector<ACell> calls = RT.ensureVector(toolCalls);
+		if (calls == null || calls.isEmpty()) return false;
+		for (ACell call : calls) {
+			AString id = RT.ensureString(RT.getIn(call, AbstractLLMAdapter.K_ID));
+			if (id == null || !VENUE_CALL.matcher(id.toString()).matches()) return false;
+		}
+		return true;
 	}
 
 	/**

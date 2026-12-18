@@ -619,7 +619,12 @@ What happens next depends on what failed:
   request the provider refused or gave no answer to, or an LLM call outlasted `llmTimeoutMs`. The
   cycle's picked task fails, or the chat it was answering. Work it never
   took stays queued, and the agent carries on with it. A task the agent already
-  resolved keeps its own outcome.
+  resolved keeps its own outcome. When the model's provider declined the
+  request, the task or chat, and the cycle's timeline entry, carry
+  `errorCode: "model:declined"` and its `errorDetails`, and what the call added
+  to the conversation is not sent to a model again
+  ([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
+  A subgoal whose call is declined is a failed subgoal, for its parent to act on.
 - **The agent cannot continue.** A transition raises `CannotContinueException`
   when the next unit of work would fail the same way. Both LLM runtimes raise
   it at the start of a cycle when the agent's model setup does not resolve:

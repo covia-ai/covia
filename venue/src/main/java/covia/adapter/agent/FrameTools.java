@@ -10,7 +10,9 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import convex.core.data.prim.CVMLong;
 import covia.api.Fields;
+import covia.exception.ModelDeclinedException;
 import covia.venue.RequestContext;
 
 /**
@@ -137,6 +139,19 @@ class FrameTools {
 		AVector<ACell> frames = store.frames();
 		activeFrame = (frameIndex < frames.count()) ? RT.ensureMap(frames.get(frameIndex)) : null;
 		return frames;
+	}
+
+	/** Marks what this frame gained since its last answered model call as declined ({@link Declined#mark}). */
+	void markDeclined(ModelDeclinedException declined) {
+		CVMLong now = runtime.engine.currentTimestamp();
+		// A cycle that no longer owns the session writes nothing; it ends either way
+		store.update(frames -> {
+			AMap<AString, ACell> frame = (frameIndex < frames.count()) ? RT.ensureMap(frames.get(frameIndex)) : null;
+			if (frame == null) return frames;
+			AMap<AString, ACell> marked = Declined.mark(frame, declined, now);
+			return (marked == frame) ? frames : frames.assoc(frameIndex, marked);
+		});
+		reload();
 	}
 
 	void appendTurn(AMap<AString, ACell> turn) {

@@ -42,6 +42,8 @@ public final class Labels {
 		PINNED_SKILL("Pinned skill: %s — %s", "pinned-skill", false, "name", "source"),
 		LOADED_SKILL("Loaded skill: %s — unload key: %s", "loaded-skill", false, "name", "unload-key"),
 		PINNED_CONTEXT("Pinned context: %s", "pinned-context", false, "label"),
+		/** In place of a message a model provider declined ({@link Declined}). */
+		DECLINED("Declined", "declined", true),
 		COMPACTED("Compacted: %s turns", "compacted", true, "turns"),
 		COMPACTED_TURNS("Compacted: turns %s–%s", "compacted", true, "from", "to"),
 		ANCESTORS("Ancestor Context", "ancestors", false),

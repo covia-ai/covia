@@ -151,6 +151,7 @@ g/<agent>/
         historyVersion — storage version (1)
         history        — append-only turns and summary references
         contextStart   — first position selected for model context
+        declined       — entries a model provider declined, by position
       pending         — messages queued for next transition (§5.5.2)
       c/              — session-scoped user scratch (the `c/` shorthand)
       summaries       — instruction → latest timestamped summary result (§5.1.2)
@@ -657,7 +658,7 @@ A task cycle that exits with its task neither completed nor failed leaves it ope
 
 **Iteration budget.** A task presented for a run's whole iteration budget without resolving is failed ([AGENT_LOOP.md §4.4](./AGENT_LOOP.md)).
 
-**Technical errors.** If the transition adapter throws or returns an `error` (e.g., a request the provider refused, an LLM call past `llmTimeoutMs`), the framework catches it. If a task or chat was picked, the Job is failed with a *technical* error (distinct from `agent:fail-task`'s semantic failure), and the agent carries on with its other work. The difference is recorded in the Job's failure reason. When the agent cannot continue (its model setup is wrong, its provider cannot be reached, or the venue fails), the agent is suspended instead and the picked task stays queued for after resume ([AGENT_LOOP.md §3.4](./AGENT_LOOP.md)).
+**Technical errors.** If the transition adapter throws or returns an `error` (e.g., a request the provider refused, an LLM call past `llmTimeoutMs`), the framework catches it. If a task or chat was picked, the Job is failed with a *technical* error (distinct from `agent:fail-task`'s semantic failure), and the agent carries on with its other work. The difference is recorded in the Job's failure reason. A request the model's provider declined fails with the code `model:declined`, and the session stays usable: its declined content is kept for the people who read it and replaced by a notice for models ([AGENT_CONTEXT.md §1.4](./AGENT_CONTEXT.md#14-entries-a-model-provider-declined)). When the agent cannot continue (its model setup is wrong, its provider cannot be reached, or the venue fails), the agent is suspended instead and the picked task stays queued for after resume ([AGENT_LOOP.md §3.4](./AGENT_LOOP.md)).
 
 **Layering: framework vs tool loop.** The framework only sees venue ops being invoked (`agent:complete-task`, `agent:fail-task`, `agent:park-task`) and the adapter's return value. There is no LLM-specific concept at the framework layer. Inside an LLM adapter, the tool loop wraps these as named tools the LLM can call:
 

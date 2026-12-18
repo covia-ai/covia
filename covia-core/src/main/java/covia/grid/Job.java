@@ -580,6 +580,15 @@ public class Job {
 	}
 
 	/**
+	 * The structured facts a failed job recorded with its {@linkplain
+	 * #getErrorCode code}, whose meaning the code's producer defines.
+	 * @return The details, or null when there are none
+	 */
+	public AMap<AString, ACell> getErrorDetails() {
+		return (getErrorCode() == null) ? null : RT.ensureMap(getData().get(Fields.ERROR_DETAILS));
+	}
+
+	/**
 	 * The principal that made this job's call, as a client is handed the job's
 	 * record ({@link Attribution#inFull}): a user or one of a user's agents.
 	 * @return the caller's DID, or null when the record names none
@@ -859,18 +868,32 @@ public class Job {
 	 * @param message Human-readable explanation
 	 */
 	public void fail(String code, String message) {
+		fail(code, message, null);
+	}
+
+	/**
+	 * Fails with a code and the structured facts that go with it.
+	 * @param code Optional producer-defined code; null leaves the field absent
+	 * @param message Human-readable explanation
+	 * @param details What the code's definition says it carries; null, or no code, leaves the field absent
+	 */
+	public void fail(String code, String message, AMap<AString, ACell> details) {
 		if (isFinished()) return;
-		update(job -> {
-			job = job.assoc(Fields.STATUS, Status.FAILED);
-			job = job.assoc(Fields.ERROR, Strings.create(message));
-			job = code == null ? job.dissoc(Fields.ERROR_CODE)
-				: job.assoc(Fields.ERROR_CODE, Strings.create(code));
-			return job;
-		});
+		update(job -> failed(job, code, message, details));
+	}
+
+	/** Job data as a failure leaves it: the status, the reason, and the code and details when there are any. */
+	protected static AMap<AString, ACell> failed(AMap<AString, ACell> job, String code, String message,
+			AMap<AString, ACell> details) {
+		job = job.assoc(Fields.STATUS, Status.FAILED).assoc(Fields.ERROR, Strings.create(message));
+		job = (code == null) ? job.dissoc(Fields.ERROR_CODE) : job.assoc(Fields.ERROR_CODE, Strings.create(code));
+		return (code == null || details == null) ? job.dissoc(Fields.ERROR_DETAILS) : job.assoc(Fields.ERROR_DETAILS, details);
 	}
 
 	/** Fail this Job with what it {@linkplain #report reports} of {@code cause},
-	 * retained, not persisted, for result-oriented in-process callers. */
+	 * retained, not persisted, for result-oriented in-process callers. The Job
+	 * records the code and details the exception's type defines, if any
+	 * ({@link CoviaException#failureCode}). */
 	public void fail(Throwable cause) {
 		fail(cause, UnaryOperator.identity());
 	}
@@ -879,8 +902,9 @@ public class Job {
 	protected void fail(Throwable cause, UnaryOperator<AMap<AString, ACell>> decorate) {
 		CoviaException reported = (cause == null) ? null : report(cause);
 		String detail = (reported == null) ? "Operation failed" : reported.getMessage();
-		commitUpdate(job -> decorate.apply(job).assoc(Fields.STATUS, Status.FAILED)
-			.assoc(Fields.ERROR, Strings.create(detail)).dissoc(Fields.ERROR_CODE), reported, null);
+		String code = (reported == null) ? null : reported.failureCode();
+		AMap<AString, ACell> details = (reported == null) ? null : reported.failureDetails();
+		commitUpdate(job -> failed(decorate.apply(job), code, detail, details), reported, null);
 	}
 
 	/** The error a cancellation with no reason records; the job's id follows when it has one. */

@@ -410,6 +410,15 @@ or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
 says.
 
+A call the provider declines fails with `errorCode: "model:declined"` and
+`errorDetails: {provider, model, category}`, where `category` is the provider's
+own name for the kind of decline (Anthropic gives one) and is absent when there
+is none. Neither they nor the message carry the provider's free text. A model
+operation that wraps another passes the failure on by failing with the exception
+it received (`ModelDeclinedException`), whose code and details its own job then
+records. In an agent's session the declined content is not sent again
+([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
+
 These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
 unknown models retain the portable system-message path and provider thinking
 policy. `cache:false` disables all cache breakpoints, including automatic

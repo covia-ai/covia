@@ -546,7 +546,7 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 			inference = prepareRendering(inference, frameTools);
 			ContextAssembler.Prompt prompt = ContextAssembler.assemble(inference);
 
-			ACell assistant = invokeLevel3(model, prompt, ctx);
+			ACell assistant = callModel(model, prompt, ctx, frameTools);
 			if (isLengthLimited(assistant)) {
 				if (retriedAfterTruncation) {
 					log.warn("LLM response reached its output token limit again — failing the transition");

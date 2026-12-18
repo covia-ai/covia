@@ -32,6 +32,7 @@ import covia.exception.CoviaException;
 import covia.exception.FaultException;
 import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
+import covia.exception.ModelDeclinedException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.grid.Asset;
@@ -543,6 +544,22 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		}
 	}
 
+	/**
+	 * A cycle's model call ({@link #invokeLevel3}) on {@code frameTools}' frame.
+	 * A call the provider declines fails as any other does, once what it added
+	 * to the conversation is marked declined ({@link Declined}), so the next
+	 * call in the session is not declined for the same content.
+	 */
+	protected ACell callModel(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx,
+			FrameTools frameTools) {
+		try {
+			return invokeLevel3(model, prompt, ctx);
+		} catch (ModelDeclinedException declined) {
+			frameTools.markDeclined(declined);
+			throw declined;
+		}
+	}
+
 	private ACell invokeLevel3(ModelSetup model, AMap<AString, ACell> l3Input,
 			AVector<ACell> messages, RequestContext ctx) {
 		AString llmOperation = model.operationRef();
@@ -586,6 +603,9 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			if (cause instanceof ConfigurationException || cause instanceof UnavailableException) {
 				throw new ModelUnusableException(LLM_CALL_FAILED.formatted(llmOperation, reason), cause);
 			}
+			// A decline is typed here however the operation reported it
+			ModelDeclinedException declined = ModelDeclinedException.find(cause);
+			if (declined != null) throw declined;
 			if (cause instanceof RuntimeException re) throw re;
 			throw FaultException.within(LLM_CALL.formatted(llmOperation), FaultException.ADAPTER.formatted(getName()), cause);
 		}

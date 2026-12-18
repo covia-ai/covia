@@ -636,7 +636,7 @@ public final class ContextAssembler {
 	}
 
 	private static final AString RUNTIME_OBSERVATION = Strings.intern("runtime.guidance");
-	private static final AString PENDING_OBSERVATION = Strings.intern("runtime.pending");
+	static final AString PENDING_OBSERVATION = Strings.intern("runtime.pending");
 	private static final String RUNTIME_STATE_NOTICE = "Current runtime state (supersedes earlier runtime state notices):";
 
 	private static boolean hasRuntimeObservation(Spec spec) {
@@ -945,7 +945,7 @@ public final class ContextAssembler {
 			K_OBSERVATION_ID, id,
 			Strings.intern("instructions"), (instructions != null) ? instructions : Vectors.empty(),
 			Strings.intern("data"), (data != null) ? data : Vectors.empty());
-		return ToolCallIds.synthetic("context-observation", identity);
+		return ToolCallIds.synthetic(ToolCallIds.CONTEXT_OBSERVATION, identity);
 	}
 
 	/** Venue-authored transition when a declaration stops being watched. */
@@ -1071,7 +1071,7 @@ public final class ContextAssembler {
 		AVector<ACell> calls = Vectors.empty();
 		AVector<ACell> results = Vectors.empty();
 		if (!pinned.isEmpty()) {
-			AString id = (eventId != null) ? ToolCallIds.synthetic("context-pinned", eventId)
+			AString id = (eventId != null) ? ToolCallIds.synthetic(ToolCallIds.CONTEXT_PINNED, eventId)
 				: PINNED_LIVE_ID;
 			calls = calls.conj(contextCall(id, PINNED_CONTEXT_TOOL));
 			results = results.conj(AbstractLLMAdapter.toolResultMessage(id, PINNED_CONTEXT_TOOL, pinned));
@@ -1100,7 +1100,7 @@ public final class ContextAssembler {
 	 *  the originating call id, or the real load key and iteration as fallback. */
 	static AString contextEventId(AString callId, int iteration, AString key) {
 		ACell identity = (callId != null) ? callId : Vectors.of(CVMLong.create(iteration), key);
-		return ToolCallIds.synthetic("context", identity);
+		return ToolCallIds.synthetic(ToolCallIds.CONTEXT, identity);
 	}
 
 	/**
@@ -1185,7 +1185,7 @@ public final class ContextAssembler {
 	 * be repeated, and the listing is the natural answer to the plural request.
 	 */
 	static AVector<ACell> pendingResults(Spec spec) {
-		AString callId = ToolCallIds.synthetic("job-results", spec.pending());
+		AString callId = ToolCallIds.synthetic(ToolCallIds.JOB_RESULTS, spec.pending());
 		ContextLoader loader = new ContextLoader(spec.engine());
 		loader.setCellExplorer(new CellExplorer((int) Math.max(MIN_ENTRY_BUDGET, spec.budget() / 20)));
 		StringBuilder sb = new StringBuilder();

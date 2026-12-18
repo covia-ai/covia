@@ -266,23 +266,31 @@ means "not measured", never zero.
 string whose meaning is defined by the producing adapter, not a universal
 Covia error taxonomy. By default there is no code: `job.fail(message)` and
 `job.fail(exception)` leave it absent, and the framework never infers one from
-message wording or exception type. Adapters opt in with
-`job.fail(code, message)`; use an adapter prefix to avoid collisions.
+message wording. Adapters opt in with `job.fail(code, message)`, or by failing
+with an exception whose type defines its code (`CoviaException.failureCode`);
+use an adapter prefix to avoid collisions. `errorDetails` is an optional map of
+the structured facts that go with a code, which the code's producer defines; it
+is never present without one.
 
 For example, the agent adapter supplies `agent:unknown-session` when chat,
 query or context rejects a supplied session that does not exist. A client that
 understands that specific contract can choose to start a fresh conversation.
 It also supplies `agent:suspended` for a request or chat to a suspended agent
-([AGENT_LOOP.md](./AGENT_LOOP.md)). Other agent failures carry no code;
-`agent:message` can create a missing session and does not reject it on that
+([AGENT_LOOP.md](./AGENT_LOOP.md)). A model operation supplies
+`model:declined`, with `errorDetails: {provider, model, category}`, when the
+model's provider declined to answer
+([MODELS.md §5.3](./MODELS.md#53-inference-options-and-upstream-support)), and
+so do the agent task, chat, query or summary that made the call. Other agent
+failures carry no code; `agent:message` can create a missing session and does not reject it on that
 basis.
 
-The code travels with the persisted job record and REST job snapshots.
-`Job.getErrorCode()` and `JobFailedException.getErrorCode()` return it, or
-`null` when absent. Consumers must treat absent or unfamiliar codes as generic
+The code and details travel with the persisted job record and REST job snapshots.
+`getErrorCode()` and `getErrorDetails()`, on `Job` and `JobFailedException`,
+return them, or `null` when absent. Consumers must treat absent or unfamiliar codes as generic
 failures and must not guess from the message. Codes do not change status,
-authorise retries, or automatically propagate through wrapper jobs; recovery
-remains the application's choice.
+authorise retries, or automatically propagate through wrapper jobs: a job that
+fails because another failed (`JobFailedException`) does not take its code.
+Recovery remains the application's choice.
 
 ## Job ids
 

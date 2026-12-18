@@ -662,7 +662,7 @@ public class GoalTreeContext {
 
 			int budget = budgetForDepth(activeIndex - 1 - i);
 			AString desc = RT.ensureString(frame.get(K_DESCRIPTION));
-			AVector<ACell> conversation = archivedConversation(frame);
+			AVector<ACell> conversation = archivedConversation(Declined.withNotices(frame, dialect));
 
 			sb.append("\n");
 			if (desc != null) sb.append("Goal: ").append(desc).append("\n");
@@ -982,6 +982,31 @@ public class GoalTreeContext {
 			updated = updated.assoc(K_OBSERVATIONS, next);
 		}
 		return updated;
+	}
+
+	/**
+	 * Forgets the observations whose messages are among {@code declined}, so the
+	 * next call observes their values afresh: all but the job results and the
+	 * values the agent loaded itself, which stay as they were last shown.
+	 */
+	static AMap<AString, ACell> forgetObservations(AMap<AString, ACell> frame, java.util.Set<ACell> declined) {
+		AMap<AString, ACell> observations = RT.ensureMap(frame.get(K_OBSERVATIONS));
+		if (observations == null) return frame;
+		AMap<AString, ACell> own = getLoads(frame);
+		AMap<AString, ACell> kept = observations;
+		for (var entry : observations.entrySet()) {
+			AString id = entry.getKey();
+			if (ContextAssembler.PENDING_OBSERVATION.equals(id) || Loads.agentObserves(own, id)) continue;
+			AVector<ACell> messages = RT.ensureVector(RT.getIn(entry.getValue(), ContextAssembler.K_OBSERVATION_MESSAGES));
+			if (messages == null) continue;
+			for (ACell message : messages) {
+				if (!declined.contains(message)) continue;
+				kept = kept.dissoc(id);
+				break;
+			}
+		}
+		if (kept == observations) return frame;
+		return kept.isEmpty() ? frame.dissoc(K_OBSERVATIONS) : frame.assoc(K_OBSERVATIONS, kept);
 	}
 
 	private static long observationOrder(ACell value) {

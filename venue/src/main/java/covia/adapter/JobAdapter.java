@@ -141,6 +141,8 @@ public class JobAdapter extends AAdapter {
 					AMap<AString, ACell> next = RemoteJobs.observed(data, status);
 					if (Job.isFinished(snapshot)) next = next.assoc(Fields.STATUS, status)
 						.assoc(Fields.ERROR, snapshot.get(Fields.ERROR)).assoc(Fields.ERROR_CODE, snapshot.get(Fields.ERROR_CODE));
+					ACell details = snapshot.get(Fields.ERROR_DETAILS);
+					if (Job.isFinished(snapshot) && details != null) next = next.assoc(Fields.ERROR_DETAILS, details);
 					return next.equals(data) ? null : next;
 				});
 			}

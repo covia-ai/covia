@@ -32,6 +32,7 @@ import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
 import covia.exception.InvalidInputException;
+import covia.exception.ModelDeclinedException;
 import covia.exception.NotFoundException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
@@ -718,7 +719,7 @@ public class LangChainAdapter extends AAdapter {
 		} else if (e instanceof dev.langchain4j.exception.UnsupportedFeatureException) {
 			failure = new UnsupportedException(FEATURE_NOT_SUPPORTED.formatted(provider, model));
 		} else if (e instanceof dev.langchain4j.exception.ContentFilteredException) {
-			failure = new ResponseException(ProviderStop.DECLINED.formatted(provider, model, ""));
+			failure = new ModelDeclinedException(ProviderStop.DECLINED.formatted(provider, model, ""), provider, model, null);
 		} else if (e instanceof dev.langchain4j.exception.InvalidRequestException) {
 			failure = mentionsContextSize(e)
 				? new InvalidInputException(PROVIDER_CONTEXT_TOO_LARGE.formatted(provider, model, note))
