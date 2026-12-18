@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.DataPart;
@@ -33,6 +34,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -66,7 +68,7 @@ public class A2AAccessTokenTest {
 	}
 
 	@Test
-	public void scopedA2AToken_reachesAllowedAgentOnly_andPollsOwnTask() throws Exception {
+	public void scopedA2AToken_reachesAllowedAgentOnly_andReadsItsFinishedTask() throws Exception {
 		AString ownerDid = Strings.create(engine.getDIDString() + ":u:a2atok-" + UUID.randomUUID());
 		RequestContext ownerCtx = RequestContext.of(ownerDid);
 
@@ -114,14 +116,11 @@ public class A2AAccessTokenTest {
 		Task created = parseTaskResult(sendResp.body());
 		assertNotNull(created.id());
 
-		// Poll GetTask on allowed agent without global job/read
-		Task finished = created;
-		for (int i = 0; i < 40 && !finished.status().state().isFinal(); i++) {
-			Thread.sleep(50);
-			HttpResponse<String> getResp = rpc(endpointA, bearer, "GetTask", new TaskQueryParams(created.id(), null, ""));
-			assertEquals(200, getResp.statusCode(), getResp.body());
-			finished = parseTaskResult(getResp.body());
-		}
+		// Once the task has finished, GetTask on the allowed agent answers with it, without job/read
+		engine.jobs().awaitResult(Blob.fromHex(created.id()), ownerCtx, ownerDid).get(10, TimeUnit.SECONDS);
+		HttpResponse<String> getResp = rpc(endpointA, bearer, "GetTask", new TaskQueryParams(created.id(), null, ""));
+		assertEquals(200, getResp.statusCode(), getResp.body());
+		Task finished = parseTaskResult(getResp.body());
 		assertEquals(TaskState.TASK_STATE_COMPLETED, finished.status().state());
 		assertFalse(finished.artifacts().isEmpty());
 		// Artifact carries TextPart first and DataPart second for standard A2A client interop
