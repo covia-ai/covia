@@ -389,7 +389,12 @@ Catalog options are also published under the serving provider's `byModel`, so
 provider-plus-id calls and model overrides select the same defaults as presets.
 
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
-owns HTTP, retries, request serialization and response message conversion.
+owns HTTP, request serialization and response message conversion.
+
+A model call is sent to its provider once, whichever provider it is. Any failure,
+a 429, a 5xx, a timeout or a dropped connection, fails the call: a request that
+failed after it was sent may have run the model and been billed, so whether to
+send it again is the caller's decision.
 
 | Option | Meaning | Current standard Claude defaults |
 |--------|---------|---------------------------------|
@@ -523,7 +528,7 @@ Two gaps in LangChain4j 1.23.0 affect how a response is read:
    both from the raw response metadata.
 2. An OpenAI-format response with no choices, which some compatible providers
    send holding only an error, arrives as an `InternalServerException`, the
-   exception an HTTP 5xx raises, and is not retried. A 5xx carries the HTTP
+   exception an HTTP 5xx raises. A 5xx carries the HTTP
    answer behind it and this does not, so Covia reads one without an HTTP
    answer as a response that holds no answer, which fails the call, and a 5xx
    as the provider failing. An error such a response holds reaches Covia only

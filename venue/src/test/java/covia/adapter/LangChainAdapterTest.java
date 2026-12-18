@@ -2869,6 +2869,52 @@ public class LangChainAdapterTest {
 		} finally { provider.stop(0); }
 	}
 
+	/**
+	 * A model call is sent once, however it fails: a request that fails after it
+	 * was sent may have run the model and been billed (#781).
+	 */
+	@Test
+	public void testAFailedModelCallIsNotSentAgain() {
+		var failures = java.util.List.<RuntimeException>of(
+			new dev.langchain4j.exception.HttpException(500, "failed"),
+			new dev.langchain4j.exception.HttpException(429, "slow down"),
+			new dev.langchain4j.exception.TimeoutException("no answer"),
+			new RuntimeException(new java.io.IOException("connection dropped")));
+		LangChainAdapter.ModelTuning tuning = LangChainAdapter.extractTuning(Maps.of("maxTokens", 10));
+		Duration timeout = Duration.ofSeconds(5);
+		for (RuntimeException failure : failures) {
+			var sent = new java.util.concurrent.atomic.AtomicInteger();
+			var http = new FailingHttp(failure, sent);
+			for (dev.langchain4j.model.chat.ChatModel model : new dev.langchain4j.model.chat.ChatModel[] {
+					LangChainAdapter.buildOllamaModel("http://model.example", "test", timeout, tuning, http),
+					LangChainAdapter.buildOpenAiModel("key", "http://model.example", "test", timeout, tuning, null, http),
+					LangChainAdapter.buildAnthropicModel("key", "http://model.example", "test", timeout, tuning, null, http)}) {
+				sent.set(0);
+				assertThrows(RuntimeException.class, () -> model.chat("hi"));
+				assertEquals(1, sent.get(), model.getClass().getSimpleName() + " after " + failure);
+			}
+		}
+	}
+
+	/** A transport whose every request fails the same way, counting the requests. */
+	private record FailingHttp(RuntimeException failure, java.util.concurrent.atomic.AtomicInteger sent)
+			implements dev.langchain4j.http.client.HttpClientBuilder, dev.langchain4j.http.client.HttpClient {
+		@Override public Duration connectTimeout() { return null; }
+		@Override public Duration readTimeout() { return null; }
+		@Override public FailingHttp connectTimeout(Duration timeout) { return this; }
+		@Override public FailingHttp readTimeout(Duration timeout) { return this; }
+		@Override public FailingHttp build() { return this; }
+		@Override public dev.langchain4j.http.client.SuccessfulHttpResponse execute(dev.langchain4j.http.client.HttpRequest request) {
+			sent.incrementAndGet();
+			throw failure;
+		}
+		@Override public void execute(dev.langchain4j.http.client.HttpRequest request,
+				dev.langchain4j.http.client.sse.ServerSentEventParser parser,
+				dev.langchain4j.http.client.sse.ServerSentEventListener listener) {
+			execute(request);
+		}
+	}
+
 	/** Calling the model is the harness's: a capped agent its owner controls thinks with her key. */
 	@Test
 	public void testCappedAgentThinksWithItsOwnersKey() throws Exception {

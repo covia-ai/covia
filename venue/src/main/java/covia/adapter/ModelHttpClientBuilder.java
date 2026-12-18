@@ -19,8 +19,8 @@ import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 
-/** LangChain's transport extension: authorise the actual provider request on
- * every attempt, using the context of this invocation, including harness calls.
+/** LangChain's transport extension: authorise the actual provider request,
+ * using the context of this invocation, including harness calls.
  * The upstream default JDK transport never follows redirects.
  *
  * <p>A request the JDK refuses to build, almost always because the API key
@@ -78,8 +78,8 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 				try {
 					engine.requireOutboundHttp(ctx, request.method().name(), request.url(), configured);
 				} catch (CoviaException refused) {
-					// The refusal is final: langchain4j retries anything not marked
-					// so. LangChainAdapter.providerFailure reports the refusal itself.
+					// Final, so langchain4j passes it on as it is.
+					// LangChainAdapter.providerFailure reports the refusal itself.
 					throw new NonRetriableException(refused);
 				}
 			}

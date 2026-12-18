@@ -108,6 +108,13 @@ public class LangChainAdapter extends AAdapter {
 	/** IO timeout for LLM API calls */
 	private static final Duration IO_TIMEOUT = Duration.ofSeconds(120);
 
+	/**
+	 * A model call is sent once. One that failed after it was sent may have run
+	 * the model and been billed, and langchain4j's own retries, two unless set,
+	 * don't tell that failure from one that is safe to send again (#781).
+	 */
+	private static final int MAX_RETRIES = 0;
+
 	private static final AString DEFAULT_PROMPT = Strings.create("Say hello in an entertaining way and remind the user that then need to provide a 'prompt' string input");
 	private static final AString DEFAULT_SYSTEM_PROMPT = Strings.create("You are an AI agent for the Covia platform. Give concise, clear and accurate responses to any user message you receive.");
 
@@ -669,7 +676,7 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * <p>The type says what failed. A refused key or a missing model is the
 	 * setup the call runs under, so {@code ConfigurationException}; a provider
-	 * that cannot be reached or keeps failing after langchain4j's retries is
+	 * that cannot be reached or fails to answer is
 	 * {@code UnavailableException}; anything about this request's content,
 	 * or a response that holds no answer, is {@code InvalidInputException},
 	 * {@code ResponseException} or {@code UnsupportedException}. The agent
@@ -704,7 +711,7 @@ public class LangChainAdapter extends AAdapter {
 			// With no HTTP answer behind it, this is a response the provider
 			// sent successfully that holds no answer: langchain4j raises an
 			// OpenAI-format response with no choices, or only an error, as a
-			// server error, once and without retrying it (MODELS.md §5.3).
+			// server error (MODELS.md §5.3).
 			// An error the response holds is only in the exception's text,
 			// which is never passed on. Once langchain4j reports this case
 			// distinctly, match on that and pass the provider's message on as
@@ -857,7 +864,7 @@ public class LangChainAdapter extends AAdapter {
 				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null))
 				.baseUrl(baseUrl)
 				.timeout(Duration.ofSeconds(2))
-				.maxRetries(0)
+				.maxRetries(MAX_RETRIES)
 				.build()
 				.modelCard(model)
 				.content();
@@ -919,7 +926,7 @@ public class LangChainAdapter extends AAdapter {
 		return buildOllamaModel(baseUrl, model, timeout, tuning, null);
 	}
 
-	private static ChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning,
+	static ChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning,
 			dev.langchain4j.http.client.HttpClientBuilder http) {
 		Map<String, Object> providerOptions = tuning.nativeOptions();
 		if (providerOptions != null) {
@@ -931,7 +938,8 @@ public class LangChainAdapter extends AAdapter {
 			.logRequests(false)
 			.logResponses(false)
 			.modelName(model)
-			.timeout(timeout);
+			.timeout(timeout)
+			.maxRetries(MAX_RETRIES);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		return builder.build();
@@ -947,7 +955,7 @@ public class LangChainAdapter extends AAdapter {
 	}
 
 	/** @param providerOptions custom request fields, sent as they are */
-	private static ChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
+	static ChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
 			Map<String, Object> providerOptions, dev.langchain4j.http.client.HttpClientBuilder http) {
 		// strictJsonSchema(true) enables OpenAI structured outputs for the
 		// response_format path — server-enforced schema conformance on the
@@ -968,6 +976,7 @@ public class LangChainAdapter extends AAdapter {
 			.logResponses(false)
 			.modelName(model)
 			.timeout(timeout)
+			.maxRetries(MAX_RETRIES)
 			.strictJsonSchema(true);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
@@ -993,7 +1002,7 @@ public class LangChainAdapter extends AAdapter {
 		return buildAnthropicModel(apiKey, baseUrl, model, timeout, tuning, responseFormat, null);
 	}
 
-	private static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
+	static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
 			ModelTuning tuning, ResponseFormat responseFormat,
 			dev.langchain4j.http.client.HttpClientBuilder http) {
 		Map<String, Object> providerOptions = tuning.nativeOptions();
@@ -1046,6 +1055,7 @@ public class LangChainAdapter extends AAdapter {
 			.logResponses(false)
 			.modelName(model)
 			.timeout(timeout)
+			.maxRetries(MAX_RETRIES)
 			// Anthropic prompt caching is explicit opt-in: mark the system
 			// prompt and tool definitions with cache_control (the assembler
 			// keeps both stable across calls), and the caller's cacheMarks
