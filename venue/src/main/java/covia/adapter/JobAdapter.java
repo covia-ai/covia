@@ -123,6 +123,11 @@ public class JobAdapter extends AAdapter {
 		});
 	}
 
+	/** A wait for a result fails as the job it waited for did. */
+	@Override protected void bridgeToJob(Job job, CompletableFuture<ACell> future) {
+		bridgeResultToJob(job, future);
+	}
+
 	private void watch(Job wait, Venue venue, Blob id) {
 		engine.remoteJobs().observe(wait, () -> venue.getJobStatus(id), snapshot -> {
 			AString status = snapshot == null ? null : RT.ensureString(snapshot.get(Fields.STATUS));

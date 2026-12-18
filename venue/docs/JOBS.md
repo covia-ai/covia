@@ -294,9 +294,10 @@ none, so a reader never relies on one being there. Consumers must treat absent o
 failures and must not guess from the message. Codes do not change status,
 authorise retries, or automatically propagate through wrapper jobs: a job that
 fails because another failed (`JobFailedException`) does not take its code.
-A job that stands for one on another venue, having sent it there or waiting for
-its result, takes that job's three fields as they are (`Job.withFailure`), as a
-mirror does its call's. Recovery remains the application's choice.
+A job whose result is another job's takes that job's three fields as they are,
+wherever the other ran: `grid:run`, `job:result`, `grid:jobResult`, a remote
+agent call and a mirror (`Job.withFailure`, `AAdapter.bridgeResultToJob`).
+Recovery remains the application's choice.
 
 ## Job ids
 
