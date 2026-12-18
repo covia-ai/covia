@@ -2,9 +2,9 @@
 
 **Draft for review · data model.** The `notify` adapter keeps a durable
 event history for people, agents and other clients. A publisher records
-one event. Each target gets its own delivery, so reading or archiving a
-notification affects that target alone. Events can also exist without
-recipients. A source need not maintain a replay log.
+one event with its original recipients. Each recipient has an active
+entry until they archive it. Events can also exist without recipients.
+A source need not maintain a replay log.
 
 ## 1. What a notification looks like
 
@@ -33,9 +33,9 @@ a second agent. Neither their identities nor their read state appear here.
 }
 ```
 
-This notification is **read and still in the inbox**. Archiving adds
-`archivedAt` to this delivery. The notification adapter retains the event
-even if the room prunes post 42.
+This notification is **read and still active**. Archiving removes the
+assistant's active entry. The notification and its original recipient
+list stay in history, even if the room prunes post 42.
 
 | Event field | Meaning |
 |---|---|
@@ -81,7 +81,7 @@ Client      {principal: "did:example:mike:g:helper",
 |---|---|
 | The envoy handles the work locally | Deliver to the envoy DID. Its client needs no inbox access. |
 | Either party can finish the same work | Deliver to the envoy DID. Explicitly grant the token access to that inbox. Archive by either clears it for both. |
-| Both must see it independently | Deliver once to the envoy and once to the client target. Each has its own read and archive timestamps. |
+| Both must see it independently | Deliver once to the envoy and once to the client target. Each can read and archive independently. |
 
 For shared access, propose separate `notify/read` and `notify/update`
 grants on the exact inbox. Read allows polling. Update permits marking
@@ -113,21 +113,25 @@ which remote agent presented it.
 
 ## 3. Read, archive and poll
 
-| Delivery fields | Default inbox | Unread digest | History |
+**Archiving removes one active entry.** History keeps the recipients
+selected at publication, even after their subscriptions change. There
+is no archive index or per-recipient record of completed work.
+
+| State for a listed recipient | Active entry | Default poll | Unread digest |
 |---|---|---|---|
-| Neither timestamp | Yes | Yes | Yes |
-| `readAt` only | Yes | No | Yes |
-| `archivedAt` present | No | No | Yes |
+| Unread | `{}` | Yes | Yes |
+| Read | `{readAt}` | Yes | No |
+| No longer active | Absent | No | No |
 
-A fresh delivery has no timestamps. Repeating an action preserves its
-first timestamp. Permit archive without reading, for example when
-dismissing a batch. Archive means done. There is no separate `closed` flag.
+`markRead` sets the first read time while the entry exists. `archive`
+can dismiss even an unread item. Repeating either operation or receiving
+a late read after archive never recreates an entry. Polling is read-only,
+oldest first, with `after` as an exclusive page boundary.
 
-Default polling lists **all unarchived deliveries**, including read ones.
-An agent looking for new work requests unread only. Page by id, oldest
-first. `after` is an exclusive page boundary. It never marks anything
-read. An agent can finish post 44 while 42 stays open. A human can
-archive their copy without clearing either agent's copy.
+If the history of post 42 lists Mike and his agent, and only Mike still
+has an active entry, the agent has nothing outstanding for that post.
+Publication committed both entries. We cannot infer who read the post or
+when it was cleared. Dismissal and target deletion also remove entries.
 
 ## 4. Private adapter state
 
@@ -135,13 +139,12 @@ Use Convex maps for lookup and `Index` for ordered ranges under
 `:adapters/notify`. The target and source maps above are canonical keys.
 
 ```text
-lastId                              last assigned id, retained across cleanup
-events                 Index<id, {event, targets}>
-bySource[source]       Index<id, true>
-byKey[source][key]     id
-inboxes[target].all    Index<id, {readAt?, archivedAt?}>
-inboxes[target].open   Index<id, true>
-subscriptions[source][target]       {types?, sessionId?, wake?}
+lastId                         last assigned id, retained across cleanup
+events                         Index<id, {event, recipients}>
+bySource[source]               Index<id, true>
+byKey[source][key]             id
+active[target]                 Index<id, {readAt?}>
+subscriptions[source][target]  {types?, sessionId?, wake?}
 ```
 
 - **Ordering.** Use a 16-byte id, eight big-endian bytes of publication
@@ -150,38 +153,38 @@ subscriptions[source][target]       {types?, sessionId?, wake?}
   committing transaction. If the clock stalls or goes backwards, keep
   the last millisecond and increment the sequence. Reset it to zero when
   time advances. A later insert can never sort behind a poll cursor.
-- **Publication.** In one venue transaction store the event, its private
-  set of authorised targets, and all index entries. Union direct targets
-  with current matching subscriptions, once per distinct target. An
-  adapter can publish in the same transaction as its own change. A
-  retry with a retained key uses the original audience. Unsubscribing
+- **Publication.** Combine direct targets and matching subscribers into
+  one set of authorised recipients. Commit the event, recipient set,
+  one active entry per recipient and the lookup indexes in the same
+  venue transaction as the source change. A retry with a retained key
+  returns the original id without reactivating anyone. Unsubscribing
   stops future deliveries and leaves existing ones intact.
-- **Queries.** Walk `open` for the inbox, `all` for recipient history and
-  `bySource` for authorised event history. Filter unread within `open`.
-  Archiving updates `all` and removes the open entry atomically. The
-  payload exists once. A source history read never exposes `targets`.
-- **Cleanup.** Start with explicit, bounded pruning before a time cutoff.
-  Skip events with any open delivery by default. Use `targets` to remove
-  delivery records, then remove source and deduplication entries and the
-  event in the same transaction. Deduplication lasts through retention.
-  Remove bindings and deliveries when a target is deleted. Use Covia's
-  [adapter migrations](PERSISTENCE.md) to evolve the records and rebuild
-  derived indexes.
+- **Queries.** Poll `active[target]` and fetch each event by id. Walk
+  `bySource` for source history. Only callers authorised to inspect
+  recipients get the list. Ordinary recipients see their own inclusion.
+  Finding past events for one target requires filtering history, a
+  trade-off for keeping only active entries per target.
+- **Cleanup.** Prune in bounded batches before a time cutoff. Skip an
+  event while any listed recipient still has an active entry. Remove
+  the event and its source and deduplication entries atomically. Target
+  deletion clears its subscriptions and active entries. Preserve `active`
+  through [adapter migrations](PERSISTENCE.md). Rebuilding it from the
+  original recipient lists would reopen every archived notification.
 
 ## 5. Operations this shape supports
 
 **First trial.** Publish a Tau room post to a person and an agent,
-archive one copy, then verify the other's inbox and the source history
-after restart. Repeat publication and fail an agent turn after staging
-an archive. Neither should lose or duplicate a delivery.
+archive it for the person, then restart and retry publication. Check
+that history still lists both recipients and only the agent has an active
+entry. Fail an agent turn after staging archive and verify it stays active.
 
 | Proposed interface | Purpose |
 |---|---|
 | Adapter `publish(event, targets?)` and source access check | Join the publisher's venue transaction. Require authority to deliver directly. |
 | `subscribe(source, target, options?)`, `unsubscribe(source, target)`, `subscriptions(target)` | Control future deliveries. Require control of the target and read access to the source. |
-| `poll(target, view?, after?, limit?)`, `get(target, id)`, `digest()` | Default to open, optionally select unread or all. Digest uses the approved session target. |
+| `poll(target, view?, after?, limit?)`, `get(target, id)`, `digest()` | Default to active, optionally select unread. Digest uses the approved session target. |
 | `markRead(target, ids)`, `archive(target, ids)` and cycle merge hook | Apply only to the selected deliveries. |
-| `history(source, after?, limit?)`, `prune(before, limit)` | Require source history access or cleanup privileges respectively. |
+| `history(source, after?, limit?)`, `prune(before, limit)` | History includes the original list with recipient inspection rights. Pruning requires cleanup privileges. |
 
 Check current rights for every read, including counts. Loss of source
 access hides stored content and stops wakes. An unavailable authority
@@ -209,8 +212,7 @@ after verifying it against the job.
 
 ## Questions for review
 
-1. If an envoy archives a notice, should its remote client still see it
-   as outstanding? Should that client's progress survive token replacement?
-2. Is archive without reading useful, or should archiving imply read?
-3. Should retention ever override an open delivery, or should even one
-   unarchived copy protect the event indefinitely?
+1. Should a remote client's independent progress survive token replacement?
+2. Who should be allowed to inspect the full recipient list in history?
+3. Should retention ever override an active entry, or should even one
+   outstanding recipient protect the event indefinitely?
