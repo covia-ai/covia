@@ -1,14 +1,10 @@
 package covia.adapter.slack;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.WebSocket;
-import java.nio.ByteBuffer;
-import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -20,11 +16,16 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.util.JSON;
-import covia.adapter.AAdapter;
 import covia.adapter.messaging.ChannelAuthentication;
 import covia.adapter.messaging.MessagingConnection;
 import covia.adapter.messaging.MessagingSettings;
 import covia.adapter.messaging.WebhookBot;
+import covia.exception.UnavailableException;
+import covia.venue.socket.SocketConnection;
+import covia.venue.socket.SocketEnd;
+import covia.venue.socket.SocketListener;
+import covia.venue.socket.SocketSettings;
+import covia.venue.socket.SocketTarget;
 
 /**
  * One Slack Socket Mode WebSocket, shared by the bindings that hold its app
@@ -33,58 +34,41 @@ import covia.adapter.messaging.WebhookBot;
  * after durable acceptance; an unacknowledged envelope is redelivered by Slack
  * and deduplicated on its payload's {@code event_id}.
  */
-final class SocketModeConnection implements MessagingConnection, WebSocket.Listener {
+final class SocketModeConnection implements MessagingConnection, SocketListener {
 	private static final Logger log = LoggerFactory.getLogger(SocketModeConnection.class);
 	static final String CLOSED = "Slack closed the Socket Mode connection before it was ready";
-	static final String SILENT = "Slack Socket Mode connection went silent";
-	static final String OVERSIZED = "Slack Socket Mode message exceeds the size limit";
-	private static final int MAX_MESSAGE = 1024 * 1024;
-	private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+	static final String ENDED = "Slack Socket Mode connection ended: %s";
 	private final SlackAdapter adapter;
 	private final Supplier<List<WebhookBot<BotSpec>>> members;
 	private final CompletableFuture<Void> ended = new CompletableFuture<>();
-	private final StringBuilder message = new StringBuilder();
-	private volatile WebSocket socket;
+	private volatile SocketConnection socket;
 	private volatile boolean hello;
-	private volatile long heard = System.nanoTime();
-	private volatile ScheduledFuture<?> keepalive;
 
 	private SocketModeConnection(SlackAdapter adapter, Supplier<List<WebhookBot<BotSpec>>> members) { this.adapter = adapter; this.members = members; }
 
 	static SocketModeConnection open(SlackAdapter adapter, Supplier<List<WebhookBot<BotSpec>>> members, URI url) throws Exception {
 		var connection = new SocketModeConnection(adapter, members);
-		try { CLIENT.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10)).buildAsync(url, connection).get(30, TimeUnit.SECONDS); }
-		catch (Exception e) { connection.close(); throw e; }
-		connection.keepAlive();
+		SocketConnection socket = SocketConnection.open(new SocketTarget(url, Map.of()), SocketSettings.DEFAULT.withPing(adapter.keepaliveMillis), connection);
+		try { socket.opened().toCompletableFuture().get(30, TimeUnit.SECONDS); }
+		catch (Exception e) { socket.close(); throw e; }
 		return connection;
 	}
 	@Override public CompletionStage<Void> ended() { return ended; }
-	@Override public void close() { end(null); }
+	/** Called once {@link #open} has returned, or by a message, so it is open. */
+	@Override public void close() { ended.complete(null); socket.close(); }
 
-	@Override public void onOpen(WebSocket ws) {
-		socket = ws;
-		if (ended.isDone()) ws.abort(); else ws.request(1);
+	@Override public void opened(SocketConnection connection) { socket = connection; }
+
+	/** The next envelope is read only after this one's acknowledgement is sent. */
+	@Override public CompletionStage<?> message(SocketConnection connection, String text) {
+		String ack = handle(text);
+		return (ack == null) ? null : connection.send(ack);
 	}
-	@Override public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
-		heard = System.nanoTime();
-		if (message.length() + data.length() > MAX_MESSAGE) { end(new IllegalStateException(OVERSIZED)); return null; }
-		message.append(data);
-		if (!last) { ws.request(1); return null; }
-		String text = message.toString();
-		message.setLength(0);
-		// Next message is requested only after the acknowledgement is sent, so sends never overlap.
-		return CompletableFuture.supplyAsync(() -> handle(text), AAdapter.VIRTUAL_EXECUTOR)
-			.thenCompose(ack -> ack == null ? CompletableFuture.completedFuture(ws) : ws.sendText(ack, true))
-			.whenComplete((ignored, failure) -> { if (failure != null) end(failure); else ws.request(1); });
-	}
-	@Override public CompletionStage<?> onPing(WebSocket ws, ByteBuffer data) { heard = System.nanoTime(); ws.request(1); return null; }
-	@Override public CompletionStage<?> onPong(WebSocket ws, ByteBuffer data) { heard = System.nanoTime(); ws.request(1); return null; }
-	@Override public CompletionStage<?> onClose(WebSocket ws, int status, String reason) {
+	@Override public void closed(SocketEnd end) {
 		// A close after hello is a routine refresh; before it, the connection never worked.
-		end(hello ? null : new IllegalStateException(CLOSED));
-		return null;
+		if (end.kind() == SocketEnd.Kind.CLOSED && hello) ended.complete(null);
+		else ended.completeExceptionally(new UnavailableException(end.kind() == SocketEnd.Kind.CLOSED ? CLOSED : ENDED.formatted(end.reason())));
 	}
-	@Override public void onError(WebSocket ws, Throwable error) { end(error); }
 
 	/** The acknowledgement to send, or null for none. Never throws. */
 	private String handle(String text) {
@@ -98,7 +82,7 @@ final class SocketModeConnection implements MessagingConnection, WebSocket.Liste
 				return null;
 			}
 			// Slack refreshes connections periodically and warns shortly before it closes one.
-			if (type.equals("disconnect")) { end(null); return null; }
+			if (type.equals("disconnect")) { close(); return null; }
 			String id = MessagingSettings.optional(envelope, "envelope_id");
 			if (id == null) return null;
 			// Other envelope types (slash commands, interactivity) are acknowledged and ignored.
@@ -124,22 +108,5 @@ final class SocketModeConnection implements MessagingConnection, WebSocket.Liste
 			log.warn("Slack Socket Mode: event not accepted: {}", e.toString());
 			return null;
 		}
-	}
-	private void keepAlive() {
-		long every = adapter.keepaliveMillis;
-		keepalive = adapter.scheduleRetry(() -> {
-			if (ended.isDone()) return;
-			if (System.nanoTime() - heard > TimeUnit.MILLISECONDS.toNanos(2 * every)) { end(new IllegalStateException(SILENT)); return; }
-			socket.sendPing(ByteBuffer.allocate(0));
-			keepAlive();
-		}, every);
-	}
-	private void end(Throwable failure) {
-		boolean first = failure == null ? ended.complete(null) : ended.completeExceptionally(failure);
-		if (!first) return;
-		ScheduledFuture<?> ping = keepalive;
-		if (ping != null) ping.cancel(false);
-		WebSocket ws = socket;
-		if (ws != null) ws.abort();
 	}
 }
