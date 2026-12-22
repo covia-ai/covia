@@ -51,6 +51,10 @@
 					"type": "object",
 					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
 				},
+				"stream": {
+					"type": "boolean",
+					"description": "Publish the reply as the job's progress while it is written: progress.data holds received, the bytes of response so far, and content, the text so far. The result is the same either way."
+				},
 				"tools": {
 					"type": "array",
 					"description": "Tool definitions for function calling."

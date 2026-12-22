@@ -77,8 +77,13 @@ public final class AgentEvents {
 	public static final AString CYCLE_END = Strings.intern("cycle:end");
 	/** A model call is starting. {@code {op, model?, messages, tools, bytes, budget, depth?}} */
 	public static final AString INFERENCE_START = Strings.intern("inference:start");
-	/** A model call returned or failed.
-	 *  {@code {ms, model?, content?, toolCalls?: [{id, name}], tokens?, depth?}} or {@code {ms, error, depth?}} */
+	/** A model call is still being answered: the provider has sent something
+	 *  since the last event, whether or not it is text for a reader.
+	 *  {@code content} is the reply's text so far, each event's replacing the
+	 *  last. {@code {content?, depth?}} */
+	public static final AString INFERENCE_PROGRESS = Strings.intern("inference:progress");
+	/** A model call returned or failed. A failed one carries the text that had arrived.
+	 *  {@code {ms, model?, content?, toolCalls?: [{id, name}], tokens?, depth?}} or {@code {ms, error, content?, depth?}} */
 	public static final AString INFERENCE_END = Strings.intern("inference:end");
 	/** A tool call is being dispatched. {@code {id, name, depth?, detail: {input}}} */
 	public static final AString TOOL_START = Strings.intern("tool:start");
@@ -376,11 +381,18 @@ public final class AgentEvents {
 			emit(INFERENCE_END, depth(m, depth));
 		}
 
-		/** A model call produced no reply. */
-		public void inferenceFailed(String error, long ms, int depth) {
+		/** The provider is answering: the reply's text so far, or null while there is none. */
+		public void inferenceProgress(AString content, int depth) {
+			AMap<AString, ACell> m = (content != null) ? Maps.of(Fields.CONTENT, content) : Maps.empty();
+			emit(INFERENCE_PROGRESS, depth(m, depth));
+		}
+
+		/** A model call produced no reply, or only the part in {@code content}, which may be null. */
+		public void inferenceFailed(String error, AString content, long ms, int depth) {
 			AMap<AString, ACell> m = Maps.of(
 				Fields.MS, CVMLong.create(ms),
 				Fields.ERROR, Strings.create(error));
+			if (content != null) m = m.assoc(Fields.CONTENT, content);
 			emit(INFERENCE_END, depth(m, depth));
 		}
 

@@ -10,9 +10,11 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import covia.api.Fields;
 import covia.exception.ModelDeclinedException;
+import covia.venue.Agent;
 import covia.venue.RequestContext;
 
 /**
@@ -150,6 +152,26 @@ class FrameTools {
 			if (frame == null) return frames;
 			AMap<AString, ACell> marked = Declined.mark(frame, declined, now);
 			return (marked == frame) ? frames : frames.assoc(frameIndex, marked);
+		});
+		reload();
+	}
+
+	/**
+	 * Keeps what had arrived of a reply that broke off, marked as interrupted:
+	 * a person has seen it, so the model should know that it said it.
+	 */
+	void keepInterrupted(AString content) {
+		if (content.toString().isBlank()) return;
+		AMap<AString, ACell> turn = Maps.of(
+			GoalTreeContext.K_ROLE, GoalTreeContext.ROLE_ASSISTANT,
+			GoalTreeContext.K_CONTENT, content,
+			Fields.INTERRUPTED, CVMBool.TRUE,
+			Agent.K_SOURCE, Agent.SOURCE_TRANSITION,
+			Fields.TS, runtime.engine.currentTimestamp());
+		// A cycle that no longer owns the session writes nothing
+		store.update(frames -> {
+			AMap<AString, ACell> frame = (frameIndex < frames.count()) ? RT.ensureMap(frames.get(frameIndex)) : null;
+			return (frame == null) ? frames : frames.assoc(frameIndex, GoalTreeContext.appendTurn(frame, turn));
 		});
 		reload();
 	}

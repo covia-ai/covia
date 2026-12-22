@@ -268,6 +268,7 @@ The label renderer therefore handles only blocks that genuinely travel as instru
 | Late system message (§3.2.1) | `[system: …]` | `<system>` | `## System` |
 | Compacted conversation segment (assistant memory): the first and last turn it stands for, by position in the frame's history, so `agent:history` can read exactly those back | `[Compacted: turns <from>–<to>] <summary>` | `<compacted from="…" to="…">` | `## Compacted: turns <from>–<to>` |
 | In place of an entry a model provider declined (§1.4): always this text. A tool result and a summary hold the text without the label | `[Declined] A message here was declined by the model provider and is not shown.` | `<declined>…</declined>` | `## Declined` |
+| After a reply that broke off (§1.5): always this text | `[Interrupted] The reply above broke off before it was finished. The user may have seen it as it stands.` | `<interrupted>…</interrupted>` | `## Interrupted` |
 | Ancestor context (goal tree) | `[Ancestor Context]` | `<ancestors>` | `## Ancestor context` |
 | Tool-failure diagnostic | `[Tool failure: <name>] <reason>` | `<tool-failure name="…">` | `## Tool failure: <name>` |
 | Who a turn comes from (COG-20 §4): before every incoming user turn with a recorded caller except the owner's when where it came from has not changed (When it appears, below); its provenance text, worded for the agent | `[From <who> via <adapter> (<text>); acting as <who> via <adapter> (<text>) …]` | `<from>…</from>` | `## From …` |
@@ -658,6 +659,19 @@ lose them. A value the agent was already watching stays hidden until it changes.
 Pinned context that is not watched is in the frame's rendered prefix, not its
 history, so it is never marked; a provider that declines that declines every
 call until the operator changes it.
+
+### 1.5 Replies that broke off
+
+A reply is shown while it is written ([AGENT_LOOP.md §2.6](AGENT_LOOP.md#26-live-events)),
+so when its model call fails part-way, someone may have read the beginning. That
+text is kept as an assistant entry with `interrupted: true`, and the task or chat
+fails with the reason. Only text is kept: a tool call that had not arrived whole
+is dropped and never runs. A failure before any text leaves no entry.
+
+A model is shown the text as its own reply, followed by the fixed notice of §1.2
+as a user message, so that it stays beside the reply on every provider. A person
+reading the history gets the entry with its `interrupted` mark. The entry does
+not count as an answer when a later call is declined (§1.4).
 
 ---
 
