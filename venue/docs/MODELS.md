@@ -512,7 +512,9 @@ including blocks with an empty thinking string and a nonempty signature.
 `thinkingPrefixMismatch` applies only with adaptive thinking. Explicit
 `providerOptions.thinking` modes such as Sonnet 5.5's `between_tools` and
 Haiku 5.5's `disabled` pass through without adding binding controls or their
-beta header (#563). If thinking is unspecified, `drop`/`error` selects adaptive
+beta header (#563). Sonnet 5.6 takes only `adaptive` and answers any other type,
+`temperature` and `top_p` with a 400; its effort defaults to `medium`, where
+Sonnet 5.5's is `high`. If thinking is unspecified, `drop`/`error` selects adaptive
 thinking and applies the requested binding policy.
 An explicit native `providerOptions.thinking.block_binding.prefix_mismatch_behavior`
 is preserved; the generic option fills it only when absent. Existing agent
