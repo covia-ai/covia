@@ -4910,6 +4910,7 @@ public class AgentAdapter extends AAdapter {
 		int iteration = 0;
 		Index<Blob, ACell> allTaskResults = Index.none();
 		boolean firstIteration = true;
+		ActiveStep step = null;
 		// Stuck-task detection (#215): the oldest task is re-presented every
 		// cycle until it resolves, so the same task id recurring for the whole
 		// iteration budget means the agent burned every cycle without progress.
@@ -5036,7 +5037,7 @@ public class AgentAdapter extends AAdapter {
 				AVector<ACell> inputTurns = cycleInputTurns(filteredInbox, pickedTaskInput,
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					(pickedTask != null) ? Task.nextInputSource(pickedTask.getValue()) : null, startTs);
-				ActiveStep step = new ActiveStep(claim, pickedSession,
+				step = new ActiveStep(claim, pickedSession,
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					(pickedTask != null) ? pickedTask.getKey()
 						: filteredInbox.isEmpty() ? null : Session.chatJob(filteredInbox.get(filteredInbox.count() - 1)));
@@ -5224,7 +5225,9 @@ public class AgentAdapter extends AAdapter {
 			run.end(Agent.SUSPENDED);
 			completion.completeExceptionally(e);
 		} finally {
-			activeSteps.remove(key);
+			// Only this loop's own: once its completion is published another loop may
+			// be running the agent, whose cycle a stop must still find
+			if (step != null) activeSteps.remove(key, step);
 			// Release the launcher slot, then re-check for wakes that may
 			// have arrived while this loop was exiting. remove(key, value)
 			// only clears the slot if it still holds OUR completion — a

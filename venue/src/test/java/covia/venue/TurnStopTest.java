@@ -383,6 +383,34 @@ public class TurnStopTest {
 		}
 	}
 
+	/** A run's future completes before the run has quite ended, and the next may start in between. */
+	@Test
+	public void aRunEndingAsTheNextStartsLeavesItStoppable() throws Exception {
+		Agent agent = create("overlapping", "llmagent", false);
+		chat(agent, HANG, null);
+		CompletableFuture<ACell> first = hungModelCall();
+		AtomicReference<Thread> ending = new AtomicReference<>();
+		// Runs on the ending run's own thread, before it finishes
+		CompletableFuture<Job> next = ((AgentAdapter) engine.getAdapter("agent")).wakeAgent(owner, agent.getAgentId(), true)
+			.thenApply(ended -> {
+				ending.set(Thread.currentThread());
+				return chat(agent, HANG, null);
+			});
+		CompletableFuture<CompletableFuture<ACell>> second = next.thenApply(chat -> {
+			try {
+				return hungModelCall();
+			} catch (InterruptedException e) {
+				throw new IllegalStateException(e);
+			}
+		});
+
+		first.complete(Maps.of("role", "assistant", "content", "done"));
+		CompletableFuture<ACell> running = second.get(T, TimeUnit.MILLISECONDS);
+		assertTrue(ending.get().join(java.time.Duration.ofMillis(T)), "the first run has ended");
+		assertEquals(CVMBool.TRUE, cancelTurn(agent, session(next.join()), null));
+		assertEnded(running);
+	}
+
 	@Test
 	public void stoppingAnIdleSessionChangesNothing() {
 		Agent agent = create("idle", "llmagent", false);
