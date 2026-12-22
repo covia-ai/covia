@@ -41,6 +41,7 @@ import covia.venue.Admission;
 import covia.venue.SettingsChange;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
+import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.Session;
 import covia.venue.Ids;
@@ -1070,6 +1071,26 @@ public class AgentAdapterTest {
 			RequestContext.of(ALICE_DID)).awaitResult(5000));
 		assertEquals(Strings.create("claude-sonnet-5-5"), context.get(Strings.intern("model")),
 			"inspection should expose the effective model supplied by the model operation");
+	}
+
+	/** An agent whose config names no LLM operation, and no prompt to have one written in for, runs on the venue's. */
+	@Test
+	public void testAnAgentThatNamesNoModelRunsOnTheVenuesDefault() {
+		Engine venue = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.DEFAULT_LLM_OPERATION, "v/test/ops/llm"));
+		try {
+			Engine.addDemoAssets(venue);
+			RequestContext alice = RequestContext.of(ALICE_DID);
+			venue.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "plain",
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/ops/llmagent/chat")), alice).awaitResult(5000);
+			assertNull(RT.getIn(venue.getVenueState().users().user(ALICE_DID).agent("plain").getConfig(), "llmOperation"));
+			Job chat = venue.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, "plain", Fields.MESSAGE, "hello"), alice);
+			assertNotNull(RT.getIn(chat.awaitResult(5000), Fields.RESPONSE));
+		} finally {
+			venue.close();
+		}
 	}
 
 	@Test

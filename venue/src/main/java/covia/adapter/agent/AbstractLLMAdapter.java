@@ -305,7 +305,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 */
 	protected ModelSetup modelSetup(AMap<AString, ACell> config, RequestContext ctx) {
 		AMap<AString, ACell> effective = resolveSystemPrompt((config != null) ? config : Maps.empty(), ctx);
-		AString ref = Models.llmOperation(effective);
+		AString ref = Models.llmOperation(effective, engine.config().getDefaultLlmOperation());
 		Operation operation;
 		Models.Resolved model;
 		try {

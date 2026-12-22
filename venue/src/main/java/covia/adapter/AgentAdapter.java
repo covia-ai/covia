@@ -1474,6 +1474,11 @@ public class AgentAdapter extends AAdapter {
 			+ " and it becomes available on the next cycle — this is only a warning.");
 	}
 
+	/** The config that applies in {@code session} on this venue ({@link Session#effectiveConfig}). */
+	private AMap<AString, ACell> configIn(AMap<AString, ACell> agentConfig, ACell session) {
+		return Session.effectiveConfig(agentConfig, session, engine.config().getDefaultLlmOperation());
+	}
+
 	/**
 	 * Tool-capability advisory for a freshly-configured agent (#205). An agent
 	 * uses tools when it declares {@code tools} or skill sources (which imply
@@ -2330,7 +2335,7 @@ public class AgentAdapter extends AAdapter {
 			Agent.KEY_PENDING, messages);
 		AMap<AString, ACell> transitionInput = Maps.of(
 			Fields.AGENT_ID, query.target().agentId(),
-			Agent.KEY_CONFIG, Session.effectiveConfig(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
+			Agent.KEY_CONFIG, configIn(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
 			Agent.KEY_STATE, query.record().get(Agent.KEY_STATE),
 			Fields.MESSAGES, messages, Fields.SESSION, snapshot);
 
@@ -2634,7 +2639,7 @@ public class AgentAdapter extends AAdapter {
 		// the live transition does: in the harness's context, the controller's
 		// frame driving the agent's execution, as a cycle's is.
 		ContextInspectable.Inspection inspection = new ContextInspectable.Inspection(
-			Session.effectiveConfig(recordConfig, session), state, session, inboxOf(input),
+			configIn(recordConfig, session), state, session, inboxOf(input),
 			RT.ensureVector(RT.getIn(input, Fields.PENDING)),
 			RT.getIn(input, K_TASK));
 		return new Inspectable(inspectable, inspection, agentCtx);
@@ -3586,7 +3591,7 @@ public class AgentAdapter extends AAdapter {
 
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
-		AMap<AString, ACell> projected = Session.effectiveConfig(agent.getConfig(),
+		AMap<AString, ACell> projected = configIn(agent.getConfig(),
 			RT.ensureMap(stored).assoc(Fields.CONFIG, change.applyTo(Session.config(stored))));
 		try {
 			if (projected != null) validateComposedConfig(projected);
@@ -5107,7 +5112,7 @@ public class AgentAdapter extends AAdapter {
 				}
 				// The config the cycle runs under: the agent's, with the picked
 				// session's own settings, such as its model, in their place.
-				AMap<AString, ACell> cycleConfig = Session.effectiveConfig(agent.getConfig(), pickedSessionRecord);
+				AMap<AString, ACell> cycleConfig = configIn(agent.getConfig(), pickedSessionRecord);
 				if (cycleConfig != null) {
 					transitionInput = transitionInput.assoc(Agent.KEY_CONFIG, cycleConfig);
 				}
@@ -6908,7 +6913,7 @@ public class AgentAdapter extends AAdapter {
 		if (problem != null) throw new InvalidInputException(problem);
 		// The config the session would run with is validated as agent:updateSession validates it.
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null) validateComposedConfig(Session.effectiveConfig(agent.getConfig(),
+		if (agent != null) validateComposedConfig(configIn(agent.getConfig(),
 			Maps.of(Fields.CONFIG, settings)));
 		return new Agent.Mint(loads, RT.ensureMap(settings),
 			controller -> requireController(ctx, target, controller, true));

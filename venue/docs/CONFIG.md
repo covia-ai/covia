@@ -2253,7 +2253,9 @@ for defaults and the upstream audit. These are presets and call parameters;
 use a capability gate for limits.
 
 `defaultLlmOperation` selects the operation used when an agent config does not
-name one; the built-in fallback is the model operation
+name one, with or without a `systemPrompt`. An agent created with a `systemPrompt`,
+or with no config, has the default of that moment written into its config, so
+changing the setting later moves only agents whose config still names none. The built-in fallback is the model operation
 `v/models/anthropic/claude-sonnet-5-5`. Standard agent templates are
 provider-neutral, so a later config layer can choose any provider or model
 operation without copying the template. `v/ops/langchain/models` walks the
