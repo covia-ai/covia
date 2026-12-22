@@ -201,6 +201,15 @@ public class AgentControllerTest {
 		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "second", Fields.CONFIG, chats), helper));
 		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "second", Fields.MESSAGE, "hello"), ALICE));
 
+		// One with a model of its own takes its controller's once that is cleared.
+		AMap<AString, ACell> own = Maps.of("llmOperation", "v/models/nobody/own");
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "older", Fields.CONFIG, chats.merge(own)), maker));
+		assertEquals(Status.FAILED, run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "older", Fields.MESSAGE, "hello"), ALICE).getStatus());
+		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "older",
+			Fields.CONFIG, Maps.of("llmOperation", null)), maker));
+		assertComplete(run("v/ops/agent/resume", Maps.of(Fields.AGENT_ID, "older"), ALICE));
+		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "older", Fields.MESSAGE, "hello"), ALICE));
+
 		// The controller moves to a model that isn't there, and the helper with it.
 		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "maker",
 			Fields.CONFIG, Maps.of("llmOperation", "v/models/nobody/none")), ALICE));

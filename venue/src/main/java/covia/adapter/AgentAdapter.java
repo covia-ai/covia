@@ -1501,7 +1501,10 @@ public class AgentAdapter extends AAdapter {
 		AMap<AString, ACell> makersRecord = (maker == null) ? null : maker.getRecord();
 		if (makersRecord == null) return config;
 		AMap<AString, ACell> passed = Models.passedOn(withMakersModel(makersRecord, maker.getConfig(), makers - 1));
-		return passed.isEmpty() ? config : Agent.mergeConfig(passed, config);
+		if (passed.isEmpty() || config == null) return passed.isEmpty() ? config : passed;
+		// A setting cleared with null is one the agent does not name, so the controller's stands.
+		for (AString key : Models.MODEL_KEYS) if (config.get(key) == null) config = config.dissoc(key);
+		return Agent.mergeConfig(passed, config);
 	}
 
 	/**
