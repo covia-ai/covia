@@ -255,15 +255,15 @@ public final class CycleRecord {
 		if (tap != null) tap.inferenceEnd(reply, ms.longValue(), depth());
 	}
 
-	/** A call that produced no reply. */
-	void failInference(String error) {
+	/** A call that produced no reply, or only the part in {@code content}, which may be null. */
+	void failInference(String error, AString content) {
 		Frame f = frames.peek();
 		if (f.open == null) return;
 		CVMLong ms = elapsed(f);
 		f.inferences = f.inferences.conj(
 			f.open.assoc(Fields.MS, ms).assoc(Fields.ERROR, Strings.create(error)));
 		f.open = null;
-		if (tap != null) tap.inferenceFailed(error, ms.longValue(), depth());
+		if (tap != null) tap.inferenceFailed(error, content, ms.longValue(), depth());
 	}
 
 	/** From the tool batch that followed the frame's last inference. */

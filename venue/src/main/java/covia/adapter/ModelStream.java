@@ -1,0 +1,157 @@
+package covia.adapter;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Flow;
+
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
+import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
+import dev.langchain4j.http.client.sse.ServerSentEvent;
+import dev.langchain4j.http.client.sse.ServerSentEventContext;
+import dev.langchain4j.http.client.sse.ServerSentEventListener;
+import dev.langchain4j.http.client.sse.ServerSentEventParser;
+
+/**
+ * One model call's response as it arrives: how much has come, how it ended,
+ * and the connection to close. {@link ModelHttpClientBuilder} writes it from the
+ * transport's threads and {@link StreamedChatModel}, waiting for the reply,
+ * reads it.
+ *
+ * <p>Every byte counts as a sign of life, those the provider library ignores
+ * included: a comment or a ping sent to keep the connection open says that the
+ * provider is still there.</p>
+ */
+final class ModelStream {
+
+	/** What a stream of OpenAI's format sends last. */
+	private static final String DONE = "[DONE]";
+	/** The name of the event with which a provider reports a failure inside a stream. */
+	private static final String ERROR_EVENT = "error";
+	/** How such an event's data begins where the format gives events no names, as OpenAI's doesn't. */
+	private static final String ERROR_DATA = "{\"error\"";
+
+	private volatile long received;
+	private volatile Flow.Subscription connection;
+	private volatile boolean cancelled;
+	private volatile boolean closed;
+	private volatile boolean done;
+	private volatile String error;
+	private volatile Runnable onEnd = () -> {};
+
+	private volatile SuccessfulHttpResponse head;
+	/** The body so far of an answer that is a document, or has yet to prove a stream, else null.
+	 *  Written by one transport thread at a time. */
+	private volatile ByteArrayOutputStream body;
+	/** Whether the answer says it is a JSON document, which is never read for events. */
+	private volatile boolean document;
+	private volatile SuccessfulHttpResponse whole;
+
+	// ========== For the caller ==========
+
+	/** Bytes of response received so far. */
+	long received() { return received; }
+
+	/** Whether the stream has been read to its end. */
+	boolean closed() { return closed; }
+
+	/** Whether the provider marked the end of its stream. */
+	boolean done() { return done; }
+
+	/** The failure the provider reported inside the stream, as it sent it, or null. */
+	String error() { return error; }
+
+	/** The whole answer of a provider that sent a document where a stream was asked for, else null. */
+	SuccessfulHttpResponse whole() { return whole; }
+
+	/** What to run once the stream has ended, however it ended, after the model has seen the end. */
+	void onEnd(Runnable action) { onEnd = action; }
+
+	/** Closes the connection to the provider, whether or not it has answered yet. */
+	void cancel() {
+		cancelled = true;
+		Flow.Subscription open = connection;
+		if (open != null) open.cancel();
+	}
+
+	// ========== For the transport ==========
+
+	void opened(Flow.Subscription subscription) {
+		connection = subscription;
+		if (cancelled) subscription.cancel();
+	}
+
+	void answered(SuccessfulHttpResponse response) {
+		head = response;
+		document = hasType(response, "application/json");
+		// An answer of any other type is a stream once it holds an event
+		if (document || !(hasType(response, "text/event-stream") || hasType(response, "application/x-ndjson"))) {
+			body = new ByteArrayOutputStream();
+		}
+	}
+
+	void event(ServerSentEvent event) {
+		if (DONE.equals(event.data())) done = true;
+		body = null;
+		String data = event.data();
+		if (ERROR_EVENT.equals(event.event()) || (data != null && data.startsWith(ERROR_DATA))) error = data;
+	}
+
+	/**
+	 * The response has been read to its end.
+	 *
+	 * @return whether it was a stream, whose end the model should be told of
+	 */
+	boolean close() {
+		closed = true;
+		ByteArrayOutputStream received = body;
+		if (received == null) return true;
+		whole = SuccessfulHttpResponse.builder().statusCode(head.statusCode()).headers(head.headers())
+			.body(received.toByteArray()).build();
+		return false;
+	}
+
+	void ended() {
+		onEnd.run();
+	}
+
+	/** Cancelling goes through {@link #cancel()}, never through a provider's parser. */
+	ServerSentEventContext context() {
+		return new ServerSentEventContext(new CancellationUnsupportedHandle());
+	}
+
+	/** {@code parser}, with every chunk counted first and kept while the answer may be a document. */
+	ServerSentEventParser counting(ServerSentEventParser parser) {
+		return new ServerSentEventParser() {
+			@Override public void parse(java.io.InputStream in, ServerSentEventListener listener) {
+				parser.parse(in, listener);
+			}
+			@Override public Incremental incremental() {
+				Incremental events = parser.incremental();
+				return new Incremental() {
+					@Override public List<ServerSentEvent> feed(ByteBuffer bytes) {
+						received += bytes.remaining();
+						ByteArrayOutputStream kept = body;
+						if (kept != null) {
+							byte[] chunk = new byte[bytes.remaining()];
+							bytes.duplicate().get(chunk);
+							kept.writeBytes(chunk);
+						}
+						return document ? List.of() : events.feed(bytes);
+					}
+					@Override public List<ServerSentEvent> flush() {
+						return document ? List.of() : events.flush();
+					}
+				};
+			}
+		};
+	}
+
+	private static boolean hasType(SuccessfulHttpResponse response, String type) {
+		return response.headers().entrySet().stream()
+			.filter(header -> "content-type".equalsIgnoreCase(header.getKey()))
+			.flatMap(header -> header.getValue().stream())
+			.anyMatch(value -> value.toLowerCase(Locale.ROOT).startsWith(type));
+	}
+}

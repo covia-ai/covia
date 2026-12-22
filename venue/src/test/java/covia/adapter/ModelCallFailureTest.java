@@ -14,7 +14,6 @@ import java.net.Socket;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -33,7 +32,6 @@ import covia.grid.Job;
 import covia.venue.Engine;
 import covia.venue.TestEngine;
 import dev.langchain4j.exception.TimeoutException;
-import dev.langchain4j.model.chat.ChatModel;
 
 /**
  * What a failed model call tells its caller (MODELS.md §5.3): it is sent once,
@@ -196,25 +194,6 @@ public class ModelCallFailureTest {
 	}
 
 	@Test
-	public void aProviderThatNeverAnswersGetsOneRequest() throws Exception {
-		Duration timeout = Duration.ofMillis(200);
-		try (Listener stub = new Listener(connection -> connection.getInputStream().transferTo(java.io.OutputStream.nullOutputStream()))) {
-			String url = stub.url("http");
-			var none = LangChainAdapter.ModelTuning.NONE;
-			var bounded = LangChainAdapter.extractTuning(Maps.of("maxTokens", 64), Maps.empty());
-			ChatModel[] models = {
-				LangChainAdapter.buildOpenAiModel("test-key", url, MODEL, timeout, none),
-				LangChainAdapter.buildAnthropicModel("test-key", url, MODEL, timeout, bounded),
-				LangChainAdapter.buildOllamaModel(url, MODEL, timeout, none)};
-			for (int i = 0; i < models.length; i++) {
-				ChatModel model = models[i];
-				assertThrows(TimeoutException.class, () -> model.chat("hi"));
-				assertEquals(i + 1, stub.connections.get(), "one connection for each call");
-			}
-		}
-	}
-
-	@Test
 	public void whatTheProviderAnsweredIsInInfo() throws Exception {
 		for (String provider : new String[] {"openai", "openrouter", "anthropic"}) {
 			try (Provider stub = new Provider(402, null, "{\"error\":{\"code\":\"example_code\",\"message\":\"no credit\"}}")) {
@@ -264,12 +243,15 @@ public class ModelCallFailureTest {
 			for (String body : new String[] {"{\"error\":\"overloaded\"}", "{\"error\":{\"message\":\"overloaded\"}}", "{}"}) {
 				try (Provider stub = new Provider(200, null, body)) {
 					Job job = fail(provider, stub.url());
-					// Ollama's own errors are strings, and langchain4j reads nothing else there
-					String expected = "ollama".equals(provider) && body.contains("message")
-						? LangChainAdapter.MALFORMED_RESPONSE.formatted(provider, MODEL)
+					// Ollama reports a failure part-way through a reply in the same words
+					boolean reported = "ollama".equals(provider) && body.contains("error");
+					String expected = reported
+						? LangChainAdapter.PROVIDER_FAILED.formatted(provider, MODEL, " (overloaded)")
 						: ProviderStop.NO_ANSWER.formatted(provider, MODEL, "");
+					// and its {} is a line of a reply that never ended
+					if ("ollama".equals(provider) && !reported) continue;
 					assertEquals(expected, job.getErrorMessage(), provider + " " + body);
-					assertNull(job.getErrorCode(), provider + " " + body);
+					assertEquals(reported ? LangChainAdapter.PROVIDER_ERROR : null, job.getErrorCode(), provider + " " + body);
 				}
 			}
 		}

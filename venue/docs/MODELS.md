@@ -419,23 +419,38 @@ it received (`ModelDeclinedException`), whose code and info its own job then
 records. In an agent's session the declined content is not sent again
 ([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
 
+Every call is streamed from its provider, and its result is the whole reply,
+as if it had not been. With `stream: true` the operation publishes the reply as
+its Job's `progress` while it is written, a few times a second at most:
+`{message, data: {received, content?}}`, where `received` counts the bytes of
+response so far and grows with anything the provider sends, keep-alives
+included, and `content` is the text so far. Reasoning and tool calls are never
+in it. An endpoint that answers with an ordinary JSON document is read as such.
+A reply is whole only when the provider says it is finished: a stream that ends
+before that, or holds an error, fails the call, and nothing of it is returned.
+
+The operation sets no limit on how long a reply may take. Its caller decides:
+cancelling the call closes the connection to the provider, before it has begun
+to answer or after. An agent gives up once the model has been silent for its
+`llmTimeoutMs` ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+
 A call is sent to its provider once, whichever provider it is. One that fails
 is not sent again, since the provider may have run it and charged for it: the
 caller decides whether to retry. A call the provider did not answer, or
-answered with an HTTP error, fails with a code that says what became of it:
+answered with an error, fails with a code that says what became of it:
 
 | `errorCode` | What happened |
 |---|---|
 | `model:not-sent` | No connection was made (an unknown host, a refused connection, a failed TLS handshake, no connection in time), so the provider received nothing and sending it again is safe |
-| `model:no-response` | The connection was made, and it broke or the time ran out before the answer came. The provider may have run the request and charged for it |
-| `model:provider-error` | The provider answered with an HTTP error |
+| `model:no-response` | The connection was made, and it broke or the time ran out before the answer was complete. The provider may have run the request and charged for it |
+| `model:provider-error` | The provider answered with an HTTP error, or reported one part-way through its reply |
 
 `info` holds `provider` and `model`, and for `model:provider-error` whatever of
 these the answer gave:
 
 | `info` | Value |
 |---|---|
-| `httpStatus` | The HTTP status, always present |
+| `httpStatus` | The HTTP status; absent for an error part-way through a reply |
 | `providerCode` | The error's own `code`, a string or a number, else its `type` |
 | `providerMetadata` | The error's `metadata`, when it is an object |
 | `retryAfter` | The seconds the answer's `Retry-After` asks the caller to wait |
@@ -544,7 +559,7 @@ through `providerOptions` are also rejected because receiving a successful
 response without preserving its compaction block would lose continuation state.
 Existing context-budget handling and text tool-change notices remain available.
 
-Three gaps in LangChain4j 1.23.0 affect how a response is read:
+Some gaps in LangChain4j 1.23.0 affect how a response is read:
 
 1. Its Anthropic mapper reads stop reason `refusal` as `OTHER` and exposes
    neither the provider's stop reason nor its `stop_details`, so Covia reads
@@ -561,6 +576,13 @@ Three gaps in LangChain4j 1.23.0 affect how a response is read:
    that it has any, so a successful one that holds only an error arrives as a
    `NullPointerException`. Covia reads that too as a response that holds no
    answer.
+4. Its streaming models for Ollama, and the listener its JDK transport hands
+   every model, can close a connection only once the response has begun, and
+   say nothing of one that ends early. Covia's transport
+   (`ModelHttpClientBuilder`) runs them all on that client's own publisher,
+   which does both.
+5. Its OpenAI-format model always sends `stream_options`, which Mistral's API
+   does not define. Covia's transport leaves it out of requests to Mistral.
 
 ## 6. Discovery
 

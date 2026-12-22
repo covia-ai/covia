@@ -2264,11 +2264,12 @@ typically needs `http://host.docker.internal:11434`, with Ollama started as
 `OLLAMA_HOST=0.0.0.0 ollama serve`). A connect failure names the resolved
 URL and this knob instead of a bare ConnectException.
 
-Agent-side bounds: each level-3 LLM call is bounded by the agent's
-`llmTimeoutMs` (default 120s), and is cancelled at it, interrupting the
-in-flight provider call; that fails the work the agent was doing, and the
-agent carries on with the rest. A provider that keeps failing after the
-provider library's own retries, or a refused key or missing model, suspends
+Agent-side bounds: a level-3 LLM call may be silent for the agent's
+`llmTimeoutMs` (default 300s, minimum 1s), and is cancelled then, closing the
+connection to the provider; that fails the work the agent was doing, and the
+agent carries on with the rest. Anything the provider sends starts the count
+again, so the length of a reply is not limited. A model operation called without
+an agent has no limit of its own. A refused key or missing model suspends
 the agent with its queued work kept (`docs/AGENT_LOOP.md` §3.4). Each tool
 call is bounded by `toolCallTimeoutMs`
 (default 300s, minimum 1s). A tool call still running at its limit is not

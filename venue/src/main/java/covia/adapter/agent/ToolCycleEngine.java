@@ -95,7 +95,8 @@ final class ToolCycleEngine {
 	 */
 	static ProgressRelay relayForRunningCall() {
 		Running call = RUNNING.get();
-		return (call != null && call.tap() != null) ? new ProgressRelay(call) : null;
+		if (call == null || call.tap() == null) return null;
+		return new ProgressRelay(progress -> call.tap().toolProgress(call.id(), call.name(), progress, call.depth()));
 	}
 
 	/**
@@ -111,17 +112,18 @@ final class ToolCycleEngine {
 
 	/**
 	 * Announces each change to the {@code progress} an invoked operation
-	 * publishes on its Job as {@code tool:progress} for the tool call, from
-	 * {@link #watch} until {@link #close}.
+	 * publishes on its Job, from {@link #watch} until {@link #close}: a tool
+	 * call's as {@code tool:progress}, a model call's as
+	 * {@code inference:progress}.
 	 */
 	static final class ProgressRelay implements java.util.function.Consumer<covia.grid.Job> {
-		private final Running call;
+		private final java.util.function.Consumer<ACell> announce;
 		private covia.grid.Job job;
 		private ACell last;
 		private boolean closed;
 
-		private ProgressRelay(Running call) {
-			this.call = call;
+		ProgressRelay(java.util.function.Consumer<ACell> announce) {
+			this.announce = announce;
 		}
 
 		/** Starts relaying {@code job}'s progress; the Job exists but its adapter has not yet started. */
@@ -139,12 +141,12 @@ final class ToolCycleEngine {
 			ACell progress = (data != null) ? data.get(covia.api.Fields.PROGRESS) : null;
 			if (progress == null || progress.equals(last)) return;
 			last = progress;
-			call.tap().toolProgress(call.id(), call.name(), progress, call.depth());
+			announce.accept(progress);
 		}
 
 		/**
 		 * The call has its result: nothing more is relayed. An announcement
-		 * under way finishes first, so none follows the call's {@code tool:result}.
+		 * under way finishes first, so none follows the event that ends the call.
 		 */
 		synchronized void close() {
 			closed = true;

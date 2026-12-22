@@ -27,11 +27,9 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ResponseFormatType;
-import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
-import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.anthropic.AnthropicChatRequestParameters;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicMessage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicRedactedThinkingContent;
@@ -54,8 +52,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -1721,58 +1717,6 @@ public class LangChainAdapterTest {
 	}
 
 	/**
-	 * A hosted provider's configured IO timeout bounds a response that never
-	 * comes: the call fails long before the stalled server would answer.
-	 */
-	@Test
-	public void testHostedProviderIoTimeoutBoundsStalledResponse() throws Exception {
-		HttpServer stalled = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		CountDownLatch requestEntered = new CountDownLatch(1);
-		CountDownLatch releaseResponse = new CountDownLatch(1);
-		var executor = Executors.newVirtualThreadPerTaskExecutor();
-		stalled.setExecutor(executor);
-		stalled.createContext("/", exchange -> {
-			requestEntered.countDown();
-			try {
-				releaseResponse.await(10, TimeUnit.SECONDS);
-				byte[] body = "{\"choices\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-				exchange.sendResponseHeaders(200, body.length);
-				exchange.getResponseBody().write(body);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			} catch (IOException ignored) {
-				// The timed-out client normally closes before the fixture responds.
-			} finally {
-				exchange.close();
-			}
-		});
-		stalled.start();
-
-		try {
-			String baseUrl = "http://127.0.0.1:" + stalled.getAddress().getPort() + "/v1";
-			var model = LangChainAdapter.buildOpenAiModel("test-key", baseUrl, "test-model",
-				Duration.ofMillis(150), LangChainAdapter.ModelTuning.NONE);
-			ChatRequest request = ChatRequest.builder()
-				.messages(UserMessage.from("timeout contract"))
-				.build();
-
-			long started = System.nanoTime();
-			assertThrows(RuntimeException.class, () -> model.chat(request));
-			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-			assertTrue(requestEntered.await(1, TimeUnit.SECONDS),
-				"the timeout must cover an actual in-flight provider request");
-			// The fixture itself remains stalled for ten seconds: returning well
-			// before that proves the configured IO timeout is actually effective.
-			assertTrue(elapsedMs < 8_000,
-				"configured IO timeout should bound the call, elapsed=" + elapsedMs + "ms");
-		} finally {
-			releaseResponse.countDown();
-			stalled.stop(0);
-			executor.close();
-		}
-	}
-
-	/**
 	 * OpenRouter caches a Claude model only when the request asks: an
 	 * Anthropic model gets Anthropic's top-level automatic cache_control while
 	 * caching is on, other vendors and cache:false get none, and a
@@ -1888,8 +1832,8 @@ public class LangChainAdapterTest {
 			var model = LangChainAdapter.buildAnthropicModel("key",
 				"http://127.0.0.1:" + provider.getAddress().getPort() + "/v1/",
 				"claude-sonnet-5", Duration.ofSeconds(5), tuning);
-			AnthropicChatRequestParameters defaults = assertInstanceOf(AnthropicChatModel.class, model)
-				.defaultRequestParameters();
+			AnthropicChatRequestParameters defaults = assertInstanceOf(AnthropicChatRequestParameters.class,
+				model.defaultRequestParameters());
 			assertEquals(Boolean.TRUE, defaults.returnThinking());
 			assertEquals(Boolean.TRUE, defaults.sendThinking());
 			model.chat(UserMessage.from("hello"));

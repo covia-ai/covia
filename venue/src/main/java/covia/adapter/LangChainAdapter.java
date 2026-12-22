@@ -38,6 +38,7 @@ import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Asset;
+import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Engine;
 import covia.venue.Models;
@@ -71,12 +72,15 @@ import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import dev.langchain4j.model.anthropic.AnthropicChatModel;
+import dev.langchain4j.model.anthropic.AnthropicStreamingChatModel;
 import dev.langchain4j.model.anthropic.AnthropicChatRequestParameters;
 import dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper;
 import dev.langchain4j.model.ollama.OllamaChatModel;
+import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 import dev.langchain4j.model.ollama.OllamaModelCard;
 import dev.langchain4j.model.ollama.OllamaModels;
 import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 
 /**
@@ -106,8 +110,12 @@ public class LangChainAdapter extends AAdapter {
 
 	private static final Logger log = LoggerFactory.getLogger(LangChainAdapter.class);
 
-	/** IO timeout for LLM API calls */
-	private static final Duration IO_TIMEOUT = Duration.ofSeconds(120);
+	/** How long a connection to a provider may take to open. Once it is open the
+	 *  venue sets no limit: how long to wait for a reply is the caller's to say. */
+	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
+
+	/** What a person reads of a model call at work: the job's progress line. */
+	public static final String MODEL_WORKING = "The model is working on its reply";
 
 	private static final AString DEFAULT_PROMPT = Strings.create("Say hello in an entertaining way and remind the user that then need to provide a 'prompt' string input");
 	private static final AString DEFAULT_SYSTEM_PROMPT = Strings.create("You are an AI agent for the Covia platform. Give concise, clear and accurate responses to any user message you receive.");
@@ -186,6 +194,9 @@ public class LangChainAdapter extends AAdapter {
 	/** The connection failed once it was made: the provider may have run the request. */
 	public static final String PROVIDER_CONNECTION_LOST =
 		"Model provider %s lost the connection before answering for model %s; it may have run the request, so retrying may run it twice";
+	/** The provider's stream ended with the reply unfinished. */
+	public static final String REPLY_CUT_SHORT =
+		"Model provider %s lost the connection before finishing its reply for model %s; retrying runs the request again";
 	public static final String MODEL_NOT_FOUND =
 		"Model provider %s has no model %s%s, or the url names no model API; check the model id and the url";
 	public static final String FEATURE_NOT_SUPPORTED =
@@ -475,12 +486,16 @@ public class LangChainAdapter extends AAdapter {
 		// any default, with caller input winning.
 		final String resolvedModelName = finalModelName;
 		final ModelHttpClientBuilder http = new ModelHttpClientBuilder(engine, ctx, operatorUrl);
-		final ChatModel chatModel = buildProviderModel(provider, finalModelName, apiKey, effectiveUrl, tuning,
+		final StreamedChatModel chatModel = buildProviderModel(provider, finalModelName, apiKey, effectiveUrl, tuning,
 			toResponseFormat(responseFormatCell), http);
 		if (chatModel == null) {
 			return CompletableFuture.failedFuture(
 				new InvalidInputException("Unknown provider: '" + provider + "'. Supported: ollama, openai, anthropic, gemini, xai, deepseek, mistral, openrouter")
 			);
+		}
+
+		if (CVMBool.TRUE.equals(RT.getIn(input, Fields.STREAM)) && ctx.getJob() != null) {
+			chatModel.watchedBy(progressOf(ctx.getJob()));
 		}
 
 		// Build messages: either from explicit messages array or from prompt string
@@ -564,6 +579,33 @@ public class LangChainAdapter extends AAdapter {
 			if (pending.isCancelled()) worker.cancel(true);
 		});
 		return pending;
+	}
+
+	/** In a model call's progress: bytes of response received, which grows for as long as the provider is there. */
+	public static final AString K_RECEIVED = Strings.intern("received");
+
+	/**
+	 * Publishes a reply as {@code job}'s progress while it is written:
+	 * {@code data} holds {@code received}, and {@code content}, the text so far
+	 * once there is some. Text a model writes as its reasoning is left out.
+	 */
+	private static StreamedChatModel.Watcher progressOf(Job job) {
+		return (text, received) -> {
+			AMap<AString, ACell> data = Maps.of(K_RECEIVED, CVMLong.create(received));
+			String visible = visibleSoFar(text);
+			if (!visible.isEmpty()) data = data.assoc(K_CONTENT, Strings.create(visible));
+			job.progress(MODEL_WORKING, data);
+		};
+	}
+
+	private static final String THINK_START = "<think>";
+
+	/** The part of an unfinished reply that is not reasoning in {@code <think>} tags, as {@link #stripThinkTags} leaves it. */
+	static String visibleSoFar(String text) {
+		if (text.contains("</think>")) return stripThinkTags(text);
+		String start = text.stripLeading();
+		boolean reasoning = start.startsWith(THINK_START) || THINK_START.startsWith(start);
+		return reasoning ? "" : text;
 	}
 
 	// ========== Model construction ==========
@@ -720,6 +762,15 @@ public class LangChainAdapter extends AAdapter {
 			} else {
 				failure = new UnavailableException(PROVIDER_UNREACHABLE.formatted(provider, model));
 			}
+		} else if (e instanceof StreamedChatModel.CutShort) {
+			code = NO_RESPONSE;
+			failure = new UnavailableException(REPLY_CUT_SHORT.formatted(provider, model));
+		} else if (e instanceof StreamedChatModel.StreamError error) {
+			code = PROVIDER_ERROR;
+			failure = streamFailure(provider, model, error.body());
+		} else if (e instanceof dev.langchain4j.model.ollama.OllamaStreamingException) {
+			code = PROVIDER_ERROR;
+			failure = new UnavailableException(PROVIDER_FAILED.formatted(provider, model, " (" + e.getMessage() + ")"));
 		} else if (e instanceof dev.langchain4j.exception.AuthenticationException) {
 			// langchain4j maps 401 and 403 alike; only a 401 says the key was not accepted.
 			String refused = Integer.valueOf(403).equals(status) ? REQUEST_REFUSED
@@ -773,9 +824,11 @@ public class LangChainAdapter extends AAdapter {
 	/** What a failed call records beside its code: who was asked, and what a provider that answered said. */
 	private static AMap<AString, ACell> failureInfo(String provider, String model, Integer status, Long retryAfter, Throwable e) {
 		AMap<AString, ACell> info = Maps.of(Fields.PROVIDER, Strings.create(provider), Fields.MODEL, Strings.create(model));
-		if (status == null) return info;
-		info = info.assoc(Fields.HTTP_STATUS, CVMLong.create(status));
-		AMap<AString, ACell> detail = errorDetail(jsonObject(httpFailure(e).getMessage()));
+		String answer = (e instanceof StreamedChatModel.StreamError error) ? error.body()
+			: (status != null) ? httpFailure(e).getMessage() : null;
+		if (answer == null) return info;
+		if (status != null) info = info.assoc(Fields.HTTP_STATUS, CVMLong.create(status));
+		AMap<AString, ACell> detail = errorDetail(jsonObject(answer));
 		ACell said = errorCode(detail);
 		if (said != null) info = info.assoc(Fields.PROVIDER_CODE, said);
 		AMap<AString, ACell> metadata = RT.ensureMap(RT.getIn(detail, Fields.METADATA));
@@ -812,6 +865,27 @@ public class LangChainAdapter extends AAdapter {
 		if (http == null) return httpNote(status);
 		String body = http.getMessage();
 		if (body == null || body.isBlank()) return httpNote(status);
+		return errorNote("HTTP " + status, body);
+	}
+
+	/**
+	 * The failure for an error the provider reported inside its stream, once it
+	 * had begun to answer: the request was accepted, so a refusal of its content
+	 * is the only one that is the request's fault.
+	 */
+	private static CoviaException streamFailure(String provider, String model, String body) {
+		String note = errorNote(null, body);
+		AMap<AString, ACell> answer = jsonObject(body);
+		AString type = RT.ensureString(RT.getIn(answer, Fields.ERROR, K_TYPE));
+		return switch ((type != null) ? type.toString() : "") {
+			case "rate_limit_error" -> new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
+			case "invalid_request_error" -> new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
+			default -> new UnavailableException(PROVIDER_FAILED.formatted(provider, model, note));
+		};
+	}
+
+	/** " (status, code: message)" from a provider's error body, without the status when there is none. */
+	private static String errorNote(String status, String body) {
 		AString code = null;
 		AString said = null;
 		AMap<AString, ACell> answer = jsonObject(body);
@@ -825,8 +899,9 @@ public class LangChainAdapter extends AAdapter {
 				if (code == null) code = RT.ensureString(detail.get(K_TYPE));
 			}
 		}
-		if (said == null) return " (HTTP " + status + ": " + body + ")";
-		return " (HTTP " + status + ((code != null) ? ", " + code : "") + ": " + said + ")";
+		String at = (status != null) ? status : "";
+		if (said != null && code != null) at += (at.isEmpty() ? "" : ", ") + code;
+		return " (" + at + (at.isEmpty() ? "" : ": ") + ((said != null) ? said : body) + ")";
 	}
 
 	private static AMap<AString, ACell> jsonObject(String text) {
@@ -930,8 +1005,7 @@ public class LangChainAdapter extends AAdapter {
 				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null))
 				.baseUrl(baseUrl)
 				.timeout(Duration.ofSeconds(2))
-				.maxRetries(NO_RETRIES)
-				.build()
+					.build()
 				.modelCard(model)
 				.content();
 			java.util.List<String> caps = (card != null) ? card.getCapabilities() : null;
@@ -941,21 +1015,21 @@ public class LangChainAdapter extends AAdapter {
 		}
 	}
 
-	private static ChatModel buildProviderModel(String provider, String modelName, String apiKey, AString urlParam,
+	private static StreamedChatModel buildProviderModel(String provider, String modelName, String apiKey, AString urlParam,
 			ModelTuning tuning, ResponseFormat responseFormat, ModelHttpClientBuilder http) {
 		String baseUrl = (urlParam != null) ? urlParam.toString() : defaultBaseUrl(provider);
 		if (baseUrl == null) return null;
 		return switch (provider) {
-			case "ollama" -> buildOllamaModel(baseUrl, modelName, IO_TIMEOUT, tuning, http);
-			case "anthropic" -> buildAnthropicModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning, responseFormat, http);
+			case "ollama" -> buildOllamaModel(baseUrl, modelName, CONNECT_TIMEOUT, tuning, http);
+			case "anthropic" -> buildAnthropicModel(apiKey, baseUrl, modelName, CONNECT_TIMEOUT, tuning, responseFormat, http);
 			// OpenRouter fronts many vendors; model ids are vendor-prefixed and
 			// openrouter/auto lets the router choose.
-			case "openrouter" -> buildOpenRouterModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning,
+			case "openrouter" -> buildOpenRouterModel(apiKey, baseUrl, modelName, CONNECT_TIMEOUT, tuning,
 				http);
 			// OpenAI, and the OpenAI-compatible APIs: Gemini's compatibility
 			// endpoint, xAI, DeepSeek and Mistral.
-			default -> buildOpenAiModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning,
-				tuning.nativeOptions(), http);
+			default -> buildOpenAiModel(apiKey, baseUrl, modelName, CONNECT_TIMEOUT, tuning,
+				tuning.nativeOptions(), "mistral".equals(provider) ? http.withoutStreamOptions() : http);
 		};
 	}
 
@@ -983,52 +1057,54 @@ public class LangChainAdapter extends AAdapter {
 		return out;
 	}
 
-	/**
-	 * How often langchain4j resends a failed call: never. A call that failed
-	 * may still have run and been charged, so whether to send it again is the
-	 * caller's to decide (MODELS.md §5.3).
-	 */
-	private static final int NO_RETRIES = 0;
-
+	// Each model streams (StreamedChatModel), with the provider's ordinary model
+	// beside it to read an answer that comes as a plain JSON document. That one
+	// sends nothing, so it needs no more than its builder insists on.
+	//
 	// Request/response logging is disabled by default — these flags would
 	// leak full prompts and completions (potentially sensitive user data)
 	// to stdout if the langchain4j logger were ever bumped to DEBUG.
 
-	static ChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning) {
-		return buildOllamaModel(baseUrl, model, timeout, tuning, null);
+	/** A transport that allows any request, for a model built outside a venue's call. */
+	private static ModelHttpClientBuilder unguarded() {
+		return new ModelHttpClientBuilder(request -> {});
 	}
 
-	private static ChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning,
-			dev.langchain4j.http.client.HttpClientBuilder http) {
+	static StreamedChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning) {
+		return buildOllamaModel(baseUrl, model, timeout, tuning, unguarded());
+	}
+
+	private static StreamedChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning,
+			ModelHttpClientBuilder http) {
 		Map<String, Object> providerOptions = tuning.nativeOptions();
 		if (providerOptions != null) {
 			throw new UnsupportedException("providerOptions are not supported by the Ollama client");
 		}
-		var builder = OllamaChatModel.builder()
+		var builder = OllamaStreamingChatModel.builder()
 			.httpClientBuilder(http)
 			.baseUrl(baseUrl)
 			.logRequests(false)
 			.logResponses(false)
 			.modelName(model)
-			.timeout(timeout)
-			.maxRetries(NO_RETRIES);
+			.timeout(timeout);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
-		return builder.build();
+		return new StreamedChatModel(builder.build(), OllamaChatModel.builder().httpClientBuilder(http)
+			.baseUrl(baseUrl).modelName(model).maxRetries(0).build(), http::newCall);
 	}
 
-	static ChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {
-		return buildOpenAiModel(apiKey, baseUrl, model, timeout, tuning, tuning.nativeOptions(), null);
+	static StreamedChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {
+		return buildOpenAiModel(apiKey, baseUrl, model, timeout, tuning, tuning.nativeOptions(), unguarded());
 	}
 
-	private static ChatModel buildOpenRouterModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
-			dev.langchain4j.http.client.HttpClientBuilder http) {
+	private static StreamedChatModel buildOpenRouterModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
+			ModelHttpClientBuilder http) {
 		return buildOpenAiModel(apiKey, baseUrl, model, timeout, tuning, openRouterParameters(model, tuning), http);
 	}
 
 	/** @param providerOptions custom request fields, sent as they are */
-	private static ChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
-			Map<String, Object> providerOptions, dev.langchain4j.http.client.HttpClientBuilder http) {
+	private static StreamedChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
+			Map<String, Object> providerOptions, ModelHttpClientBuilder http) {
 		// strictJsonSchema(true) enables OpenAI structured outputs for the
 		// response_format path — server-enforced schema conformance on the
 		// assistant's text response. This is how typed agent outputs are
@@ -1040,7 +1116,7 @@ public class LangChainAdapter extends AAdapter {
 		// or grid_run.input) impossible — strict mode reduces them to {} only.
 		// Tool argument validation still happens, just not as strict-mode
 		// pre-validation by OpenAI.
-		var builder = OpenAiChatModel.builder()
+		var builder = OpenAiStreamingChatModel.builder()
 			.httpClientBuilder(http)
 			.apiKey(apiKey)
 			.baseUrl(baseUrl)
@@ -1048,15 +1124,15 @@ public class LangChainAdapter extends AAdapter {
 			.logResponses(false)
 			.modelName(model)
 			.timeout(timeout)
-			.maxRetries(NO_RETRIES)
 			.strictJsonSchema(true);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		if (providerOptions != null) builder = builder.customParameters(providerOptions);
-		return builder.build();
+		return new StreamedChatModel(builder.build(), OpenAiChatModel.builder().httpClientBuilder(http)
+			.apiKey(apiKey).baseUrl(baseUrl).modelName(model).maxRetries(0).build(), http::newCall);
 	}
 
-	static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {
+	static StreamedChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {
 		return buildAnthropicModel(apiKey, baseUrl, model, timeout, tuning, null);
 	}
 
@@ -1069,14 +1145,14 @@ public class LangChainAdapter extends AAdapter {
 	 * keys. {@link #callModel} leaves it off the request for this provider.
 	 * Plain JSON mode (no schema) has no Anthropic equivalent and is dropped.
 	 */
-	static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
+	static StreamedChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
 			ModelTuning tuning, ResponseFormat responseFormat) {
-		return buildAnthropicModel(apiKey, baseUrl, model, timeout, tuning, responseFormat, null);
+		return buildAnthropicModel(apiKey, baseUrl, model, timeout, tuning, responseFormat, unguarded());
 	}
 
-	private static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
+	private static StreamedChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
 			ModelTuning tuning, ResponseFormat responseFormat,
-			dev.langchain4j.http.client.HttpClientBuilder http) {
+			ModelHttpClientBuilder http) {
 		Map<String, Object> providerOptions = tuning.nativeOptions();
 		if (providerOptions != null && (providerOptions.containsKey("compaction")
 				|| String.valueOf(providerOptions.get("context_management")).contains("compact_20260112"))) {
@@ -1119,7 +1195,7 @@ public class LangChainAdapter extends AAdapter {
 			providerOptions.put(ANTHROPIC_OUTPUT_CONFIG, merged);
 			responseFormat = null;
 		}
-		AnthropicChatModel.AnthropicChatModelBuilder builder = AnthropicChatModel.builder()
+		AnthropicStreamingChatModel.AnthropicStreamingChatModelBuilder builder = AnthropicStreamingChatModel.builder()
 			.httpClientBuilder(http)
 			.apiKey(apiKey)
 			.baseUrl(baseUrl)
@@ -1127,7 +1203,6 @@ public class LangChainAdapter extends AAdapter {
 			.logResponses(false)
 			.modelName(model)
 			.timeout(timeout)
-			.maxRetries(NO_RETRIES)
 			// Anthropic prompt caching is explicit opt-in: mark the system
 			// prompt and tool definitions with cache_control (the assembler
 			// keeps both stable across calls), and the caller's cacheMarks
@@ -1156,7 +1231,8 @@ public class LangChainAdapter extends AAdapter {
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		if (responseFormat != null) builder = builder.responseFormat(responseFormat);
 		if (providerOptions != null) builder = builder.customParameters(providerOptions);
-		return builder.build();
+		return new StreamedChatModel(builder.build(), AnthropicChatModel.builder().httpClientBuilder(http)
+			.apiKey(apiKey).baseUrl(baseUrl).modelName(model).maxTokens(tuning.maxTokens()).returnThinking(true).maxRetries(0).build(), http::newCall);
 	}
 
 	// ========== API key resolution ==========
@@ -1650,9 +1726,8 @@ public class LangChainAdapter extends AAdapter {
 		// Diagnostic fields do not yet have typed SDK accessors. The SDK owns
 		// transport and all message parsing; read only this report from its public
 		// raw-response metadata so prefix-drop policies remain observable.
-		if (response.metadata() instanceof AnthropicChatResponseMetadata anthropic
-				&& anthropic.rawHttpResponse() != null) {
-			ACell raw = JSON.parse(anthropic.rawHttpResponse().body());
+		if (response.metadata() instanceof AnthropicChatResponseMetadata) {
+			ACell raw = RawResponse.of(response);
 			ACell transformations = RT.getIn(raw, "input_transformations");
 			if (transformations != null) msg = msg.assoc(Strings.intern("inputTransformations"), transformations);
 			AMap<AString, ACell> tokens = RT.ensureMap(msg.get(K_TOKENS));
