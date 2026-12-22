@@ -1,7 +1,6 @@
 package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -158,7 +157,7 @@ public class StreamedReplyAgentTest {
 
 	/**
 	 * Stopping the turn closes the connection to the provider, before it has
-	 * answered and while it is writing, and what it wrote is not kept.
+	 * answered and while it is writing, and what it wrote is kept as interrupted.
 	 */
 	@Test
 	void stoppingTheTurnClosesTheProvidersConnection() throws Exception {
@@ -211,9 +210,15 @@ public class StreamedReplyAgentTest {
 				assertEquals(Status.CANCELLED, asked.getStatus());
 			}
 			assertNotEquals(Agent.SUSPENDED, agent.getStatus());
-			String conversation = String.valueOf(agent.session(session).getRecord().get(Fields.FRAMES));
-			assertTrue(conversation.contains("question"), conversation);
-			assertFalse(conversation.contains("The answer is"), conversation);
+			AVector<ACell> turns = GoalTreeContext.activeConversation(RT.ensureMap(RT.getIn(
+				agent.session(session).getRecord(), Fields.FRAMES, CVMLong.ZERO)));
+			assertTrue(turns.toString().contains("question"), turns.toString());
+			List<ACell> kept = turns.stream().filter(turn -> RT.getIn(turn, Fields.INTERRUPTED) != null).toList();
+			assertEquals(writing ? 1 : 0, kept.size(), turns.toString());
+			if (writing) {
+				assertEquals("The answer is", String.valueOf((Object) RT.getIn(kept.get(0), Fields.CONTENT)));
+				assertEquals(kept.get(0), turns.get(turns.count() - 1));
+			}
 		}
 	}
 

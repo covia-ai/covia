@@ -606,10 +606,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			frameTools.markDeclined(declined);
 			throw declined;
 		} catch (RuntimeException e) {
-			// A turn that was stopped keeps nothing more
-			Cancellation cancellation = ctx.getCancellation();
-			boolean stopped = cancellation != null && cancellation.isCancelled();
-			if (partial.content != null && !stopped) frameTools.keepInterrupted(partial.content);
+			if (partial.content != null) frameTools.keepInterrupted(partial.content);
 			throw e;
 		}
 	}

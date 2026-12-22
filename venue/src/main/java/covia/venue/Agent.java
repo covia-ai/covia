@@ -1016,9 +1016,24 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	/**
 	 * Records a stopped cycle, one whose claim was revoked (AGENT_LOOP.md
 	 * §2.5.1): appends its timeline entry, naming the stop when
-	 * {@code agent:suspend} made it, and changes nothing the cycle took. A
-	 * TERMINATED agent is written no more. Returns the record after.
+	 * {@code agent:suspend} made it, and changes nothing the cycle took. The
+	 * text of a reply it stopped part-way stays in its session as an
+	 * interrupted turn (AGENT_CONTEXT.md §1.5). A TERMINATED agent is written
+	 * no more. Returns the record after.
+	 *
+	 * @param sid the session the cycle worked in, or null
+	 * @param unfinishedReply what had arrived of that reply, or null
 	 */
+	public AMap<AString, ACell> recordStoppedCycle(AMap<AString, ACell> entry, Blob sid, AString unfinishedReply) {
+		return Records.ifPresent(this, () -> transact(draft -> {
+			if (sid != null && unfinishedReply != null && !TERMINATED.equals(status(draft.getRecord()))) {
+				draft.session(sid).keepInterrupted(unfinishedReply, now());
+			}
+			return draft.recordStoppedCycle(entry);
+		}), null);
+	}
+
+	/** As {@link #recordStoppedCycle(AMap, Blob, AString)}, for a cycle that was writing no reply. */
 	public AMap<AString, ACell> recordStoppedCycle(AMap<AString, ACell> entry) {
 		return update(r -> {
 			if (TERMINATED.equals(r.get(K_STATUS))) return r;

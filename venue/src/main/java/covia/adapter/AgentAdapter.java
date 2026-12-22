@@ -5250,7 +5250,8 @@ public class AgentAdapter extends AAdapter {
 	 * post-transition bookkeeping: timeline entry, history turns, deferred
 	 * task-completion envelopes, in-flight chat completion. The merge
 	 * transaction first checks the cycle's {@code claim}: a cycle whose claim
-	 * was revoked is stopped, and only its timeline entry is recorded
+	 * was revoked is stopped, and only its timeline entry and what had arrived
+	 * of its reply are recorded
 	 * (AGENT_LOOP.md §2.5.1).
 	 *
 	 * @return what the merge settled, or null for a stopped cycle
@@ -5378,8 +5379,8 @@ public class AgentAdapter extends AAdapter {
 		// task the cycle resolved, which leaves the agent with its request's
 		// local outputPath written and its request job settled. A restart finds
 		// the cycle wholly done or not done at all. All of it only while the
-		// cycle's claim is current: a stopped cycle records its entry and
-		// changes nothing it took.
+		// cycle's claim is current: a stopped cycle records its entry and what
+		// had arrived of its reply, and changes nothing it took.
 		record Merge(AMap<AString, ACell> record, Handback handback, boolean stopped, boolean parked) {}
 		Map<Blob, WriteContext> writeContexts = new java.util.HashMap<>();
 		AMap<AString, ACell> cycleEntry = timelineEntry;
@@ -5393,7 +5394,8 @@ public class AgentAdapter extends AAdapter {
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
 			if (!current.holdsClaim(claim)) {
 				AMap<AString, ACell> record = (current.getRecord() == null) ? null : current.recordStoppedCycle(
-					cycleEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE));
+					cycleEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
+					pickedSession, tap.unfinishedReply());
 				return new Merge(record, run, true, false);
 			}
 			boolean parked = false;

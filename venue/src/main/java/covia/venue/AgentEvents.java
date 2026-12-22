@@ -310,6 +310,8 @@ public final class AgentEvents {
 		private final Blob sessionId;
 		private final Blob jobId;
 		private final long startedNanos = System.nanoTime();
+		/** The text so far of the reply the root frame's model is writing, or null. */
+		private volatile AString unfinishedReply;
 
 		private Cycle(Run run, long number, Blob sessionId, Blob jobId) {
 			this.run = run;
@@ -321,6 +323,13 @@ public final class AgentEvents {
 		public long number() { return number; }
 		public Blob sessionId() { return sessionId; }
 		public Blob jobId() { return jobId; }
+
+		/**
+		 * What followers were last shown of the conversation's own reply, when its
+		 * model call has not answered in full; null otherwise. A subgoal's text is
+		 * not the conversation's, so it is never here.
+		 */
+		public AString unfinishedReply() { return unfinishedReply; }
 
 		private AMap<AString, ACell> stamp(AMap<AString, ACell> data) {
 			AMap<AString, ACell> m = (data != null) ? data : Maps.empty();
@@ -358,6 +367,7 @@ public final class AgentEvents {
 		 * each call's {@code tool:start} — plus the provider-reported usage.
 		 */
 		public void inferenceEnd(ACell reply, long ms, int depth) {
+			if (depth == 0) unfinishedReply = null;
 			AMap<AString, ACell> m = Maps.of(Fields.MS, CVMLong.create(ms));
 			AString content = RT.ensureString(RT.getIn(reply, Fields.CONTENT));
 			if (content != null && content.count() > 0) m = m.assoc(Fields.CONTENT, content);
@@ -383,6 +393,7 @@ public final class AgentEvents {
 
 		/** The provider is answering: the reply's text so far, or null while there is none. */
 		public void inferenceProgress(AString content, int depth) {
+			if (depth == 0) unfinishedReply = content;
 			AMap<AString, ACell> m = (content != null) ? Maps.of(Fields.CONTENT, content) : Maps.empty();
 			emit(INFERENCE_PROGRESS, depth(m, depth));
 		}
