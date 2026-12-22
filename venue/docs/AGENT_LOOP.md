@@ -565,6 +565,16 @@ boundary; legacy JSON-string history remains replayable. If a model emits
 malformed JSON text, Covia retains that exact text long enough to record and
 return a useful tool error instead of silently replacing it.
 
+**A bad tool call is the model's to correct.** A call whose arguments are not a
+JSON object is never run and never fails the turn: a level 3 operation passes
+the text it received on as `arguments`, and the tool loop answers that call
+with an error, beside the results of the other calls in the same reply. The
+model corrects it in its next reply, within `maxToolIterations`. In the
+conversation sent back to the provider the bad call's arguments are
+`{"invalid_arguments": <what the model wrote>}`, because a provider refuses a
+whole request for one past call whose arguments are not an object. The log names
+the tool only, since the arguments may be private.
+
 ### 3.4 Transition Function Contract
 
 The contract between level 1 and level 2:
@@ -780,7 +790,7 @@ describes goaltree's frame controls in use.
 | `context_unload` | both | Remove loads by the keys `context_load`, `skill_load` or `more_tools` returned |
 | `skill_load` | both | Load a skill: its instructions and its tools |
 | `more_tools` | both | Add operations as tools, as a load |
-| `invoke_tool` | both | Call a tool a load added after the initial tool list |
+| `invoke_tool` | both | Call a tool a load added after the initial tool list. A request wrapped once too often, `{input: {name, input}}` and nothing else, is unwrapped as the reply arrives when the session can call the tool it names, so it is stored and run as `{name, input}` |
 | `compact` | both | Archive the conversation, all but its last `compactKeep` exchanges, into a summary the agent writes, freeing context space |
 | `subgoal` | goaltree | Delegate a sub-task to a child frame |
 | `complete` | goaltree | End the frame with a result |

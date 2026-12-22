@@ -246,6 +246,27 @@ class ModelCallOptionsTest {
 		assertTrue(texts(wire).contains(pinned), "the pinned context is sent in place, in the portable form: " + wire);
 	}
 
+	/** Arguments the model got wrong go back inside an object: Anthropic refuses
+	 *  a request with a past call whose input is anything else. */
+	@Test
+	void pastBadArgumentsAreSentAsAnObject() throws Exception {
+		AVector<ACell> wire = sentNatively("""
+			[{"role":"system","content":"head"},
+			 {"role":"user","content":"first"},
+			 {"role":"assistant","toolCalls":[
+			  {"id":"cut","name":"save","arguments":"{\\"title\\":\\"x\\""},
+			  {"id":"list","name":"save","arguments":[1]},
+			  {"id":"good","name":"save","arguments":{"title":"y"}}]},
+			 {"role":"tool","id":"cut","name":"save","content":"Error: not valid JSON"},
+			 {"role":"tool","id":"list","name":"save","content":"Error: not an object"},
+			 {"role":"tool","id":"good","name":"save","content":"saved"}]
+			""");
+		ACell calls = RT.getIn(wire.get(1), "content");
+		assertEquals(Maps.of("invalid_arguments", "{\"title\":\"x\""), RT.getIn(calls, 0L, "input"));
+		assertEquals(Maps.of("invalid_arguments", Vectors.of(1)), RT.getIn(calls, 1L, "input"));
+		assertEquals(Maps.of("title", "y"), RT.getIn(calls, 2L, "input"));
+	}
+
 	/**
 	 * Sends {@code json} messages to a stand-in Anthropic with native system
 	 * messages on, and returns the messages it received, checked against

@@ -234,6 +234,25 @@ final class HarnessTools {
 	}
 
 	/**
+	 * Unwraps {@code invoke_tool} arguments the model wrapped once too often:
+	 * {@code {input: {name, input}}}, the whole request sent as its own
+	 * {@code input}. Without a name beside it the outer object asks for nothing,
+	 * so this has one valid reading; refusing it makes the model write its
+	 * arguments, perhaps a whole document, a second time. Only that exact shape
+	 * is taken, and only for a tool the session can call.
+	 *
+	 * @param callable whether the session can call a tool of this name
+	 * @return the inner request, or {@code arguments} itself when it is any other shape
+	 */
+	static ACell unwrapInvocation(ACell arguments, Predicate<String> callable) {
+		if (!(arguments instanceof AMap<?, ?> outer) || outer.count() != 1) return arguments;
+		if (!(RT.getIn(arguments, K_INPUT) instanceof AMap<?, ?> inner) || inner.count() != 2) return arguments;
+		if (!(RT.getIn(inner, K_NAME) instanceof AString name)
+				|| !(RT.getIn(inner, K_INPUT) instanceof AMap)) return arguments;
+		return callable.test(name.toString()) ? inner : arguments;
+	}
+
+	/**
 	 * Decodes an {@code invoke_tool} call. {@code input} is the target tool's
 	 * arguments, and a tool's arguments are an object under every tool protocol
 	 * the venue speaks (MCP {@code inputSchema}, provider tool use) and under the
