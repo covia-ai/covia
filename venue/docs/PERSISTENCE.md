@@ -624,7 +624,9 @@ Etch never reclaims space on its own. `etch.gc.onStart` (CONFIG.md
 "Persistence", covia#451) collects the store at boot, in
 `VenueServer.createStore` before `NodeServer` launches — the only point where
 no `RefSoft` is bound to the old file, which is what makes the cutover
-trivially safe. Online collection of a running venue (`v/ops/venue/gc`,
+trivially safe. It doesn't run Convex's online cycle, whose target Etch v3
+refuses after a crash (covia#614): `StartupCollection` exports the root to a
+new file, checks it, and renames it over the store. Online collection of a running venue (`v/ops/venue/gc`,
 covia#452; `StoreControl` installed by `VenueServer`) instead relies on the
 old `EtchStore` handle remaining a functional view after `completeGC()` —
 the venue never rebinds a live ref, retains the successor only to close it

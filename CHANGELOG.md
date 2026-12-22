@@ -71,6 +71,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A crash or power cut during start-up store collection (`etch.gc.onStart`) no longer leaves a store that can't be opened (#614).
 - An agent no longer runs once more, with nothing to do, when a wake comes after its last run has already taken the work.
 - A tool call whose arguments are not a JSON object always comes back to the model as an error it can correct, and no longer makes the provider refuse the rest of the conversation. The log no longer quotes the arguments.
 - An `invoke_tool` call the model wraps once too often (`{input: {name, input}}`) runs as the call it holds instead of being refused.
