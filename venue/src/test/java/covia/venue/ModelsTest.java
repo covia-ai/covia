@@ -77,6 +77,27 @@ public class ModelsTest {
 	}
 
 	@Test
+	public void testAnAgentPassesOnItsModelButNeverAWrittenOutKey() {
+		AMap<AString, ACell> byReference = OPENAI_AGENT.assoc(Models.K_API_KEY, Strings.create("s/OPENAI_API_KEY"));
+		AMap<AString, ACell> passed = Models.passedOn(byReference);
+		assertEquals(byReference.get(Models.K_LLM_OPERATION), passed.get(Models.K_LLM_OPERATION));
+		assertEquals(byReference.get(Models.K_API_KEY), passed.get(Models.K_API_KEY));
+		assertNull(passed.get(Strings.create("systemPrompt")), "only the model");
+		assertEquals(Maps.empty(), Models.passedOn(OPENAI_AGENT.assoc(Models.K_API_KEY, Strings.create("a-written-out-key"))));
+		assertEquals(Maps.empty(), Models.passedOn(Maps.of(Models.K_MODEL, "claude-opus-5-5")), "no operation, no model of its own");
+	}
+
+	/** An address or a key of the agent's own keeps the controller's from being sent there. */
+	@Test
+	public void testNamingWhereCallsGoIsNamingARoute() {
+		assertTrue(Models.namesRoute(Maps.of(Models.K_LLM_OPERATION, PROVIDER)));
+		assertTrue(Models.namesRoute(Maps.of(Models.K_URL, "https://example.com")));
+		assertTrue(Models.namesRoute(Maps.of(Models.K_API_KEY, "s/KEY")));
+		assertFalse(Models.namesRoute(Maps.of(Models.K_MODEL, "claude-opus-5-5")));
+		assertFalse(Models.namesRoute(null));
+	}
+
+	@Test
 	public void testAnAgentOnTheDefaultOperationComparesWithTheDefault() {
 		AMap<AString, ACell> onDefault = Maps.of(Models.K_MODEL, "claude-opus-5-5");
 		assertSame(onDefault, Models.inheritedBy(onDefault,

@@ -1123,7 +1123,7 @@ public class AgentAdapter extends AAdapter {
 			}
 			config = config
 				.assoc(Fields.OPERATION, engine.config().getDefaultTransitionOp())
-				.assoc(K_LLM_OPERATION, engine.config().getDefaultLlmOperation())
+				.dissoc(K_LLM_OPERATION)
 				.dissoc(K_MODEL);
 		}
 
@@ -1204,8 +1204,10 @@ public class AgentAdapter extends AAdapter {
 		if (!config.containsKey(Fields.OPERATION)) {
 			config = config.assoc(Fields.OPERATION, engine.config().getDefaultTransitionOp());
 		}
-		// systemPrompt present implies an LLM agent — ensure llmOperation is set
-		if (config.containsKey(K_SYSTEM_PROMPT) && !config.containsKey(K_LLM_OPERATION)) {
+		// systemPrompt present implies an LLM agent — ensure llmOperation is set. One
+		// an agent makes is left without: it follows its maker's model (configIn).
+		if (config.containsKey(K_SYSTEM_PROMPT) && !config.containsKey(K_LLM_OPERATION)
+				&& !covia.grid.Principals.isAgentDID(controller)) {
 			config = config.assoc(K_LLM_OPERATION, engine.config().getDefaultLlmOperation());
 		}
 		config = storedCaps(config, true);
@@ -1474,9 +1476,32 @@ public class AgentAdapter extends AAdapter {
 			+ " and it becomes available on the next cycle — this is only a warning.");
 	}
 
-	/** The config that applies in {@code session} on this venue ({@link Session#effectiveConfig}). */
-	private AMap<AString, ACell> configIn(AMap<AString, ACell> agentConfig, ACell session) {
-		return Session.effectiveConfig(agentConfig, session, engine.config().getDefaultLlmOperation());
+	/** How many makers a config's model is looked for through, so records that control each other end. */
+	private static final int MAX_MAKERS = 8;
+
+	/**
+	 * The config that applies in {@code session} of the agent {@code record}
+	 * holds ({@link Session#effectiveConfig}). An agent another agent controls
+	 * thinks with that agent's authority, so where neither it nor the session
+	 * names a model it runs on the controller's ({@link Models#passedOn}).
+	 *
+	 * @param record  an agent's record, on this venue
+	 * @param session the stored session, or null for none of its own settings
+	 */
+	public AMap<AString, ACell> configIn(AMap<AString, ACell> record, ACell session) {
+		AMap<AString, ACell> config = RT.ensureMap(RT.getIn(record, Agent.KEY_CONFIG));
+		if (!Models.namesRoute(Session.config(session))) config = withMakersModel(record, config, MAX_MAKERS);
+		return Session.effectiveConfig(config, session, engine.config().getDefaultLlmOperation());
+	}
+
+	/** {@code config}, {@code record}'s own, over the model settings its controller passes on when it names no route itself. */
+	private AMap<AString, ACell> withMakersModel(AMap<AString, ACell> record, AMap<AString, ACell> config, int makers) {
+		if (makers == 0 || Models.namesRoute(config)) return config;
+		Agent maker = engine.getAgent(RT.ensureString(RT.getIn(record, Agent.KEY_CONTROLLER)));
+		AMap<AString, ACell> makersRecord = (maker == null) ? null : maker.getRecord();
+		if (makersRecord == null) return config;
+		AMap<AString, ACell> passed = Models.passedOn(withMakersModel(makersRecord, maker.getConfig(), makers - 1));
+		return passed.isEmpty() ? config : Agent.mergeConfig(passed, config);
 	}
 
 	/**
@@ -2335,7 +2360,7 @@ public class AgentAdapter extends AAdapter {
 			Agent.KEY_PENDING, messages);
 		AMap<AString, ACell> transitionInput = Maps.of(
 			Fields.AGENT_ID, query.target().agentId(),
-			Agent.KEY_CONFIG, configIn(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
+			Agent.KEY_CONFIG, configIn(query.record(), session),
 			Agent.KEY_STATE, query.record().get(Agent.KEY_STATE),
 			Fields.MESSAGES, messages, Fields.SESSION, snapshot);
 
@@ -2639,7 +2664,7 @@ public class AgentAdapter extends AAdapter {
 		// the live transition does: in the harness's context, the controller's
 		// frame driving the agent's execution, as a cycle's is.
 		ContextInspectable.Inspection inspection = new ContextInspectable.Inspection(
-			configIn(recordConfig, session), state, session, inboxOf(input),
+			configIn(record, session), state, session, inboxOf(input),
 			RT.ensureVector(RT.getIn(input, Fields.PENDING)),
 			RT.getIn(input, K_TASK));
 		return new Inspectable(inspectable, inspection, agentCtx);
@@ -3591,7 +3616,7 @@ public class AgentAdapter extends AAdapter {
 
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
-		AMap<AString, ACell> projected = configIn(agent.getConfig(),
+		AMap<AString, ACell> projected = configIn(agent.getRecord(),
 			RT.ensureMap(stored).assoc(Fields.CONFIG, change.applyTo(Session.config(stored))));
 		try {
 			if (projected != null) validateComposedConfig(projected);
@@ -5112,7 +5137,7 @@ public class AgentAdapter extends AAdapter {
 				}
 				// The config the cycle runs under: the agent's, with the picked
 				// session's own settings, such as its model, in their place.
-				AMap<AString, ACell> cycleConfig = configIn(agent.getConfig(), pickedSessionRecord);
+				AMap<AString, ACell> cycleConfig = configIn(agent.getRecord(), pickedSessionRecord);
 				if (cycleConfig != null) {
 					transitionInput = transitionInput.assoc(Agent.KEY_CONFIG, cycleConfig);
 				}
@@ -6915,7 +6940,7 @@ public class AgentAdapter extends AAdapter {
 		if (problem != null) throw new InvalidInputException(problem);
 		// The config the session would run with is validated as agent:updateSession validates it.
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null) validateComposedConfig(configIn(agent.getConfig(),
+		if (agent != null) validateComposedConfig(configIn(agent.getRecord(),
 			Maps.of(Fields.CONFIG, settings)));
 		return new Agent.Mint(loads, RT.ensureMap(settings),
 			controller -> requireController(ctx, target, controller, true));

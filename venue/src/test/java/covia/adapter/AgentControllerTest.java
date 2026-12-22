@@ -25,7 +25,9 @@ import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.Config;
 import covia.venue.Engine;
+import covia.venue.Models;
 import covia.venue.Session;
 import covia.venue.RequestContext;
 import covia.venue.SecretStore;
@@ -178,6 +180,33 @@ public class AgentControllerTest {
 		RequestContext member = engine.harnessContext(alice, Strings.create("member"));
 		assertEquals("alice-key", engine.resolveSecret("s/API_KEY", member, provider));
 		assertThrows(AuthException.class, () -> engine.resolveSecret("s/API_KEY", member, "https://elsewhere.example/"));
+	}
+
+	/** An agent that names no model runs on its controller's, and follows it; the venue's default here needs a key nobody has. */
+	@Test
+	public void testAnAgentRunsOnItsControllersModelWhenItNamesNone() {
+		AMap<AString, ACell> chats = Maps.of(Fields.OPERATION, "v/ops/llmagent/chat");
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "maker", Fields.CONFIG, chats
+			.assoc(Config.CAPS, Config.UNRESTRICTED).assoc(Models.K_LLM_OPERATION, Strings.create("v/test/ops/llm"))), ALICE));
+		RequestContext maker = engine.context(alice, agentDID("maker"));
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG,
+			chats.assoc(Strings.create("systemPrompt"), Strings.create("Help."))), maker));
+		assertNull(agent("helper").getConfig().get(Models.K_LLM_OPERATION), "nothing is copied into its config");
+		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "helper", Fields.MESSAGE, "hello"), ALICE));
+
+		// A helper's helper finds the same model, two makers up.
+		RequestContext helper = engine.context(alice, agentDID("helper"));
+		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "helper",
+			Fields.CONFIG, Maps.of(Config.CAPS, Config.UNRESTRICTED)), ALICE));
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "second", Fields.CONFIG, chats), helper));
+		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "second", Fields.MESSAGE, "hello"), ALICE));
+
+		// The controller moves to a model that isn't there, and the helper with it.
+		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "maker",
+			Fields.CONFIG, Maps.of("llmOperation", "v/models/nobody/none")), ALICE));
+		Job moved = run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "helper", Fields.MESSAGE, "again"), ALICE);
+		assertEquals(Status.FAILED, moved.getStatus());
+		assertTrue(moved.getErrorMessage().contains("v/models/nobody/none"), moved.getErrorMessage());
 	}
 
 	/**
