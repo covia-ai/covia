@@ -33,7 +33,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `llmagent` | LLM agent transitions | `chat` |
 | `goaltree` | Goal-tree agent planning | `chat` |
 | `hitl` | Human-in-the-Loop (COG-16) | `request`, `respond`, `list` over the per-user `h/` inbox; `expire` (venue-only, fired by a request's scheduled timeout) |
-| `notify` | [Durable notifications](AGENT_NOTIFICATIONS.md) with shared history and independent active entries | `publish`, `subscribe`, `unsubscribe`, `subscriptions`, `poll`, `get`, `digest`, `mark-read`, `archive`, `history`, `prune` |
+| `notify` | [Durable notifications](AGENT_NOTIFICATIONS.md) with shared history and independent active entries | `send` (an agent to its owner), `withdraw`, `publish`, `subscribe`, `unsubscribe`, `subscriptions`, `poll`, `get`, `digest`, `mark-read`, `archive`, `history`, `prune` |
 | `project` | Projects as a work breakdown tree at `w/projects/<pid>` (`PROJECT.md`); publishes the `projects` skill family | none yet — skills only |
 | `dlfs` | Decentralised file system; entries carry application metadata (`DLFS_ADAPTER.md`) | `listDrives`, `createDrive`, `deleteDrive`, `list`, `tree`, `read`, `create`, `write`, `append`, `mkdir`, `delete`, `stat`, `setMetadata` |
 | `vault` | Personal vault (configurable-drive DLFS wrapper) | `read`, `create`, `write`, `list`, `mkdir`, `delete`, `setMetadata` |

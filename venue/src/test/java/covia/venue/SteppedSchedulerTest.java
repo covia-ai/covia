@@ -34,6 +34,7 @@ import convex.core.lang.RT;
 import convex.core.store.MemoryStore;
 import covia.adapter.HITLAdapter;
 import covia.adapter.TestAdapter;
+import covia.adapter.notify.NotificationAdapter;
 import covia.api.Fields;
 import covia.exception.ShuttingDownException;
 import covia.grid.Job;
@@ -405,6 +406,10 @@ class SteppedSchedulerTest {
 		User owner = engine.getVenueState().users().user(ctx.getUserDID());
 		assertEquals(Hitl.EXPIRED, owner.inbox().get(expiring.getID()).get(Hitl.STATUS));
 		assertFalse(agent.getPending().containsKey(expiring.getID()));
+		AVector<ACell> told = ((NotificationAdapter) engine.getAdapter(NotificationAdapter.ADAPTER)).outstanding(ctx.getUserDID());
+		assertEquals(1, told.count(), "the owner is told what they missed, and of nothing still to answer");
+		assertEquals(HITLAdapter.NOTIFY_EXPIRED, RT.getIn(told, 0, Fields.TYPE));
+		assertEquals(Strings.create(expiring.getID().toHexString()), RT.getIn(told, 0, Fields.DATA, Hitl.ID));
 		assertEquals(Hitl.ANSWERED, owner.inbox().get(Blob.fromHex(answeredId)).get(Hitl.STATUS),
 			"the expiry of an answered request leaves it as it is");
 		assertEquals(Status.COMPLETE, answered.getStatus());

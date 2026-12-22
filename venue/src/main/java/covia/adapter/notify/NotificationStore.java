@@ -2,6 +2,7 @@ package covia.adapter.notify;
 
 import static covia.api.Fields.*;
 
+import java.util.List;
 import java.util.function.Predicate;
 
 import convex.core.data.ACell;
@@ -34,11 +35,12 @@ final class NotificationStore {
 	static final AString NEXT = Strings.intern("next");
 	static final AString TARGET = Strings.intern("target");
 	static final AString DELIVERY = Strings.intern("delivery");
+	static final AString WITHDRAWN_AT = Strings.intern("withdrawnAt");
 	private static final AString LAST = Strings.intern("lastId");
 	private static final AString EVENT = Strings.intern("event");
 	private static final AString BY_SOURCE = Strings.intern("bySource");
 	private static final AString BY_KEY = Strings.intern("byKey");
-	static final String KEY_CONFLICT = "The source already published different content with this key";
+	static final String KEY_CONFLICT = "The source already published different content with this key. Set replace to publish this in its place";
 
 	static final AMap<AString, ACell> EMPTY = Maps.of(EVENTS, Index.none());
 	private AMap<AString, ACell> root;
@@ -95,14 +97,16 @@ final class NotificationStore {
 
 	static AString hex(Blob id) { return Strings.create(id.toHexString()); }
 
-	Blob publish(AMap<AString, ACell> event, AVector<ACell> direct, Predicate<ACell> eligible, long now) {
+	/** @param replace whether different content under the event's key takes the place of what the source published there */
+	Blob publish(AMap<AString, ACell> event, AVector<ACell> direct, Predicate<ACell> eligible, boolean replace, long now) {
 		ACell source = event.get(SOURCE);
 		ACell key = event.get(KEY);
-		AMap<ACell, ACell> keys = map(RT.getIn(root, BY_KEY, source));
-		if (key != null && keys.get(key) instanceof Blob previous) {
-			if (!event.equals(RT.getIn(events().get(previous), EVENT))) throw new ConflictException(KEY_CONFLICT);
-			return previous;
+		if (key != null && RT.getIn(root, BY_KEY, source, key) instanceof Blob previous) {
+			if (event.equals(RT.getIn(events().get(previous), EVENT))) return previous;
+			if (!replace) throw new ConflictException(KEY_CONFLICT);
+			withdraw(source, key, now);
 		}
+		AMap<ACell, ACell> keys = map(RT.getIn(root, BY_KEY, source));
 
 		AMap<ACell, ACell> recipients = Maps.empty();
 		for (ACell target : direct) recipients = recipients.assoc(target, CVMBool.TRUE);
@@ -121,9 +125,42 @@ final class NotificationStore {
 		return id;
 	}
 
+	/**
+	 * Takes back what {@code source} published under {@code key}: nobody has it
+	 * outstanding any more, history says when it was withdrawn, and the key is
+	 * free for the next time the same thing happens.
+	 *
+	 * @return the withdrawn notification's id, or null when the key names none
+	 */
+	Blob withdraw(ACell source, ACell key, long now) {
+		if (!(RT.getIn(root, BY_KEY, source, key) instanceof Blob id)) return null;
+		put(BY_KEY, source, map(RT.getIn(root, BY_KEY, source)).dissoc(key));
+		AMap<AString, ACell> record = RT.ensureMap(events().get(id));
+		if (record == null) return null;
+		for (ACell target : sentTo(id).keySet()) put(ACTIVE, target, active(target).dissoc(id));
+		root = root.assoc(EVENTS, events().assoc(id, record.assoc(WITHDRAWN_AT, CVMLong.create(now))));
+		return id;
+	}
+
+	/** How many notifications from {@code source} are unread at {@code target}. */
+	long unread(ACell target, ACell source) {
+		Index<Blob, ACell> entries = active(target);
+		long unread = 0;
+		for (long i = 0; i < entries.count(); i++) {
+			var entry = entries.entryAt(i);
+			if (RT.getIn(entry.getValue(), READ_AT) == null
+				&& source.equals(RT.getIn(events().get(entry.getKey()), EVENT, SOURCE))) unread++;
+		}
+		return unread;
+	}
+
 	AMap<AString, ACell> event(Blob id) {
-		AMap<AString, ACell> event = RT.ensureMap(RT.getIn(events().get(id), EVENT));
-		return event == null ? null : event.assoc(ID, hex(id)).assoc(CREATED, CVMLong.create(created(id)));
+		AMap<AString, ACell> record = RT.ensureMap(events().get(id));
+		if (record == null) return null;
+		AMap<AString, ACell> event = RT.ensureMap(record.get(EVENT));
+		event = event.assoc(ID, hex(id)).assoc(CREATED, CVMLong.create(created(id)));
+		ACell withdrawn = record.get(WITHDRAWN_AT);
+		return withdrawn == null ? event : event.assoc(WITHDRAWN_AT, withdrawn);
 	}
 
 	/** Token references stay private even in the publisher's history. */
@@ -132,11 +169,11 @@ final class NotificationStore {
 		return t.get(TOKEN) == null ? t : t.assoc(TOKEN, RT.getIn(t, TOKEN, NAME));
 	}
 
-	ACell historyRecipients(Blob id) { return RT.getIn(events().get(id), RECIPIENTS); }
+	AMap<ACell, ACell> sentTo(Blob id) { return map(RT.getIn(events().get(id), RECIPIENTS)); }
 
 	AVector<ACell> recipients(Blob id) {
 		AVector<ACell> out = Vectors.empty();
-		for (ACell t : map(RT.getIn(events().get(id), RECIPIENTS)).keySet()) out = out.conj(publicTarget(t));
+		for (ACell t : sentTo(id).keySet()) out = out.conj(publicTarget(t));
 		return out;
 	}
 
@@ -174,16 +211,46 @@ final class NotificationStore {
 				else open = true;
 			}
 			if (open) continue;
-			ACell event = RT.getIn(entry.getValue(), EVENT);
-			ACell source = RT.getIn(event, SOURCE);
-			ACell key = RT.getIn(event, KEY);
-			put(BY_SOURCE, source, history(source).dissoc(id));
-			if (key != null) put(BY_KEY, source, map(RT.getIn(root, BY_KEY, source)).dissoc(key));
-			root = root.assoc(EVENTS, events().dissoc(id));
+			remove(id);
 			removed++;
 		}
 		AMap<AString, ACell> result = Maps.of(REMOVED, removed);
 		return pos < snapshot.count() && last != null ? result.assoc(NEXT, hex(last)) : result;
+	}
+
+	/** Removes an event and what finds it by source and key. A withdrawn event's key may name a later one, which keeps it. */
+	private void remove(Blob id) {
+		ACell event = RT.getIn(events().get(id), EVENT);
+		ACell source = RT.getIn(event, SOURCE);
+		ACell key = RT.getIn(event, KEY);
+		put(BY_SOURCE, source, history(source).dissoc(id));
+		if (key != null && RT.getIn(root, BY_KEY, source, key) instanceof Blob held && held.equals(id)) {
+			put(BY_KEY, source, map(RT.getIn(root, BY_KEY, source)).dissoc(key));
+		}
+		root = root.assoc(EVENTS, events().dissoc(id));
+	}
+
+	/** Forgets the keys and subscribers of matching sources, whose names something new may take. What they sent stays. */
+	void forgetSources(Predicate<ACell> matches) {
+		for (AString table : List.of(BY_KEY, SUBSCRIPTIONS)) {
+			for (ACell source : map(root.get(table)).keySet()) {
+				if (matches.test(source)) put(table, source, Maps.empty());
+			}
+		}
+	}
+
+	/** Removes matching sources with everything they sent. */
+	void removeSources(Predicate<ACell> matches) {
+		forgetSources(matches);
+		for (ACell source : map(root.get(BY_SOURCE)).keySet()) {
+			if (!matches.test(source)) continue;
+			Index<Blob, ACell> sent = history(source);
+			for (long i = 0; i < sent.count(); i++) {
+				Blob id = sent.entryAt(i).getKey();
+				for (ACell target : sentTo(id).keySet()) put(ACTIVE, target, active(target).dissoc(id));
+				remove(id);
+			}
+		}
 	}
 
 	void removeTargets(Predicate<ACell> matches) {

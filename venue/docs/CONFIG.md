@@ -1537,6 +1537,15 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   maximum and permits an explicit `exp: null`. With a finite ceiling, null and
   later expiries are rejected before the request reaches the approver. A grant
   that omits `exp` uses the shorter of the seven-day default and this ceiling.
+- `hitl.defaultTimeoutSecs` — how long a human request that names no
+  `timeout` stays open, in seconds (default `604800`, 7 days). It then
+  expires: its job fails and the person asked is told they missed it.
+  `null` lets such a request wait without end. A request's own `timeout`
+  always wins, shorter or longer. Changing the setting leaves open requests
+  as they are.
+- `notify.maxUnread` — the most [notifications](AGENT_NOTIFICATIONS.md) one
+  agent may have waiting unread with its owner (default `20`). One more is
+  refused until the owner reads some or the agent replaces or withdraws one.
 - `preferences.maxBytes` — the most one user's preferences (`x/preferences`)
   may hold, measured as the map's Convex storage size (default `4096`). An
   edit that would go over it is refused unless it makes the preferences

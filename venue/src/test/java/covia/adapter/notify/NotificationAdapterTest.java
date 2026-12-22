@@ -27,6 +27,7 @@ import convex.core.lang.RT;
 import covia.adapter.AAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.ConfigurationException;
 import covia.exception.JobFailedException;
 import covia.grid.Principals;
 import covia.venue.Config;
@@ -194,6 +195,129 @@ class NotificationAdapterTest {
 		assertEquals(1, items(call("history", "source", feed)).count());
 		assertEquals(live, RT.getIn(call("poll"), "items", 0, "id"));
 		assertTrue(post("done").toString().compareTo(closed.toString()) > 0);
+	}
+
+	/** An agent of the test's owner that may call the operations here, and holds no {@code notify} ability. */
+	private RequestContext agent(String id) {
+		run(alice, "agent/create", "agentId", id, "config", Maps.of("operation", "v/test/ops/echo",
+			"caps", Vectors.of(Capability.create(Strings.create("v/ops/notify/"), Abilities.INVOKE))));
+		return engine.context(owner, Principals.agentDID(owner, Strings.create(id)));
+	}
+
+	private static JobFailedException refused(org.junit.jupiter.api.function.Executable call) {
+		return assertThrows(JobFailedException.class, call);
+	}
+
+	@Test void anAgentTellsItsOwnerWithNoNotifyAbility() {
+		RequestContext helper = agent("helper");
+		ACell sent = run(helper, "notify/send", "type", "task.finished", "name", "Report ready", "data", Maps.of("path", "w/report"));
+		ACell source = Maps.of("principal", helper.getAuthorityDID());
+		assertEquals(source, RT.getIn(sent, "source"));
+		ACell got = items(call("poll")).get(0);
+		assertEquals(RT.getIn(sent, "id"), RT.getIn(got, "id"));
+		assertEquals(source, RT.getIn(got, "source"), "it comes from the agent, which cannot say otherwise");
+		assertEquals(Strings.create("w/report"), RT.getIn(call("get", "id", RT.getIn(sent, "id")), "data", "path"));
+		assertEquals(1, items(call("history", "source", source)).count());
+		refused(() -> run(helper, "notify/poll"));
+
+		// The sender's word for who it is, or who acted, is never taken
+		refused(() -> run(helper, "notify/send", "type", "t", "name", "n", "actor", owner));
+		refused(() -> run(helper, "notify/send", "type", "t", "name", "n", "source", feed));
+		refused(() -> run(helper, "notify/publish", "type", "t", "name", "n"));
+		refused(() -> run(bob, "notify/history", "source", source));
+
+		// A person notifies themselves
+		ACell own = RT.getIn(call("send", "type", "note", "name", "Mine"), "id");
+		assertEquals(own, RT.getIn(call("poll", "view", "unread"), "items", 1, "id"));
+		assertEquals(items(call("poll")).map(item -> RT.getIn(item, "id")),
+			((NotificationAdapter) engine.getAdapter("notify")).outstanding(owner).map(item -> RT.getIn(item, "id")),
+			"code in the venue's process reads the same deliveries");
+	}
+
+	@Test void aSenderReplacesAndWithdrawsItsOwn() {
+		RequestContext helper = agent("helper");
+		RequestContext other = agent("other");
+		ACell first = RT.getIn(run(helper, "notify/send", "type", "sync", "name", "2 files failed", "key", "sync"), "id");
+		assertEquals(first, RT.getIn(run(helper, "notify/send", "type", "sync", "name", "2 files failed", "key", "sync", "replace", true), "id"),
+			"the same news again is the same notification");
+		refused(() -> run(helper, "notify/send", "type", "sync", "name", "3 files failed", "key", "sync"));
+		refused(() -> run(helper, "notify/send", "type", "sync", "name", "3 files failed", "replace", true));
+		call("mark-read", "ids", Vectors.of(first));
+
+		ACell second = RT.getIn(run(helper, "notify/send", "type", "sync", "name", "3 files failed", "key", "sync", "replace", true), "id");
+		assertNotEquals(first, second);
+		assertEquals(1, items(call("poll")).count(), "one takes the other's place");
+		assertEquals(second, RT.getIn(call("poll", "view", "unread"), "items", 0, "id"), "and is new to its reader");
+		assertNotNull(RT.getIn(call("get", "id", first), "withdrawnAt"));
+		assertNull(RT.getIn(call("get", "id", second), "withdrawnAt"));
+
+		assertEquals(CVMBool.FALSE, RT.getIn(run(other, "notify/withdraw", "key", "sync"), "withdrawn"), "a key is its sender's own");
+		assertEquals(CVMBool.FALSE, RT.getIn(call("withdraw", "key", "sync"), "withdrawn"));
+		assertEquals(1, items(call("poll")).count());
+		ACell gone = run(helper, "notify/withdraw", "key", "sync");
+		assertEquals(second, RT.getIn(gone, "id"));
+		assertTrue(items(call("poll")).isEmpty());
+		assertEquals(CVMBool.FALSE, RT.getIn(run(helper, "notify/withdraw", "key", "sync"), "withdrawn"));
+
+		assertNotEquals(second, RT.getIn(run(helper, "notify/send", "type", "sync", "name", "3 files failed", "key", "sync"), "id"),
+			"the key is free, so the same trouble again is news again");
+		assertEquals(1, items(call("poll")).count());
+	}
+
+	@Test void unreadNotificationsPerAgentAreLimited() {
+		engine = Engine.createTemp(CONFIG.assoc(Config.ADAPTERS, Maps.of("notify", Maps.of("maxUnread", 2L))));
+		Engine.addDemoAssets(engine);
+		assertEquals(CVMLong.create(2), RT.getIn(engine.getAdapter("notify").publicConfig(), "maxUnread"));
+		RequestContext helper = agent("helper");
+		RequestContext other = agent("other");
+		ACell first = RT.getIn(run(helper, "notify/send", "type", "t", "name", "1", "key", "a"), "id");
+		run(helper, "notify/send", "type", "t", "name", "2", "key", "b");
+		JobFailedException full = refused(() -> run(helper, "notify/send", "type", "t", "name", "3"));
+		assertTrue(full.getMessage().contains(NotificationAdapter.TOO_MANY_UNREAD.formatted(2)), full.getMessage());
+		assertEquals(2, items(call("poll")).count(), "a refused one is not kept");
+		assertEquals(2, items(call("history", "source", Maps.of("principal", helper.getAuthorityDID()))).count());
+
+		run(helper, "notify/send", "type", "t", "name", "2, later", "key", "b", "replace", true);
+		run(other, "notify/send", "type", "t", "name", "another agent's");
+		call("mark-read", "ids", Vectors.of(first));
+		run(helper, "notify/send", "type", "t", "name", "3");
+		run(helper, "notify/withdraw", "key", "b");
+		run(helper, "notify/send", "type", "t", "name", "4");
+		for (int i = 0; i < 3; i++) call("send", "type", "t", "name", "one's own are not limited");
+	}
+
+	@Test void settingsAreChecked() {
+		NotificationAdapter adapter = new NotificationAdapter();
+		ConfigurationException bad = assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxUnread", 0L), false));
+		assertEquals(NotificationAdapter.BAD_MAX_UNREAD.formatted(0), bad.getMessage());
+		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxUnraed", 5L), true));
+		adapter.configure(Maps.of("maxUnraed", 5L), false);
+	}
+
+	@Test void aNameFitsWithinItsLimit() {
+		AString exact = Strings.create("é".repeat(NotificationAdapter.MAX_NAME / 2));
+		assertSame(exact, NotificationAdapter.fitName(exact));
+		AString cut = NotificationAdapter.fitName(Strings.create("a" + exact));
+		assertTrue(cut.count() <= NotificationAdapter.MAX_NAME);
+		assertTrue(cut.toString().matches("aé+…"), cut.toString());
+	}
+
+	@Test void aDeletedAgentFreesItsKeysAndADeletedAccountLeavesNothing() {
+		RequestContext helper = agent("helper");
+		ACell source = Maps.of("principal", helper.getAuthorityDID());
+		ACell first = RT.getIn(run(helper, "notify/send", "type", "t", "name", "from the first", "key", "k"), "id");
+		run(alice, "agent/delete", "agentId", "helper", "remove", true);
+		assertEquals(first, RT.getIn(call("poll"), "items", 0, "id"), "what it told its owner stays");
+		RequestContext again = agent("helper");
+		assertNotEquals(first, RT.getIn(run(again, "notify/send", "type", "t", "name", "from the second", "key", "k"), "id"));
+		assertEquals(2, items(call("poll")).count());
+
+		run(alice, "notify/publish", "type", "t", "name", "own");
+		engine.deleteUser(engine.venueContext(), owner);
+		NotificationStore left = new NotificationStore(engine.adapterState("notify").get());
+		assertEquals(0, left.active(Maps.of("principal", owner)).count());
+		assertEquals(0, left.history(source).count());
+		assertEquals(0, left.history(feed).count());
 	}
 
 	/** Synthetic room and transition. The latter uses the same tool context as an LLM. */

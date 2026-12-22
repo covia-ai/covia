@@ -24,7 +24,11 @@
 				"occurredAt": {
 					"type": "integer"
 				},
-				"data": {}
+				"data": {},
+				"replace": {
+					"type": "boolean",
+					"description": "Put this in place of what you sent under the same key, which is withdrawn. Without it, different content under a key in use is refused."
+				}
 			},
 			"required": [
 				"type",
