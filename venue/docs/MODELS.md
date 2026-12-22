@@ -125,6 +125,19 @@ agent's operation; the agent's `modelOptions`, `maxTokens`, `temperature`,
 cycles, queries, summaries and `agent:context` use the session's model, and
 the agent's other sessions keep the agent's.
 
+An agent that another agent controls, as one it created is, thinks with that
+agent's authority and keys ([UCAN.md](./UCAN.md)). When neither its config nor
+the session names an `llmOperation`, `url` or `apiKey`, it runs on its
+controller's model: the same seven settings, read from the controller's config
+at each cycle, with any the agent names itself (a `model`, say) in their place.
+So it follows the controller when that agent's model changes. One that names a
+model is put on its controller's by clearing it: `agent:update` with
+`llmOperation: null`. Nothing is written
+into its own config. A controller whose `apiKey` is written out rather than a
+reference passes nothing on, and one that names no `llmOperation` has nothing
+to; the venue's default then applies. The controller's caps must cover its key's
+use and the provider's address, as for any model call made with its authority.
+
 ## 4. Paths
 
 ### 4.1 The catalog: `v/models/<provider>/<id-path>`

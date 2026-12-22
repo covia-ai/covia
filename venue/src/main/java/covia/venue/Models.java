@@ -108,6 +108,30 @@ public final class Models {
 		return config;
 	}
 
+	/** Whether {@code config} says itself where its model calls go: the operation, its endpoint or its key. */
+	public static boolean namesRoute(AMap<AString, ACell> config) {
+		return config != null
+			&& (config.get(K_LLM_OPERATION) != null || config.get(K_URL) != null || config.get(K_API_KEY) != null);
+	}
+
+	/**
+	 * The model settings an agent with {@code config} passes on to the agents
+	 * it controls that name no route of their own ({@link #namesRoute}): all of
+	 * {@link #MODEL_KEYS}, or none when it names no operation or its key is
+	 * written out rather than a reference, which stays in its own config.
+	 */
+	public static AMap<AString, ACell> passedOn(AMap<AString, ACell> config) {
+		AMap<AString, ACell> out = Maps.empty();
+		if (config == null || config.get(K_LLM_OPERATION) == null) return out;
+		ACell key = config.get(K_API_KEY);
+		if (key != null && !Engine.isSecretRef(key.toString())) return out;
+		for (AString k : MODEL_KEYS) {
+			ACell v = config.get(k);
+			if (v != null) out = out.assoc(k, v);
+		}
+		return out;
+	}
+
 	/**
 	 * The {@code model} facet on an LLM operation asset (e.g.
 	 * {@code v/ops/langchain/anthropic}), or an empty map when absent or
