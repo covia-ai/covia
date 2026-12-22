@@ -41,6 +41,7 @@ import covia.grid.Job;
 import covia.grid.Operation;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.AgentEvents;
 import covia.venue.Cancellation;
 import covia.venue.Engine;
 import covia.venue.Models;
@@ -73,10 +74,12 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final AString K_CONFIG          = Strings.intern("config");
 	public static final AString K_MODEL           = Models.K_MODEL;
 	public static final AString K_SYSTEM_PROMPT   = Strings.intern("systemPrompt");
-	/** How the failure begins when an LLM call outlasts the agent's {@code llmTimeoutMs}. */
+	/** How the failure begins when a model sends nothing for the agent's {@code llmTimeoutMs}. */
 	public static final String LLM_TIMEOUT_PREFIX = "LLM call timed out after ";
 	/** A model call ended, or never made, because its turn was stopped. */
 	public static final String LLM_CALL_STOPPED = "LLM call stopped with its turn";
+	/** The failure when a model sends nothing for so long, after {@link #LLM_TIMEOUT_PREFIX}: milliseconds, then the operation. */
+	private static final String LLM_TIMEOUT = LLM_TIMEOUT_PREFIX + "%dms with nothing from the model (%s)";
 	/** A failed LLM call: the operation, then why. */
 	public static final String LLM_CALL_FAILED = "LLM call failed (%s): %s";
 
@@ -123,13 +126,14 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final long DEFAULT_TOOL_CALL_TIMEOUT_MS = 300_000L;
 
 	/**
-	 * Per-call timeout default for the level 3 LLM invocation. Bounds the wait
-	 * on a single provider call so a hung HTTP connection (or a provider that
-	 * ignores its own client-side timeout) cannot stall an agent run loop
-	 * indefinitely. On timeout the L3 invocation is cancelled — interrupting
-	 * the provider worker — and the transition fails.
+	 * How long a model call may be silent by default. An agent takes one turn
+	 * at a time, so a connection that died without closing would hold up its
+	 * other work for ever. Any progress the model operation publishes on its
+	 * Job starts the count again, so a long reply is never cut off for its
+	 * length. At the limit the invocation is cancelled, which closes the
+	 * connection to the provider, and the transition fails.
 	 */
-	public static final long DEFAULT_LLM_TIMEOUT_MS = 120_000L;
+	public static final long DEFAULT_LLM_TIMEOUT_MS = 300_000L;
 
 	// ========== Message field keys ==========
 
@@ -528,22 +532,58 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * @return the L3 result (assistant message with content and/or toolCalls)
 	 */
 	protected ACell invokeLevel3(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx) {
+		return invokeLevel3(model, prompt, ctx, new PartialReply());
+	}
+
+	/**
+	 * A model call's reply while it is written, from the progress its operation
+	 * publishes: the text so far, and when the model last gave a sign of life.
+	 */
+	private static final class PartialReply {
+		/** The reply's text so far, or null. */
+		private volatile AString content;
+		private volatile long lastHeard = System.nanoTime();
+		private AgentEvents.Cycle tap;
+		private int depth;
+
+		/** Announces each change on a cycle's live events; {@code tap} may be null. */
+		void announceTo(AgentEvents.Cycle tap, int depth) {
+			this.tap = tap;
+			this.depth = depth;
+		}
+
+		void progressed(ACell progress) {
+			lastHeard = System.nanoTime();
+			AString text = RT.ensureString(RT.getIn(Job.progressData(progress), K_CONTENT));
+			content = (text != null && text.count() > 0) ? text : null;
+			if (tap != null) tap.inferenceProgress(content, depth);
+		}
+
+		/** Milliseconds left until the model has been silent for {@code limitMs}; zero or less once it has. */
+		long remaining(long limitMs) {
+			return limitMs - (System.nanoTime() - lastHeard) / 1_000_000;
+		}
+	}
+
+	private ACell invokeLevel3(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx,
+			PartialReply partial) {
 		// The cycle record (#392) sees every call made from an assembled
 		// prompt: what it newly sent, then the reply verbatim or the failure.
 		CycleRecord record = CycleRecord.current();
 		if (record != null) {
+			partial.announceTo(record.tap(), record.depth());
 			record.beginInference(prompt, model.operationRef(), RT.ensureString(model.config().get(K_MODEL)),
 				engine.currentTimestamp());
 		}
 		try {
-			ACell reply = invokeLevel3(model, prompt.toL3Input(model.config()), prompt.messages(), ctx);
+			ACell reply = invokeLevel3(model, prompt.toL3Input(model.config()), prompt.messages(), ctx, partial);
 			if (record != null) record.endInference(reply);
 			return reply;
 		} catch (RuntimeException e) {
 			// Reported once here, so the record and the transition carry the same report
 			CoviaException reported = FaultException.within(LLM_CALL.formatted(model.operationRef()),
 				FaultException.ADAPTER.formatted(getName()), e);
-			if (record != null) record.failInference(reported.getMessage());
+			if (record != null) record.failInference(reported.getMessage(), partial.content);
 			throw reported;
 		}
 	}
@@ -552,47 +592,55 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * A cycle's model call ({@link #invokeLevel3}) on {@code frameTools}' frame.
 	 * A call the provider declines fails as any other does, once what it added
 	 * to the conversation is marked declined ({@link Declined}), so the next
-	 * call in the session is not declined for the same content. The reply's
+	 * call in the session is not declined for the same content. A reply that
+	 * broke off is kept, marked as interrupted (AGENT_CONTEXT.md §1.5). The reply's
 	 * calls are repaired here, before they are stored or run
 	 * ({@link FrameTools#repairInvocations}).
 	 */
 	protected ACell callModel(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx,
 			FrameTools frameTools) {
+		PartialReply partial = new PartialReply();
 		try {
-			return frameTools.repairInvocations(invokeLevel3(model, prompt, ctx));
+			return frameTools.repairInvocations(invokeLevel3(model, prompt, ctx, partial));
 		} catch (ModelDeclinedException declined) {
 			frameTools.markDeclined(declined);
 			throw declined;
+		} catch (RuntimeException e) {
+			// A turn that was stopped keeps nothing more
+			Cancellation cancellation = ctx.getCancellation();
+			boolean stopped = cancellation != null && cancellation.isCancelled();
+			if (partial.content != null && !stopped) frameTools.keepInterrupted(partial.content);
+			throw e;
 		}
 	}
 
 	private ACell invokeLevel3(ModelSetup model, AMap<AString, ACell> l3Input,
-			AVector<ACell> messages, RequestContext ctx) {
+			AVector<ACell> messages, RequestContext ctx, PartialReply partial) {
 		AString llmOperation = model.operationRef();
 		// The model call is the harness's, not the agent's: the owner chose the
 		// model in the agent's config, and the agent's caps bound what it does
 		// in its tool calls (UCAN.md §5.4). Each runtime passes its harness context.
 		// Park (cheaply, on a virtual thread) until the LLM op completes,
-		// bounded by llmTimeoutMs: a hung provider connection must fail the
-		// transition, not stall the agent run loop indefinitely. On timeout the
+		// or has been silent for llmTimeoutMs: a hung provider connection must fail
+		// the transition, not stall the agent run loop indefinitely. Then the
 		// invocation is cancelled — LangChainAdapter bridges cancellation to a
 		// worker-thread interrupt, closing the in-flight HTTP call. A stop of the
 		// turn cancels it the same way.
 		Cancellation cancellation = ctx.getCancellation();
 		if (cancellation != null && cancellation.isCancelled()) throw new JobFailedException(LLM_CALL_STOPPED);
 		long llmTimeoutMs = resolveLlmTimeoutMs(model.config());
+		ToolCycleEngine.ProgressRelay relay = new ToolCycleEngine.ProgressRelay(partial::progressed);
 		CompletableFuture<ACell> invocation = engine.jobs().invokeInternal(llmOperation, model.operation(),
-			l3Input, ctx, null);
+			l3Input.assoc(Fields.STREAM, CVMBool.TRUE), ctx, relay::watch);
 		ACell result;
 		try (Cancellation.Registration stoppable = (cancellation == null) ? null
 				: cancellation.onCancel(null, stop -> invocation.cancel(true))) {
-			result = invocation.get(llmTimeoutMs, TimeUnit.MILLISECONDS);
+			result = awaitReply(invocation, partial, llmTimeoutMs);
 		} catch (CancellationException e) {
 			throw new JobFailedException(LLM_CALL_STOPPED);
 		} catch (TimeoutException e) {
 			invocation.cancel(true);
-			JobFailedException failure = new JobFailedException(LLM_TIMEOUT_PREFIX + llmTimeoutMs
-				+ "ms (" + llmOperation + ")");
+			JobFailedException failure = new JobFailedException(LLM_TIMEOUT.formatted(llmTimeoutMs, llmOperation));
 			failure.initCause(e);
 			// The provider may be running the request, as when its own time runs out
 			AString modelId = RT.ensureString(model.config().get(K_MODEL));
@@ -625,6 +673,8 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			if (declined != null) throw declined;
 			if (cause instanceof RuntimeException re) throw re;
 			throw FaultException.within(LLM_CALL.formatted(llmOperation), FaultException.ADAPTER.formatted(getName()), cause);
+		} finally {
+			relay.close();
 		}
 
 		// A level-3 op that completes with a failure VALUE — {status: FAILED,
@@ -643,6 +693,18 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		// Level 3 operation returns OpenAI-style JSON text. Malformed text remains
 		// intact so executeToolCall can produce a visible, correctable error.
 		return ToolCallArguments.canonicaliseAssistantMessage(result);
+	}
+
+	/** Waits for a reply for as long as the model is heard from within each {@code silenceMs}. */
+	private static ACell awaitReply(CompletableFuture<ACell> invocation, PartialReply partial, long silenceMs)
+			throws InterruptedException, ExecutionException, TimeoutException {
+		while (true) {
+			try {
+				return invocation.get(Math.max(1, partial.remaining(silenceMs)), TimeUnit.MILLISECONDS);
+			} catch (TimeoutException e) {
+				if (partial.remaining(silenceMs) <= 0) throw e;
+			}
+		}
 	}
 
 	// ========== The `model` facet: rendering hints and context budget ==========
@@ -1096,7 +1158,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	}
 
 	/**
-	 * Resolves the per-call level 3 LLM timeout from the agent's merged config.
+	 * Resolves how long a model call may be silent from the agent's merged config.
 	 * Accepts CVMLong (ms) with a 1s minimum; falls back to
 	 * {@link #DEFAULT_LLM_TIMEOUT_MS} if absent, non-numeric, or below it.
 	 */

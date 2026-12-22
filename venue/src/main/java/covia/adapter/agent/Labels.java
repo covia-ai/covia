@@ -44,6 +44,8 @@ public final class Labels {
 		PINNED_CONTEXT("Pinned context: %s", "pinned-context", false, "label"),
 		/** In place of a message a model provider declined ({@link Declined}). */
 		DECLINED("Declined", "declined", true),
+		/** After a reply that broke off before the model had finished it. */
+		INTERRUPTED("Interrupted", "interrupted", true),
 		COMPACTED("Compacted: %s turns", "compacted", true, "turns"),
 		COMPACTED_TURNS("Compacted: turns %s–%s", "compacted", true, "from", "to"),
 		ANCESTORS("Ancestor Context", "ancestors", false),

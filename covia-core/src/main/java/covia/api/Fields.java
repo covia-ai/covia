@@ -140,6 +140,10 @@ public class Fields {
 	public static final StringShort CATEGORY = Strings.intern("category");
 	/** On a session frame, the entries a model provider declined; on a history entry as read, its own mark. */
 	public static final StringShort DECLINED = Strings.intern("declined");
+	/** On an assistant turn in a session, true when the reply broke off and {@code content} is only the part that arrived. */
+	public static final StringShort INTERRUPTED = Strings.intern("interrupted");
+	/** Input of a model operation: true to publish the reply as the job's progress while it is written. */
+	public static final StringShort STREAM = Strings.intern("stream");
 	
 	// MCP stuff
 	public static final StringShort ADAPTER = Strings.intern("adapter");

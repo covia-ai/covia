@@ -8,10 +8,8 @@ import convex.core.data.ACell;
 import convex.core.data.AString;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
-import convex.core.util.JSON;
 import covia.exception.ModelDeclinedException;
 import covia.exception.ResponseException;
-import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.OpenAiChatResponseMetadata;
@@ -79,15 +77,15 @@ final class ProviderStop {
 	static ProviderStop of(ChatResponse response) {
 		AString value = null;
 		AString category = null;
-		if (response.metadata() instanceof AnthropicChatResponseMetadata anthropic) {
+		if (response.metadata() instanceof AnthropicChatResponseMetadata) {
 			// langchain4j reads a refusal as OTHER and keeps neither the stop
 			// reason nor its details, so both come from the raw response
 			// until it exposes them (#718).
-			ACell raw = body(anthropic.rawHttpResponse());
+			ACell raw = RawResponse.of(response);
 			value = RT.ensureString(RT.getIn(raw, "stop_reason"));
 			category = RT.ensureString(RT.getIn(raw, "stop_details", "category"));
-		} else if (response.metadata() instanceof OpenAiChatResponseMetadata openAi) {
-			value = RT.ensureString(RT.getIn(body(openAi.rawHttpResponse()), "choices", 0L, "finish_reason"));
+		} else if (response.metadata() instanceof OpenAiChatResponseMetadata) {
+			value = RT.ensureString(RT.getIn(RawResponse.of(response), "choices", 0L, "finish_reason"));
 		}
 		AString finish = (value != null) ? PROVIDER_VALUES.get(value.toString()) : fromLibrary(response.finishReason());
 		return new ProviderStop(finish, value, category);
@@ -131,9 +129,5 @@ final class ProviderStop {
 			case CONTENT_FILTER -> CONTENT_FILTER;
 			default -> null;
 		};
-	}
-
-	private static ACell body(SuccessfulHttpResponse raw) {
-		return (raw != null && raw.body() != null) ? JSON.parse(raw.body()) : null;
 	}
 }

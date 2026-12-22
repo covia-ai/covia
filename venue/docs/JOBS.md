@@ -564,7 +564,8 @@ separate durability barrier.
   a DataPart — so each change is a `TaskStatusUpdateEvent`; inbound, a
   remote working Task's status message becomes the mirror's progress. MCP:
   a long call's `notifications/progress` carry the message. The agent tap
-  relays a tool call's as `tool:progress` (AGENT_LOOP.md §2.6).
+  relays a tool call's as `tool:progress` and a model call's as
+  `inference:progress` (AGENT_LOOP.md §2.6).
 
 ## Waiting and polling — no framework timeout
 

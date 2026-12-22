@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Flow;
+import java.util.function.Consumer;
 
 import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
@@ -18,7 +20,10 @@ import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
+import dev.langchain4j.http.client.sse.HttpResponseReceived;
+import dev.langchain4j.http.client.sse.HttpStreamingEvent;
 import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
+import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 
@@ -26,6 +31,13 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
  * using the context of this invocation, including harness calls, and keep the
  * {@code Retry-After} its answer carries, which langchain4j's failure drops.
  * The upstream default JDK transport never follows redirects.
+ *
+ * <p>A streamed request runs on the JDK transport's publisher, whatever API the
+ * provider's model uses: its subscription closes the connection at any point,
+ * before the response has begun too, and it reports the end of the stream. The
+ * {@link ModelStream} of the call sees every byte that arrives. A model
+ * call has no read timeout: how long to wait is the caller's to say (MODELS.md
+ * §5.3). Any other request asks for one with {@link #withReadTimeout()}.</p>
  *
  * <p>A request the JDK refuses to build, almost always because the API key
  * holds a character a header can't (a newline, a byte-order mark), fails
@@ -37,9 +49,12 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	static final String UNSENDABLE_REQUEST =
 		"The request to the model provider could not be built: a header, such as the API key, or the URL holds characters HTTP doesn't allow; check the apiKey input or the secret it comes from";
 
-	private final Engine engine;
-	private final RequestContext ctx;
-	private final String configured;
+	/** Refuses a request that may not be sent, by throwing. */
+	private final Consumer<HttpRequest> guard;
+	/** The call the next request belongs to. */
+	private volatile ModelStream call = new ModelStream();
+	private boolean streamOptions = true;
+	private boolean timesReads = false;
 	private volatile Long retryAfter;
 	/** The JDK client shows every response's headers to its cookie handler. This one keeps no cookies. */
 	private final CookieHandler responseHeaders = new CookieHandler() {
@@ -62,9 +77,30 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	 *        null when a caller named it or it is a hosted provider's own
 	 */
 	ModelHttpClientBuilder(Engine engine, RequestContext ctx, String configured) {
-		this.engine = engine;
-		this.ctx = ctx;
-		this.configured = configured;
+		this(request -> engine.requireOutboundHttp(ctx, request.method().name(), request.url(), configured));
+	}
+
+	ModelHttpClientBuilder(Consumer<HttpRequest> guard) {
+		this.guard = guard;
+	}
+
+	/** Leaves {@code stream_options} out of requests, for a provider whose API has no such field. */
+	ModelHttpClientBuilder withoutStreamOptions() {
+		streamOptions = false;
+		return this;
+	}
+
+	/** Obeys the read timeout langchain4j sets, for a request that is no model call. */
+	ModelHttpClientBuilder withReadTimeout() {
+		timesReads = true;
+		return this;
+	}
+
+	/** Starts a call, one at a time: the stream its requests are answered on. */
+	ModelStream newCall() {
+		ModelStream stream = new ModelStream();
+		call = stream;
+		return stream;
 	}
 
 	/** The seconds the last answer asked its caller to wait before another request, or null when it didn't say. */
@@ -75,20 +111,26 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	@Override public Duration connectTimeout() { return delegate.connectTimeout(); }
 	@Override public Duration readTimeout() { return delegate.readTimeout(); }
 	@Override public HttpClientBuilder connectTimeout(Duration timeout) { delegate.connectTimeout(timeout); return this; }
-	@Override public HttpClientBuilder readTimeout(Duration timeout) { delegate.readTimeout(timeout); return this; }
+	@Override public HttpClientBuilder readTimeout(Duration timeout) {
+		if (timesReads) delegate.readTimeout(timeout);
+		return this;
+	}
 
 	@Override public HttpClient build() {
 		HttpClient client = delegate.build();
 		return new HttpClient() {
 			private void require(HttpRequest request) {
 				try {
-					engine.requireOutboundHttp(ctx, request.method().name(), request.url(), configured);
+					guard.accept(request);
 				} catch (CoviaException refused) {
 					// The refusal is final: LangChainAdapter.providerFailure reports it itself.
 					throw new NonRetriableException(refused);
 				}
 			}
 			@Override public SuccessfulHttpResponse execute(HttpRequest request) {
+				// The provider answered the streamed request whole: this is that answer
+				SuccessfulHttpResponse whole = call.whole();
+				if (whole != null) return whole;
 				require(request);
 				try {
 					return client.execute(request);
@@ -109,10 +151,66 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 			}
 			@Override public void execute(HttpRequest request, ServerSentEventParser parser, ServerSentEventListener listener) {
 				require(request);
+				ModelStream stream = call;
 				try {
-					client.execute(request, parser, listener);
+					client.stream(streamOptions ? request : withoutStreamOptions(request), stream.counting(parser))
+						.subscribe(relay(listener, stream));
 				} catch (IllegalArgumentException e) {
 					throw unsendable();
+				}
+			}
+		};
+	}
+
+	/**
+	 * The member langchain4j adds to every streamed request in OpenAI's format.
+	 * Its quotes are bare only as a member: inside a message's text they are escaped.
+	 */
+	private static final java.util.regex.Pattern STREAM_OPTIONS =
+		java.util.regex.Pattern.compile(",\\s*\"stream_options\"\\s*:\\s*\\{[^{}]*\\}");
+
+	private static HttpRequest withoutStreamOptions(HttpRequest request) {
+		return HttpRequest.builder().method(request.method()).url(request.url()).headers(request.headers())
+			.body(STREAM_OPTIONS.matcher(request.body()).replaceFirst("")).build();
+	}
+
+	/** Hands what the transport publishes to the model's listener, and the stream's course to the call. */
+	private Flow.Subscriber<HttpStreamingEvent> relay(ServerSentEventListener listener, ModelStream stream) {
+		return new Flow.Subscriber<>() {
+			@Override public void onSubscribe(Flow.Subscription subscription) {
+				stream.opened(subscription);
+				subscription.request(Long.MAX_VALUE);
+			}
+			@Override public void onNext(HttpStreamingEvent event) {
+				try {
+					deliver(event);
+				} catch (RuntimeException e) {
+					// The model could not read it, so nothing after it helps
+					stream.cancel();
+					onError(e);
+				}
+			}
+			private void deliver(HttpStreamingEvent event) {
+				if (event instanceof HttpResponseReceived received) {
+					stream.answered(received.response());
+					listener.onOpen(received.response());
+				} else if (event instanceof ServerSentEvent sse) {
+					stream.event(sse);
+					listener.onEvent(sse, stream.context());
+				}
+			}
+			@Override public void onError(Throwable e) {
+				try {
+					listener.onError(isUnsendable(e) ? unsendable() : e);
+				} finally {
+					stream.ended();
+				}
+			}
+			@Override public void onComplete() {
+				try {
+					if (stream.close()) listener.onClose();
+				} finally {
+					stream.ended();
 				}
 			}
 		};

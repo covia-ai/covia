@@ -32,6 +32,10 @@
 					"type": "string",
 					"description": "System prompt to set the AI's behaviour and context"
 				},
+				"stream": {
+					"type": "boolean",
+					"description": "Publish the reply as the job's progress while it is written: progress.data holds received, the bytes of response so far, and content, the text so far. The result is the same either way."
+				},
 				"apiKey": {
 					"type": "string",
 					"secret": true,

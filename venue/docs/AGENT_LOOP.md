@@ -423,8 +423,8 @@ one event on the venue's `AgentEvents` bus (`engine.agentEvents()`), and the
 same ordered stream is served over REST at `GET /api/v1/agents/{id}/sse`.
 Everything else — `agent:info`, `agent:context`, `agent:step`, the timeline —
 is post-hoc; this is the one live surface, and it carries nothing the
-timeline entry does not keep, except the progress a running operation
-reports, which is only ever the current state of work in flight.
+timeline entry does not keep, except the progress a running operation or
+model call reports, which is only ever the current state of work in flight.
 
 | Event | When | Payload |
 |-------|------|---------|
@@ -432,7 +432,8 @@ reports, which is only ever the current state of work in flight.
 | `run:start` | A run loop launched (§4.6) | `run` |
 | `cycle:start` | A cycle picked its work and is invoking the transition | `op`, `tasks`, `messages`, `pending` (counts), `jobs?` (chat job ids presented) |
 | `inference:start` | A model call is starting on an assembled prompt | `op`, `model?`, `messages`, `tools` (counts), `bytes`, `budget` |
-| `inference:end` | The call returned, or failed | `ms`, `content?`, `toolCalls?: [{id, name}]`, `tokens?`, `model?` — or `ms`, `error` |
+| `inference:progress` | The model is still answering: something has arrived from the provider since the last event, a few times a second at most | `content?`: the reply's text so far, each event's in place of the last; absent while only reasoning, tool calls or keep-alives arrive |
+| `inference:end` | The call returned, or failed | `ms`, `content?`, `toolCalls?: [{id, name}]`, `tokens?`, `model?` — or `ms`, `error`, and `content?`, the text that had arrived |
 | `tool:start` | A tool call is being dispatched | `id`, `name`, `activityLabel` (operation metadata → asset name → raw tool name), `detail: {input}` |
 | `tool:progress` | The operation the call invoked published `progress` on its Job — each change once, before the call's `tool:result` | `id`, `name`, `message?` (the operation's own line for a person), `detail: {progress}` (the whole `{message, data?}` record, JOBS.md) |
 | `tool:result` | The call finished | `id`, `name`, `ms`, `isError?`, `detail: {result}` |
@@ -457,7 +458,10 @@ are not announced. An operation a call invokes is correlated the same way:
 the call is its thread's running call while it dispatches, and the Job it
 invokes is watched from creation, before its adapter starts, until the call
 has its result — so none of the operation's progress is missed and none
-follows the result.
+follows the result. A model call's `inference:progress` comes the same way,
+from the progress its level-3 operation publishes when it is asked to with
+`stream: true` ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)).
+An operation that publishes none has no such events.
 
 **Authority and display.** The stream is owner-level, the same authority as
 `GET /agents/{id}`: it carries what the completed timeline entry exposes,
@@ -668,7 +672,11 @@ What happens next depends on what failed:
   tool-call iteration limit, sent a conversation too big for the model or a
   request the provider refused or gave no answer to, the provider could not be
   reached, was rate-limiting or failed ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)),
-  or an LLM call outlasted `llmTimeoutMs`. Nothing is sent again: whoever asked
+  or a model said nothing for `llmTimeoutMs`, five minutes by default. Any
+  progress the model operation publishes starts that count again, so a reply is
+  never cut off for its length; an operation that publishes none has the limit
+  for its whole call. A reply that broke off is kept in the conversation, marked
+  ([AGENT_CONTEXT.md §1.5](AGENT_CONTEXT.md#15-replies-that-broke-off)). Nothing is sent again: whoever asked
   for the work decides whether to ask again, and its Job's code says whether
   the provider got the request. The
   cycle's picked task fails, or the chat it was answering. Work it never
