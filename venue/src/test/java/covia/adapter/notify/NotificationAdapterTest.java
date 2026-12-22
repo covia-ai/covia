@@ -320,6 +320,16 @@ class NotificationAdapterTest {
 		assertEquals(0, left.history(feed).count());
 	}
 
+	@Test void pruningAWithdrawnEventLeavesItsKeyToTheOneThatHoldsIt() {
+		engine = Engine.createTemp(CONFIG);
+		Engine.addDemoAssets(engine);
+		call("send", "type", "t", "name", "old", "key", "k");
+		ACell held = RT.getIn(call("send", "type", "t", "name", "new", "key", "k", "replace", true), "id");
+		assertEquals(CVMLong.ONE, RT.getIn(run(engine.venueContext(), "notify/prune", "before", Long.MAX_VALUE), "removed"));
+		assertEquals(held, RT.getIn(call("send", "type", "t", "name", "new", "key", "k"), "id"));
+		assertEquals(held, RT.getIn(call("withdraw", "key", "k"), "id"));
+	}
+
 	/** Synthetic room and transition. The latter uses the same tool context as an LLM. */
 	private class Rooms extends AAdapter implements NotificationSource {
 		boolean readable = true;
