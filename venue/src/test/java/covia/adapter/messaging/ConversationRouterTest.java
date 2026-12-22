@@ -99,7 +99,7 @@ class ConversationRouterTest {
 			Engine.addDemoAssets(engine);
 			engine.registerAdapter(new AgentAdapter() {
 				@Override public CompletableFuture<ACell> wakeAgent(convex.core.data.AString owner,
-						convex.core.data.AString agent, boolean force) { return CompletableFuture.completedFuture(null); }
+						convex.core.data.AString agent) { return CompletableFuture.completedFuture(null); }
 			});
 			var owner = Strings.create("did:test:atomic-intake");
 			engine.getVenueState().users().ensure(owner);
@@ -149,8 +149,8 @@ class ConversationRouterTest {
 			Engine.addDemoAssets(engine);
 			engine.registerAdapter(new AgentAdapter() {
 				@Override public CompletableFuture<ACell> wakeAgent(convex.core.data.AString owner,
-						convex.core.data.AString agent, boolean force) {
-					CompletableFuture<ACell> loop = super.wakeAgent(owner, agent, force);
+						convex.core.data.AString agent) {
+					CompletableFuture<ACell> loop = super.wakeAgent(owner, agent);
 					if (loop != null) loop.join();
 					return loop;
 				}
@@ -179,7 +179,7 @@ class ConversationRouterTest {
 			Engine.addDemoAssets(engine);
 			engine.registerAdapter(new AgentAdapter() {
 				@Override public CompletableFuture<ACell> wakeAgent(convex.core.data.AString owner,
-						convex.core.data.AString agent, boolean force) {
+						convex.core.data.AString agent) {
 					wakes.incrementAndGet();
 					return CompletableFuture.completedFuture(null);
 				}
@@ -230,7 +230,7 @@ class ConversationRouterTest {
 			Engine.addDemoAssets(engine);
 			engine.registerAdapter(new AgentAdapter() {
 				@Override public CompletableFuture<ACell> wakeAgent(convex.core.data.AString owner,
-						convex.core.data.AString agent, boolean force) { return CompletableFuture.completedFuture(null); }
+						convex.core.data.AString agent) { return CompletableFuture.completedFuture(null); }
 			});
 			var owner = Strings.create("did:test:binding-delete");
 			engine.getVenueState().users().ensure(owner);
@@ -283,7 +283,7 @@ class ConversationRouterTest {
 			engine.getVenueState().users().ensure(owner);
 			engine.registerAdapter(new AgentAdapter() {
 				@Override public CompletableFuture<ACell> wakeAgent(convex.core.data.AString owner,
-						convex.core.data.AString agent, boolean force) { return CompletableFuture.completedFuture(null); }
+						convex.core.data.AString agent) { return CompletableFuture.completedFuture(null); }
 			});
 			var state = engine.adapterState("messaging-test");
 			var sessions = new ConversationSessions(state, "restart/sessions");
@@ -336,7 +336,7 @@ class ConversationRouterTest {
 			Engine.addDemoAssets(engine);
 			engine.registerAdapter(new AgentAdapter() {
 				@Override public CompletableFuture<ACell> wakeAgent(convex.core.data.AString owner,
-						convex.core.data.AString agent, boolean force) {
+						convex.core.data.AString agent) {
 					wakes.incrementAndGet();
 					return CompletableFuture.completedFuture(null);
 				}

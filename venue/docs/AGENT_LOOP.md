@@ -1326,7 +1326,7 @@ Scheduling combines durable work (`sessions`/`tasks`) with one process-local
 launcher slot. Stable lattice status gates suspended/terminated agents; the
 launcher slot provides exclusion and observable liveness.
 
-**`wakeAgent(ownerDID, agentId, force)`** is the single entry point for all
+**`wakeAgent(ownerDID, agentId)`** is the single entry point for all
 agent wakes. It is called by the intake operations (`agent:request`,
 `agent:message`, `agent:chat`), HITL answers, `agent:resume`, `agent:trigger`
 (including the scheduler's wake events), boot recovery and the run loop's own
@@ -1340,8 +1340,8 @@ exit re-check. The logic (atomic CAS on `runningLoops: ConcurrentHashMap` via
    - Otherwise → read the stable agent status from the lattice.
    - A stale persisted `RUNNING` is allowed through defensively; normal startup
      has already cleared it.
-   - Unless `force`, if there is no work (no session with pending messages,
-     no ready task and no agent wake due) → return null (leave slot empty).
+   - If there is no work (no session with pending messages, no ready task and
+     no agent wake due) → return null (leave slot empty).
    - Resolve `config.operation` → if null, return null.
    - Create a fresh `CompletableFuture<ACell>` and atomically put it in the slot.
    - Persist `RUNNING`, then launch `executeRunLoop` on a
@@ -1409,6 +1409,12 @@ it is on the lattice, where the double-check finds it.
 **No double runs.** `ConcurrentHashMap.compute()` serialises the
 empty-slot → launch transition. Only one thread can populate the slot; all
 others observe it populated and return the existing completion.
+
+**No empty runs.** A wake can come after the run before it has already taken
+what it was for. It then finds no work and starts nothing, and a loop that
+finds none on its first iteration ends without a cycle, so the model is never
+called with nothing to do. A forced trigger whose wake was taken that way is
+satisfied, and answers with the agent's status.
 
 **Scheduled wakes.** Scheduled wake times are kept per session and per task,
 so a sleep on one session never delays another; the agent record's own

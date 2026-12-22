@@ -335,6 +335,11 @@ public class VenueServer {
 		log.info("Using persistent Etch store: {}{}", f,
 			(etchConfig != null) ? " (configured Etch policy)" : "");
 		EtchStore opened = (etchConfig != null) ? EtchStore.create(f, etchConfig) : EtchStore.create(f);
+		try {
+			StartupCollection.clearInterrupted(f);
+		} catch (IOException e) {
+			log.warn("Could not clear what an interrupted collection left beside {}; the next start tries again", f, e);
+		}
 		if (config.isEtchGcOnStart()) {
 			return collectAtStartup(opened, f, etchConfig, config.isEtchGcRetainSuperseded());
 		}
@@ -344,28 +349,22 @@ public class VenueServer {
 	/**
 	 * Garbage-collects a freshly opened persistent store before anything holds
 	 * a reference into it (covia#451): the one point where collection is
-	 * trivially safe — no {@code RefSoft} is bound to the old file yet and no
-	 * write is in flight — and where the reclaimed space comes back at once.
+	 * trivially safe, with no {@code RefSoft} bound to the old file yet and no
+	 * write in flight, and where the reclaimed space comes back at once.
 	 *
-	 * <p>Drives Convex's own cycle ({@code startGC → transferGC → verifyGC →
-	 * completeGC}; {@code convex-core/docs/ETCH_GC.md}), closes <em>both</em>
-	 * handles — Etch v3 records clean-close, and an unclosed successor would be
-	 * refused on the next open — and reopens through the normal path, whose
-	 * recovery installs the collected file under the original name or, where
-	 * mappings still pin files (Windows), opens it directly and finishes the
-	 * rename on a later start.</p>
-	 *
-	 * <p>Collection is maintenance and never stops a venue from starting: a
-	 * failure before cutover cancels the cycle and boots on the untouched
-	 * original. A failure after cutover surfaces — the collected file is
-	 * durable and adopted on the next start.</p>
+	 * <p>What the root reaches is copied into a new file, which then replaces
+	 * the store's in one step. Collection is maintenance and never stops a venue
+	 * from starting: a failure leaves it on the store as it was, and a crash at
+	 * any point leaves a store the next start opens, as it was or collected
+	 * (covia#614; CONFIG.md "Garbage collection at startup").</p>
 	 *
 	 * <p>Embedders that adopt a caller-opened store may run this on it before
-	 * {@link #launch(AMap, AStore)} — the same "nothing holds a reference yet"
+	 * {@link #launch(AMap, AStore)}: the same "nothing holds a reference yet"
 	 * condition must hold.</p>
 	 *
-	 * @return the store to run on: the reopened collected store, or the
-	 *         original when there was nothing to collect or the cycle failed
+	 * @return the store to run on, open: {@code store} itself when there was
+	 *         nothing to collect or the copy failed, otherwise {@code file}
+	 *         reopened and {@code store} closed
 	 */
 	public static EtchStore collectAtStartup(EtchStore store, File file, EtchConfig etchConfig) throws IOException {
 		return collectAtStartup(store, file, etchConfig, false);
@@ -374,54 +373,7 @@ public class VenueServer {
 	/** Startup collection with optional retention of the superseded file. */
 	public static EtchStore collectAtStartup(EtchStore store, File file, EtchConfig etchConfig,
 			boolean retainSuperseded) throws IOException {
-		Ref<ACell> root = store.getRootRef();
-		if (root == null || root.getValue() == null) {
-			log.info("Etch GC at startup skipped: {} has no root data yet", file);
-			return store;
-		}
-		long started = System.currentTimeMillis();
-		long before = store.getEtch().getDataLength();
-		File backup = null;
-		EtchStore collected;
-		try {
-			if (retainSuperseded) backup = store.validateGCBackup(checkpointFile(file));
-			store.startGC();
-			store.transferGC();
-			List<Hash> missing = store.verifyGC();
-			if (!missing.isEmpty()) {
-				throw new IOException(missing.size()
-					+ " value(s) reachable from the root are missing from the collected file");
-			}
-			collected = store.completeGC(backup);
-		} catch (IOException | RuntimeException e) {
-			// The original file is untouched: roll the cycle back and boot on it.
-			log.error("Etch GC at startup failed for {}; continuing on the uncollected store", file, e);
-			if (store.isGCInProgress()) {
-				try {
-					store.cancelGC();
-				} catch (IOException | RuntimeException cancelFailure) {
-					log.warn("Etch GC cancel failed for {} (recovery rolls an abandoned cycle"
-						+ " forward on a later start)", file, cancelFailure);
-				}
-			}
-			return store;
-		}
-		long after = collected.getEtch().getDataLength();
-		store.close();     // deletes the superseded original, or defers while pinned
-		collected.close(); // clean-close the successor: a dirty v3 file is refused on open
-		if (backup != null) log.info("Etch GC startup checkpoint ready: {}; retained until operator removal", backup);
-		EtchStore reopened = (etchConfig != null) ? EtchStore.create(file, etchConfig) : EtchStore.create(file);
-		long reclaimed = Math.max(0, before - after);
-		log.info("Etch GC at startup: {} -> {} bytes ({}% reclaimed) in {} ms; store file {}",
-			before, after, (before > 0) ? (100 * reclaimed / before) : 0,
-			System.currentTimeMillis() - started, reopened.getFile());
-		return reopened;
-	}
-
-	/** Unique ordinary filename, outside Convex's GC recovery naming scheme. */
-	private static File checkpointFile(File source) {
-		return new File(source.getAbsoluteFile().getParentFile(), source.getName()
-			+ ".checkpoint-" + System.currentTimeMillis() + "-" + java.util.UUID.randomUUID() + ".etch");
+		return new StartupCollection(store, file, etchConfig, retainSuperseded, step -> { }).run();
 	}
 
 	/**
@@ -1731,7 +1683,7 @@ public class VenueServer {
 			}
 			// Reject occupied/reserved paths before starting a cycle. Convex
 			// validates again and creates the link without replacing anything.
-			File requested = backupFile == null ? (retain ? checkpointFile(file) : null) : new File(backupFile);
+			File requested = backupFile == null ? (retain ? StartupCollection.checkpointFile(file) : null) : new File(backupFile);
 			requireNoBackup(requested);
 			File backup = requested == null ? null : etch.validateGCBackup(requested);
 			synchronized (cycleLock) {

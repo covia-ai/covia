@@ -92,18 +92,29 @@ safe and the reclaimed space comes back at once:
 }
 ```
 
-The venue drives Convex's own cycle (`startGC → transferGC → verifyGC →
-completeGC`; see `convex-core/docs/ETCH_GC.md`): everything reachable from the
-root is copied into `<store>~`, both files are cleanly closed, and the
-collected file is installed under the original name (where memory mappings
-still pin the old file — Windows — the venue opens the collected file directly
-and the rename completes on a later start). Before and after sizes are logged
-at INFO. The cycle needs free disk of roughly the current file size while it
-runs.
+Everything reachable from the root is copied into a new file and checked
+(Convex's `exportCheckpoint`), the store is closed, and the new file takes its
+place in one rename, with the same access permissions. Before and after sizes
+are logged at INFO. Collection needs free disk for what is kept, up to the
+current file size, and a filesystem with hard links.
 
-Collection is maintenance and never stops a venue from starting: a failure
-before cutover cancels the cycle and boots on the untouched original (logged
-at ERROR). `temp`/`memory` stores and a store with no root yet are skipped.
+Collection is maintenance and never stops a venue from starting:
+
+| If the start-up is cut short or fails | The venue then runs on |
+|---|---|
+| while copying, or before the rename | the store as it was; the unfinished copy is removed |
+| after the rename | the collected store |
+
+A crash, a power cut or a kill needs no repair: the next start opens the store
+with everything its last flush wrote, whether or not it collects, and clears
+what was left in the working directory `<store>.collecting/`. A failure is
+logged at ERROR and the same start carries on with the store as it was. That
+includes a rename that Windows refuses because the old file is still mapped,
+which the next start tries again. `temp`/`memory` stores and a store with no
+root yet are skipped, as is a file an [online
+collection](#store-garbage-collection-online) made that has still to take the
+store's name.
+
 The flag pairs with `venue:restart` — restart with it set and the successor
 process collects on its way up. Collecting a **running** venue without a
 restart is `v/ops/venue/gc` — see [Store garbage collection
@@ -2242,7 +2253,9 @@ for defaults and the upstream audit. These are presets and call parameters;
 use a capability gate for limits.
 
 `defaultLlmOperation` selects the operation used when an agent config does not
-name one; the built-in fallback is the model operation
+name one, with or without a `systemPrompt`. An agent created with a `systemPrompt`,
+or with no config, has the default of that moment written into its config, so
+changing the setting later moves only agents whose config still names none. The built-in fallback is the model operation
 `v/models/anthropic/claude-sonnet-5-5`. Standard agent templates are
 provider-neutral, so a later config layer can choose any provider or model
 operation without copying the template. `v/ops/langchain/models` walks the

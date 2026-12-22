@@ -22,6 +22,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.venue.Engine;
+import covia.venue.JobManager;
 import covia.venue.RequestContext;
 import covia.venue.Scheduler;
 import covia.venue.TestEngine;
@@ -49,6 +50,22 @@ public class SchedulerAdapterTest {
 
 	private ACell invoke(String op, ACell input) throws Exception {
 		return engine.jobs().invokeInternal(op, input, ctx).get(5, TimeUnit.SECONDS);
+	}
+
+	/** An operation that does not exist is refused when scheduled, with the path it was probably meant to be. */
+	@Test
+	public void testScheduleRefusesAnOperationThatDoesNotResolve() {
+		for (var expected : java.util.Map.of(
+				"v/no/such/op", "",
+				"no:such", "",
+				"agent:request", JobManager.DID_YOU_MEAN.formatted("v/ops/agent/request"),
+				"agent:cancelTask", JobManager.DID_YOU_MEAN.formatted("v/ops/agent/cancel-task")).entrySet()) {
+			String op = expected.getKey();
+			var refused = assertThrows(java.util.concurrent.ExecutionException.class, () -> invoke("v/ops/scheduler/schedule",
+				Maps.of(s("operation"), s(op), s("after"), CVMLong.create(HOUR))));
+			assertEquals(JobManager.CANNOT_RESOLVE_OPERATION + op + expected.getValue(), refused.getCause().getMessage());
+		}
+		assertTrue(engine.gridScheduler().list(ctx).isEmpty(), "nothing was scheduled");
 	}
 
 	@Test

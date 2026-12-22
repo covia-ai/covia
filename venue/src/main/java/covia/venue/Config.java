@@ -1195,14 +1195,13 @@ public class Config {
 	}
 
 	/**
-	 * Venue default LLM operation for new agents that declare a systemPrompt
-	 * but no explicit llmOperation. Operator-configurable so a venue can choose
-	 * a different model or provider without code changes.
+	 * The LLM operation an agent whose config names none runs on. An agent
+	 * created with a systemPrompt keeps the one in force then.
 	 * @return configured op, or the venue's balanced Anthropic model preset if unset
 	 */
 	public AString getDefaultLlmOperation() {
 		AString v = RT.ensureString(config.get(DEFAULT_LLM_OPERATION));
-		return (v != null) ? v : Strings.intern("v/models/anthropic/claude-sonnet-5-5");
+		return (v != null) ? v : Models.DEFAULT_LLM_OPERATION;
 	}
 
 	/**

@@ -587,7 +587,7 @@ public class AgentAdapter extends AAdapter {
 		engine.flush();
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID, Abilities.AGENT_MESSAGE, false);
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null && hasWork(agent)) wakeAgent(target.ownerDID(), target.agentId(), true);
+		if (agent != null) wakeAgent(target.ownerDID(), target.agentId());
 		return delivery.taken ? job : null;
 	}
 
@@ -1005,7 +1005,7 @@ public class AgentAdapter extends AAdapter {
 		requireNative(agent, "trigger");
 		boolean force = parseForce(input);
 		if (force && agent != null) recordTriggerWake(target, agent, ctx);
-		wakeAgent(target.ownerDID(), target.agentId(), force);
+		wakeAgent(target.ownerDID(), target.agentId());
 		agent = engine.getAgent(target.ownerDID(), target.agentId());
 		return identify(target, Maps.of(
 			Fields.STATUS, observableStatus(target.ownerDID(), target.agentId(), agent)));
@@ -1474,6 +1474,11 @@ public class AgentAdapter extends AAdapter {
 			+ " and it becomes available on the next cycle — this is only a warning.");
 	}
 
+	/** The config that applies in {@code session} on this venue ({@link Session#effectiveConfig}). */
+	private AMap<AString, ACell> configIn(AMap<AString, ACell> agentConfig, ACell session) {
+		return Session.effectiveConfig(agentConfig, session, engine.config().getDefaultLlmOperation());
+	}
+
 	/**
 	 * Tool-capability advisory for a freshly-configured agent (#205). An agent
 	 * uses tools when it declares {@code tools} or skill sources (which imply
@@ -1927,7 +1932,7 @@ public class AgentAdapter extends AAdapter {
 
 		// Each accepted request guarantees a processing attempt, so bypass the
 		// optional-work launch gate.
-		wakeAgent(target.ownerDID(), agentId, true);
+		wakeAgent(target.ownerDID(), agentId);
 	}
 
 	/**
@@ -2072,7 +2077,7 @@ public class AgentAdapter extends AAdapter {
 				return;
 			}
 		}
-		wakeAgent(target.ownerDID(), agentId, true);
+		wakeAgent(target.ownerDID(), agentId);
 
 		job.setStatus(Status.STARTED);
 		job.completeWith(identify(target, Maps.of(
@@ -2186,7 +2191,7 @@ public class AgentAdapter extends AAdapter {
 
 		// Each accepted chat guarantees a processing attempt, so bypass the
 		// optional-work launch gate.
-		wakeAgent(target.ownerDID(), agentId, true);
+		wakeAgent(target.ownerDID(), agentId);
 	}
 
 	/** The common VenueState root contains the agent and adapter-owned receipts.
@@ -2330,7 +2335,7 @@ public class AgentAdapter extends AAdapter {
 			Agent.KEY_PENDING, messages);
 		AMap<AString, ACell> transitionInput = Maps.of(
 			Fields.AGENT_ID, query.target().agentId(),
-			Agent.KEY_CONFIG, Session.effectiveConfig(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
+			Agent.KEY_CONFIG, configIn(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
 			Agent.KEY_STATE, query.record().get(Agent.KEY_STATE),
 			Fields.MESSAGES, messages, Fields.SESSION, snapshot);
 
@@ -2398,11 +2403,13 @@ public class AgentAdapter extends AAdapter {
 		}
 
 		boolean force = parseForce(input);
-		if (force) recordTriggerWake(target, agent, ctx);
-		CompletableFuture<ACell> completion = wakeAgent(target.ownerDID(), agentId, force);
+		boolean woken = force && recordTriggerWake(target, agent, ctx);
+		CompletableFuture<ACell> completion = wakeAgent(target.ownerDID(), agentId);
 		if (completion == null) {
-			// force=true (the default) keeps the historical "must start" contract.
-			if (force) {
+			// force=true (the default) keeps the historical "must start" contract,
+			// met when a run took the wake and ended before this could join it.
+			boolean ran = woken && !agent.isStopped() && !agent.hasDueWake(engine.currentTimestamp().longValue());
+			if (force && !ran) {
 				AString transitionOp = resolveTransitionOp(target.ownerDID(), agentId);
 				if (transitionOp == null) {
 					job.fail("Cannot start agent '" + agentId
@@ -2413,7 +2420,7 @@ public class AgentAdapter extends AAdapter {
 				}
 				return;
 			}
-			// force=false: an idle agent with no work is not an error — return a snapshot.
+			// An idle agent is not an error: return a snapshot.
 			AMap<AString, ACell> snap = identify(target, Maps.of(
 				Fields.STATUS, observableStatus(target.ownerDID(), agentId, agent)));
 			job.completeWith((sid != null) ? snap.assoc(Fields.SESSION_ID, sid) : snap);
@@ -2632,7 +2639,7 @@ public class AgentAdapter extends AAdapter {
 		// the live transition does: in the harness's context, the controller's
 		// frame driving the agent's execution, as a cycle's is.
 		ContextInspectable.Inspection inspection = new ContextInspectable.Inspection(
-			Session.effectiveConfig(recordConfig, session), state, session, inboxOf(input),
+			configIn(recordConfig, session), state, session, inboxOf(input),
 			RT.ensureVector(RT.getIn(input, Fields.PENDING)),
 			RT.getIn(input, K_TASK));
 		return new Inspectable(inspectable, inspection, agentCtx);
@@ -3256,7 +3263,7 @@ public class AgentAdapter extends AAdapter {
 		// The waiting Jobs' suspension notes no longer hold. The run loop writes
 		// no other progress on its queued tasks and chats, so each is cleared.
 		for (Job waiting : waitingJobs(target.key(), agent)) waiting.progress(null, null);
-		if (autoWake) wakeAgent(target.ownerDID(), agentId, false);
+		if (autoWake) wakeAgent(target.ownerDID(), agentId);
 
 		job.setStatus(Status.STARTED);
 		job.completeWith(identify(target, Maps.of(Fields.STATUS, Agent.SLEEPING)));
@@ -3584,7 +3591,7 @@ public class AgentAdapter extends AAdapter {
 
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
-		AMap<AString, ACell> projected = Session.effectiveConfig(agent.getConfig(),
+		AMap<AString, ACell> projected = configIn(agent.getConfig(),
 			RT.ensureMap(stored).assoc(Fields.CONFIG, change.applyTo(Session.config(stored))));
 		try {
 			if (projected != null) validateComposedConfig(projected);
@@ -4455,8 +4462,9 @@ public class AgentAdapter extends AAdapter {
 	 * What the loop runs for is already on the lattice, written before this
 	 * call: a message, a task, or a trigger's wake ({@link Agent#wake}).
 	 * Returns the live loop's completion
-	 * future, or null if the agent doesn't exist / has no work and wake
-	 * isn't forced.
+	 * future, or null if the agent doesn't exist or has no work. A caller may
+	 * come late, when the running loop has already taken what it wrote, and
+	 * then there is nothing to run for.
 	 *
 	 * <p>All run-loop concurrency flows through this single entry point.
 	 * Launch is serialised by {@link ConcurrentHashMap#compute} on
@@ -4477,11 +4485,8 @@ public class AgentAdapter extends AAdapter {
 	 *
 	 * @param ownerDID the DID whose namespace the agent lives in — the identity
 	 *              the run loop executes as
-	 * @param force if true, skips the {@code hasWork} gate — used where work
-	 *              has just been written, and by {@code agent:trigger} unless
-	 *              it passes {@code force: false}, as scheduler wake fires do
 	 */
-	public CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId, boolean force) {
+	public CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId) {
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return null;
 		if (externalAgents().isExternal(agent)) return null;
@@ -4500,8 +4505,8 @@ public class AgentAdapter extends AAdapter {
 		// marker (normally cleared by startup) and must not lock the agent forever.
 		if (agent.isStopped()) return null;
 
-		// Gate: only start if there's work (or forced).
-		if (!force && !hasWork(agent)) return null;
+		// Gate: only start if there's work.
+		if (!hasWork(agent)) return null;
 
 		AString transitionOp = resolveTransitionOp(ownerDID, agentId);
 		if (transitionOp == null) return null;
@@ -4555,12 +4560,18 @@ public class AgentAdapter extends AAdapter {
 		return mine;
 	}
 
+	/** @deprecated a wake only runs an agent that has work: call {@link #wakeAgent(AString, AString)} */
+	@Deprecated(forRemoval = true)
+	public final CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId, boolean force) {
+		return wakeAgent(ownerDID, agentId);
+	}
+
 	/** Venue-mediated delivery to an already authorized local session. */
 	public boolean deliverSessionMessage(AString ownerDID, AString agentId, Blob sessionId,
 			AString caller, Blob jobId, ACell message) {
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId, caller, jobId, message)) return false;
 		engine.flush();
-		wakeAgent(ownerDID, agentId, true);
+		wakeAgent(ownerDID, agentId);
 		return true;
 	}
 
@@ -4577,7 +4588,7 @@ public class AgentAdapter extends AAdapter {
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId,
 				from.getAuthorityDID(), null, message, from.getRoute(), null)) return false;
 		engine.flush();
-		wakeAgent(ownerDID, agentId, true);
+		wakeAgent(ownerDID, agentId);
 		return true;
 	}
 
@@ -4731,7 +4742,7 @@ public class AgentAdapter extends AAdapter {
 			try {
 				if (deliverCallOutcome(ownerDID, agentId, job.getID(), job.getData())) {
 					engine.flush();
-					wakeAgent(ownerDID, agentId, true);
+					wakeAgent(ownerDID, agentId);
 				}
 			} catch (RuntimeException | Error e) {
 				log.error("Outcome of job {} not delivered to agent {}", job.getID(), agentId, e);
@@ -4818,11 +4829,6 @@ public class AgentAdapter extends AAdapter {
 			: outcome.assoc(Fields.ERROR, record.get(Fields.ERROR));
 	}
 
-	/** Overload: non-forced wake (used by message delivery / resume auto-wake). */
-	CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId) {
-		return wakeAgent(ownerDID, agentId, false);
-	}
-
 	/** Work is a session message waiting, a task with something to run on
 	 *  ({@link Agent#isTaskReady}), or the agent's own wake fallen due
 	 *  ({@link Agent#wake}); a parked task is not work. */
@@ -4839,13 +4845,15 @@ public class AgentAdapter extends AAdapter {
 	 * trigger the agent cannot run records none: one during shutdown, one to an
 	 * agent without a transition operation, or one to a stopped agent
 	 * ({@link Agent#wake}).
+	 *
+	 * @return whether the wake was recorded, or joined one already pending
 	 */
-	private void recordTriggerWake(AgentTarget target, Agent agent, RequestContext ctx) {
+	private boolean recordTriggerWake(AgentTarget target, Agent agent, RequestContext ctx) {
 		AString ownerDID = target.ownerDID();
 		AString agentId = target.agentId();
-		if (engine.isClosing() || resolveTransitionOp(ownerDID, agentId) == null) return;
-		if (isOwnLiveLoop(ownerDID, agentId, ctx.getAuthorityDID())) return;
-		agent.wake();
+		if (engine.isClosing() || resolveTransitionOp(ownerDID, agentId) == null) return false;
+		if (isOwnLiveLoop(ownerDID, agentId, ctx.getAuthorityDID())) return false;
+		return agent.wake();
 	}
 
 	/**
@@ -4860,7 +4868,7 @@ public class AgentAdapter extends AAdapter {
 			if (agent == null || !agent.hasDueWake(engine.currentTimestamp().longValue())) {
 				return CompletableFuture.completedFuture(result);
 			}
-			CompletableFuture<ACell> next = wakeAgent(ownerDID, agentId, false);
+			CompletableFuture<ACell> next = wakeAgent(ownerDID, agentId);
 			return (next == null) ? CompletableFuture.completedFuture(result)
 				: untilWakeTaken(ownerDID, agentId, next);
 		});
@@ -4909,7 +4917,6 @@ public class AgentAdapter extends AAdapter {
 		ACell lastResult = null;
 		int iteration = 0;
 		Index<Blob, ACell> allTaskResults = Index.none();
-		boolean firstIteration = true;
 		ActiveStep step = null;
 		// Stuck-task detection (#215): the oldest task is re-presented every
 		// cycle until it resolves, so the same task id recurring for the whole
@@ -4959,13 +4966,11 @@ public class AgentAdapter extends AAdapter {
 				// next boot restores their Jobs and wakes the agent (recoverJob).
 				if (engine.isClosing()) break;
 
-				// On subsequent iterations, exit cleanly if no work remains.
+				// Exit cleanly if no work remains, on the first iteration too: the
+				// run before this one may have taken it as this one launched.
 				// The finally block performs a post-exit re-check that closes
 				// the exit/wake race without a lock.
-				if (!firstIteration && !hasWork(agent)) {
-					break;
-				}
-				firstIteration = false;
+				if (!hasWork(agent)) break;
 
 				// Re-resolve the transition op every cycle: config is read at
 				// transition time, and the record under this agentId may have
@@ -5107,7 +5112,7 @@ public class AgentAdapter extends AAdapter {
 				}
 				// The config the cycle runs under: the agent's, with the picked
 				// session's own settings, such as its model, in their place.
-				AMap<AString, ACell> cycleConfig = Session.effectiveConfig(agent.getConfig(), pickedSessionRecord);
+				AMap<AString, ACell> cycleConfig = configIn(agent.getConfig(), pickedSessionRecord);
 				if (cycleConfig != null) {
 					transitionInput = transitionInput.assoc(Agent.KEY_CONFIG, cycleConfig);
 				}
@@ -5239,7 +5244,7 @@ public class AgentAdapter extends AAdapter {
 				Agent agent = engine.getAgent(ownerDID, agentId);
 				if (agent != null && Agent.SLEEPING.equals(agent.getStatus())
 						&& hasWork(agent)) {
-					wakeAgent(ownerDID, agentId, false);
+					wakeAgent(ownerDID, agentId);
 				}
 			}
 		}
@@ -6211,7 +6216,7 @@ public class AgentAdapter extends AAdapter {
 					Agent agent = engine.getAgent(did, agentId);
 					if (agent == null || externalAgents().isExternal(agent)) continue;
 					if (isRunning(new AgentKey(did, agentId)) || !hasWork(agent)) continue;
-					wakeAgent(did, agentId, true);
+					wakeAgent(did, agentId);
 					woken++;
 				} catch (RuntimeException failure) {
 					reportAgentFailure(WAKING_AGENT, did, agentId, failure);
@@ -6317,7 +6322,7 @@ public class AgentAdapter extends AAdapter {
 				reconcileAgentAfterRestart(did, b.user(), agent);
 				if (wake && hasWork(agent)) {
 					log.info("Waking agent {} — durable work found on boot", agentId);
-					wakeAgent(did, agentId, true);
+					wakeAgent(did, agentId);
 					woken++;
 				}
 			} catch (RuntimeException failure) {
@@ -6910,7 +6915,7 @@ public class AgentAdapter extends AAdapter {
 		if (problem != null) throw new InvalidInputException(problem);
 		// The config the session would run with is validated as agent:updateSession validates it.
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null) validateComposedConfig(Session.effectiveConfig(agent.getConfig(),
+		if (agent != null) validateComposedConfig(configIn(agent.getConfig(),
 			Maps.of(Fields.CONFIG, settings)));
 		return new Agent.Mint(loads, RT.ensureMap(settings),
 			controller -> requireController(ctx, target, controller, true));

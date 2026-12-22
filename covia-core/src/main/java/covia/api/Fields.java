@@ -370,6 +370,8 @@ public class Fields {
 	 *  execution this job was dispatched. Absent on top-level jobs. Only the
 	 *  up-link is stored; a client reconstructs a job tree by tracing parents. */
 	public static final StringShort PARENT = Strings.intern("parent");
+	/** On the record of a job the scheduler started: the id of the scheduled event. */
+	public static final StringShort SCHEDULE = Strings.intern("schedule");
 	public static final StringShort ROLES = Strings.intern("roles");
 	public static final StringShort REQUIRES = Strings.intern("requires");
 	public static final StringShort EMAIL = Strings.intern("email");

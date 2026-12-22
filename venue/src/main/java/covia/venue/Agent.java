@@ -1052,10 +1052,14 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * work it picks (AGENT_LOOP.md §4.6). A wake already pending stands, so
 	 * wakes recorded before a cycle begins are taken together. A stopped agent
 	 * records none.
+	 *
+	 * @return whether a wake is now recorded
 	 */
-	public void wake() {
+	public boolean wake() {
 		long due = now().longValue();
-		update(r -> isStopped(r) || isWakeDue(r, due) ? r : r.assoc(K_WAKE_TIME, CVMLong.create(due)));
+		AMap<AString, ACell> record = update(r ->
+			isStopped(r) || isWakeDue(r, due) ? r : r.assoc(K_WAKE_TIME, CVMLong.create(due)));
+		return record != null && isWakeDue(record, due);
 	}
 
 	/** Whether the agent's own wake ({@link #wake}) has fallen due by {@code now}. */

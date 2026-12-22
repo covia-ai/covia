@@ -270,12 +270,14 @@ public final class Session extends ALatticeComponent<ACell>
 	 *
 	 * @param agentConfig the agent's config (may be null)
 	 * @param session the stored session (may be null)
+	 * @param defaultLlmOperation the venue's, for an agent whose config names none
 	 * @return the config for the session, or {@code agentConfig} when the session carries no settings
 	 */
-	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session) {
+	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session,
+			AString defaultLlmOperation) {
 		AMap<AString, ACell> own = config(session);
 		if (own == null) return agentConfig;
-		return Agent.mergeConfig(Models.inheritedBy(agentConfig, own), own);
+		return Agent.mergeConfig(Models.inheritedBy(agentConfig, own, defaultLlmOperation), own);
 	}
 
 	/**

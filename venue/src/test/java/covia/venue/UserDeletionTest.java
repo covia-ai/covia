@@ -127,8 +127,8 @@ class UserDeletionTest {
 				RequestContext ctx = RequestContext.of(did);
 				AMap<AString, ACell> input = Maps.of(Fields.PATH, "w/stale-schedule", Fields.VALUE, "old-input");
 				JobManager.Prepared prepared = tracked
-					? engine.jobs().prepareTracked(Strings.create("v/ops/covia/write"), input, ctx)
-					: engine.jobs().prepareUntracked(Strings.create("v/ops/covia/write"), input, ctx);
+					? engine.jobs().prepareTracked(Strings.create("v/ops/covia/write"), input, ctx, Blob.fromHex("5c"))
+					: engine.jobs().prepareUntracked(Strings.create("v/ops/covia/write"), input, ctx, Blob.fromHex("5c"));
 				engine.getVenueState().execute(prepared::record);
 				if (accepted) prepared.accept();
 				delete(did);
@@ -145,7 +145,7 @@ class UserDeletionTest {
 		AString did = user();
 		AString other = user();
 		JobManager.Prepared prepared = engine.jobs().prepareTracked(Strings.create("v/ops/covia/write"),
-			Maps.of(Fields.PATH, "w/never", Fields.VALUE, "never"), RequestContext.of(did));
+			Maps.of(Fields.PATH, "w/never", Fields.VALUE, "never"), RequestContext.of(did), Blob.fromHex("5c"));
 		delete(did);
 		AuthException refused = engine.getVenueState().transact(draft -> {
 			AuthException failure = null;

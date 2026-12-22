@@ -311,7 +311,7 @@ public class HITLAdapterTest {
 					if (failAppend.get()) throw new IllegalStateException("injected delivery failure");
 					return appended;
 				}
-				@Override public java.util.concurrent.CompletableFuture<ACell> wakeAgent(AString user, AString agent, boolean force) {
+				@Override public java.util.concurrent.CompletableFuture<ACell> wakeAgent(AString user, AString agent) {
 					wakes.incrementAndGet(); return java.util.concurrent.CompletableFuture.completedFuture(null);
 				}
 			});

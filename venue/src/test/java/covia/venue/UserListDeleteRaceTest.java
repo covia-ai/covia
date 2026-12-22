@@ -28,6 +28,7 @@ class UserListDeleteRaceTest {
 	@Test void listSurvivesConcurrentDeletes() throws Exception {
 		Engine engine = Engine.createTemp(Maps.of(Config.HOSTNAME, "race.example"));
 		try {
+			Engine.addDemoAssets(engine);
 			Users users = engine.getVenueState().users();
 			UserAdapter adapter = (UserAdapter) engine.getAdapter("user");
 			AtomicBoolean stop = new AtomicBoolean();

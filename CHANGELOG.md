@@ -24,8 +24,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
 - `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).
+- A job started by a scheduled event names it in `schedule`, the event's `id` (#701).
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
-- Bundled model catalogue adds `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
+- Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
 - Sessions carry their own settings, applying in that session in place of the agent's: `agent:updateSession` changes them (`set` some, `remove` others) and `sessionConfig` on `agent_request` / `agent_chat` sets them when a session is created, both with the authority `agent:update` needs. The first is `accepts`, who may talk to the agent in that session and add to it, over A2A `contextId` too.
 - An agent session can run on a model of its own: `llmOperation`, `model` and the model's endpoint, key, options and profile are session settings too.
@@ -47,6 +48,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
 - Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).
+- `scheduler:schedule` refuses an operation that does not resolve, and a tracked fire that cannot start leaves a failed job saying why (#639).
 - An A2A task whose result has text in `output` returns it as a text part, followed by the data part with the whole result.
 - A holder of `outbound` may open WebSockets as well as make HTTP requests.
 - A venue's start writes its adapters' assets and catalog in one transaction, so a start that fails writes none of them. An adapter that fails to install, or whose writes fail, is failed with none of its assets in the asset listing, and the venue starts without it.
@@ -69,6 +71,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- An agent whose config names neither a model operation nor a `systemPrompt` runs on the venue's `defaultLlmOperation`, not always the built-in one.
+- A crash or power cut during start-up store collection (`etch.gc.onStart`) no longer leaves a store that can't be opened (#614).
+- An agent no longer runs once more, with nothing to do, when a wake comes after its last run has already taken the work.
 - A tool call whose arguments are not a JSON object always comes back to the model as an error it can correct, and no longer makes the provider refuse the rest of the conversation. The log no longer quotes the arguments.
 - An `invoke_tool` call the model wraps once too often (`{input: {name, input}}`) runs as the call it holds instead of being refused.
 - A chat message that reached a message relay just as a device's poll ended is kept for the next poll instead of being lost.

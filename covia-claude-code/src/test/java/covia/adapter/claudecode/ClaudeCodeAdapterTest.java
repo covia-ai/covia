@@ -156,6 +156,9 @@ public class ClaudeCodeAdapterTest {
 			Maps.of(Fields.AGENT_ID, address, Fields.MESSAGE, "owner turn"));
 		assertEquals("echo: owner turn", RT.getIn(first, Fields.RESPONSE).toString());
 		ACell sid = first.get(Fields.SESSION_ID);
+		// A session is its opener's alone until its own accepts says who else may join
+		run(OWNER_CTX, "v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid,
+			"set", Maps.of(Fields.ACCEPTS, Vectors.of(guest.getUserDID()))));
 		AMap<AString, ACell> told = run(guest, "v/ops/agent/chat",
 			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "guest turn"));
 		String line = fromLine("told-facet", sid);
