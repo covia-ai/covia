@@ -20,6 +20,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
 - A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
+- `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
@@ -41,6 +42,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 - **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
+- Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).
 - An A2A task whose result has text in `output` returns it as a text part, followed by the data part with the whole result.
 - A holder of `outbound` may open WebSockets as well as make HTTP requests.
 - A venue's start writes its adapters' assets and catalog in one transaction, so a start that fails writes none of them. An adapter that fails to install, or whose writes fail, is failed with none of its assets in the asset listing, and the venue starts without it.

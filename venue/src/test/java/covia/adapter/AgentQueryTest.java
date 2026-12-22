@@ -377,8 +377,9 @@ public class AgentQueryTest {
 		Job job = query("question");
 		assertTrue(model.entered.await(5, TimeUnit.SECONDS));
 		job.cancel();
-		assertTrue(model.seenContext.getCancellation().get());
-		held.complete(Maps.of("role", "assistant", "content", "late answer"));
+		assertTrue(model.seenContext.getCancellation().isCancelled());
+		assertThrows(java.util.concurrent.CancellationException.class, () -> held.get(5, TimeUnit.SECONDS),
+			"the model call is ended with the query");
 		assertEquals(Status.CANCELLED, job.getStatus());
 		assertEquals(before, agent.getRecord());
 	}

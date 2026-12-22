@@ -24,6 +24,7 @@ import covia.api.Fields;
 import covia.exception.FaultException;
 import covia.exception.InvalidInputException;
 import covia.venue.AgentEvents;
+import covia.venue.Cancellation;
 
 /**
  * Shared mechanics for one LLM tool-call cycle.
@@ -85,8 +86,14 @@ final class ToolCycleEngine {
 	 */
 	private static final ThreadLocal<Running> RUNNING = new ThreadLocal<>();
 
-	/** A running tool call and where its activity is announced, if anywhere. */
-	private record Running(AgentEvents.Cycle tap, AString id, String name, int depth) {}
+	/** A running tool call, where its activity is announced, if anywhere, and the operation it runs, null for a harness tool. */
+	private record Running(AgentEvents.Cycle tap, AString id, String name, int depth, RunningOperation operation) {}
+
+	/** The operation of the tool call dispatching on this thread, by which a stop ends it, or null outside such a call. */
+	static RunningOperation runningOperation() {
+		Running call = RUNNING.get();
+		return (call == null) ? null : call.operation();
+	}
 
 	/**
 	 * A relay for an operation the tool call dispatching on this thread is
@@ -290,6 +297,7 @@ final class ToolCycleEngine {
 		// handed to each call — a parallel wave emits from its own threads.
 		CycleRecord record = CycleRecord.current();
 		AgentEvents.Cycle tap = (record != null) ? record.tap() : null;
+		Cancellation cancellation = (record != null) ? record.cancellation() : null;
 		int depth = (record != null) ? record.depth() : 0;
 
 		String terminalStatus = null;
@@ -319,8 +327,8 @@ final class ToolCycleEngine {
 			// The common case — one call — stays on this thread: no hop, and a
 			// nested harness sees the same thread-locals it always did.
 			List<Executed> results = (wave.size() == 1)
-				? List.of(execute(wave.get(0), registry, context, tap, depth, log))
-				: executeConcurrently(wave, registry, context, tap, depth, log);
+				? List.of(execute(wave.get(0), registry, context, tap, cancellation, depth, log))
+				: executeConcurrently(wave, registry, context, tap, cancellation, depth, log);
 
 			for (Executed e : results) {
 				sink.recordCall(e.call(), e.outcome(), e.millis());
@@ -376,7 +384,22 @@ final class ToolCycleEngine {
 	/** One call through its handler; every failure becomes an error outcome.
 	 *  Announced on the tap as it starts and as it finishes. */
 	private static <C> Executed execute(Decoded d, Registry<C> registry, C context,
-			AgentEvents.Cycle tap, int depth, Logger log) {
+			AgentEvents.Cycle tap, Cancellation cancellation, int depth, Logger log) {
+		ToolCall call = d.call();
+		// Stoppable by its id from before it is announced. A harness tool is the
+		// turn's own work, and ends only with it.
+		if (cancellation == null || call.id() == null || registry.isHarnessTool(call.name(), context)) {
+			return run(d, registry, context, tap, null, depth, log);
+		}
+		RunningOperation operation = new RunningOperation();
+		try (Cancellation.Registration stoppable = cancellation.onCancel(call.id(), operation::stop)) {
+			return run(d, registry, context, tap, operation, depth, log);
+		}
+	}
+
+	/** @param operation what a stop of the call alone ends, or null when only its turn is stopped */
+	private static <C> Executed run(Decoded d, Registry<C> registry, C context,
+			AgentEvents.Cycle tap, RunningOperation operation, int depth, Logger log) {
 		ToolCall call = d.call();
 		if (tap != null) tap.toolStart(call.id(), call.name(),
 			registry.activityLabel(call.name(), context), call.input(), depth);
@@ -387,7 +410,7 @@ final class ToolCycleEngine {
 			// operation it invokes can report progress against it. A subgoal's
 			// calls run nested on this same thread; each restores the one it found.
 			Running outer = RUNNING.get();
-			RUNNING.set(new Running(tap, call.id(), call.name(), depth));
+			RUNNING.set(new Running(tap, call.id(), call.name(), depth, operation));
 			try {
 				outcome = registry.dispatch(call, context);
 				if (outcome == null) {
@@ -416,13 +439,13 @@ final class ToolCycleEngine {
 	 * takes as long as its slowest member rather than the sum.
 	 */
 	private static <C> List<Executed> executeConcurrently(List<Decoded> wave,
-			Registry<C> registry, C context, AgentEvents.Cycle tap, int depth, Logger log) {
+			Registry<C> registry, C context, AgentEvents.Cycle tap, Cancellation cancellation, int depth, Logger log) {
 		List<CompletableFuture<Executed>> futures = new ArrayList<>(wave.size());
 		for (Decoded d : wave) {
 			CompletableFuture<Executed> future = new CompletableFuture<>();
 			Thread.ofVirtual().name("tool-call-" + d.call().name()).start(() -> {
 				try {
-					future.complete(execute(d, registry, context, tap, depth, log));
+					future.complete(execute(d, registry, context, tap, cancellation, depth, log));
 				} catch (Throwable t) {
 					future.completeExceptionally(t);
 				}

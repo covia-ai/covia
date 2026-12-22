@@ -21,6 +21,7 @@ import covia.exception.CoviaException;
 import covia.exception.FaultException;
 import covia.exception.JobFailedException;
 import covia.venue.AgentEvents;
+import covia.venue.Cancellation;
 
 /**
  * The record of one cycle's exchange with the model — what the timeline
@@ -115,24 +116,29 @@ public final class CycleRecord {
 	 *  outside a run loop (#394). */
 	private final AgentEvents.Cycle tap;
 
-	private CycleRecord(AgentEvents.Cycle tap) {
+	/** The stop signal of the run this record belongs to, or null when nothing stops it. */
+	private final Cancellation cancellation;
+
+	private CycleRecord(AgentEvents.Cycle tap, Cancellation cancellation) {
 		this.tap = tap;
+		this.cancellation = cancellation;
 		frames.push(new Frame());
 	}
 
 	/** Opens the record for the cycle running on this thread, with no live tap. */
 	public static void begin() {
-		begin(null);
+		CURRENT.set(new CycleRecord(null, null));
 	}
 
 	/**
-	 * Opens the record for the cycle running on this thread. {@code tap} is
-	 * the cycle's live-event handle ({@code RequestContext.getCycle()}), or
-	 * null when the transition runs outside a run loop — a direct invocation
-	 * or {@code agent:step} — in which case nothing is emitted.
+	 * Opens the record for the cycle {@code ctx} drives on this thread, with its
+	 * live-event handle ({@code RequestContext.getCycle()}) and its stop signal
+	 * ({@code RequestContext.getCancellation()}). A transition run outside a run
+	 * loop, by a direct invocation or {@code agent:step}, has neither: nothing
+	 * is emitted.
 	 */
-	public static void begin(AgentEvents.Cycle tap) {
-		CURRENT.set(new CycleRecord(tap));
+	public static void begin(covia.venue.RequestContext ctx) {
+		CURRENT.set(new CycleRecord(ctx.getCycle(), ctx.getCancellation()));
 	}
 
 	/** The open record, or null outside a cycle. */
@@ -169,6 +175,11 @@ public final class CycleRecord {
 	/** The live tap this record emits through, or null. */
 	AgentEvents.Cycle tap() {
 		return tap;
+	}
+
+	/** The stop signal of the run this record belongs to, or null. */
+	Cancellation cancellation() {
+		return cancellation;
 	}
 
 	/** Frame depth: 0 at the root, 1 in the first child frame, and so on. */

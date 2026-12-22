@@ -349,8 +349,8 @@ new agent status or event type.
 - **Revoked** by every change that sets SUSPENDED or TERMINATED or removes the
   record, in that same transaction: `agent:suspend`, `agent:delete`, account
   deletion and a fault suspension alike. So an agent holds a claim only while
-  it is neither SUSPENDED nor TERMINATED. Startup revokes every claim (§6.1),
-  and resume issues none.
+  it is neither SUSPENDED nor TERMINATED. A stop of the turn alone revokes it
+  too (§2.5.2). Startup revokes every claim (§6.1), and resume issues none.
 - **Checked** by each of the cycle's own writes, in that write's transaction:
   the session's frames as the step writes them live, completing or failing its
   task (`agent:completeTask`, `agent:failTask`), and the merge (§4.4 step 6).
@@ -358,10 +358,12 @@ new agent status or event type.
 - **Ended** by the cycle's merge.
 
 A cycle whose claim was revoked is stopped, however its step ended: with a
-result, a failure or a cancellation. Its merge changes nothing the cycle took:
-the task stays queued and runs again after resume, and its state change and
-turns are discarded. A suspension settles the chats it took as any suspension
-does (§3.4). The timeline records the cycle with `cancelled: true`, except on a
+result, a failure or a cancellation. Its state change and turns are discarded.
+When its agent was stopped, its merge changes nothing the cycle took: the task
+stays queued and runs again after resume, and the chats it took are settled as
+for any suspension (§3.4), even when the agent was resumed before the merge.
+When the turn alone was stopped, what it was answering is cancelled (§2.5.2).
+The timeline records the cycle with `cancelled: true`, except on a
 TERMINATED agent, which is written no more.
 
 The claim covers the cycle's record of its work, not the step's effects:
@@ -370,11 +372,49 @@ tracked calls. A stop does not undo those, and a stopped task that runs again
 may repeat them.
 
 Stopping promptly is separate from being correct. After its write, a stop also
-cancels the step's Job and its request context's cancellation, so a step that
-watches them ends early. A stop that comes before the step has started finds
-no Job to cancel, so the step, once started, checks its claim and cancels
-itself if it is gone. A step the stop does not reach ends at its next refused
-write or when it returns, and its merge records it as stopped.
+ends what the step is waiting on: the model call, whose connection to the
+provider is closed, and the operation each running tool call invoked, whose job
+is cancelled with the stop's reason. That job ends its own work in turn, so
+asking another agent (`agent:request`, `agent:chat`) stops that agent's turn
+too. A step the stop comes before does not start. A step the stop does not
+reach ends at its next refused write or when it returns, and its merge records
+it as stopped.
+
+### 2.5.2 Stopping one turn or one call
+
+A running turn can be stopped without suspending its agent, which goes on to
+its other work. `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn
+the agent is running in one session:
+
+`{agentId, sessionId, toolCallId?, reason?}` → `{agentId, address, sessionId, toolCallId?, cancelled}`
+
+- **Without `toolCallId`** the turn is stopped as §2.5.1 describes. The task or
+  chat it was answering ends CANCELLED with the reason as its `error`, and a
+  task leaves the queue, so it does not run again. The turn's timeline entry has
+  `cancelled: true` and the reason as its result. What the caller said stays in
+  the conversation; the unfinished turn's own messages do not. Calls the turn
+  left running past their time limit (§3.4.2) are cancelled as well, and their
+  outcomes are not delivered.
+- **With `toolCallId`**, the id the `tool:start` event gives, only that call is
+  stopped. The model is told it was stopped, with the reason, and not to call it
+  again unless asked (`AbstractLLMAdapter.TOOL_STOPPED`), and the turn carries
+  on. The call's operation is recorded as a cancelled job even when the agent
+  does not record its tool calls, unless it had not yet started.
+
+`cancelled` says whether there was anything to stop: `false` when the agent is
+not running a turn in that session, or the turn or call has just finished,
+which is not an error. Messages still queued in the session stay queued, and the
+next cycle takes them. Stopping is `agent/write` on the agent, and `job/manage`
+on the task or chat it ends, as cancelling that Job is.
+
+Cancelling the request or chat Job does the same to the turn that is answering
+it. Before a turn takes a chat's message, cancelling the chat takes the message
+out of the queue.
+
+A question the turn put to a person (`hitl:request`) stays open: it has a job
+of its own, and its answer reaches the session as a message. An external
+agent's turn is stopped through its session's job, and its calls cannot be
+stopped one by one.
 
 ### 2.6 Live events
 
@@ -396,7 +436,7 @@ reports, which is only ever the current state of work in flight.
 | `tool:start` | A tool call is being dispatched | `id`, `name`, `activityLabel` (operation metadata → asset name → raw tool name), `detail: {input}` |
 | `tool:progress` | The operation the call invoked published `progress` on its Job — each change once, before the call's `tool:result` | `id`, `name`, `message?` (the operation's own line for a person), `detail: {progress}` (the whole `{message, data?}` record, JOBS.md) |
 | `tool:result` | The call finished | `id`, `name`, `ms`, `isError?`, `detail: {result}` |
-| `cycle:end` | The merge committed — timeline entry and session turns are persisted | `ms`, `response?` \| `error?`, `tokens?`, `timeline` (index of the entry), `detail: {turns?}`; a cycle stopped by suspend/delete carries `error` and `cancelled` |
+| `cycle:end` | The merge committed — timeline entry and session turns are persisted | `ms`, `response?` \| `error?`, `tokens?`, `timeline` (index of the entry), `detail: {turns?}`; a stopped cycle (§2.5.1) carries `error` and `cancelled` |
 | `run:end` | The run loop exited | `run`, `status` (the rest state reached), `cycles` |
 
 Every event carries `seq` (strictly increasing per agent for the life of the
@@ -1230,7 +1270,8 @@ the response visible to callers without querying agent state separately.
 | **Resume** | `agent:resume` | CAS SUSPENDED→SLEEPING via `tryResume`, clear `error` and `suspension`, clear waiting Jobs' suspension notes. Then wake via §4.6 if there is work. | SUSPENDED only | SLEEPING |
 | **Suspend (manual)** | `agent:suspend` | Atomically set SUSPENDED and `suspension`, clear `error`, and revoke the running cycle's claim, so that cycle is recorded as stopped (§2.5.1); latest stop replaces previous actor/reason. The queue is kept as for any suspension (§3.4). | SLEEPING, RUNNING, SUSPENDED | SUSPENDED |
 | **Trigger** | `agent:trigger` | Wake the agent and (optionally) wait for the run loop to drain. Fails on TERMINATED. See §4.6. | SLEEPING, RUNNING | RUNNING then SLEEPING |
-| **Cancel task** | `agent:cancelTask`, or cancelling the request Job | Remove a pending task from the agent's `tasks` index, so the agent never runs it. Does not affect the run loop directly. | any except TERMINATED | unchanged |
+| **Cancel task** | `agent:cancelTask`, or cancelling the request Job | Remove a pending task from the agent's `tasks` index, so the agent never runs it. A turn already working on it is stopped (§2.5.2). | any except TERMINATED | unchanged |
+| **Cancel turn** | `agent:cancelTurn`, or cancelling the chat Job it answers | Stop the turn running in one session, or one tool call of it (§2.5.2). The run loop goes on to the agent's next work. | any; only a RUNNING agent has a turn to stop | unchanged |
 | **Delete** | `agent:delete` | Accepts exactly one `agentId` or an exact `agentIds` list (maximum 100; no prefixes/wildcards). One Job halts each named agent. Default: set status → TERMINATED (record retained for audit). With `remove:true`: physically remove each lattice slot, making unreachable storage eligible for Etch GC. The full list is validated before deletion starts. | any | TERMINATED (or absent) |
 | **Fork** | `agent:fork` | Create a NEW agent at a different `agentId` from this one's config + optional state + optional timeline. The source is untouched and the target slot must be empty. | source must not be TERMINATED | new agent SLEEPING |
 
@@ -1254,8 +1295,8 @@ against the snapshot it fired with (`Agent.applyStateChange`) — keys it
 changed or removed win, keys it left alone keep the record's current value.
 So `agent:update` never waits for, or refuses, a running agent: config
 applies to future transitions (a started transition keeps its fire-time
-snapshot), state merges, and `agent:suspend` is how a transition in flight
-is halted.
+snapshot), state merges, and `agent:suspend` or `agent:cancelTurn` is how a
+transition in flight is halted.
 
 **Status invariants:**
 

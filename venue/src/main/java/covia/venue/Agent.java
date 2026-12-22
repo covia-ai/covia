@@ -669,6 +669,20 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		return epoch != null && epoch.equals(RT.getIn(getRecord(), K_IN_CYCLE, K_EPOCH));
 	}
 
+	/**
+	 * Revokes the claim {@code epoch}, stopping its cycle, when it is still the
+	 * agent's.
+	 *
+	 * @return false when it was not: the cycle had ended, or not begun
+	 */
+	public boolean revokeClaim(ACell epoch) {
+		return Records.ifPresent(this, () -> transact(draft -> {
+			if (!draft.holdsClaim(epoch)) return false;
+			draft.releaseClaim();
+			return true;
+		}), false);
+	}
+
 	/** Revokes the agent's cycle claim, as startup does for a cycle no executor runs. */
 	public void revokeClaim() {
 		if (RT.getIn(getRecord(), K_IN_CYCLE) != null) execute(Agent::releaseClaim);
@@ -717,7 +731,7 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 
 	/** What {@link #beginCycle} took. */
 	public enum CycleStart {
-		/** What was picked changed after it was picked (the task's row, or the session it picked alone has gone), so nothing was taken. */
+		/** What was picked changed after it was picked (the task's row, the messages presented, or the session it picked alone has gone), so nothing was taken. */
 		MOVED,
 		/** The agent is SUSPENDED or TERMINATED, or gone: it was issued no claim, and nothing was taken. */
 		STOPPED,
@@ -745,21 +759,27 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @param sid the picked session, or null
 	 * @param epoch the cycle's claim
 	 * @param turns user turns for the presented messages, then the task's input
-	 * @param drainCount how many presented messages leave the session's pending queue
+	 * @param taken the presented messages, which leave the front of the session's
+	 *        pending queue; when they are no longer there as picked, nothing is taken
 	 */
 	@SuppressWarnings("unchecked")
 	public CycleStart beginCycle(Blob taskId, ACell pickedTask, Blob sid, ACell epoch,
-			AVector<ACell> turns, long drainCount) {
+			AVector<ACell> turns, AVector<ACell> taken) {
 		Objects.requireNonNull(epoch);
 		return Records.ifPresent(this, () -> transact(draft -> {
 			AMap<AString, ACell> record = draft.getRecord();
 			if (record == null || isStopped(record)) return CycleStart.STOPPED;
+			long presented = (taken == null) ? 0 : taken.count();
+			if (presented > 0 && draft.session(sid).getRecord() != null) {
+				AVector<ACell> queued = draft.session(sid).pending();
+				if (queued.count() < presented || !queued.slice(0, presented).equals(taken)) return CycleStart.MOVED;
+			}
 			if (taskId != null) {
 				ACell current = draft.getTasks().get(taskId);
 				if (current == null || !current.equals(pickedTask)) return CycleStart.MOVED;
 				draft.tasks().task(taskId).present();
 			}
-			boolean sessionClaimed = sid != null && draft.session(sid).beginCycle(epoch, turns, drainCount);
+			boolean sessionClaimed = sid != null && draft.session(sid).beginCycle(epoch, turns, presented);
 			if (taskId == null && sid != null && !sessionClaimed) return CycleStart.MOVED;
 			AMap<AString, ACell> claim = Maps.of(K_EPOCH, epoch);
 			if (sessionClaimed) claim = claim.assoc(Fields.SESSION_ID, sid);
