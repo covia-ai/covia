@@ -437,7 +437,7 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			.register(TOOL_SUBGOAL, (call, ignored) ->
 				ToolCycleEngine.ToolOutcome.result(Strings.create(STEP_SUBGOAL_NOTE)));
 
-		AMap<AString, ACell> reply = assistant;
+		AMap<AString, ACell> reply = RT.ensureMap(frameTools.repairInvocations(assistant));
 		AVector<ACell> calls = RT.ensureVector(reply.get(K_TOOL_CALLS));
 		if (calls == null) {
 			AMap<AString, ACell> rewritten = ToolCycleEngine.recogniseTextualControlCall(

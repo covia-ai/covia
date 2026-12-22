@@ -235,7 +235,7 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 	public AMap<AString, ACell> stepContext(Inspection in, AMap<AString, ACell> assistant, RequestContext ctx) {
 		Preview p = preview(in, ctx);
 		FrameTools frameTools = p.frameTools();
-		AMap<AString, ACell> reply = assistant;
+		AMap<AString, ACell> reply = RT.ensureMap(frameTools.repairInvocations(assistant));
 		AVector<ACell> calls = RT.ensureVector(reply.get(K_TOOL_CALLS));
 		if (calls == null && p.spec().task() != null) {
 			AMap<AString, ACell> rewritten = recogniseTextualControlCall(reply, 0);

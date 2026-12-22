@@ -340,6 +340,30 @@ class FrameTools {
 		return ToolCycleEngine.ToolOutcome.result(result, HarnessTools.toolStateEvent(before, after));
 	}
 
+	/**
+	 * Unwraps each {@code invoke_tool} call of a reply that was wrapped once too
+	 * often ({@link HarnessTools#unwrapInvocation}). Done as the reply arrives,
+	 * so the conversation, its readers and the call that runs all have the same
+	 * request.
+	 */
+	@SuppressWarnings("unchecked")
+	ACell repairInvocations(ACell assistant) {
+		AVector<ACell> calls = RT.ensureVector(RT.getIn(assistant, AbstractLLMAdapter.K_TOOL_CALLS));
+		if (calls == null || !offers(HarnessTools.INVOKE_TOOL)) return assistant;
+		AVector<ACell> repaired = calls;
+		for (long i = 0; i < calls.count(); i++) {
+			AString name = RT.ensureString(RT.getIn(calls.get(i), AbstractLLMAdapter.K_NAME));
+			if (name == null || !HarnessTools.INVOKE_TOOL.equals(name.toString())) continue;
+			ACell arguments = RT.getIn(calls.get(i), AbstractLLMAdapter.K_ARGUMENTS);
+			ACell request = HarnessTools.unwrapInvocation(arguments, tool -> callableNames().contains(tool));
+			if (request == arguments) continue;
+			repaired = repaired.assoc(i, ((AMap<AString, ACell>) calls.get(i))
+				.assoc(AbstractLLMAdapter.K_ARGUMENTS, request));
+		}
+		return (repaired == calls) ? assistant
+			: ((AMap<AString, ACell>) assistant).assoc(AbstractLLMAdapter.K_TOOL_CALLS, repaired);
+	}
+
 	private ToolCycleEngine.ToolOutcome invokeTool(ToolCycleEngine.ToolCall call) {
 		HarnessTools.Invocation invocation = HarnessTools.invocation(call.input());
 		if (invocation.error() != null) return ToolCycleEngine.ToolOutcome.result(invocation.error());

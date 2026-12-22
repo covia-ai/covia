@@ -548,12 +548,14 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * A cycle's model call ({@link #invokeLevel3}) on {@code frameTools}' frame.
 	 * A call the provider declines fails as any other does, once what it added
 	 * to the conversation is marked declined ({@link Declined}), so the next
-	 * call in the session is not declined for the same content.
+	 * call in the session is not declined for the same content. The reply's
+	 * calls are repaired here, before they are stored or run
+	 * ({@link FrameTools#repairInvocations}).
 	 */
 	protected ACell callModel(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx,
 			FrameTools frameTools) {
 		try {
-			return invokeLevel3(model, prompt, ctx);
+			return frameTools.repairInvocations(invokeLevel3(model, prompt, ctx));
 		} catch (ModelDeclinedException declined) {
 			frameTools.markDeclined(declined);
 			throw declined;
@@ -1194,10 +1196,11 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * Accepts canonical structured tool-call {@code arguments}, plus JSON text
 	 * from OpenAI-style provider boundaries and legacy conversation history.
 	 * Parsing is deliberately generous: absent/empty → empty map; structured
-	 * values pass through; a JSON string is parsed; a double-encoded object or
-	 * array gets one more pass. Outright garbage <b>throws</b> — callers turn
-	 * that into a structured tool error the LLM sees and can correct on its next
-	 * turn, never a silent {@code Maps.empty()} substitution.
+	 * values pass through; a JSON string is parsed; a double-encoded object
+	 * gets one more pass. Outright garbage, and any value that is not an object,
+	 * <b>throws</b> — callers turn that into a structured tool error the LLM
+	 * sees and can correct on its next turn, never a silent
+	 * {@code Maps.empty()} substitution.
 	 *
 	 * <p>This is the ONE place tolerant parsing is allowed. Everything
 	 * downstream is internal dispatch and must preserve types exactly — no
@@ -1205,11 +1208,11 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 *
 	 * @param rawArguments the {@code arguments} cell from an LLM tool call
 	 * @return the parsed arguments value
-	 * @throws InvalidInputException if the arguments are not valid JSON
+	 * @throws InvalidInputException if the arguments are not a JSON object
 	 */
 	public static ACell parseToolArguments(ACell rawArguments) {
 		try {
-			return ToolCallArguments.parse(rawArguments);
+			return ToolCallArguments.parseObject(rawArguments);
 		} catch (IllegalArgumentException e) {
 			throw new InvalidInputException(e.getMessage(), e);
 		}

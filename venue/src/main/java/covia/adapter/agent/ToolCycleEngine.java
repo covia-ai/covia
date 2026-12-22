@@ -367,7 +367,8 @@ final class ToolCycleEngine {
 		} catch (InvalidInputException e) {
 			String detail = AbstractLLMAdapter.toolFailure(e, name, FaultException.VENUE);
 			early = ToolOutcome.result(Strings.create("Error: " + detail));
-			log.warn("Tool call {} has malformed arguments: {}", name, detail);
+			// The arguments may be private, so only the model is shown them
+			log.warn("Tool call {} not run: its arguments are not a JSON object", name);
 		}
 		return new Decoded(new ToolCall(id, name, toolInput, iteration), early);
 	}
