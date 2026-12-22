@@ -162,13 +162,8 @@ class FrameTools {
 	 */
 	void keepInterrupted(AString content) {
 		if (content.toString().isBlank()) return;
-		AMap<AString, ACell> turn = Maps.of(
-			GoalTreeContext.K_ROLE, GoalTreeContext.ROLE_ASSISTANT,
-			GoalTreeContext.K_CONTENT, content,
-			Fields.INTERRUPTED, CVMBool.TRUE,
-			Agent.K_SOURCE, Agent.SOURCE_TRANSITION,
-			Fields.TS, runtime.engine.currentTimestamp());
-		// A cycle that no longer owns the session writes nothing
+		AMap<AString, ACell> turn = GoalTreeContext.interruptedTurn(content, runtime.engine.currentTimestamp());
+		// A stopped cycle no longer owns the session and writes nothing: its merge keeps the text
 		store.update(frames -> {
 			AMap<AString, ACell> frame = (frameIndex < frames.count()) ? RT.ensureMap(frames.get(frameIndex)) : null;
 			return (frame == null) ? frames : frames.assoc(frameIndex, GoalTreeContext.appendTurn(frame, turn));

@@ -569,6 +569,22 @@ public final class Session extends ALatticeComponent<ACell>
 		});
 	}
 
+	/**
+	 * Keeps what had arrived of a reply its turn was stopped in, unless the turn
+	 * had already kept it. A session deleted meanwhile stays deleted.
+	 */
+	void keepInterrupted(AString content, CVMLong ts) {
+		if (getRecord() == null || content.toString().isBlank()) return;
+		update(session -> {
+			AVector<ACell> frames = frames(session);
+			AVector<ACell> turns = frames.isEmpty() ? Vectors.empty()
+				: GoalTreeContext.activeConversation(RT.ensureMap(frames.get(0)));
+			ACell last = turns.isEmpty() ? null : turns.get(turns.count() - 1);
+			if (RT.getIn(last, Fields.INTERRUPTED) != null && content.equals(RT.getIn(last, Fields.CONTENT))) return session;
+			return appendTurnsToRoot(session, Vectors.of(GoalTreeContext.interruptedTurn(content, ts)));
+		});
+	}
+
 	/** Whether any of stored session {@code session}'s {@code meta.parties} passes {@code test}. */
 	static boolean anyParty(ACell session, java.util.function.Predicate<AString> test) {
 		AVector<ACell> parties = RT.ensureVector(RT.getIn(session, K_META, K_PARTIES));

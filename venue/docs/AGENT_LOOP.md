@@ -358,7 +358,9 @@ new agent status or event type.
 - **Ended** by the cycle's merge.
 
 A cycle whose claim was revoked is stopped, however its step ended: with a
-result, a failure or a cancellation. Its state change and turns are discarded.
+result, a failure or a cancellation. Its state change and turns are discarded,
+except the text of a reply the model was still writing, which its merge keeps in
+the session, marked as interrupted ([AGENT_CONTEXT.md §1.5](AGENT_CONTEXT.md#15-replies-that-broke-off)).
 When its agent was stopped, its merge changes nothing the cycle took: the task
 stays queued and runs again after resume, and the chats it took are settled as
 for any suspension (§3.4), even when the agent was resumed before the merge.
@@ -392,7 +394,8 @@ the agent is running in one session:
   chat it was answering ends CANCELLED with the reason as its `error`, and a
   task leaves the queue, so it does not run again. The turn's timeline entry has
   `cancelled: true` and the reason as its result. What the caller said stays in
-  the conversation; the unfinished turn's own messages do not. Calls the turn
+  the conversation, and so does the text of a reply the stop broke off, marked
+  as interrupted; nothing else unfinished does. Calls the turn
   left running past their time limit (§3.4.2) are cancelled as well, and their
   outcomes are not delivered.
 - **With `toolCallId`**, the id the `tool:start` event gives, only that call is

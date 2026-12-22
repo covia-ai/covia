@@ -7,9 +7,11 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.data.util.CellExplorer;
 import convex.core.lang.RT;
+import covia.api.Fields;
 import covia.exception.ConflictException;
 import covia.exception.InvalidInputException;
 import covia.venue.Agent;
@@ -900,6 +902,16 @@ public class GoalTreeContext {
 	 * from current agent configuration. */
 	public static AMap<AString, ACell> reloadContext(AMap<AString, ACell> frame) {
 		return frame.dissoc(K_RENDERED_CONTEXT);
+	}
+
+	/** What had arrived of a reply that broke off, as the conversation keeps it (AGENT_CONTEXT.md §1.5). */
+	public static AMap<AString, ACell> interruptedTurn(AString content, CVMLong ts) {
+		return Maps.of(
+			K_ROLE, ROLE_ASSISTANT,
+			K_CONTENT, content,
+			Fields.INTERRUPTED, CVMBool.TRUE,
+			Agent.K_SOURCE, Agent.SOURCE_TRANSITION,
+			Fields.TS, ts);
 	}
 
 	/**

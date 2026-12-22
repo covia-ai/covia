@@ -663,9 +663,11 @@ call until the operator changes it.
 ### 1.5 Replies that broke off
 
 A reply is shown while it is written ([AGENT_LOOP.md §2.6](AGENT_LOOP.md#26-live-events)),
-so when its model call fails part-way, someone may have read the beginning. That
-text is kept as an assistant entry with `interrupted: true`, and the task or chat
-fails with the reason. Only text is kept: a tool call that had not arrived whole
+so when its model call fails part-way, or its turn is stopped
+([AGENT_LOOP.md §2.5.2](AGENT_LOOP.md#252-stopping-one-turn-or-one-call)), someone
+may have read the beginning. That text is kept as an assistant entry with
+`interrupted: true`, and the task or chat fails with the reason, or ends as the
+stop says. Only text is kept: a tool call that had not arrived whole
 is dropped and never runs. A failure before any text leaves no entry.
 
 A model is shown the text as its own reply, followed by the fixed notice of §1.2
