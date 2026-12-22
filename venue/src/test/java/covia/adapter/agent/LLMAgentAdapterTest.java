@@ -419,9 +419,11 @@ public class LLMAgentAdapterTest {
 		multiAgent.session(multiSid).appendPending(Maps.of(
 			Strings.intern("content"), Strings.create("Turn 2")));
 
+		// Not forced: the first run, still exiting, may take this message itself
+		// (AgentWorkspaceTest), and a forced trigger would ask for a cycle more.
 		engine.jobs().invokeOperation(
 			"v/ops/agent/trigger",
-			Maps.of(Fields.AGENT_ID, "multi-run-agent"),
+			Maps.of(Fields.AGENT_ID, "multi-run-agent", Fields.FORCE, CVMBool.FALSE),
 			RequestContext.of(ALICE_DID)).awaitResult(5000);
 		AgentWatch.awaitTimeline(engine, ALICE_DID, multiAgent, 2);
 
