@@ -137,6 +137,11 @@ public final class NotificationAdapter extends AAdapter {
 		return s;
 	}
 
+	/** An identity: as long as the venue lets it be, since a notification only repeats who somebody already is here. */
+	private static void identity(ACell value, String error) {
+		if (!(value instanceof AString s) || s.toString().isBlank()) throw new InvalidInputException(error);
+	}
+
 	private static Blob id(ACell value) {
 		if (!(value instanceof AString s) || s.count() != 32) throw new InvalidInputException(BAD_ID);
 		Blob result = Blob.fromHex(s.toString());
@@ -154,8 +159,8 @@ public final class NotificationAdapter extends AAdapter {
 	private static AMap<AString, ACell> source(ACell value) {
 		if (!(value instanceof AMap<?, ?> m) || m.count() != (m.get(INSTANCE) == null ? 1 : 2))
 			throw new InvalidInputException(BAD_SOURCE);
-		text(m.get(PRINCIPAL), 512, BAD_SOURCE);
-		if (m.get(INSTANCE) != null) text(m.get(INSTANCE), 256, BAD_SOURCE);
+		identity(m.get(PRINCIPAL), BAD_SOURCE);
+		if (m.get(INSTANCE) != null) identity(m.get(INSTANCE), BAD_SOURCE);
 		return RT.ensureMap(value);
 	}
 
@@ -165,10 +170,10 @@ public final class NotificationAdapter extends AAdapter {
 		text(fields.get(TYPE), 128, BAD_EVENT);
 		if (fields.get(KEY) != null) text(fields.get(KEY), 256, BAD_EVENT);
 		if (fields.get(DESCRIPTION) != null) text(fields.get(DESCRIPTION), 4096, BAD_EVENT);
-		if (fields.get(ACTOR) != null) text(fields.get(ACTOR), 512, BAD_EVENT);
+		if (fields.get(ACTOR) != null) identity(fields.get(ACTOR), BAD_EVENT);
 		if (fields.get(OCCURRED) != null && !(fields.get(OCCURRED) instanceof CVMLong))
 			throw new InvalidInputException(BAD_EVENT);
-		if (Cells.storageSize(fields) > MAX_BYTES) throw new InvalidInputException("Notification exceeds 64 KiB");
+		if (Cells.storageSize(fields.dissoc(ACTOR)) > MAX_BYTES) throw new InvalidInputException("Notification exceeds 64 KiB");
 		return fields.assoc(SOURCE, source);
 	}
 

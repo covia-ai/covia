@@ -286,7 +286,9 @@ arbitrary target DID from a client.
   actor and timestamps of publication. It returns `{id, source}`.
   The limits in UTF-8 bytes are 256 for name and key, 128 for type and
   4096 for description. Event fields together must fit 64 KiB measured
-  by Convex storage size.
+  by Convex storage size. The principals a notification names (its
+  source, instance and actor) have no limit of their own and don't count
+  towards that size: any the venue accepts can send and be told.
 - `send` tells the caller's own user something: an agent its owner, a
   person themselves. It takes what `publish` takes, returns the same, and
   delivers to the user as well as to the feed's subscribers. The sender is

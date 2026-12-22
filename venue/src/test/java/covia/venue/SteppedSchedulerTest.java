@@ -425,6 +425,45 @@ class SteppedSchedulerTest {
 		assertTrue(asked.getErrorMessage().contains(HITLAdapter.EXPIRE_VENUE_ONLY), asked.getErrorMessage());
 	}
 
+	/** Neither the name of the person asked nor that of the agent asking has a limit, so telling the person never stops a request. */
+	@Test
+	void aHitlRequestOpensAndEndsHoweverLongTheNames(TestInfo info) throws Exception {
+		AString did = Strings.create(TestEngine.uniqueDID(info) + "-" + "x".repeat(1_000));
+		engine.getVenueState().users().ensure(did);
+		RequestContext ctx = RequestContext.of(did);
+		AString agentId = Strings.create("a".repeat(70_000));
+		TestAgents.ensure(engine.getVenueState().users().user(did), agentId, Maps.empty(), null);
+		RequestContext asker = RequestContext.ofAgent(did, agentId);
+		NotificationAdapter notifications = (NotificationAdapter) engine.getAdapter(NotificationAdapter.ADAPTER);
+		List<Job> asked = new ArrayList<>();
+		for (String title : List.of("Answered", "Rejected", "Cancelled", "Expires")) {
+			Job job = engine.jobs().invokeOperation("v/ops/hitl/request", Hitl.request(title)
+				.ask(Hitl.approval("ok", "OK?")).timeout(60).build(), asker);
+			assertEquals(Status.INPUT_REQUIRED, job.getStatus(), job.getErrorMessage());
+			asked.add(job);
+		}
+		AVector<ACell> told = notifications.outstanding(did);
+		assertEquals(4, told.count());
+		assertEquals(asker.getAuthorityDID(), RT.getIn(told, 0, NotificationAdapter.ACTOR));
+
+		engine.jobs().invokeOperation("v/ops/hitl/respond",
+			Hitl.answer(asked.get(0).getID().toHexString()).answer("ok", true).build(), ctx).awaitResult(10_000);
+		assertEquals(Status.COMPLETE, asked.get(0).getStatus());
+		engine.jobs().invokeOperation("v/ops/hitl/respond",
+			Hitl.reject(asked.get(1).getID().toHexString(), "No"), ctx).awaitResult(10_000);
+		assertTrue(asked.get(1).isFinished());
+		engine.jobs().cancelJob(asked.get(2).getID(), ctx);
+		assertEquals(Status.CANCELLED, asked.get(2).getStatus());
+		assertEquals(1, notifications.outstanding(did).count());
+
+		step(application, 60_000).get(10, TimeUnit.SECONDS);
+		TestEngine.awaitJob(asked.get(3), Job::isFinished, 10_000, () -> "the request expires at its time");
+		assertEquals(Hitl.EXPIRED, engine.getVenueState().users().user(did).inbox().get(asked.get(3).getID()).get(Hitl.STATUS));
+		told = notifications.outstanding(did);
+		assertEquals(1, told.count());
+		assertEquals(HITLAdapter.NOTIFY_EXPIRED, RT.getIn(told, 0, Fields.TYPE));
+	}
+
 	@Test
 	void aHitlTimeoutSurvivesARestart(TestInfo info) throws Exception {
 		MemoryStore store = new MemoryStore();

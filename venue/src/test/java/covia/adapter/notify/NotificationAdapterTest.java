@@ -234,6 +234,17 @@ class NotificationAdapterTest {
 			"code in the venue's process reads the same deliveries");
 	}
 
+	@Test void aSenderWithALongNameIsReadLikeAnyOther() {
+		RequestContext helper = agent("h".repeat(1_000));
+		ACell source = Maps.of("principal", helper.getAuthorityDID());
+		call("subscribe", "source", source);
+		ACell sent = RT.getIn(run(helper, "notify/send", "type", "t", "name", "Done", "key", "done"), "id");
+		assertEquals(sent, RT.getIn(call("poll"), "items", 0, "id"));
+		assertEquals(1, items(call("history", "source", source)).count());
+		assertEquals(sent, RT.getIn(run(helper, "notify/withdraw", "key", "done"), "id"));
+		assertEquals(0, items(call("poll")).count());
+	}
+
 	@Test void aSenderReplacesAndWithdrawsItsOwn() {
 		RequestContext helper = agent("helper");
 		RequestContext other = agent("other");
