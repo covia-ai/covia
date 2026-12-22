@@ -90,6 +90,8 @@ public final class RelayServer implements AutoCloseable {
 	// Guarded by this
 	private final Map<AString, Peer> peers = new HashMap<>();
 	private final Map<AString, Call> calls = new HashMap<>();
+	/** The process that last said it was leaving, by venue, for as long as a poll it had sent before may still come. */
+	private final Map<AString, String> left = new HashMap<>();
 	private long held;
 	private boolean closed;
 
@@ -569,6 +571,13 @@ public final class RelayServer implements AutoCloseable {
 			boolean ours = link != null && link.process.equals(process);
 			if (leaving) {
 				if (ours) forget(peer, RelayWire.STOPPING, STOPPING, after);
+				left.put(venue, process);
+				clock.schedule(settings.reconnectMillis(), () -> {
+					synchronized (this) { left.remove(venue, process); }
+				});
+				answer = CompletableFuture.completedFuture(Vectors.empty());
+			} else if (process.equals(left.get(venue))) {
+				// Sent before it said it was leaving, and overtaken by that
 				answer = CompletableFuture.completedFuture(Vectors.empty());
 			} else if (link != null && !ours && !fresh) {
 				return null;

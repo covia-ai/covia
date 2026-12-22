@@ -148,8 +148,9 @@ seconds. The private side closes with 1000 when it leaves.
 **By poll** the private side posts `{version: 1, wait}` and is answered `{calls:
 […]}`, whole requests, as soon as there are any and within `wait` milliseconds or
 the relay's `pollMillis`. Its first poll adds `fresh: true`, which takes the
-venue's link, and asks for no wait; `leaving: true` gives it up. It posts each answer by itself, as
-`{version: 1, answer: {…}}`.
+venue's link, and asks for no wait; `leaving: true` gives it up for good, so a poll
+of that process that arrives after it is answered with no calls and takes no link.
+It posts each answer by itself, as `{version: 1, answer: {…}}`.
 
 | Status | To a post |
 |---|---|
