@@ -19,6 +19,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A person is notified when a human request to them opens and when it expires unanswered.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
+- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
@@ -48,6 +49,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
 - A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.
 - The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
+- **Breaking:** a model call is sent to its provider once and fails; it used to be sent up to three times (#781).
+- **Breaking:** a model provider that cannot be reached, drops the connection, rate-limits or fails no longer suspends the agent: only the task or chat being worked on fails, and its caller decides whether to retry.
 - Refusals of an unknown setting or input field in the Convex, P2P, preferences, Python, Discord, Slack and WhatsApp adapters name the one most likely meant, when one is close.
 - `skill_load` accepts both `name` and `ref` when they resolve to the same skill, and returns a corrective hint when they conflict (#786).
 - Repeating `skill_load` on an already-loaded, unchanged skill returns a short notice instead of re-appending the skill body (#760).

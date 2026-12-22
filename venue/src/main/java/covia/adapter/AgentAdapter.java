@@ -5012,7 +5012,7 @@ public class AgentAdapter extends AAdapter {
 			}
 			String failure = describeFailure(e);
 			suspendOnError(ownerDID, agentId, failure);
-			holdForResume(ownerDID, agentId, failure);
+			holdForResume(ownerDID, agentId, failure, null, null);
 			run.end(Agent.SUSPENDED);
 			completion.completeExceptionally(e);
 		} finally {
@@ -5206,7 +5206,7 @@ public class AgentAdapter extends AAdapter {
 			AString detail = Agent.suspensionDetail(merged);
 			if (detail == null) detail = Strings.create(TRANSITION_CANCELLED);
 			if (Agent.SUSPENDED.equals(Agent.status(merged))) {
-				holdForResume(callerDID, agentId, detail.toString());
+				holdForResume(callerDID, agentId, detail.toString(), null, null);
 			}
 			tap.end(Maps.of(Fields.ERROR, detail, Fields.CANCELLED, CVMBool.TRUE));
 			return null;
@@ -5310,9 +5310,8 @@ public class AgentAdapter extends AAdapter {
 				RT.ensureMap(RT.getIn(transitionResult, Fields.INFO)), cycleTokens);
 		}
 
-		// An agent that cannot continue — its model setup is wrong, its
-		// provider unreachable, or the venue failed unexpectedly — would fail
-		// every unit of work the same way, so it is suspended rather than left
+		// An agent that cannot continue — its model setup is wrong, or the
+		// venue failed unexpectedly — would fail every unit of work the same way, so it is suspended rather than left
 		// to fail them one by one (#88). It keeps its queue: the lattice is
 		// suspended first, so a caller released below sees it, and the work
 		// waits for the cause to be fixed and the agent resumed. The run loop
@@ -5321,7 +5320,8 @@ public class AgentAdapter extends AAdapter {
 			AString errStr = Strings.create(leanError.toString());
 			agent.suspend(errStr);
 			engine.agentEvents().status(callerDID, agentId, Agent.SUSPENDED, errStr);
-			holdForResume(callerDID, agentId, errStr.toString());
+			holdForResume(callerDID, agentId, errStr.toString(), RT.ensureString(RT.getIn(transitionResult, Fields.ERROR_CODE)),
+				RT.ensureMap(RT.getIn(transitionResult, Fields.INFO)));
 		}
 
 		ACell lastResult = Maps.of(
@@ -5375,17 +5375,18 @@ public class AgentAdapter extends AAdapter {
 	 * Holds a suspended agent's work for its resume: queued tasks and chats
 	 * stay, and each waiting Job says the agent is suspended. Only what the
 	 * stopped cycle took and cannot give back is settled: a chat whose message
-	 * is already in its conversation fails with {@code error}, and a task the
+	 * is already in its conversation fails with {@code error} (and its
+	 * {@code code} and {@code info}, when it has them), and a task the
 	 * stopped cycle resolved is handed back, as its merge would have done.
 	 */
-	private void holdForResume(AString ownerDID, AString agentId, String error) {
+	private void holdForResume(AString ownerDID, AString agentId, String error, AString code, AMap<AString, ACell> info) {
 		AgentKey key = new AgentKey(ownerDID, agentId);
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return;
 		handBackResolved(ownerDID, agentId);
 		ConcurrentHashMap<Blob, ConcurrentHashMap<Blob, Job>> agentChats = activeChats.get(key);
 		if (agentChats != null) {
-			for (Blob sid : agentChats.keySet()) failTakenChats(key, sid, error, null, null, null);
+			for (Blob sid : agentChats.keySet()) failTakenChats(key, sid, error, code, info, null);
 		}
 		noteSuspended(key, agent);
 	}

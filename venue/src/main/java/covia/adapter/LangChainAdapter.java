@@ -156,6 +156,14 @@ public class LangChainAdapter extends AAdapter {
 	static final AString ROLE_TOOL      = Strings.intern("tool");
 
 	// ========== Provider failures (ERRORS.md) ==========
+
+	/** The {@code errorCode} of a call that made no connection, so the provider received nothing. */
+	public static final String NOT_SENT = "model:not-sent";
+	/** The {@code errorCode} of a call that connected and got no answer: the provider may have run it. */
+	public static final String NO_RESPONSE = "model:no-response";
+	/** The {@code errorCode} of a call the provider answered with an HTTP error, whose status is in {@code info}. */
+	public static final String PROVIDER_ERROR = "model:provider-error";
+
 	// Each names the provider and model and what failed. Where the provider
 	// answered, the %s after the model takes providerNote: its status and its
 	// error exactly as sent.
@@ -172,8 +180,12 @@ public class LangChainAdapter extends AAdapter {
 		"Model provider %s did not answer in time for model %s%s; retry later";
 	public static final String PROVIDER_FAILED =
 		"Model provider %s failed to answer for model %s%s; retry later";
+	/** No connection was made, so the provider received nothing. */
 	public static final String PROVIDER_UNREACHABLE =
-		"Could not reach model provider %s for model %s, or the connection failed; check the url and retry";
+		"Could not connect to model provider %s for model %s, so nothing was sent; check the url and retry";
+	/** The connection failed once it was made: the provider may have run the request. */
+	public static final String PROVIDER_CONNECTION_LOST =
+		"The connection to model provider %s failed before it answered for model %s; it may have run the request, so retrying may run it twice";
 	public static final String MODEL_NOT_FOUND =
 		"Model provider %s has no model %s%s, or the url names no model API; check the model id and the url";
 	public static final String FEATURE_NOT_SUPPORTED =
@@ -462,8 +474,9 @@ public class LangChainAdapter extends AAdapter {
 		// Build the ChatModel. The selected operation's data has already supplied
 		// any default, with caller input winning.
 		final String resolvedModelName = finalModelName;
-		final ChatModel chatModel = buildProviderModel(ctx, provider, finalModelName, apiKey, effectiveUrl, operatorUrl, tuning,
-			toResponseFormat(responseFormatCell));
+		final ModelHttpClientBuilder http = new ModelHttpClientBuilder(engine, ctx, operatorUrl);
+		final ChatModel chatModel = buildProviderModel(provider, finalModelName, apiKey, effectiveUrl, tuning,
+			toResponseFormat(responseFormatCell), http);
 		if (chatModel == null) {
 			return CompletableFuture.failedFuture(
 				new InvalidInputException("Unknown provider: '" + provider + "'. Supported: ollama, openai, anthropic, gemini, xai, deepseek, mistral, openrouter")
@@ -535,7 +548,7 @@ public class LangChainAdapter extends AAdapter {
 					result = callModel(provider, resolvedModelName, chatModel, resolvedMessages, tools,
 						responseFormatCell, cacheMarks, tuning.options().emptyResponse());
 				} catch (RuntimeException e) {
-					throw providerFailure(provider, resolvedModelName, key.operators(), ollamaUrl, e);
+					throw providerFailure(provider, resolvedModelName, key.operators(), ollamaUrl, http.retryAfter(), e);
 				}
 				if (legacyOutput) {
 					// Wrap assistant message as {response: content}
@@ -671,11 +684,13 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * <p>The type says what failed. A refused key or a missing model is the
 	 * setup the call runs under, so {@code ConfigurationException}; a provider
-	 * that cannot be reached or keeps failing after langchain4j's retries is
-	 * {@code UnavailableException}; anything about this request's content,
+	 * that cannot be reached or did not answer this call, which is sent once,
+	 * is {@code UnavailableException}; anything about this request's content,
 	 * or a response that holds no answer, is {@code InvalidInputException},
 	 * {@code ResponseException} or {@code UnsupportedException}. The agent
-	 * harness relies on this split (AGENT_LOOP.md §3.4).</p>
+	 * harness relies on this split (AGENT_LOOP.md §3.4). Its code says whether
+	 * the provider got the request: {@link #NOT_SENT}, {@link #NO_RESPONSE} or
+	 * {@link #PROVIDER_ERROR}.</p>
 	 *
 	 * @param operatorKey whether the API key sent is the venue's own, which
 	 *        says who can fix a refused key
@@ -683,16 +698,28 @@ public class LangChainAdapter extends AAdapter {
 	 */
 	static RuntimeException providerFailure(String provider, String model, boolean operatorKey,
 			String ollamaUrl, RuntimeException e) {
+		return providerFailure(provider, model, operatorKey, ollamaUrl, null, e);
+	}
+
+	/** @param retryAfter the seconds the provider's answer asked its caller to wait, or null when it didn't */
+	static RuntimeException providerFailure(String provider, String model, boolean operatorKey,
+			String ollamaUrl, Long retryAfter, RuntimeException e) {
 		if (e instanceof CoviaException || causedBy(e, InterruptedException.class)) return e;
 		if (e instanceof dev.langchain4j.exception.NonRetriableException
 				&& e.getCause() instanceof CoviaException refused) return refused;
 		Integer status = httpStatus(e);
 		String note = providerNote(status, e);
-		RuntimeException failure;
-		if (ollamaUrl != null && isConnectFailure(e)) {
-			// Almost always topology: a Dockerised venue reaching for its own localhost (#224).
-			String at = origin(ollamaUrl);
-			failure = new UnavailableException(OLLAMA_UNREACHABLE.formatted(at != null ? at : "its configured url"));
+		CoviaException failure;
+		String code = (status != null) ? PROVIDER_ERROR : null;
+		if (isConnectFailure(e)) {
+			code = NOT_SENT;
+			if (ollamaUrl != null) {
+				// Almost always topology: a Dockerised venue reaching for its own localhost (#224).
+				String at = origin(ollamaUrl);
+				failure = new UnavailableException(OLLAMA_UNREACHABLE.formatted(at != null ? at : "its configured url"));
+			} else {
+				failure = new UnavailableException(PROVIDER_UNREACHABLE.formatted(provider, model));
+			}
 		} else if (e instanceof dev.langchain4j.exception.AuthenticationException) {
 			// langchain4j maps 401 and 403 alike; only a 401 says the key was not accepted.
 			String refused = Integer.valueOf(403).equals(status) ? REQUEST_REFUSED
@@ -701,6 +728,7 @@ public class LangChainAdapter extends AAdapter {
 		} else if (e instanceof dev.langchain4j.exception.RateLimitException) {
 			failure = new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.TimeoutException) {
+			if (status == null) code = NO_RESPONSE;
 			failure = new UnavailableException(PROVIDER_TIMED_OUT.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.InternalServerException && status == null) {
 			// With no HTTP answer behind it, this is a response the provider
@@ -719,6 +747,7 @@ public class LangChainAdapter extends AAdapter {
 		} else if (e instanceof dev.langchain4j.exception.UnsupportedFeatureException) {
 			failure = new UnsupportedException(FEATURE_NOT_SUPPORTED.formatted(provider, model));
 		} else if (e instanceof dev.langchain4j.exception.ContentFilteredException) {
+			code = null; // a decline has a code and info of its own
 			failure = new ModelDeclinedException(ProviderStop.DECLINED.formatted(provider, model, ""), provider, model, null);
 		} else if (e instanceof dev.langchain4j.exception.InvalidRequestException) {
 			failure = mentionsContextSize(e)
@@ -728,16 +757,39 @@ public class LangChainAdapter extends AAdapter {
 			failure = new ResponseException(MALFORMED_RESPONSE.formatted(provider, model));
 		} else if (status != null) {
 			failure = new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
-		} else if (e instanceof dev.langchain4j.exception.UnresolvedModelServerException
-				|| causedBy(e, java.io.IOException.class)
-				|| causedBy(e, java.nio.channels.UnresolvedAddressException.class)) {
+		} else if (causedBy(e, java.io.IOException.class)) {
 			// The HTTP client wraps every IOException in a bare RuntimeException.
-			failure = new UnavailableException(PROVIDER_UNREACHABLE.formatted(provider, model));
+			code = NO_RESPONSE;
+			failure = new UnavailableException(PROVIDER_CONNECTION_LOST.formatted(provider, model));
 		} else {
 			return e;
 		}
 		failure.initCause(e);
-		return failure;
+		return (code == null) ? failure : failure.recording(code, failureInfo(provider, model, status, retryAfter, e));
+	}
+
+	/** What a failed call records beside its code: who was asked, and what a provider that answered said. */
+	private static AMap<AString, ACell> failureInfo(String provider, String model, Integer status, Long retryAfter, Throwable e) {
+		AMap<AString, ACell> info = Maps.of(Fields.PROVIDER, Strings.create(provider), Fields.MODEL, Strings.create(model));
+		if (status == null) return info;
+		info = info.assoc(Fields.HTTP_STATUS, CVMLong.create(status));
+		AMap<AString, ACell> detail = errorDetail(jsonObject(httpFailure(e).getMessage()));
+		ACell said = errorCode(detail);
+		if (said != null) info = info.assoc(Fields.PROVIDER_CODE, said);
+		AMap<AString, ACell> metadata = RT.ensureMap(RT.getIn(detail, Fields.METADATA));
+		if (metadata != null) info = info.assoc(Fields.PROVIDER_METADATA, metadata);
+		return (retryAfter == null) ? info : info.assoc(Fields.RETRY_AFTER, CVMLong.create(retryAfter));
+	}
+
+	/** Where a provider's JSON answer describes its error: the {@code error} object, else the answer itself. */
+	private static AMap<AString, ACell> errorDetail(AMap<AString, ACell> answer) {
+		return (RT.getIn(answer, Fields.ERROR) instanceof AMap<?, ?> object) ? RT.ensureMap(object) : answer;
+	}
+
+	/** The provider's own code for an error, a string or a number, else its {@code type}, else null. */
+	private static ACell errorCode(AMap<AString, ACell> detail) {
+		ACell code = RT.getIn(detail, K_CODE);
+		return (code instanceof AString || code instanceof CVMLong) ? code : RT.ensureString(RT.getIn(detail, K_TYPE));
 	}
 
 	/** A status for a message, from httpStatus: " (HTTP 400)", or nothing when unknown. */
@@ -765,7 +817,7 @@ public class LangChainAdapter extends AAdapter {
 			if (answer.get(Fields.ERROR) instanceof AString error) {
 				said = error;
 			} else {
-				AMap<AString, ACell> detail = (answer.get(Fields.ERROR) instanceof AMap<?, ?> object) ? RT.ensureMap(object) : answer;
+				AMap<AString, ACell> detail = errorDetail(answer);
 				said = RT.ensureString(detail.get(Fields.MESSAGE));
 				code = RT.ensureString(detail.get(K_CODE));
 				if (code == null) code = RT.ensureString(detail.get(K_TYPE));
@@ -803,13 +855,30 @@ public class LangChainAdapter extends AAdapter {
 		return false;
 	}
 
-	/** Whether the connection itself failed: refused, no route, no such host, or no connect in time. */
+	/** Whether no connection was made, so nothing was sent: refused, no route, no such host, no TLS
+	 *  handshake, or no connect in time. */
 	private static boolean isConnectFailure(Throwable e) {
-		return causedBy(e, java.net.ConnectException.class)
+		return e instanceof dev.langchain4j.exception.UnresolvedModelServerException
+			|| causedBy(e, java.net.ConnectException.class)
+			|| causedBy(e, javax.net.ssl.SSLHandshakeException.class) || answeredInPlainText(e)
 			|| causedBy(e, java.net.UnknownHostException.class)
 			|| causedBy(e, java.net.NoRouteToHostException.class)
 			|| causedBy(e, java.net.http.HttpConnectTimeoutException.class)
 			|| causedBy(e, java.nio.channels.UnresolvedAddressException.class);
+	}
+
+	/**
+	 * Whether a TLS handshake was answered in plain text. The JDK gives that no
+	 * type of its own, only {@code SSLException}, which a connection that breaks
+	 * later also raises, so its wording decides. In other words it would count
+	 * as a request that may have been sent, the safe way to be wrong.
+	 */
+	private static boolean answeredInPlainText(Throwable e) {
+		for (Throwable t = e; t != null; t = (t.getCause() != t) ? t.getCause() : null) {
+			if (t instanceof javax.net.ssl.SSLException && t.getMessage() != null
+				&& t.getMessage().contains("recognized SSL message")) return true;
+		}
+		return false;
 	}
 
 	/** Whether the provider's own text says the context exceeded the model's window. */
@@ -859,7 +928,7 @@ public class LangChainAdapter extends AAdapter {
 				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null))
 				.baseUrl(baseUrl)
 				.timeout(Duration.ofSeconds(2))
-				.maxRetries(0)
+				.maxRetries(NO_RETRIES)
 				.build()
 				.modelCard(model)
 				.content();
@@ -870,22 +939,21 @@ public class LangChainAdapter extends AAdapter {
 		}
 	}
 
-	/** @param operatorUrl the provider URL when the operator configured it, else null (ModelHttpClientBuilder) */
-	private ChatModel buildProviderModel(RequestContext ctx, String provider, String modelName, String apiKey, AString urlParam,
-			String operatorUrl, ModelTuning tuning, ResponseFormat responseFormat) {
+	private static ChatModel buildProviderModel(String provider, String modelName, String apiKey, AString urlParam,
+			ModelTuning tuning, ResponseFormat responseFormat, ModelHttpClientBuilder http) {
 		String baseUrl = (urlParam != null) ? urlParam.toString() : defaultBaseUrl(provider);
 		if (baseUrl == null) return null;
 		return switch (provider) {
-			case "ollama" -> buildOllamaModel(baseUrl, modelName, IO_TIMEOUT, tuning, new ModelHttpClientBuilder(engine, ctx, operatorUrl));
-			case "anthropic" -> buildAnthropicModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning, responseFormat, new ModelHttpClientBuilder(engine, ctx, operatorUrl));
+			case "ollama" -> buildOllamaModel(baseUrl, modelName, IO_TIMEOUT, tuning, http);
+			case "anthropic" -> buildAnthropicModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning, responseFormat, http);
 			// OpenRouter fronts many vendors; model ids are vendor-prefixed and
 			// openrouter/auto lets the router choose.
 			case "openrouter" -> buildOpenRouterModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning,
-				new ModelHttpClientBuilder(engine, ctx, operatorUrl));
+				http);
 			// OpenAI, and the OpenAI-compatible APIs: Gemini's compatibility
 			// endpoint, xAI, DeepSeek and Mistral.
 			default -> buildOpenAiModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning,
-				tuning.nativeOptions(), new ModelHttpClientBuilder(engine, ctx, operatorUrl));
+				tuning.nativeOptions(), http);
 		};
 	}
 
@@ -913,6 +981,13 @@ public class LangChainAdapter extends AAdapter {
 		return out;
 	}
 
+	/**
+	 * How often langchain4j resends a failed call: never. A call that failed
+	 * may still have run and been charged, so whether to send it again is the
+	 * caller's to decide (MODELS.md §5.3).
+	 */
+	private static final int NO_RETRIES = 0;
+
 	// Request/response logging is disabled by default — these flags would
 	// leak full prompts and completions (potentially sensitive user data)
 	// to stdout if the langchain4j logger were ever bumped to DEBUG.
@@ -933,7 +1008,8 @@ public class LangChainAdapter extends AAdapter {
 			.logRequests(false)
 			.logResponses(false)
 			.modelName(model)
-			.timeout(timeout);
+			.timeout(timeout)
+			.maxRetries(NO_RETRIES);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		return builder.build();
@@ -970,6 +1046,7 @@ public class LangChainAdapter extends AAdapter {
 			.logResponses(false)
 			.modelName(model)
 			.timeout(timeout)
+			.maxRetries(NO_RETRIES)
 			.strictJsonSchema(true);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
@@ -1048,6 +1125,7 @@ public class LangChainAdapter extends AAdapter {
 			.logResponses(false)
 			.modelName(model)
 			.timeout(timeout)
+			.maxRetries(NO_RETRIES)
 			// Anthropic prompt caching is explicit opt-in: mark the system
 			// prompt and tool definitions with cache_control (the assembler
 			// keeps both stable across calls), and the caller's cacheMarks

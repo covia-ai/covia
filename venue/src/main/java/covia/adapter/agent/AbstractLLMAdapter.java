@@ -34,7 +34,6 @@ import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
 import covia.exception.ModelDeclinedException;
 import covia.exception.NotFoundException;
-import covia.exception.UnavailableException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Operation;
@@ -598,11 +597,12 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 				failure.initCause(cause);
 				throw failure;
 			}
-			// The setup the call runs under is wrong, or the provider cannot be
-			// reached after its own retries: the next call on this model would
-			// fail the same way, so it cannot be used. Anything else is about this
-			// request and fails only the work (AGENT_LOOP.md §3.4).
-			if (cause instanceof ConfigurationException || cause instanceof UnavailableException) {
+			// The setup the call runs under is wrong: the next call on this model
+			// would fail the same way, so it cannot be used. Anything else, a
+			// provider that did not answer included, is about this request and
+			// fails only the work, whose caller decides whether to try again
+			// (AGENT_LOOP.md §3.4).
+			if (cause instanceof ConfigurationException) {
 				throw new ModelUnusableException(LLM_CALL_FAILED.formatted(llmOperation, reason), cause);
 			}
 			// A decline is typed here however the operation reported it
