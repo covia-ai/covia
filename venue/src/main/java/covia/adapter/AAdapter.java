@@ -1247,7 +1247,12 @@ public abstract class AAdapter {
 			stopWork(job);
 			return;
 		}
-		job.future().whenComplete((result, error) -> work.remove(id, future));
+		CompletableFuture<ACell> outcome = job.future();
+		outcome.whenComplete((result, error) -> {
+			// Whoever cancels a run cancels its future, which then cancels the Job.
+			// A thread waiting on that future can get here first, so the work ends here too
+			if (work.remove(id, future) && outcome.isCancelled()) future.cancel(true);
+		});
 	}
 
 	private void stopWork(Job job) {

@@ -42,7 +42,7 @@ public class AgentTaskResolutionTest {
 	/** Shows the task its input, as a cycle's start does. */
 	private long present() {
 		ACell row = agent.getTasks().get(TASK);
-		agent.beginCycle(TASK, row, null, Strings.create("claim"), Vectors.empty(), 0);
+		agent.beginCycle(TASK, row, null, Strings.create("claim"), Vectors.empty(), null);
 		return Task.revision(agent.getTasks().get(TASK));
 	}
 

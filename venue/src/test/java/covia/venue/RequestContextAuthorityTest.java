@@ -100,7 +100,7 @@ public class RequestContextAuthorityTest {
 		RequestContext copied = delegated.withCaps(Vectors.empty()).withProofs(Vectors.of(PROOF))
 			.withRawUcans(Vectors.empty()).withOp(Strings.create("test:echo"))
 			.withInvocation(Maps.empty(), null).withJob(null)
-			.withCancellation(new java.util.concurrent.atomic.AtomicBoolean()).withCycle(null)
+			.withCancellation(new Cancellation()).withCycle(null)
 			.forGateEvaluation(Strings.create("test:gate"));
 		assertSame(original.getExecutionScope(), copied.getExecutionScope());
 		RequestContext returned = copied.actingAs(RequestContext.of(DELEGATE));

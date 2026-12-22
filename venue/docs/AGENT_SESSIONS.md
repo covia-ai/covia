@@ -109,7 +109,8 @@ retained for later calls.
 
 **Current limits.** Native session mutations, including compaction, deletion,
 renaming, context reload and task cancellation through native agent operations,
-are rejected for external agents. Use Job cancellation for active external work.
+are rejected for external agents. Stop active external work by cancelling its Job,
+or with `agent:cancelTurn`, which cancels the one its session is running.
 The native session behaviour documented below remains unchanged.
 
 ---
@@ -547,7 +548,7 @@ The rest waits for later cycles, so the messages before a chat are read with it,
 
 **The agent's queue.** Each cycle takes the oldest work the agent has: a ready task, or a session's queued envelopes, whichever arrived first, a task winning a tie. A task stands in the queue by its request Job id, a chat by its chat Job id, and a message by the `queued` value stamped on it at intake; all three come from the venue's one increasing sequence, so the queue is in order of arrival across tasks and sessions. A task that parks ([AGENT_TASKS.md](./AGENT_TASKS.md) §6) goes to the back of the queue: `queued` on its row records where it stood when it parked, and it is taken from there when it is ready again, so a task that keeps coming back cannot hold up the rest.
 
-**Chats are not serialised.** A session may hold several `agent_chat` calls awaiting at once — a caller sending three messages before a reply arrives is never rejected. Each is a waiter: an envelope in `pending` carrying its chat Job id, and the Job, PENDING while the envelope is queued. Taking a chat's message makes its Job STARTED, and the reply of the cycle that took it completes it: one reply per chat, each to its own message. A cycle that ends without a reply has said nothing, which is an outcome, not a failure: its chat completes with no `response`. Only a failed cycle fails its chat, with the reason. Cancelling a chat Job stops that caller awaiting; the message was still delivered. `deleteSession` fails every waiter on the session. The in-memory waiter set is a convenience: the durable record is the envelope and the chat Job, and a chat whose envelope is still queued is registered again at boot ([AGENT_LOOP.md §6.1](./AGENT_LOOP.md)).
+**Chats are not serialised.** A session may hold several `agent_chat` calls awaiting at once — a caller sending three messages before a reply arrives is never rejected. Each is a waiter: an envelope in `pending` carrying its chat Job id, and the Job, PENDING while the envelope is queued. Taking a chat's message makes its Job STARTED, and the reply of the cycle that took it completes it: one reply per chat, each to its own message. A cycle that ends without a reply has said nothing, which is an outcome, not a failure: its chat completes with no `response`. Only a failed cycle fails its chat, with the reason. Cancelling a chat Job withdraws its message while it is still queued, and stops the turn answering it once a cycle has taken it; the message then stays in the conversation ([AGENT_LOOP.md §2.5.2](./AGENT_LOOP.md)). `deleteSession` fails every waiter on the session. The in-memory waiter set is a convenience: the durable record is the envelope and the chat Job, and a chat whose envelope is still queued is registered again at boot ([AGENT_LOOP.md §6.1](./AGENT_LOOP.md)).
 
 #### 5.5.3 Agent-to-agent messages (pipelines)
 
@@ -613,7 +614,7 @@ If the return value is non-null, the framework appends it as the terminal turn i
 | `agent:fail-task` (input: `error`) | Job → FAILED with `error`, task entry removed |
 | `agent:park-task` (input: `delay`, `reason?`) | Task stays open and comes back after `delay` ms, or sooner on new input ([AGENT_TASKS.md](./AGENT_TASKS.md) §6) |
 
-All three are refused once the cycle's claim is revoked ([AGENT_LOOP.md §2.5.1](./AGENT_LOOP.md)): a stopped cycle's task stays queued.
+All three are refused once the cycle's claim is revoked ([AGENT_LOOP.md §2.5.1](./AGENT_LOOP.md)): a suspended agent's task stays queued, and a stopped turn's is cancelled.
 
 There is no `agent:complete_chat` op — chat completes via the return value.
 

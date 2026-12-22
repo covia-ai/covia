@@ -1,6 +1,7 @@
 package covia.adapter.agent;
 
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +42,7 @@ import covia.grid.Operation;
 import covia.grid.Status;
 import covia.venue.Agent;
 import covia.venue.AgentEvents;
+import covia.venue.Cancellation;
 import covia.venue.Engine;
 import covia.venue.Models;
 import covia.venue.RequestContext;
@@ -74,6 +76,8 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final AString K_SYSTEM_PROMPT   = Strings.intern("systemPrompt");
 	/** How the failure begins when a model sends nothing for the agent's {@code llmTimeoutMs}. */
 	public static final String LLM_TIMEOUT_PREFIX = "LLM call timed out after ";
+	/** A model call ended, or never made, because its turn was stopped. */
+	public static final String LLM_CALL_STOPPED = "LLM call stopped with its turn";
 	/** The failure when a model sends nothing for so long, after {@link #LLM_TIMEOUT_PREFIX}: milliseconds, then the operation. */
 	private static final String LLM_TIMEOUT = LLM_TIMEOUT_PREFIX + "%dms with nothing from the model (%s)";
 	/** A failed LLM call: the operation, then why. */
@@ -602,7 +606,10 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			frameTools.markDeclined(declined);
 			throw declined;
 		} catch (RuntimeException e) {
-			if (partial.content != null) frameTools.keepInterrupted(partial.content);
+			// A turn that was stopped keeps nothing more
+			Cancellation cancellation = ctx.getCancellation();
+			boolean stopped = cancellation != null && cancellation.isCancelled();
+			if (partial.content != null && !stopped) frameTools.keepInterrupted(partial.content);
 			throw e;
 		}
 	}
@@ -617,14 +624,20 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		// or has been silent for llmTimeoutMs: a hung provider connection must fail
 		// the transition, not stall the agent run loop indefinitely. Then the
 		// invocation is cancelled — LangChainAdapter bridges cancellation to a
-		// worker-thread interrupt, closing the in-flight HTTP call.
+		// worker-thread interrupt, closing the in-flight HTTP call. A stop of the
+		// turn cancels it the same way.
+		Cancellation cancellation = ctx.getCancellation();
+		if (cancellation != null && cancellation.isCancelled()) throw new JobFailedException(LLM_CALL_STOPPED);
 		long llmTimeoutMs = resolveLlmTimeoutMs(model.config());
 		ToolCycleEngine.ProgressRelay relay = new ToolCycleEngine.ProgressRelay(partial::progressed);
 		CompletableFuture<ACell> invocation = engine.jobs().invokeInternal(llmOperation, model.operation(),
 			l3Input.assoc(Fields.STREAM, CVMBool.TRUE), ctx, relay::watch);
 		ACell result;
-		try {
+		try (Cancellation.Registration stoppable = (cancellation == null) ? null
+				: cancellation.onCancel(null, stop -> invocation.cancel(true))) {
 			result = awaitReply(invocation, partial, llmTimeoutMs);
+		} catch (CancellationException e) {
+			throw new JobFailedException(LLM_CALL_STOPPED);
 		} catch (TimeoutException e) {
 			invocation.cancel(true);
 			JobFailedException failure = new JobFailedException(LLM_TIMEOUT.formatted(llmTimeoutMs, llmOperation));
@@ -1018,7 +1031,8 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * {@link java.util.concurrent.CompletableFuture#get(long, TimeUnit)} so a
 	 * stuck downstream op cannot hang the agent loop forever. Inside a cycle
 	 * with a live tap, the progress the operation publishes while it runs is
-	 * announced against the tool call that invoked it.
+	 * announced against the tool call that invoked it. A stop of the turn, or of
+	 * this call alone, cancels the operation ({@link RunningOperation}).
 	 *
 	 * @param resolved the definition resolved for an unbound, caller-selected
 	 *        reference, or null for a bound tool route
@@ -1031,8 +1045,14 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		// (parseToolArguments); a wrong-shaped input is the caller's error and
 		// surfaces from the op's own validation (#89).
 		ToolCycleEngine.ProgressRelay relay = ToolCycleEngine.relayForRunningCall();
-		java.util.concurrent.atomic.AtomicReference<Job> started = new java.util.concurrent.atomic.AtomicReference<>();
-		try {
+		// The call being dispatched, which a stop reaches from before it is
+		// announced, or a call the harness makes for itself, which ends with its turn
+		RunningOperation dispatching = ToolCycleEngine.runningOperation();
+		RunningOperation running = (dispatching != null) ? dispatching : new RunningOperation();
+		Cancellation cancellation = ctx.getCancellation();
+		try (Cancellation.Registration stoppable = (cancellation == null || dispatching != null) ? null
+				: cancellation.onCancel(null, running::stop)) {
+			if (running.stopped() != null) return toolStopped(operation, running.stopped());
 			// HITL is naturally longer-lived than a model turn. Its operation
 			// already owns a durable Job, so a sessioned agent receives that handle
 			// immediately; HITLAdapter delivers the eventual outcome back to this
@@ -1052,7 +1072,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 				return receipt;
 			}
 			java.util.function.Consumer<Job> watch = job -> {
-				started.set(job);
+				running.started(job, engine.jobs());
 				if (relay != null) relay.watch(job);
 			};
 			CompletableFuture<ACell> call = (resolved != null)
@@ -1061,14 +1081,25 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			ACell result = call.get(timeoutMs, TimeUnit.MILLISECONDS);
 			return (result != null) ? result : Maps.empty();
 		} catch (TimeoutException e) {
-			return stillRunning(operation, started.get(), ctx, timeoutMs);
+			return stillRunning(operation, running.job(), ctx, timeoutMs);
 		} catch (InterruptedException e) {
 			return toolInterrupted();
 		} catch (Exception e) {
+			if (running.stopped() != null) return toolStopped(operation, running.stopped());
 			return Strings.create("Error: " + toolFailure(e, operation.toString(), FaultException.VENUE));
 		} finally {
 			if (relay != null) relay.close();
 		}
+	}
+
+	/** The result of a tool call that was stopped alone: the operation, then the reason if one was given. */
+	public static final String TOOL_STOPPED = "Error: %s was stopped on request%s. "
+		+ "Do not call it again unless you are asked to.";
+
+	static AString toolStopped(AString operation, Cancellation.Stop stop) {
+		String reason = stop.reason();
+		return Strings.create(TOOL_STOPPED.formatted(operation,
+			(reason == null || reason.isBlank()) ? "" : ": " + reason.strip()));
 	}
 
 	/**
@@ -1205,7 +1236,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			return Strings.create(String.format(TOOL_STILL_RUNNING_UNTRACKED, operation, timeoutMs, id));
 		}
 		try {
-			agents.trackCall(ctx.getUserDID(), agentId, sessionId, ctx.getTaskId(), job, ToolCycleEngine.runningCall());
+			agents.trackCall(ctx.getUserDID(), agentId, sessionId, ctx.getTaskId(), job, ToolCycleEngine.runningCall(), ctx.getClaim());
 		} catch (RuntimeException e) {
 			// Untracked, nothing will follow: say so rather than promise a message
 			log.error("Tool call job {} not tracked for agent {}", id, agentId, e);

@@ -411,7 +411,7 @@ public class LateToolResultTest {
 	private static Tracking byHand(Engine e, RequestContext owner, Agent agent, Job call) {
 		return (session, taskId) -> ((AgentAdapter) e.getAdapter("agent")).trackCall(owner.getUserDID(),
 			agent.getAgentId(), session, taskId, call,
-			Maps.of(Fields.TOOL_CALL_ID, PARKED_CALL_ID, Fields.TOOL_NAME, PARKED_TOOL));
+			Maps.of(Fields.TOOL_CALL_ID, PARKED_CALL_ID, Fields.TOOL_NAME, PARKED_TOOL), null);
 	}
 
 	/**

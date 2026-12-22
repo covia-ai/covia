@@ -1968,8 +1968,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 TestGate gate = TEST_GATES.get(word.substring(5));
                 if (gate == null) throw new IllegalStateException("Unknown test gate: " + word.substring(5));
                 gate.pass();
-                java.util.concurrent.atomic.AtomicBoolean cancelled = ctx.getCancellation();
-                if (cancelled != null && cancelled.get()) throw new CancellationException("step cancelled");
+                covia.venue.Cancellation cancelled = ctx.getCancellation();
+                if (cancelled != null && cancelled.isCancelled()) throw new CancellationException("step cancelled");
                 continue;
             }
             if (word.startsWith("park:")) {

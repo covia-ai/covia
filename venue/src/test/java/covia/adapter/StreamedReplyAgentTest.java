@@ -1,12 +1,22 @@
 package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.EOFException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -108,7 +118,7 @@ public class StreamedReplyAgentTest {
 		AString owner = TestEngine.uniqueDID("streamed-reply-" + operation.replace('/', '-'));
 		RequestContext ctx = RequestContext.of(owner);
 		try {
-			createHelper(ctx, operation, provider, WAIT_S * 1000);
+			createHelper(ctx, operation, provider.getAddress().getPort(), WAIT_S * 1000);
 			Agent agent = engine.getVenueState().users().user(owner).agent("helper");
 			Blob session = Blob.fromHex("55550003555500035555000355550003");
 			agent.sessions().create(session, owner, null);
@@ -146,6 +156,80 @@ public class StreamedReplyAgentTest {
 		}
 	}
 
+	/**
+	 * Stopping the turn closes the connection to the provider, before it has
+	 * answered and while it is writing, and what it wrote is not kept.
+	 */
+	@Test
+	void stoppingTheTurnClosesTheProvidersConnection() throws Exception {
+		for (String operation : new String[] {"v/ops/llmagent/chat", "v/ops/goaltree/chat"}) {
+			stopsAReply(operation, false);
+			stopsAReply(operation, true);
+		}
+	}
+
+	private void stopsAReply(String operation, boolean writing) throws Exception {
+		CompletableFuture<Void> underWay = new CompletableFuture<>();
+		CompletableFuture<Void> closed = new CompletableFuture<>();
+		AString owner = TestEngine.uniqueDID("stopped-reply-" + writing + operation.replace('/', '-'));
+		RequestContext ctx = RequestContext.of(owner);
+		// A bare socket sees the connection close, which HttpServer tells no one of
+		try (ServerSocket provider = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+			Thread.startVirtualThread(() -> {
+				try (Socket connection = provider.accept()) {
+					readRequest(connection.getInputStream());
+					if (writing) {
+						connection.getOutputStream().write("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n"
+							.getBytes(StandardCharsets.US_ASCII));
+						connection.getOutputStream().write(chunk("The answer is", "null"));
+					} else {
+						underWay.complete(null);
+					}
+					while (connection.getInputStream().read() >= 0) { }
+					closed.complete(null);
+				} catch (SocketException reset) {
+					closed.complete(null);
+				} catch (IOException e) {
+					closed.completeExceptionally(e);
+				}
+			});
+			createHelper(ctx, operation, provider.getLocalPort(), 60_000);
+			Agent agent = engine.getVenueState().users().user(owner).agent("helper");
+			Blob session = Blob.fromHex("55550005555500055555000555550005");
+			agent.sessions().create(session, owner, null);
+			try (var tap = engine.agentEvents().subscribe(owner, convex.core.data.Strings.create("helper"), event -> {
+				if (writing && AgentEvents.INFERENCE_PROGRESS.equals(event.type())
+						&& RT.getIn(event.data(), Fields.CONTENT) != null) underWay.complete(null);
+			})) {
+				Job asked = engine.jobs().invokeOperation("v/ops/agent/chat",
+					Maps.of(Fields.AGENT_ID, "helper", Fields.SESSION_ID, session, Fields.MESSAGE, "question"), ctx);
+				underWay.get(WAIT_S, TimeUnit.SECONDS);
+				engine.jobs().invokeOperation("v/ops/agent/cancel-turn",
+					Maps.of(Fields.AGENT_ID, "helper", Fields.SESSION_ID, session), ctx).awaitResult(WAIT_S * 1000);
+				closed.get(WAIT_S, TimeUnit.SECONDS);
+				assertThrows(JobFailedException.class, () -> asked.awaitResult(WAIT_S * 1000));
+				assertEquals(Status.CANCELLED, asked.getStatus());
+			}
+			assertNotEquals(Agent.SUSPENDED, agent.getStatus());
+			String conversation = String.valueOf(agent.session(session).getRecord().get(Fields.FRAMES));
+			assertTrue(conversation.contains("question"), conversation);
+			assertFalse(conversation.contains("The answer is"), conversation);
+		}
+	}
+
+	/** Reads one HTTP request to the end of its body. */
+	private static void readRequest(InputStream in) throws IOException {
+		StringBuilder head = new StringBuilder();
+		while (head.indexOf("\r\n\r\n") < 0) {
+			int next = in.read();
+			if (next < 0) throw new EOFException();
+			head.append((char) next);
+		}
+		int length = head.toString().lines().filter(line -> line.toLowerCase(Locale.ROOT).startsWith("content-length:"))
+			.mapToInt(line -> Integer.parseInt(line.substring(line.indexOf(':') + 1).strip())).findFirst().orElseThrow();
+		in.readNBytes(length);
+	}
+
 	/** A provider that takes the request and says nothing is given up on after {@code llmTimeoutMs}, 1 s
 	 *  being the least an agent accepts, and is asked once; one that only keeps the connection alive is not. */
 	@IntegrationTest
@@ -177,7 +261,7 @@ public class StreamedReplyAgentTest {
 		AString owner = TestEngine.uniqueDID("silent-reply");
 		RequestContext ctx = RequestContext.of(owner);
 		try {
-			createHelper(ctx, "v/ops/llmagent/chat", provider, 1000);
+			createHelper(ctx, "v/ops/llmagent/chat", provider.getAddress().getPort(), 1000);
 			Agent agent = engine.getVenueState().users().user(owner).agent("helper");
 			Blob session = Blob.fromHex("55550004555500045555000455550004");
 			agent.sessions().create(session, owner, null);
@@ -198,12 +282,12 @@ public class StreamedReplyAgentTest {
 		}
 	}
 
-	private static void createHelper(RequestContext ctx, String operation, HttpServer provider, long silenceMs) {
+	private static void createHelper(RequestContext ctx, String operation, int port, long silenceMs) {
 		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper",
 			Fields.CONFIG, Maps.of(
 				Fields.OPERATION, operation,
 				"llmOperation", "v/ops/langchain/openai",
-				"url", "http://127.0.0.1:" + provider.getAddress().getPort() + "/v1",
+				"url", "http://127.0.0.1:" + port + "/v1",
 				"apiKey", "scripted",
 				"model", "gpt",
 				"llmTimeoutMs", silenceMs,

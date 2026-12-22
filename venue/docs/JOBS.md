@@ -596,7 +596,8 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   `agent:cancelTask reason`, `VenueHTTP.cancelJob(id, reason)` — makes the
   reason the job's `error`, so a cancelled job reads like any other
   non-completion: status says cancelled, `error` says why. Without a reason
-  the error names the job. There is no separate reason field, deliberately:
+  the error names the job. `agent:cancelTurn` gives its reason to the task or
+  chat its turn was answering the same way. There is no separate reason field, deliberately:
   one key explains every way a job can end short of completion.
 - Best-effort: side effects already produced are not undone.
 
