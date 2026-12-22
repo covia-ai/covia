@@ -5060,8 +5060,9 @@ public class AgentAdapterTest {
 				RequestContext.of(ALICE_DID));
 			assertTrue(gate.awaitEntered(10, java.util.concurrent.TimeUnit.SECONDS));
 			assertNotNull(worker.getResolved().get(request.getID()), "resolved, not yet merged");
-			request.cancel();
+			// Watching first: the cancel stops the turn, which may end before the gate opens
 			try (AgentWatch watch = AgentWatch.open(engine, ALICE_DID, agentId)) {
+				request.cancel();
 				gate.release();
 				watch.awaitCycles(1);
 			}
