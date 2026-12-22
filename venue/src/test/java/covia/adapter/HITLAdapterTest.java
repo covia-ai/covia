@@ -24,6 +24,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.adapter.notify.NotificationAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
@@ -925,7 +926,115 @@ public class HITLAdapterTest {
 		job.cancel();
 	}
 
+	// ========== Telling the person asked ==========
+
+	/** What {@code did} has outstanding of kind {@code type}. */
+	private static AVector<ACell> told(Engine venue, AString did, AString type) {
+		AVector<ACell> told = Vectors.empty();
+		for (ACell item : ((NotificationAdapter) venue.getAdapter(NotificationAdapter.ADAPTER)).outstanding(did)) {
+			if (type.equals(RT.getIn(item, Fields.TYPE))) told = told.conj(item);
+		}
+		return told;
+	}
+
+	@Test
+	public void testARequestNotifiesThePersonAskedUntilItEnds() {
+		engine.getVenueState().users().ensure(BOB_DID);
+		String title = "Report access, ".repeat(40);
+		Job job = request(asking(BOB_DID, null, ALICE_DID), Hitl.request(title).to(ALICE_DID.toString())
+			.ask(Hitl.approval("ok", "OK?")).build());
+		String id = job.getID().toHexString();
+		AVector<ACell> told = told(engine, ALICE_DID, HITLAdapter.NOTIFY_REQUEST);
+		assertEquals(1, told.count());
+		assertEquals(Strings.create(id), RT.getIn(told, 0, Fields.DATA, Hitl.ID));
+		assertEquals(readRecord(ALICE, id).get(Hitl.EXPIRES), RT.getIn(told, 0, Fields.DATA, Hitl.EXPIRES));
+		assertEquals(BOB_DID, RT.getIn(told, 0, NotificationAdapter.ACTOR), "it says who asks");
+		assertEquals(NotificationAdapter.fitName(Strings.create(title)), RT.getIn(told, 0, Fields.NAME));
+		assertEquals(0, told(engine, BOB_DID, HITLAdapter.NOTIFY_REQUEST).count(), "the asker is not told");
+		ACell source = RT.getIn(told, 0, Fields.SOURCE);
+		assertThrows(JobFailedException.class, () -> engine.jobs().invokeOperation("v/ops/notify/subscribe",
+			Maps.of(Fields.SOURCE, source), BOB).awaitResult(5000), "nor may they follow what Alice is asked");
+
+		// Clearing the notification is not an answer
+		engine.jobs().invokeOperation("v/ops/notify/archive", Maps.of("ids", Vectors.of(RT.getIn(told, 0, Fields.ID))), ALICE).awaitResult(5000);
+		assertEquals(0, told(engine, ALICE_DID, HITLAdapter.NOTIFY_REQUEST).count());
+		assertEquals(Status.INPUT_REQUIRED, job.getStatus());
+		assertEquals(Hitl.OPEN, readRecord(ALICE, id).get(Hitl.STATUS));
+		job.cancel();
+
+		// However it ends, nothing is left asking for an answer
+		for (String end : new String[] {"answer", "reject", "cancel"}) {
+			Job open = request(ALICE, Hitl.request(end).ask(Hitl.approval("ok", "OK?")).build());
+			assertEquals(1, told(engine, ALICE_DID, HITLAdapter.NOTIFY_REQUEST).count());
+			String openId = open.getID().toHexString();
+			switch (end) {
+				case "answer" -> respond(ALICE, Hitl.answer(openId).answer("ok", true).build());
+				case "reject" -> respond(ALICE, Hitl.reject(openId, "No"));
+				default -> engine.jobs().cancelJob(open.getID(), ALICE);
+			}
+			assertTrue(open.isFinished());
+			assertEquals(0, told(engine, ALICE_DID, HITLAdapter.NOTIFY_REQUEST).count(), end);
+		}
+		assertEquals(0, told(engine, ALICE_DID, HITLAdapter.NOTIFY_EXPIRED).count());
+	}
+
+	@Test
+	public void testARequestWithABlankTitleIsStillNotified() {
+		Job job = request(ALICE, Hitl.request(" ").ask(Hitl.approval("ok", "OK?")).build());
+		assertEquals(Status.INPUT_REQUIRED, job.getStatus(), job.getErrorMessage());
+		assertEquals(1, told(engine, ALICE_DID, HITLAdapter.NOTIFY_REQUEST).count());
+		job.cancel();
+	}
+
+	@Test
+	public void testRequestsWorkWithoutNotifications() {
+		Engine isolated = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.ADAPTERS, Maps.of(NotificationAdapter.ADAPTER, Maps.of(Config.ENABLED, false))));
+		try {
+			Engine.addDemoAssets(isolated);
+			Job job = isolated.jobs().invokeOperation("v/ops/hitl/request",
+				Hitl.request("Quiet").ask(Hitl.approval("ok", "OK?")).build(), ALICE);
+			assertEquals(Status.INPUT_REQUIRED, job.getStatus(), job.getErrorMessage());
+			isolated.jobs().invokeOperation("v/ops/hitl/respond",
+				Hitl.answer(job.getID().toHexString()).answer("ok", true).build(), ALICE).awaitResult(5000);
+			assertEquals(Status.COMPLETE, job.getStatus());
+		} finally {
+			isolated.close();
+		}
+	}
+
 	// ========== Expiry and cancellation ==========
+
+	/** The seconds a request naming {@code timeout} (null for none) stays open on a venue with these {@code hitl} settings; null for ever. */
+	private Long lifetime(Engine venue, Integer timeout) {
+		Hitl.RequestBuilder asked = Hitl.request("How long?").ask(Hitl.approval("ok", "OK?"));
+		if (timeout != null) asked = asked.timeout(timeout);
+		Job job = venue.jobs().invokeOperation("v/ops/hitl/request", asked.build(), ALICE);
+		assertEquals(Status.INPUT_REQUIRED, job.getStatus(), job.getErrorMessage());
+		AMap<AString, ACell> record = venue.getVenueState().users().user(ALICE_DID).inbox().get(job.getID());
+		job.cancel();
+		CVMLong expires = RT.ensureLong(record.get(Hitl.EXPIRES));
+		return expires == null ? null : (expires.longValue() - RT.ensureLong(record.get(Hitl.CREATED)).longValue()) / 1000;
+	}
+
+	@Test
+	public void testARequestNamingNoTimeoutTakesTheVenuesDefault() {
+		assertEquals(HITLAdapter.DEFAULT_TIMEOUT_SECS, lifetime(engine, null));
+		assertEquals(60, lifetime(engine, 60));
+		for (ACell setting : new ACell[] {CVMLong.create(HOUR), null}) {
+			Engine isolated = Engine.createTemp(Maps.of(
+				Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+				Config.ADAPTERS, Maps.of(HITLAdapter.NAME, Maps.of(HITLAdapter.CONFIG_DEFAULT_TIMEOUT_SECS, setting))));
+			try {
+				Engine.addDemoAssets(isolated);
+				assertEquals(setting == null ? null : HOUR, lifetime(isolated, null));
+				assertEquals(60, lifetime(isolated, 60));
+			} finally {
+				isolated.close();
+			}
+		}
+	}
 
 	// Expiry at a request's timeout: SteppedSchedulerTest, on a driven clock.
 

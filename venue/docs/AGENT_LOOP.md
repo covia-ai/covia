@@ -1468,6 +1468,13 @@ the session; when no task asked, or the task has finished, it goes to that
 exact session as a message. The Job remains the polling and audit fallback; no
 model turn waits for the human.
 
+A request that names no `timeout` expires after the venue's
+`hitl.defaultTimeoutSecs`, 7 days unless set otherwise ([CONFIG.md](CONFIG.md#adapter-configuration)).
+The person asked is told through the `notify` adapter when a request opens
+and when it expires unanswered. An agent with news that needs no answer
+sends a notification instead of a request
+([AGENT_NOTIFICATIONS.md](AGENT_NOTIFICATIONS.md#5-requests-for-a-person)).
+
 External callers keep the standard Job contract: the returned Job remains
 `INPUT_REQUIRED` until it completes or fails.
 

@@ -244,6 +244,10 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/user/config` | - | Change any account's settings |
 | `admin/adapter/read` | - | List venue adapters and modules (`<venue>/adapters`) |
 | `admin/adapter/manage` | - | Manage venue adapters and modules (`<venue>/adapters`) |
+| `notify/read` | - | Read the account feed (`x/notify/feed`, with its agents' beneath it), principal inbox (`x/notify/inbox`) or presenting token's inbox (`x/notify/client`). Each requires a grant on that resource. |
+| `notify/subscribe` | - | Change subscriptions on the selected inbox, with read access to that inbox and the source. |
+| `notify/update` | - | Mark read or archive on the selected inbox, with read access. |
+| `notify/publish` | - | Publish, send to oneself or withdraw as the account principal on `x/notify/feed`. An agent telling its own owner needs no capability. With feed read, inspect its history and recipients. See [Notifications](AGENT_NOTIFICATIONS.md). |
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |
 | `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`) |
 | `p2p/manage` | - | Connect the venue's P2P node (`<venue>/p2p`) |

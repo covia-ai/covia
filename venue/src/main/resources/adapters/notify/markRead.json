@@ -1,0 +1,44 @@
+{
+	"name": "Mark notifications read",
+	"description": "Mark selected active notifications read without archiving. A hosted agent change commits with a successful turn.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:markRead",
+		"readOnly": false,
+		"toolName": "notify_mark_read",
+		"input": {
+			"type": "object",
+			"properties": {
+				"target": {
+					"type": "string",
+					"enum": [
+						"self",
+						"token"
+					],
+					"description": "Choose self for the principal, token for a separate client. Required for token requests."
+				},
+				"ids": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"pattern": "^[0-9a-f]{32}$"
+					},
+					"minItems": 1,
+					"maxItems": 100
+				}
+			},
+			"required": [
+				"ids"
+			],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"staged": {
+					"type": "boolean"
+				}
+			}
+		}
+	}
+}

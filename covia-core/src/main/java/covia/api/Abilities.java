@@ -173,4 +173,10 @@ public final class Abilities {
 	/** The venue-relative MCP management resource guarded by {@link #MCP_MANAGE}:
 	 *  a delegation names it as {@code <venue DID>/v/mcp}. */
 	public static final AString V_MCP = Strings.intern("v/mcp");
+
+	/** Read a notification feed or inbox, manage subscriptions, clear deliveries or publish. */
+	public static final AString NOTIFY_READ = Strings.intern("notify/read");
+	public static final AString NOTIFY_SUBSCRIBE = Strings.intern("notify/subscribe");
+	public static final AString NOTIFY_UPDATE = Strings.intern("notify/update");
+	public static final AString NOTIFY_PUBLISH = Strings.intern("notify/publish");
 }

@@ -39,7 +39,7 @@ hitl_request
     { "id": "pay", "type": "approval", "prompt": "Approve payment of £12,400?", "required": true },
     { "id": "notes", "type": "text", "prompt": "Anything to flag?" }
   ]
-  timeout: 86400        # optional, seconds; omit for no expiry
+  timeout: 86400        # optional, seconds: when an answer stops being useful; omit for the venue's default, normally 7 days
   # user: "did:key:z..."  # optional — omit to ask yourself; cross-user needs a hitl/request delegation (see Cross-user below)
 ```
 

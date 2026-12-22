@@ -1,0 +1,57 @@
+{
+	"name": "Poll notifications",
+	"description": "Page through active summaries oldest first. Use next as after. Polling never marks items read.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:poll",
+		"readOnly": true,
+		"toolName": "notify_poll",
+		"input": {
+			"type": "object",
+			"properties": {
+				"target": {
+					"type": "string",
+					"enum": [
+						"self",
+						"token"
+					],
+					"description": "Choose self for the principal, token for a separate client. Required for token requests."
+				},
+				"after": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$",
+					"description": "Exclusive id from next."
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100,
+					"default": 20
+				},
+				"view": {
+					"type": "string",
+					"enum": [
+						"active",
+						"unread"
+					]
+				}
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"items": {
+					"type": "array",
+					"items": {
+						"type": "object"
+					}
+				},
+				"next": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$"
+				}
+			}
+		}
+	}
+}

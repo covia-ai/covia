@@ -1,5 +1,6 @@
 package covia.adapter;
 
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
@@ -22,6 +23,8 @@ import convex.auth.ucan.Capability;
 import convex.auth.ucan.UCAN;
 import convex.auth.ucan.UCANValidator;
 import covia.adapter.hitl.HitlValidation;
+import covia.adapter.notify.NotificationAdapter;
+import covia.adapter.notify.NotificationSource;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -74,8 +77,13 @@ import covia.venue.VenueState;
  * drive is: {@code hitl:request} (Job parks {@code INPUT_REQUIRED}) →
  * {@code hitl:respond} by the inbox owner → Job completes with the response
  * (or fails on reject/expiry).</p>
+ *
+ * <p>The person asked is told through the {@code notify} adapter, in the same
+ * transaction: when a request opens, and when it expires unanswered. A
+ * notification only tells. Reading or archiving it leaves the request open,
+ * and the request ending withdraws it.</p>
  */
-public class HITLAdapter extends AAdapter {
+public class HITLAdapter extends AAdapter implements NotificationSource {
 	public static final String REQUEST_ALREADY_RESOLVED = "HITL request is no longer open";
 	public static final String RESOLVED_WITHOUT_RESULT = "HITL request was resolved before restart but its full result was not saved";
 	/** A request's job error when the person asked declines it; {@code %s} is their DID. */
@@ -128,6 +136,21 @@ public class HITLAdapter extends AAdapter {
 	/** Optional adapter-config ceiling. Absent/null means no venue maximum. */
 	static final AString CONFIG_MAX_GRANT_LIFETIME_SECS = Strings.intern("maxGrantLifetimeSecs");
 
+	/** Lifetime of a request that names no {@code timeout}, when the venue sets no other (7 days). */
+	static final long DEFAULT_TIMEOUT_SECS = 7 * 24 * 3600L;
+
+	/** Optional adapter-config lifetime of a request that names no {@code timeout}. Null means such a request never expires. */
+	static final AString CONFIG_DEFAULT_TIMEOUT_SECS = Strings.intern("defaultTimeoutSecs");
+
+	/** The kind of notification that tells a person of a request put to them. */
+	public static final AString NOTIFY_REQUEST = Strings.intern("hitl.request");
+	/** The kind of notification that tells a person a request put to them expired unanswered. */
+	public static final AString NOTIFY_EXPIRED = Strings.intern("hitl.expired");
+	/** Follows a request's id in the key of its {@link #NOTIFY_EXPIRED} notification. */
+	private static final String EXPIRED_KEY = "/expired";
+	/** The name of a notification of a request whose title is blank. */
+	private static final AString UNTITLED = Strings.intern("A request for you");
+
 	/** The adapter's name, which also names the route record of the venue's answer to an expired request. */
 	public static final String NAME = "hitl";
 
@@ -136,10 +159,10 @@ public class HITLAdapter extends AAdapter {
 		return NAME;
 	}
 
-	/** Public settings: maxGrantLifetimeSecs — plain operating parameters, nothing an operator would keep private. */
+	/** Public settings: maxGrantLifetimeSecs and defaultTimeoutSecs — plain operating parameters, nothing an operator would keep private. */
 	@Override
 	public AMap<AString, ACell> publicConfig() {
-		return publicConfig("maxGrantLifetimeSecs");
+		return publicConfig("maxGrantLifetimeSecs", "defaultTimeoutSecs");
 	}
 
 	@Override
@@ -212,7 +235,8 @@ public class HITLAdapter extends AAdapter {
 		if (title == null) throw new InvalidInputException("title is required");
 		AVector<ACell> asks = expandedGrants(HitlValidation.validateAsks(RT.getIn(input, Hitl.ASKS)));
 		validateOfferedGrantExpiries(asks, engine.currentTimestamp().longValue() / 1000);
-		Long timeoutSecs = parseTimeout(RT.getIn(input, Hitl.TIMEOUT));
+		ACell timeout = RT.getIn(input, Hitl.TIMEOUT);
+		Long timeoutSecs = (timeout == null) ? configuredDefaultTimeoutSecs() : parseTimeout(timeout);
 
 		requireDeliverable(ctx, caller, target);
 
@@ -245,6 +269,7 @@ public class HITLAdapter extends AAdapter {
 			});
 			Runnable changed = ((VenueJob) job).updateIn(venue, data -> data.assoc(Fields.STATUS, Status.INPUT_REQUIRED));
 			if (changed == null) throw new ConflictException(JOB_ENDED + id);
+			tell(venue, targetDID, record, NOTIFY_REQUEST, id.toHexString());
 			return changed;
 		});
 		parked.run();
@@ -331,8 +356,12 @@ public class HITLAdapter extends AAdapter {
 	/** Cancelling a request job resolves its request as cancelled and ends the asking agent's wait. */
 	@Override
 	public void cancelIn(VenueState draft, Job job, AMap<AString, ACell> adapterData) {
-		User user = draft.users().user(askedBy(job, adapterData));
-		if (user != null) user.inbox().request(job.getID()).resolve(Hitl.CANCELLED, null);
+		AString asked = askedBy(job, adapterData);
+		User user = draft.users().user(asked);
+		if (user != null) {
+			user.inbox().request(job.getID()).resolve(Hitl.CANCELLED, null);
+			untell(draft, asked, job.getID());
+		}
 		removePending(draft, job);
 		cancelExpiry(draft, adapterData);
 	}
@@ -742,16 +771,69 @@ public class HITLAdapter extends AAdapter {
 
 	/** Returns the configured positive ceiling, or null when absent/explicitly null. */
 	private Long configuredMaxGrantLifetimeSecs() {
+		return configuredSeconds(CONFIG_MAX_GRANT_LIFETIME_SECS, null);
+	}
+
+	/** How long a request that names no timeout stays open, or null when the venue lets it wait without end. */
+	private Long configuredDefaultTimeoutSecs() {
+		return configuredSeconds(CONFIG_DEFAULT_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS);
+	}
+
+	/** A setting that is a positive number of seconds or null; {@code absent} when it is not set. */
+	private Long configuredSeconds(AString key, Long absent) {
 		AMap<AString, ACell> config = engine.adapterConfig(getName());
-		if (!config.containsKey(CONFIG_MAX_GRANT_LIFETIME_SECS)) return null;
-		ACell value = config.get(CONFIG_MAX_GRANT_LIFETIME_SECS);
+		if (!config.containsKey(key)) return absent;
+		ACell value = config.get(key);
 		if (value == null) return null;
 		CVMLong seconds = RT.ensureLong(value);
 		if (seconds == null || seconds.longValue() <= 0) {
-			throw new ConfigurationException("adapters.hitl.maxGrantLifetimeSecs must be "
+			throw new ConfigurationException("adapters.hitl." + key + " must be "
 				+ "a positive number of seconds or null");
 		}
 		return seconds.longValue();
+	}
+
+	// ========== Telling the person asked ==========
+
+	/** The adapter that tells people, or null when either it or this one is not running here. */
+	private NotificationAdapter notifications() {
+		return engine.getAdapter(NotificationAdapter.ADAPTER) instanceof NotificationAdapter adapter
+			&& engine.adapterFailure(NotificationAdapter.ADAPTER) == null
+			&& engine.adapterFailure(getName()) == null ? adapter : null;
+	}
+
+	/**
+	 * Notifies {@code asked} of a request in {@code venue}'s transaction. The
+	 * notification names the request, which holds what is asked. The request
+	 * stands all the same on a venue without notifications, and for a person
+	 * who may not have them.
+	 */
+	private void tell(VenueState venue, AString asked, AMap<AString, ACell> record, AString type, String key) {
+		NotificationAdapter notifications = notifications();
+		if (notifications == null || !notifications.mayReceive(asked, this, null, asked)) return;
+		AString title = RT.ensureString(record.get(Hitl.TITLE));
+		AMap<AString, ACell> data = Maps.of(Hitl.ID, Strings.create(Ids.stored(record.get(Hitl.ID)).toHexString()));
+		if (record.get(Hitl.EXPIRES) != null) data = data.assoc(Hitl.EXPIRES, record.get(Hitl.EXPIRES));
+		notifications.publish(venue, this, null, asked, Maps.of(
+			Fields.TYPE, type,
+			Fields.NAME, title.toString().isBlank() ? UNTITLED : NotificationAdapter.fitName(title),
+			Fields.KEY, Strings.create(key),
+			NotificationAdapter.ACTOR, Attribution.caller(record, asked),
+			Fields.DATA, data), Set.of(asked));
+	}
+
+	/** Withdraws the notification of a request that is no longer open, in {@code venue}'s transaction. */
+	private void untell(VenueState venue, AString asked, Blob id) {
+		NotificationAdapter notifications = notifications();
+		if (notifications != null) notifications.withdraw(venue, this, null, asked, Strings.create(id.toHexString()));
+	}
+
+	/** A person's requests are their own news, so whoever may read their inbox may read of them. */
+	@Override
+	public boolean mayReadNotifications(RequestContext reader, AMap<AString, ACell> source) {
+		return principal().equals(source.get(Fields.PRINCIPAL))
+			&& reader.getUserDID() != null && reader.getUserDID().equals(source.get(NotificationAdapter.INSTANCE))
+			&& engine.authorityCovers(reader, INBOX, Capability.CRUD_READ);
 	}
 
 	// ========== hitl:list ==========
@@ -904,6 +986,8 @@ public class HITLAdapter extends AAdapter {
 			}, Principals.userOf(Attribution.caller(record, targetDID)), RT.ensureString(record.get(Hitl.AGENT)),
 				Ids.stored(record.get(Fields.SESSION_ID)), responder, route, result);
 			if (settled == null) throw new ConflictException(REQUEST_ALREADY_RESOLVED);
+			untell(venue, targetDID, id);
+			if (Hitl.EXPIRED.equals(status)) tell(venue, targetDID, record, NOTIFY_EXPIRED, id.toHexString() + EXPIRED_KEY);
 			return settled;
 		});
 		if (resolution == null) return false;
