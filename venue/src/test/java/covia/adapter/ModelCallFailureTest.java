@@ -244,6 +244,37 @@ public class ModelCallFailureTest {
 		}
 	}
 
+	/** The provider answered, so its connection was not lost: the answer is what is wrong. */
+	@Test
+	public void anAnswerThatCannotBeReadIsNotALostConnection() throws Exception {
+		for (String provider : new String[] {"openai", "anthropic", "ollama"}) {
+			for (String body : new String[] {"<html>Welcome</html>", "", "{\"choices\":[{\"mess", "[1]"}) {
+				try (Provider stub = new Provider(200, null, body)) {
+					Job job = fail(provider, stub.url());
+					assertEquals(LangChainAdapter.MALFORMED_RESPONSE.formatted(provider, MODEL), job.getErrorMessage(), body);
+					assertNull(job.getErrorCode(), provider + " " + body);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void anAnswerHoldingOnlyAnErrorIsNoAnswer() throws Exception {
+		for (String provider : new String[] {"openai", "anthropic", "ollama"}) {
+			for (String body : new String[] {"{\"error\":\"overloaded\"}", "{\"error\":{\"message\":\"overloaded\"}}", "{}"}) {
+				try (Provider stub = new Provider(200, null, body)) {
+					Job job = fail(provider, stub.url());
+					// Ollama's own errors are strings, and langchain4j reads nothing else there
+					String expected = "ollama".equals(provider) && body.contains("message")
+						? LangChainAdapter.MALFORMED_RESPONSE.formatted(provider, MODEL)
+						: ProviderStop.NO_ANSWER.formatted(provider, MODEL, "");
+					assertEquals(expected, job.getErrorMessage(), provider + " " + body);
+					assertNull(job.getErrorCode(), provider + " " + body);
+				}
+			}
+		}
+	}
+
 	@Test
 	public void aFailureBeforeTheCallHasNoCode() {
 		Job job = ENGINE.jobs().invokeOperation("v/ops/langchain/openai",

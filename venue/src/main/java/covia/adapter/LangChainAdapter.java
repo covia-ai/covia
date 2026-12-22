@@ -753,7 +753,9 @@ public class LangChainAdapter extends AAdapter {
 			failure = mentionsContextSize(e)
 				? new InvalidInputException(PROVIDER_CONTEXT_TOO_LARGE.formatted(provider, model, note))
 				: new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
-		} else if (e instanceof dev.langchain4j.exception.JsonReadException) {
+		} else if (e instanceof dev.langchain4j.exception.JsonReadException
+				|| (status == null && causedBy(e, com.fasterxml.jackson.core.JacksonException.class))) {
+			// The whole answer arrived. Jackson's exceptions are IOExceptions, so this comes before those.
 			failure = new ResponseException(MALFORMED_RESPONSE.formatted(provider, model));
 		} else if (status != null) {
 			failure = new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
@@ -1485,6 +1487,22 @@ public class LangChainAdapter extends AAdapter {
 			ModelCallOptions.DEFAULT.emptyResponse());
 	}
 
+	/**
+	 * The provider's answer. langchain4j's Anthropic and Ollama mappers read the
+	 * answer's content without checking that it has any, so one that holds none,
+	 * such as only an {@code error}, reaches here as a
+	 * {@code NullPointerException} (MODELS.md §5.3).
+	 */
+	private static ChatResponse answer(String provider, String modelName, java.util.function.Supplier<ChatResponse> call) {
+		try {
+			return call.get();
+		} catch (NullPointerException e) {
+			ResponseException failure = new ResponseException(ProviderStop.NO_ANSWER.formatted(provider, modelName, ""));
+			failure.initCause(e);
+			throw failure;
+		}
+	}
+
 	static ACell callModel(String provider, String modelName, ChatModel model, AVector<ACell> messages,
 			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks, String emptyResponse) {
 		List<ChatMessage> chatMessages = toChatMessages(messages, cacheMarks, provider, modelName);
@@ -1535,9 +1553,10 @@ public class LangChainAdapter extends AAdapter {
 					builder.responseFormat(responseFormat);
 				}
 			}
-			response = model.chat(builder.build());
+			ChatRequest request = builder.build();
+			response = answer(provider, modelName, () -> model.chat(request));
 		} else {
-			response = model.chat(chatMessages);
+			response = answer(provider, modelName, () -> model.chat(chatMessages));
 		}
 
 		log.debug("LLM response: text='{}', toolCalls={}",

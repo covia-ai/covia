@@ -101,6 +101,7 @@ public class LLMAgentAdapterTest {
 			assertThrows(covia.exception.JobFailedException.class, () -> chat.awaitResult(10_000));
 			assertTrue(chat.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
 				"expected a timeout failure, got: " + chat.getErrorMessage());
+			assertEquals(covia.adapter.LangChainAdapter.NO_RESPONSE, chat.getErrorCode(), "the provider may have run it");
 			watch.awaitRest(1);
 		}
 		assertEquals(Agent.SLEEPING, agent.getStatus(), "a timeout does not suspend the agent");

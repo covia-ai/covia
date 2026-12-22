@@ -130,6 +130,18 @@ public class AgentSuspensionTest {
 		assertEquals(suspendedNote(agent), progress(waiting));
 	}
 
+	/** The advice the agent adds to a context the provider refuses keeps what the provider's answer recorded. */
+	@Test
+	public void aContextTheProviderRefusesKeepsItsCode(TestInfo info) {
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));
+		create(owner, "too-long", "context");
+		Job chat = engine.jobs().invokeOperation("v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, "too-long", Fields.MESSAGE, "hello"), owner);
+		assertThrows(Exception.class, () -> chat.awaitResult(10_000));
+		assertEquals(LangChainAdapter.PROVIDER_ERROR, chat.getErrorCode(), chat.getErrorMessage());
+		assertEquals(Maps.of(Fields.HTTP_STATUS, 400), chat.getInfo());
+	}
+
 	/** A dropped connection, a rate limit or a provider that is down is that call's failure, for its caller to retry. */
 	@Test
 	public void aProviderThatDoesNotAnswerFailsOnlyThatWork(TestInfo info) throws Exception {

@@ -442,7 +442,10 @@ these the answer gave:
 
 The message is complete without them ([ERRORS.md](ERRORS.md#messages)). An agent
 task, chat, query or summary that made the call fails with the same code and
-`info`. Any other failure, such as an answer that cannot be read, has no code.
+`info`. One whose agent stops waiting first (`llmTimeoutMs`) fails with
+`model:no-response`, its `info` holding only the `model`. Any other failure,
+such as a complete answer that cannot be read or that holds no answer, has no
+code.
 
 These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
 unknown models retain the portable system-message path and provider thinking
@@ -541,7 +544,7 @@ through `providerOptions` are also rejected because receiving a successful
 response without preserving its compaction block would lose continuation state.
 Existing context-budget handling and text tool-change notices remain available.
 
-Two gaps in LangChain4j 1.23.0 affect how a response is read:
+Three gaps in LangChain4j 1.23.0 affect how a response is read:
 
 1. Its Anthropic mapper reads stop reason `refusal` as `OTHER` and exposes
    neither the provider's stop reason nor its `stop_details`, so Covia reads
@@ -554,6 +557,10 @@ Two gaps in LangChain4j 1.23.0 affect how a response is read:
    as the provider failing. An error such a response holds reaches Covia only
    in the exception's own text, which is never passed on, so the failure does
    not say what the provider said.
+3. Its Anthropic and Ollama mappers read a response's content without checking
+   that it has any, so a successful one that holds only an error arrives as a
+   `NullPointerException`. Covia reads that too as a response that holds no
+   answer.
 
 ## 6. Discovery
 
