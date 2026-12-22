@@ -2,6 +2,8 @@ package covia.adapter;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -39,10 +41,11 @@ import covia.venue.User;
  *
  * <p>A provider served from the user's own site (Jira Cloud, for example)
  * names a {@code siteRecord} in its facet: a path in the caller's workspace
- * holding {@code {baseUrl}}. The site is ordinary user data, not a credential.
- * Status reports whether that record exists, and when the facet's
- * {@code baseUrl} is only a placeholder the connection is configured only once
- * the record is present too.</p>
+ * holding {@code {baseUrl}}. The site is ordinary user data, not a credential,
+ * so status answers it only as an address of that service: one that fills the
+ * placeholder in the facet's {@code baseUrl} with a single name, or one of the
+ * facet's {@code sites}. A skill calls the address status answers and no
+ * other, and a connection with none is not configured.</p>
  */
 public class ConnectionsAdapter extends AAdapter {
 
@@ -104,10 +107,26 @@ public class ConnectionsAdapter extends AAdapter {
 	private static final AString K_BASE_URL = Strings.intern("baseUrl");
 	private static final AString K_SITE_RECORD = Strings.intern("siteRecord");
 	private static final AString K_SITE = Strings.intern("site");
+	private static final AString K_SITES = Strings.intern("sites");
 	private static final AString K_RECORD = Strings.intern("record");
 
-	/** Marks a base URL whose host the user supplies, such as {@code https://<your-site>.atlassian.net}. */
-	private static final String SITE_PLACEHOLDER = "<";
+	/**
+	 * The origin of a base URL whose first host label the user supplies, such as
+	 * {@code https://<your-site>.atlassian.net}: what precedes the placeholder,
+	 * and the service's domain after it.
+	 */
+	private static final Pattern SITE_TEMPLATE = Pattern.compile("(https://)<[^<>]+>(\\.[a-z0-9.-]+)(?:/.*)?");
+
+	/** A single host label: what may stand in place of the placeholder. */
+	private static final Pattern SITE_NAME = Pattern.compile("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?");
+
+	/** Why status answers no site; each is followed by the forms an address may take. */
+	static final String NO_SITE = "The site record holds no baseUrl. It must be ";
+	static final String NOT_A_SITE = "The site record's baseUrl is not an address of this service. It must be ";
+	static final String UNREADABLE_SITE = "The site record cannot be read: ";
+
+	/** The address a site-based connection's calls go to, or, when there is none, why. */
+	private record Site(boolean recorded, AString baseUrl, String reason) {}
 
 	@Override
 	public String getName() {
@@ -256,9 +275,11 @@ public class ConnectionsAdapter extends AAdapter {
 		AMap<AString, ACell> site = null;
 		AString siteRecord = RT.ensureString(connection.get(K_SITE_RECORD));
 		if (siteRecord != null) {
-			boolean present = sitePresent(siteRecord, ctx);
-			site = Maps.of(K_RECORD, siteRecord, K_CONFIGURED, CVMBool.create(present));
-			if (needsSite(connection)) configured &= present;
+			Site found = site(provider, connection, siteRecord, ctx);
+			site = Maps.of(K_RECORD, siteRecord, K_CONFIGURED, CVMBool.create(found.recorded()));
+			if (found.baseUrl() != null) site = site.assoc(K_BASE_URL, found.baseUrl());
+			if (found.reason() != null) site = site.assoc(Fields.REASON, Strings.create(found.reason()));
+			configured &= (found.baseUrl() != null);
 		}
 
 		AVector<ACell> tools = requireTools(provider, skill);
@@ -273,26 +294,54 @@ public class ConnectionsAdapter extends AAdapter {
 		return (site != null) ? out.assoc(K_SITE, site) : out;
 	}
 
-	/** Whether the facet's base URL is only a placeholder until the user supplies a site. */
-	private static boolean needsSite(AMap<AString, ACell> connection) {
-		AString baseUrl = RT.ensureString(connection.get(K_BASE_URL));
-		return baseUrl == null || baseUrl.toString().contains(SITE_PLACEHOLDER);
-	}
-
 	/**
-	 * Whether the caller's site record holds a base URL. The record is read as
-	 * the caller, like any other read of their workspace; one the caller may
-	 * not read counts as absent.
+	 * The site the caller's record names, read as the caller like any other
+	 * read of their workspace. Without one, a facet whose own base URL is a
+	 * real address (a default site) applies.
 	 */
-	private boolean sitePresent(AString record, RequestContext ctx) {
+	private Site site(Provider provider, AMap<AString, ACell> connection, AString record, RequestContext ctx) {
+		AString facetUrl = RT.ensureString(connection.get(K_BASE_URL));
+		AMap<AString, ACell> sites = RT.ensureMap(connection.get(K_SITES));
+		Matcher template = SITE_TEMPLATE.matcher(String.valueOf(facetUrl));
+		if (sites == null && !template.matches()) {
+			throw new IllegalStateException("Connection skill names a siteRecord but neither sites nor a "
+				+ "placeholder in its baseUrl: " + provider.skillRef());
+		}
+
 		ACell value;
 		try {
 			value = engine.resolvePath(record, ctx);
 		} catch (AuthException e) {
-			return false;
+			return new Site(false, null, UNREADABLE_SITE + e.getMessage());
 		}
-		AString baseUrl = RT.ensureString(RT.getIn(value, K_BASE_URL));
-		return baseUrl != null && !baseUrl.isEmpty();
+		AString recorded = (value instanceof AMap<?, ?> map) ? RT.ensureString(map.get(K_BASE_URL)) : null;
+		if (recorded == null || recorded.isEmpty()) {
+			return (sites != null) ? new Site(false, facetUrl, null)
+				: new Site(false, null, NO_SITE + siteForms(sites, template));
+		}
+		boolean valid = (sites != null) ? sites.values().contains(recorded) : fills(template, recorded.toString());
+		return valid ? new Site(true, recorded, null)
+			: new Site(false, null, NOT_A_SITE + siteForms(sites, template));
+	}
+
+	/** Whether {@code address} is the template's origin with one name, and nothing else, in place of the placeholder. */
+	private static boolean fills(Matcher template, String address) {
+		String before = template.group(1);
+		String after = template.group(2);
+		return address.length() > before.length() + after.length()
+			&& address.startsWith(before) && address.endsWith(after)
+			&& SITE_NAME.matcher(address.substring(before.length(), address.length() - after.length())).matches();
+	}
+
+	/** The addresses a site record may hold, for a refusal. */
+	private static String siteForms(AMap<AString, ACell> sites, Matcher template) {
+		if (sites == null) return template.group(1) + "<name>" + template.group(2) + ", in lower case with nothing after it";
+		StringBuilder sb = new StringBuilder("one of ");
+		for (long i = 0; i < sites.count(); i++) {
+			if (i > 0) sb.append(", ");
+			sb.append(sites.entryAt(i).getValue()).append(" (").append(sites.entryAt(i).getKey()).append(')');
+		}
+		return sb.toString();
 	}
 
 	private AVector<ACell> requireTools(Provider provider, AMap<AString, ACell> skill) {

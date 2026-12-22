@@ -34,8 +34,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
-- Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify and Trello, listed by `connections:list` and checked by `connections:status`. Confluence, Zendesk and Shopify take the user's site from a `siteRecord` in their workspace (`w/connections/<provider>`).
-- Datadog connection skill, listed by `connections:list` and checked by `connections:status`: `DD-API-KEY` and `DD-APPLICATION-KEY` headers, and a `sites` map of the US1, US3, US5, EU1, AP1 and US1-FED API hosts, with the user's site kept in `w/connections/datadog` (US1 when absent).
+- Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
 
 ### Changed
 
@@ -73,7 +72,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
 - `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
 - A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
-- The Jira connection skill takes the user's Atlassian site from a `siteRecord` in their workspace (`w/connections/jira`) instead of leaving a placeholder base URL, and `connections:status` reports that record under `site` and counts Jira configured only when both the site and the credential are present.
+- The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
 
 ## [0.12.1] - 2026-11-23
 

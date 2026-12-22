@@ -26,7 +26,7 @@
 								"type": "object",
 								"properties": {
 									"baseUrl": { "type": "string" },
-									"sites": { "type": "object", "additionalProperties": { "type": "string" }, "description": "For a provider with a fixed set of sites: each site's name mapped to its base URL. The site record's baseUrl is one of these; without a record, baseUrl applies." },
+									"sites": { "type": "object", "additionalProperties": { "type": "string" }, "description": "For a provider with a fixed set of sites: each site's name mapped to its base URL. The site record's baseUrl must be one of these; without a record, baseUrl applies." },
 									"auth": {
 										"type": "object",
 										"properties": {
@@ -36,7 +36,7 @@
 										"required": ["kind", "alternatives"],
 										"additionalProperties": false
 									},
-									"siteRecord": { "type": "string", "description": "For a provider served from the user's own site: the workspace path holding {baseUrl}, the site every call goes to. A placeholder in baseUrl stands for it." }
+									"siteRecord": { "type": "string", "description": "For a provider served from the user's own site: the workspace path holding {baseUrl}, the user's site, which fills the placeholder in this baseUrl with one name or is one of sites. connections:status checks it and answers the address to call." }
 								},
 								"required": ["baseUrl", "auth"],
 								"additionalProperties": false

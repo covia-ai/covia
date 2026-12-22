@@ -14,15 +14,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import covia.adapter.agent.Skills;
+import covia.api.Abilities;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -115,7 +118,10 @@ public class ConnectionsAdapterTest {
 			{"US5", "https://api.us5.datadoghq.com"},
 			{"EU1", "https://api.datadoghq.eu"},
 			{"AP1", "https://api.ap1.datadoghq.com"},
+			{"AP2", "https://api.ap2.datadoghq.com"},
+			{"UK1", "https://api.uk1.datadoghq.com"},
 			{"US1-FED", "https://api.ddog-gov.com"},
+			{"US2-FED", "https://api.us2.ddog-gov.com"},
 		};
 		AMap<AString, ACell> declared = RT.ensureMap(RT.getIn(datadog, "connection", "sites"));
 		assertEquals(sites.length, declared.count());
@@ -127,7 +133,7 @@ public class ConnectionsAdapterTest {
 
 		Skills.ResolvedSkill skill = Skills.resolveRef(engine, ctx, Strings.create("v/skills/connections/datadog"));
 		assertTrue(skill.toolOps().contains(Strings.create("v/ops/http/get")));
-		assertTrue(skill.toolOps().contains(Strings.create("v/ops/covia/read")));
+		assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/read")), "status answers the site, checked");
 		assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/write")), "only the user sets the site");
 	}
 
@@ -168,7 +174,7 @@ public class ConnectionsAdapterTest {
 		{"trello", "https://api.trello.com/1", "secret-header", "s/TRELLO_AUTH", null},
 		{"confluence", "https://<your-site>.atlassian.net/wiki", "secret-header", "s/CONFLUENCE_AUTH", "w/connections/confluence"},
 		{"zendesk", "https://<your-site>.zendesk.com/api/v2", "secret-header", "s/ZENDESK_AUTH", "w/connections/zendesk"},
-		{"shopify", "https://<your-shop>.myshopify.com/admin/api/2024-10", "secret-header", "s/SHOPIFY_TOKEN", "w/connections/shopify"},
+		{"shopify", "https://<your-shop>.myshopify.com/admin/api/2026-10", "secret-header", "s/SHOPIFY_TOKEN", "w/connections/shopify"},
 	};
 
 	@Test
@@ -189,8 +195,8 @@ public class ConnectionsAdapterTest {
 				engine, ctx, Strings.create("v/skills/connections/" + p[0]));
 			assertTrue(skill.toolOps().contains(Strings.create("v/ops/http/get")), p[0]);
 			assertTrue(skill.toolOps().contains(Strings.create("v/ops/connections/status")), p[0]);
-			assertEquals(p[4] != null, skill.toolOps().contains(Strings.create("v/ops/covia/read")),
-				p[0] + ": a site-based skill reads the user's site record");
+			assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/read")),
+				p[0] + ": status answers the site, checked");
 			assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/write")),
 				p[0] + ": only the user sets the site");
 		}
@@ -263,7 +269,7 @@ public class ConnectionsAdapterTest {
 		AMap<AString, ACell> listed = named(invoke("v/ops/connections/list", Maps.empty()), "providers", "jira");
 		assertEquals(Strings.create("w/connections/jira"), RT.getIn(listed, "connection", "siteRecord"));
 		Skills.ResolvedSkill skill = Skills.resolveRef(engine, ctx, Strings.create("v/skills/connections/jira"));
-		assertTrue(skill.toolOps().contains(Strings.create("v/ops/covia/read")), "the skill reads the site record");
+		assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/read")), "status answers the site, checked");
 		assertFalse(skill.toolOps().contains(Strings.create("v/ops/covia/write")), "only the user sets the site");
 
 		engine.getVenueState().users().ensure(userDID).secrets().store(
@@ -273,6 +279,8 @@ public class ConnectionsAdapterTest {
 		assertEquals(CVMBool.TRUE, RT.getIn(noSite, "credentials", 0L, "configured"));
 		assertEquals(Strings.create("w/connections/jira"), RT.getIn(noSite, "site", "record"));
 		assertEquals(CVMBool.FALSE, RT.getIn(noSite, "site", "configured"));
+		assertNull(RT.getIn(noSite, "site", "baseUrl"));
+		assertTrue(RT.getIn(noSite, "site", "reason").toString().startsWith(ConnectionsAdapter.NO_SITE));
 		assertEquals(CVMBool.FALSE, noSite.get(Strings.intern("configured")),
 			"a credential without the user's site does not configure Jira");
 
@@ -282,7 +290,88 @@ public class ConnectionsAdapterTest {
 		AMap<AString, ACell> withSite = named(
 			invoke("v/ops/connections/status", Maps.of("provider", "jira")), "connections", "jira");
 		assertEquals(CVMBool.TRUE, RT.getIn(withSite, "site", "configured"));
+		assertEquals(Strings.create("https://acme.atlassian.net"), RT.getIn(withSite, "site", "baseUrl"));
+		assertNull(RT.getIn(withSite, "site", "reason"));
 		assertEquals(CVMBool.TRUE, withSite.get(Strings.intern("configured")));
+	}
+
+	/** Records {@code value} as the provider's site and answers its status, with its credential stored. */
+	private AMap<AString, ACell> statusWithSite(String provider, String secret, ACell value) throws Exception {
+		engine.getVenueState().users().ensure(userDID).secrets().store(
+			secret, "never-return", SecretStore.keys(engine.getKeyPair()));
+		invoke("v/ops/covia/write", Maps.of("path", "w/connections/" + provider, "value", value));
+		return named(invoke("v/ops/connections/status", Maps.of("provider", provider)), "connections", provider);
+	}
+
+	private static void assertNoSite(AMap<AString, ACell> status, String reason, Object recorded) {
+		assertEquals(CVMBool.FALSE, RT.getIn(status, "site", "configured"), () -> "recorded: " + recorded);
+		assertNull(RT.getIn(status, "site", "baseUrl"), () -> "recorded: " + recorded);
+		assertTrue(RT.getIn(status, "site", "reason").toString().startsWith(reason), () -> "recorded: " + recorded);
+		assertEquals(CVMBool.FALSE, status.get(Strings.intern("configured")), () -> "recorded: " + recorded);
+	}
+
+	@Test
+	public void testSiteIsOneNameUnderTheServicesDomain() throws Exception {
+		String[][] services = {
+			{"jira", "ATLASSIAN_AUTH", ".atlassian.net"},
+			{"confluence", "CONFLUENCE_AUTH", ".atlassian.net"},
+			{"zendesk", "ZENDESK_AUTH", ".zendesk.com"},
+			{"shopify", "SHOPIFY_TOKEN", ".myshopify.com"},
+		};
+		for (String[] s : services) {
+			String domain = s[2];
+			for (String name : new String[] {"acme", "a", "acme-2"}) {
+				String site = "https://" + name + domain;
+				AMap<AString, ACell> status = statusWithSite(s[0], s[1], Maps.of("baseUrl", site));
+				assertEquals(Strings.create(site), RT.getIn(status, "site", "baseUrl"));
+				assertEquals(CVMBool.TRUE, status.get(Strings.intern("configured")), site);
+			}
+			for (String bad : new String[] {
+				"https://example.com", "https://acme.example.com", "https://acme" + domain + ".example.com",
+				"https://example.com/acme" + domain, "https://example.com?" + domain, "https://example.com#" + domain,
+				"https://user@acme" + domain, "https://acme" + domain + "@example.com",
+				"https://example.com\\" + domain, "https://acme" + domain + ":8443", "https://acme" + domain + "/",
+				"https://a.b" + domain, "https://" + domain, "https://-acme" + domain, "https://acme" + domain + "\n",
+				"https://ACME" + domain, "http://acme" + domain, "acme" + domain, "https://" + domain.substring(1),
+				"https://acme" + domain.replace(".", ""), "https://<your-site>" + domain, " "}) {
+				assertNoSite(statusWithSite(s[0], s[1], Maps.of("baseUrl", bad)), ConnectionsAdapter.NOT_A_SITE, bad);
+			}
+			for (ACell none : new ACell[] {Maps.empty(), Maps.of("baseUrl", ""), Maps.of("baseUrl", 1),
+				Strings.create("https://acme" + domain), Vectors.of("https://acme" + domain)}) {
+				assertNoSite(statusWithSite(s[0], s[1], none), ConnectionsAdapter.NO_SITE, none);
+			}
+		}
+	}
+
+	@Test
+	public void testDatadogSiteIsOneOfItsSites() throws Exception {
+		AMap<AString, ACell> eu = statusWithSite("datadog", "DATADOG_API_KEY",
+			Maps.of("site", "EU1", "baseUrl", "https://api.datadoghq.eu"));
+		assertEquals(Strings.create("https://api.datadoghq.eu"), RT.getIn(eu, "site", "baseUrl"));
+		assertEquals(CVMBool.TRUE, RT.getIn(eu, "site", "configured"));
+		assertEquals(CVMBool.TRUE, eu.get(Strings.intern("configured")));
+
+		for (String bad : new String[] {"https://api.datadoghq.example.com", "https://example.com",
+			"https://other.datadoghq.com", "http://api.datadoghq.com"}) {
+			assertNoSite(statusWithSite("datadog", "DATADOG_API_KEY", Maps.of("baseUrl", bad)),
+				ConnectionsAdapter.NOT_A_SITE, bad);
+		}
+
+		// A record that names no site leaves the default one.
+		AMap<AString, ACell> unset = statusWithSite("datadog", "DATADOG_API_KEY", Maps.of("host", "api.datadoghq.com"));
+		assertEquals(Strings.create("https://api.datadoghq.com"), RT.getIn(unset, "site", "baseUrl"));
+		assertEquals(CVMBool.FALSE, RT.getIn(unset, "site", "configured"));
+		assertEquals(CVMBool.TRUE, unset.get(Strings.intern("configured")));
+	}
+
+	@Test
+	public void testSiteRecordTheCallerMayNotReadIsNoSite() throws Exception {
+		statusWithSite("datadog", "DATADOG_API_KEY", Maps.of("baseUrl", "https://api.datadoghq.eu"));
+		RequestContext narrow = ctx.withCaps(Vectors.of(
+			Capability.create(Strings.create("v/ops/connections/status"), Abilities.INVOKE)));
+		AMap<AString, ACell> status = named(engine.jobs().invokeInternal("v/ops/connections/status",
+			Maps.of("provider", "datadog"), narrow).get(10, TimeUnit.SECONDS), "connections", "datadog");
+		assertNoSite(status, ConnectionsAdapter.UNREADABLE_SITE, "unreadable");
 	}
 
 	@Test
