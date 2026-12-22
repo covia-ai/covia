@@ -69,6 +69,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- An agent no longer runs once more, with nothing to do, when a wake comes after its last run has already taken the work.
 - A tool call whose arguments are not a JSON object always comes back to the model as an error it can correct, and no longer makes the provider refuse the rest of the conversation. The log no longer quotes the arguments.
 - An `invoke_tool` call the model wraps once too often (`{input: {name, input}}`) runs as the call it holds instead of being refused.
 - A chat message that reached a message relay just as a device's poll ended is kept for the next poll instead of being lost.

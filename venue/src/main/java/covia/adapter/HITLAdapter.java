@@ -382,7 +382,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		if (user == null) {
 			// The account went before this job's handle was restored. Launch wakes
 			// agents with work once every job is back, so this one wakes nothing.
-			failForDeletedTarget(target, job, kept, null);
+			failForDeletedTarget(target, job, kept, false);
 			return;
 		}
 		HitlRequest request = user.inbox().request(id);
@@ -411,7 +411,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 			if (!Status.INPUT_REQUIRED.equals(job.getStatus())) continue;
 			AMap<AString, ACell> kept = engine.jobs().adapterData(job);
 			if (did.equals(askedBy(job, kept))) {
-				failForDeletedTarget(did, job, kept, engine.getVenueState().users().user(job.accountDID()));
+				failForDeletedTarget(did, job, kept, true);
 			}
 		}
 	}
@@ -421,9 +421,9 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	 * and tells it why. The account took the request's record with it, so
 	 * nothing else would end the wait.
 	 *
-	 * @param ownerAccount The job owner's account, to wake the agent that asked, or null to wake nothing
+	 * @param wake whether to wake the agent that asked
 	 */
-	private void failForDeletedTarget(AString target, Job job, AMap<AString, ACell> kept, User ownerAccount) {
+	private void failForDeletedTarget(AString target, Job job, AMap<AString, ACell> kept, boolean wake) {
 		String error = String.format(TARGET_DELETED, target);
 		Blob id = job.getID();
 		AString owner = JobManager.accountOf(job);
@@ -433,7 +433,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		// Null when the job finished first
 		Resolution resolution = engine.getVenueState().transact(venue ->
 			settle(venue, job, data -> failed(data, error), owner, agentId, session, engine.getDIDString(), null, result));
-		if (resolution != null) afterResolution(resolution, id, ownerAccount);
+		if (resolution != null) afterResolution(resolution, id, wake);
 	}
 
 	private static AMap<AString, ACell> failed(AMap<AString, ACell> data, String error) {
@@ -973,7 +973,6 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	private boolean resolveRequest(AString targetDID, Blob id, AString status,
 			AMap<AString, ACell> response, AString responder, AVector<ACell> route, ACell result, Job job, UCANAdapter.Grant grant) {
 		AString requester = job == null ? null : JobManager.accountOf(job);
-		User requesterAccount = requester == null ? null : engine.getVenueState().users().user(requester);
 		// Null when the request was not open to resolve
 		Resolution resolution = engine.getVenueState().transact(venue -> {
 			User target = venue.users().user(targetDID);
@@ -992,7 +991,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		});
 		if (resolution == null) return false;
 		if (grant != null) grant.audit(engine.audit());
-		afterResolution(resolution, id, requesterAccount);
+		afterResolution(resolution, id, true);
 		return true;
 	}
 
@@ -1039,16 +1038,20 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		return new Resolution(notification, null, true);
 	}
 
-	/** Makes a committed resolution durable, tells the job's observers and wakes the agent that asked. */
-	private void afterResolution(Resolution resolution, Blob id, User requesterAccount) {
+	/**
+	 * Makes a committed resolution durable, tells the job's observers and, with
+	 * {@code wake}, wakes the agent that asked.
+	 */
+	private void afterResolution(Resolution resolution, Blob id, boolean wake) {
 		SessionWake destination = resolution.wake();
 		// Notify live waiters even if the durability barrier fails: the in-memory
 		// transaction is already committed. The responder still receives that error.
 		try { engine.flush(); }
 		finally { if (resolution.notification() != null) resolution.notification().run(); }
-		if (destination != null && requesterAccount != null && engine.getAdapter("agent") instanceof AgentAdapter agents) synchronized (engine) {
-			requesterAccount.get(); // Fence wake against account deletion/recreation.
-			agents.wakeAgent(destination.owner(), destination.agent(), true);
+		// No lock is held: an account deleted since has no agent to wake, and one
+		// made again under its name has nothing for its agent to run on
+		if (wake && destination != null && engine.getAdapter("agent") instanceof AgentAdapter agents) {
+			agents.wakeAgent(destination.owner(), destination.agent());
 		}
 		if (resolution.unavailable()) log.warn("HITL request {} resolved but its asking agent session is unavailable", id);
 	}

@@ -63,7 +63,7 @@ final class TestSupport {
       if (calls.incrementAndGet() <= failures) throw new covia.exception.UnavailableException(FAILURE);
       return super.deliverSession(input, ctx);
     }
-    @Override public java.util.concurrent.CompletableFuture<ACell> wakeAgent(AString owner, AString agent, boolean force) {
+    @Override public java.util.concurrent.CompletableFuture<ACell> wakeAgent(AString owner, AString agent) {
       return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
   }

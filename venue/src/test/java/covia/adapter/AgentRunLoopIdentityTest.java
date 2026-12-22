@@ -99,7 +99,7 @@ public class AgentRunLoopIdentityTest {
 	@Test
 	public void testRunLoopRunsUnderOwnerContext() {
 		AString agentId = prepareAgent(ALICE_DID, "own-ident", "RUNLOOP_KEY", "alice-secret");
-		adapter().wakeAgent(ALICE_DID, agentId, true).join();
+		adapter().wakeAgent(ALICE_DID, agentId).join();
 
 		RequestContext seen = TestAdapter.CAPTURED_CTX.get(ALICE_DID);
 		assertNotNull(seen, "transition must have executed");
@@ -144,7 +144,7 @@ public class AgentRunLoopIdentityTest {
 		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "controlled",
 			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/capturectx")), controller).awaitResult(5000);
 		queueMessage(ALICE_DID, "controlled");
-		adapter().wakeAgent(ALICE_DID, Strings.create("controlled"), true).join();
+		adapter().wakeAgent(ALICE_DID, Strings.create("controlled")).join();
 
 		RequestContext harness = TestAdapter.CAPTURED_CTX.get(ALICE_DID);
 		assertNotNull(harness, "transition must have executed");
@@ -171,7 +171,7 @@ public class AgentRunLoopIdentityTest {
 						"can", Capability.CRUD_READ)))),
 			RequestContext.of(ALICE_DID)).awaitResult(5000);
 		queueMessage(ALICE_DID, "capped-harness");
-		adapter().wakeAgent(ALICE_DID, agentId, true).join();
+		adapter().wakeAgent(ALICE_DID, agentId).join();
 
 		RequestContext harness = TestAdapter.CAPTURED_CTX.get(ALICE_DID);
 		assertNotNull(harness, "transition must have executed");
@@ -378,7 +378,7 @@ public class AgentRunLoopIdentityTest {
 	@Test
 	public void testAgentRelationsAreRecognised() {
 		AString agentId = prepareAgent(ALICE_DID, "rel-ident", "REL_KEY", "alice-secret");
-		adapter().wakeAgent(ALICE_DID, agentId, true).join();
+		adapter().wakeAgent(ALICE_DID, agentId).join();
 		RequestContext harness = TestAdapter.CAPTURED_CTX.get(ALICE_DID);
 		assertNotNull(harness, "transition must have executed");
 		RequestContext seen = engine.stepContext(harness, agentId);
@@ -406,7 +406,7 @@ public class AgentRunLoopIdentityTest {
 		// secret — identity follows the agent's address, not the surrounding
 		// fixture's primary user (ALICE).
 		AString agentId = prepareAgent(BOB_DID, "bob-ident", "BOB_KEY", "bob-secret");
-		adapter().wakeAgent(BOB_DID, agentId, true).join();
+		adapter().wakeAgent(BOB_DID, agentId).join();
 
 		RequestContext seen = TestAdapter.CAPTURED_CTX.get(BOB_DID);
 		assertNotNull(seen, "transition must have executed");
@@ -431,8 +431,8 @@ public class AgentRunLoopIdentityTest {
 		prepareAgent(BOB_DID, "shared", "K", "bob-secret");
 
 		// Drive both concurrently; both must run their own loop to completion.
-		CompletableFuture<ACell> a = adapter().wakeAgent(ALICE_DID, agentId, true);
-		CompletableFuture<ACell> b = adapter().wakeAgent(BOB_DID, agentId, true);
+		CompletableFuture<ACell> a = adapter().wakeAgent(ALICE_DID, agentId);
+		CompletableFuture<ACell> b = adapter().wakeAgent(BOB_DID, agentId);
 		assertNotNull(a, "Alice's wake should start a loop");
 		assertNotNull(b, "Bob's wake should start a loop");
 		a.join();

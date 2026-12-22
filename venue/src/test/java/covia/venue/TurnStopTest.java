@@ -391,7 +391,7 @@ public class TurnStopTest {
 		CompletableFuture<ACell> first = hungModelCall();
 		AtomicReference<Thread> ending = new AtomicReference<>();
 		// Runs on the ending run's own thread, before it finishes
-		CompletableFuture<Job> next = ((AgentAdapter) engine.getAdapter("agent")).wakeAgent(owner, agent.getAgentId(), true)
+		CompletableFuture<Job> next = ((AgentAdapter) engine.getAdapter("agent")).wakeAgent(owner, agent.getAgentId())
 			.thenApply(ended -> {
 				ending.set(Thread.currentThread());
 				return chat(agent, HANG, null);
