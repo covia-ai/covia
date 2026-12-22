@@ -182,10 +182,10 @@ public class LangChainAdapter extends AAdapter {
 		"Model provider %s failed to answer for model %s%s; retry later";
 	/** No connection was made, so the provider received nothing. */
 	public static final String PROVIDER_UNREACHABLE =
-		"Could not connect to model provider %s for model %s, so nothing was sent; check the url and retry";
+		"Could not reach model provider %s for model %s, so nothing was sent; check the url and retry";
 	/** The connection failed once it was made: the provider may have run the request. */
 	public static final String PROVIDER_CONNECTION_LOST =
-		"The connection to model provider %s failed before it answered for model %s; it may have run the request, so retrying may run it twice";
+		"Model provider %s lost the connection before answering for model %s; it may have run the request, so retrying may run it twice";
 	public static final String MODEL_NOT_FOUND =
 		"Model provider %s has no model %s%s, or the url names no model API; check the model id and the url";
 	public static final String FEATURE_NOT_SUPPORTED =
