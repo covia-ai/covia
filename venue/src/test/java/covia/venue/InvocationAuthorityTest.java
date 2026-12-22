@@ -10,6 +10,7 @@ import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -98,8 +99,8 @@ public class InvocationAuthorityTest {
 
 	@Test void scheduledReferenceDoesNotBecomeABoundTool() {
 		RequestContext empty = owner.withCaps(Vectors.empty());
-		denied(recordAndStart(engine.jobs().prepareTracked(ECHO, Maps.empty(), empty)), Abilities.INVOKE);
-		denied(recordAndStart(engine.jobs().prepareUntracked(ECHO, Maps.empty(), empty)), Abilities.INVOKE);
+		denied(recordAndStart(engine.jobs().prepareTracked(ECHO, Maps.empty(), empty, Blob.fromHex("5c"))), Abilities.INVOKE);
+		denied(recordAndStart(engine.jobs().prepareUntracked(ECHO, Maps.empty(), empty, Blob.fromHex("5c"))), Abilities.INVOKE);
 	}
 
 	/** Records a prepared Job as a scheduled fire's claim does, then starts it. */

@@ -14,7 +14,7 @@ and can change without notice to anyone outside it.
 
 | Reader | May rely on | Sections here |
 |---|---|---|
-| A remote caller (REST, MCP, A2A, the `job:*` operations) | The job record, its statuses and fields, the six operations and the job abilities, as COG-8 and COG-21 specify them | [Operations and tools](#canonical-operation-and-tool-surface), [capabilities](#job-capabilities), [lifecycle](#lifecycle-and-status-semantics), [ids](#job-ids), [record fields](#record-fields-caller-op-adapter-and-parent), [progress](#progress--the-work-in-flight-in-the-record), [waiting](#waiting-and-polling--no-framework-timeout), [cancellation](#cancellation), [deletion](#deletion), [pause and resume](#pause-and-resume--job-verbs-adapter-opt-in), [message delivery](#message-delivery--no-per-job-queue), what a record shows of [remote delegation](#remote-delegation) and of [mirrors](#mirrors) |
+| A remote caller (REST, MCP, A2A, the `job:*` operations) | The job record, its statuses and fields, the six operations and the job abilities, as COG-8 and COG-21 specify them | [Operations and tools](#canonical-operation-and-tool-surface), [capabilities](#job-capabilities), [lifecycle](#lifecycle-and-status-semantics), [ids](#job-ids), [record fields](#record-fields-caller-op-adapter-parent-and-schedule), [progress](#progress--the-work-in-flight-in-the-record), [waiting](#waiting-and-polling--no-framework-timeout), [cancellation](#cancellation), [deletion](#deletion), [pause and resume](#pause-and-resume--job-verbs-adapter-opt-in), [message delivery](#message-delivery--no-per-job-queue), what a record shows of [remote delegation](#remote-delegation) and of [mirrors](#mirrors) |
 | A Java client (covia-core) | `covia.grid.Venue` and the `covia.grid.Job` handle it returns | [The Java handle](#the-java-handle) |
 | An adapter author | `AAdapter`'s job hooks and the `Job` verbs | [ADAPTERS.md](ADAPTERS.md#ending-a-job); here, [recovery](#recovery-on-restart) and [shutdown](#shutdown) |
 | The venue | Everything else: how a job is admitted, kept, updated, recovered and dispatched | [Entries](#the-venues-job-entries), [state](#a-jobs-state), [the update path](#the-update-path--cas-committed-terminal-sticky), [persistence](#persistence-redaction-validation), [admission](#admission), [dispatch paths](#invokeoperation-runoperation-and-invokeinternal) |
@@ -335,7 +335,7 @@ higher. So:
 The random half is unpredictable: an id is not a credential, but one
 observed id does not reveal the next.
 
-## Record fields: `caller`, `op`, `adapter` and `parent`
+## Record fields: `caller`, `op`, `adapter`, `parent` and `schedule`
 
 - **`caller`** is the principal that called the job: the `authority` of the
   frame that made the call, a user or one of a user's agents
@@ -376,11 +376,14 @@ observed id does not reveal the next.
   children query; a client reconstructs a tree by tracing `parent` from each
   job it holds. Links are venue- and user-local: a job run on another venue
   through the grid adapter carries none.
+- **`schedule`** is the id of the scheduled event that started the job
+  ([GRID_SCHEDULER.md §7](GRID_SCHEDULER.md)); absent on every other job, those
+  a scheduled job goes on to start included, which have a `parent`.
 
 ### What an adapter adds
 
 A record may hold more than the fields COG-8 defines and the venue's own that
-the sections here describe (`adapter`, `parent`, `progress`, `history`): an
+the sections here describe (`adapter`, `parent`, `schedule`, `progress`, `history`): an
 adapter adds what the callers of its operations are told.
 What it keeps only for itself goes in the job's entry
 ([The venue's job entries](#the-venues-job-entries)). The bundled adapters and

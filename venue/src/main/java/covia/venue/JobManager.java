@@ -117,6 +117,27 @@ public class JobManager {
 		return new NotFoundException(CANNOT_RESOLVE_OPERATION + ref, ref.toString());
 	}
 
+	/** What {@link #unresolved} says when the reference names a catalogue operation by its adapter: that operation's path. */
+	public static final String DID_YOU_MEAN = " (did you mean %s?)";
+
+	/**
+	 * As {@link #unresolved(AString)}, naming the catalogue path when
+	 * {@code ref} has the form {@code adapter:operation}, in which an operation's
+	 * definition names what runs it and which is not itself a reference.
+	 */
+	private NotFoundException unresolvedHere(AString ref) {
+		String[] parts = ref.toString().split(":", -1);
+		if (parts.length == 2) {
+			String path = "v/ops/" + parts[0] + "/"
+				+ parts[1].replaceAll("([a-z0-9])([A-Z])", "$1-$2").toLowerCase(java.util.Locale.ROOT);
+			Asset named = engine.resolveAsset(Strings.create(path));
+			if (named != null && ref.equals(RT.getIn(named.meta(), Fields.OPERATION, Fields.ADAPTER))) {
+				return new NotFoundException(CANNOT_RESOLVE_OPERATION + ref + DID_YOU_MEAN.formatted(path), ref.toString());
+			}
+		}
+		return unresolved(ref);
+	}
+
 	private static InvalidInputException notAnOperation(Asset asset) {
 		return new InvalidInputException(NOT_AN_OPERATION + asset.getID());
 	}
@@ -275,11 +296,28 @@ public class JobManager {
 	 * @param ref Operation reference (hex hash, DID URL, workspace path, etc.)
 	 * @param input Input parameters
 	 * @param ctx Request context (caller identity, caps, scope)
+	 * @param schedule the scheduled event's id, which the Job's record names
 	 * @return the prepared Job, not yet recorded
 	 */
-	Prepared prepareTracked(AString ref, ACell input, RequestContext ctx) {
+	Prepared prepareTracked(AString ref, ACell input, RequestContext ctx, Blob schedule) {
 		return prepareOperation(resolveOperation(ref, ctx).meta(), input, invoking(ctx, ref),
-			false, Invocation.SCHEDULED);
+			false, Invocation.SCHEDULED).startedBy(schedule);
+	}
+
+	/**
+	 * Prepare the durable Job of a tracked fire that cannot start: recorded and
+	 * started like any other, it fails with {@code reason} instead of running,
+	 * so its owner finds the fire and why in their job history.
+	 *
+	 * @param input the event's input as a job record may show it, or null
+	 * @param reason what prevented {@link #prepareTracked}
+	 */
+	Prepared prepareRefused(AString ref, ACell input, AString ownerDID, AString callerDID, Blob schedule,
+			RuntimeException reason) {
+		Admission admission = jobAdmission(engine.currentTimestamp().longValue(), ref, Maps.empty(), input,
+			ownerDID, callerDID, null, false, true, false, null);
+		return new Prepared(admission, FaultException.within(STARTING_JOB, FaultException.VENUE, reason))
+			.startedBy(schedule);
 	}
 
 	/**
@@ -293,9 +331,9 @@ public class JobManager {
 	}
 
 	/** Prepare an untracked scheduled fire, bound to its account when it is recorded with its claim. */
-	Prepared prepareUntracked(AString ref, ACell input, RequestContext ctx) {
+	Prepared prepareUntracked(AString ref, ACell input, RequestContext ctx, Blob schedule) {
 		return prepareOperation(resolveOperation(ref, ctx).meta(), input, invoking(ctx, ref),
-			true, Invocation.SCHEDULED_TRANSIENT);
+			true, Invocation.SCHEDULED_TRANSIENT).startedBy(schedule);
 	}
 
 	/**
@@ -321,6 +359,8 @@ public class JobManager {
 		private final AMap<AString, ACell> meta;
 		private final ACell input;
 		private final boolean lookup;
+		/** Why the Job fails instead of running, or null when it runs. */
+		private final CoviaException refusal;
 		private final AtomicBoolean started = new AtomicBoolean();
 		private VenueJob job;
 		private RequestContext jobCtx;
@@ -333,6 +373,24 @@ public class JobManager {
 			this.meta = meta;
 			this.input = input;
 			this.lookup = lookup;
+			this.refusal = null;
+		}
+
+		/** A Job that cannot run, and fails with {@code refusal} when started. */
+		private Prepared(Admission admission, CoviaException refusal) {
+			this.admission = admission;
+			this.adapter = null;
+			this.ctx = null;
+			this.meta = Maps.empty();
+			this.input = null;
+			this.lookup = false;
+			this.refusal = refusal;
+		}
+
+		/** Names the scheduled event that starts the Job on its record. Before it is recorded. */
+		private Prepared startedBy(Blob schedule) {
+			admission.status = admission.status.assoc(Fields.SCHEDULE, schedule);
+			return this;
 		}
 
 		/**
@@ -369,6 +427,7 @@ public class JobManager {
 				job = admission.publish();
 				if (job.isRecorded()) log.info("Submitted job: {}", job.getID());
 				else log.debug("Started transient job: {}", job.getID());
+				if (refusal != null) return job;
 				// Every adapter sees the immediate Job wrapper, including a transient one.
 				// jobId is narrower: it names a durable t/ temp scope. Preserve an inherited
 				// parent scope for internal composition, and establish a new scope only for
@@ -397,6 +456,10 @@ public class JobManager {
 			accept();
 			if (!started.compareAndSet(false, true)) throw new IllegalStateException(ALREADY_STARTED + job.getID());
 			if (job.isFinished()) return job;
+			if (refusal != null) {
+				job.fail(refusal);
+				return job;
+			}
 			try {
 				job.requireAccount();
 				// Only a generic reference invocation needs invoke. A bound tool
@@ -454,7 +517,7 @@ public class JobManager {
 		if (ref == null) throw operationRequired();
 
 		Asset asset = engine.resolveAsset(ref, ctx);
-		if (asset == null) throw unresolved(ref);
+		if (asset == null) throw unresolvedHere(ref);
 
 		Operation op = Operation.from(asset);
 		if (op == null) throw notAnOperation(asset);
@@ -538,7 +601,7 @@ public class JobManager {
 		if (opID == null) opID = Strings.create(meta.getHash().toHexString());
 		Blob parentID = parentJobID(ctx);
 		long ts = engine.currentTimestamp().longValue();
-		Admission admission = jobAdmission(ts, opID, meta, input, ownerDID, ctx,
+		Admission admission = jobAdmission(ts, opID, meta, input, ownerDID, ctx.getAuthorityDID(),
 			parentID, memoryOnly, resultOriented,
 			(invocation == Invocation.RUN || invocation == Invocation.CALL_RUN) && ctx.getJob() == null && ctx.getJobId() == null,
 			adapter);
@@ -649,7 +712,7 @@ public class JobManager {
 		if (ref == null) return Run.failed(operationRequired());
 		try {
 			Asset asset = engine.resolveAsset(ref, ctx);
-			if (asset == null) return Run.failed(unresolved(ref));
+			if (asset == null) return Run.failed(unresolvedHere(ref));
 			Operation op = Operation.from(asset);
 			if (op == null) return Run.failed(notAnOperation(asset));
 			return startOperation(op.meta(), input, invoking(ctx, ref), privateJob, invocation);
@@ -748,7 +811,7 @@ public class JobManager {
 		} catch (Exception e) {
 			return CompletableFuture.failedFuture(e);
 		}
-		if (asset == null) return CompletableFuture.failedFuture(unresolved(ref));
+		if (asset == null) return CompletableFuture.failedFuture(unresolvedHere(ref));
 
 		Operation op = Operation.from(asset);
 		if (op == null) return CompletableFuture.failedFuture(notAnOperation(asset));
@@ -1030,18 +1093,17 @@ public class JobManager {
 	 *
 	 * @param ownerDID the account the job is kept in, and what access control
 	 *        keys on
-	 * @param ctx the request, whose authority made the call: the record names
-	 *        it as its caller, left out when it is the account itself
-	 *        ({@link Attribution})
+	 * @param callerDID the authority of the request that made the call: the
+	 *        record names it as its caller, left out when it is the account
+	 *        itself ({@link Attribution})
 	 * @param parentID nearest recorded enclosing job, or null for a top-level
 	 *        job. Stamped on transient wrappers too (in memory only) so a
 	 *        recorded grandchild dispatched through a transient layer still
 	 *        links to its nearest recorded ancestor.
 	 */
 	private Admission jobAdmission(long ts, AString opID, AMap<AString, ACell> meta, ACell input, AString ownerDID,
-			RequestContext ctx, Blob parentID, boolean memoryOnly, boolean resultOriented, boolean directRun,
+			AString callerDID, Blob parentID, boolean memoryOnly, boolean resultOriented, boolean directRun,
 			AAdapter adapter) {
-		AString callerDID = ctx.getAuthorityDID();
 		if (ownerDID == null || callerDID == null) throw new AuthException("Authentication required");
 
 		OutputRules rules = OutputRules.of(meta);
@@ -1099,7 +1161,7 @@ public class JobManager {
 	final class Admission {
 		private final long ts;
 		/** The Job's record without its id. */
-		private final AMap<AString, ACell> status;
+		private AMap<AString, ACell> status;
 		private final OutputRules rules;
 		private final AString ownerDID;
 		private final boolean memoryOnly;

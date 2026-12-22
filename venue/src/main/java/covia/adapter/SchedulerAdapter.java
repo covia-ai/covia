@@ -100,6 +100,8 @@ public class SchedulerAdapter extends AAdapter {
 		if (opRef == null) {
 			throw new InvalidInputException("schedule requires an 'operation' reference");
 		}
+		// Refused now, while the caller can correct it, rather than at each fire
+		engine.jobs().resolveOperation(opRef, ctx);
 		ACell opInput = RT.getIn(input, INPUT);
 		AMap<AString, ACell> repeat = parseRepeat(RT.getIn(input, REPEAT));
 		Boolean track = parseTrack(RT.getIn(input, TRACK));

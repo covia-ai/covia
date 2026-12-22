@@ -198,8 +198,8 @@ nothing due holds no thread.
    the next due event. Adapters run blocking I/O off the invoking thread
    ([ADAPTERS.md](./ADAPTERS.md)), so a place is held only briefly.
 4. Completes the update's future once every event due by `t` has started,
-   giving their Jobs in the order claimed; an event whose Job could not be
-   prepared has none. Overlapping updates each get the Jobs claimed while they
+   giving their Jobs in the order claimed; an event that left no Job (below)
+   has none. Overlapping updates each get the Jobs claimed while they
    waited that were due by their own time. How each resolves is its own: a
    test waits on the Job.
 
@@ -216,9 +216,12 @@ launch has finished recovery, and from the moment close begins, it starts
 nothing, so events falling due then stay in the schedule for its next start.
 Its close fails any update still waiting on it with `ShuttingDownException`.
 
-If a Job cannot be prepared or recorded (unresolvable op, capability denied,
-account deleted), the event is still claimed — the schedule advances, there is
-no Job and no `lastJob`, and the error is logged (or returned, for `trigger`).
+An event that comes due but cannot start, because its operation no longer
+resolves or its caller is refused, is still claimed and the schedule advances.
+A tracked fire leaves a Job, FAILED with the reason, which `lastJob` names. Its
+`input` is left out when the operation does not resolve, since its secret fields
+are then unknown. An untracked fire leaves no Job, and neither does any fire
+once the account is deleted. The error is logged (or returned, for `trigger`).
 
 **Claim-then-invoke** is chosen over invoke-then-remove so a crash mid-fire can
 at worst *drop* an event, never double-run a user's operation. Schedules that
@@ -306,6 +309,10 @@ operations, described by intent:
 
 - **schedule** — register an event for a future time (absolute) or after a delay
   (relative), with an operation reference and its input; returns a handle.
+  The reference must resolve for the caller when scheduling, and is refused
+  otherwise, so an operation cannot be scheduled before it exists. A reference
+  written `adapter:operation`, such as `agent:request`, is refused with the
+  path to use, `v/ops/agent/request`.
   Optional `repeat: {every: <millis>}` makes it recurring (with neither `time`
   nor `after`, the first fire is one interval from now); optional `track`
   chooses durable or transient fires (§7); optional `description` (a string
@@ -345,6 +352,11 @@ Job's business; the scheduler's only memory of executions is `lastFired` and,
 for tracked fires, the Job ID (`lastJob`) on a recurring record. Read that Job
 (`GET /api/v1/jobs/{id}`) for its status, result or failure — the same surface
 every other job uses.
+
+A Job a fire starts names its event in its record's `schedule`: the event's
+`id`, which `list` gives and which stays the same for every fire. So a job list
+can tell scheduled runs from the ones their principal started, and find the
+schedule a run came from.
 
 **Tracked vs transient fires.** Each fire is either
 
