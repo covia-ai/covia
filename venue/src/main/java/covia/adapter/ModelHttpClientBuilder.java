@@ -35,8 +35,9 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
  * <p>A streamed request runs on the JDK transport's publisher, whatever API the
  * provider's model uses: its subscription closes the connection at any point,
  * before the response has begun too, and it reports the end of the stream. The
- * {@link ModelStream} of the call sees every byte that arrives. There is no
- * read timeout: how long to wait is the caller's to say (MODELS.md §5.3).</p>
+ * {@link ModelStream} of the call sees every byte that arrives. A model
+ * call has no read timeout: how long to wait is the caller's to say (MODELS.md
+ * §5.3). Any other request asks for one with {@link #withReadTimeout()}.</p>
  *
  * <p>A request the JDK refuses to build, almost always because the API key
  * holds a character a header can't (a newline, a byte-order mark), fails
@@ -53,6 +54,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	/** The call the next request belongs to. */
 	private volatile ModelStream call = new ModelStream();
 	private boolean streamOptions = true;
+	private boolean timesReads = false;
 	private volatile Long retryAfter;
 	/** The JDK client shows every response's headers to its cookie handler. This one keeps no cookies. */
 	private final CookieHandler responseHeaders = new CookieHandler() {
@@ -88,6 +90,12 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 		return this;
 	}
 
+	/** Obeys the read timeout langchain4j sets, for a request that is no model call. */
+	ModelHttpClientBuilder withReadTimeout() {
+		timesReads = true;
+		return this;
+	}
+
 	/** Starts a call, one at a time: the stream its requests are answered on. */
 	ModelStream newCall() {
 		ModelStream stream = new ModelStream();
@@ -103,7 +111,10 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	@Override public Duration connectTimeout() { return delegate.connectTimeout(); }
 	@Override public Duration readTimeout() { return delegate.readTimeout(); }
 	@Override public HttpClientBuilder connectTimeout(Duration timeout) { delegate.connectTimeout(timeout); return this; }
-	@Override public HttpClientBuilder readTimeout(Duration timeout) { return this; }
+	@Override public HttpClientBuilder readTimeout(Duration timeout) {
+		if (timesReads) delegate.readTimeout(timeout);
+		return this;
+	}
 
 	@Override public HttpClient build() {
 		HttpClient client = delegate.build();

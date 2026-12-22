@@ -27,7 +27,8 @@ import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
  * that fails the call with {@link CutShort}. A provider that answers with a plain
  * JSON document instead of a stream, as an endpoint that knows no streaming
  * does, is read by {@code documents}, the same provider's ordinary model, from
- * the answer already received.</p>
+ * the answer already received. That model also asks, unstreamed, when the
+ * provider refuses to stream but would answer.</p>
  */
 final class StreamedChatModel implements ChatModel {
 
@@ -100,12 +101,17 @@ final class StreamedChatModel implements ChatModel {
 				text.append(part);
 			}
 			@Override public void onCompleteResponse(ChatResponse response) {
-				if (isComplete(response, stream)) reply.complete(response);
+				if (stream.error() == null && isComplete(response, stream)) reply.complete(response);
 				else reply.completeExceptionally(unfinished(stream));
 			}
 			@Override public void onError(Throwable e) {
 				String error = stream.error();
-				reply.completeExceptionally((error != null) ? new StreamError(error, e) : e);
+				if (error != null) reply.completeExceptionally(new StreamError(error, e));
+				// A model may fail on a stream without a single event: nothing was answered
+				else if (stream.empty()) reply.completeExceptionally(new CutShort());
+				// The provider refused before it ran anything, so asking unstreamed runs the request once
+				else if (LangChainAdapter.refusesStreaming(e)) reply.complete(null);
+				else reply.completeExceptionally(e);
 			}
 		});
 		ChatResponse response;

@@ -426,6 +426,10 @@ its Job's `progress` while it is written, a few times a second at most:
 response so far and grows with anything the provider sends, keep-alives
 included, and `content` is the text so far. Reasoning and tool calls are never
 in it. An endpoint that answers with an ordinary JSON document is read as such.
+A provider that refuses a request only because it asks for a stream (HTTP 400
+naming the parameter `stream`, as OpenAI answers for some models until an
+organisation is verified) has run nothing, so it is asked once more without
+one; such a reply shows no progress until it is complete.
 A reply is whole only when the provider says it is finished: a stream that ends
 before that, or holds an error, fails the call, and nothing of it is returned.
 
@@ -434,7 +438,7 @@ cancelling the call closes the connection to the provider, before it has begun
 to answer or after. An agent gives up once the model has been silent for its
 `llmTimeoutMs` ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
 
-A call is sent to its provider once, whichever provider it is. One that fails
+Apart from that, a call is sent to its provider once, whichever provider it is. One that fails
 is not sent again, since the provider may have run it and charged for it: the
 caller decides whether to retry. A call the provider did not answer, or
 answered with an error, fails with a code that says what became of it:

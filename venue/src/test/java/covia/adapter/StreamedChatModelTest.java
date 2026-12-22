@@ -27,6 +27,7 @@ import convex.core.data.Maps;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.exception.CoviaException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 
@@ -276,7 +277,83 @@ public class StreamedChatModelTest {
 		}
 	}
 
+	/** OpenAI refuses to stream some models for an organisation it has not verified, and answers them unstreamed. */
+	@Test
+	void aProviderThatRefusesToStreamIsAskedUnstreamed() throws Exception {
+		for (String param : List.of("stream", "messages")) {
+			List<String> asked;
+			try (Provider provider = new Provider(p -> {
+				if (JSON.parse(p.requests.getLast()) instanceof ACell sent && String.valueOf(RT.getIn(sent, "stream")).equals("true")) {
+					p.head("400 Bad Request", "application/json");
+					p.send("{\"error\":{\"message\":\"Your organization must be verified to stream this model.\","
+						+ "\"type\":\"invalid_request_error\",\"param\":\"" + param + "\",\"code\":\"unsupported_value\"}}");
+				} else {
+					p.head("200 OK", "application/json");
+					p.send("{\"id\":\"c\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"gpt\",\"choices\":[{\"index\":0,"
+						+ "\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}");
+				}
+			})) {
+				asked = provider.requests;
+				StreamedChatModel chat = LangChainAdapter.buildOpenAiModel("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
+					LangChainAdapter.extractTuning(JSON.parse("{\"temperature\":0.5,\"providerOptions\":{\"seed\":7}}")));
+				if (param.equals("messages")) {
+					assertInstanceOf(ResponseException.class, failure("openai", "gpt", chat));
+					assertEquals(1, asked.size(), "any other refusal is final");
+					continue;
+				}
+				assertText("Hello", call("openai", "gpt", chat, null));
+			}
+			assertEquals(2, asked.size());
+			ACell second = JSON.parse(asked.get(1));
+			assertEquals("0.5", String.valueOf(RT.getIn(second, "temperature")), second.toString());
+			assertEquals("7", String.valueOf(RT.getIn(second, "seed")), second.toString());
+			assertEquals(RT.getIn(JSON.parse(asked.get(0)), "messages"), RT.getIn(second, "messages"));
+		}
+	}
+
 	// ========== Replies that never became whole ==========
+
+	/** OpenRouter reports an error beside the last chunk's other fields. */
+	@Test
+	void anErrorBesideAChunksFieldsIsAnError() throws Exception {
+		String chunk = gpt("{\"content\":\"\"}", "\"error\"").replaceFirst("\\{",
+			"{\"error\":{\"code\":\"server_error\",\"message\":\"Provider disconnected\"},");
+		String last = chunk.replace("{\"error\":{\"code\":\"server_error\",\"message\":\"Provider disconnected\"},", "{")
+			.replaceFirst("}$", ",\"error\":{\"code\":\"server_error\",\"message\":\"Provider disconnected\"}}");
+		for (String error : List.of(chunk, last)) {
+			try (Provider provider = new Provider(p -> p.events(data(gpt("{\"content\":\"Hel\"}", "null"), error, "[DONE]")))) {
+				Throwable failure = failure("openrouter", "gpt", openAi(provider));
+				assertTrue(failure.getMessage().contains("Provider disconnected"), failure.getMessage());
+				assertEquals(LangChainAdapter.PROVIDER_ERROR, ((CoviaException) failure).failureCode());
+			}
+		}
+		// A reply may be about errors
+		try (Provider provider = new Provider(p -> p.events(data(gpt("{\"content\":\"{\\\"error\\\":1}\"}", "\"stop\""), "[DONE]")))) {
+			assertText("{\"error\":1}", openAiReply(provider));
+		}
+	}
+
+	@Test
+	void aStreamWithNoEventsIsNoResponse() throws Exception {
+		for (String nothing : List.of("", ": keep-alive\n\n")) {
+			try (Provider provider = new Provider(p -> p.events(nothing))) {
+				CoviaException failure = (CoviaException) failure("openai", "gpt", openAi(provider));
+				assertEquals(LangChainAdapter.NO_RESPONSE, failure.failureCode(), failure.getMessage());
+			}
+		}
+	}
+
+	/** The check of an Ollama model's abilities is not a model call: it gives up by itself. */
+	@Test
+	void anOllamaThatNeverAnswersIsGivenUpOn() throws Exception {
+		try (Provider provider = new Provider(Provider::awaitClose)) {
+			assertNull(org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(WAIT_S), () ->
+				LangChainAdapter.ollamaModelCapabilities(covia.venue.TestEngine.ENGINE,
+					covia.venue.RequestContext.of(covia.venue.TestEngine.uniqueDID("ollama-probe")), provider.url(""), true, "q")));
+			assertTrue(provider.asked.isDone(), "it was asked");
+		}
+	}
+
 
 	private static Throwable failure(String provider, String model, StreamedChatModel chat) {
 		RuntimeException thrown = assertThrows(RuntimeException.class, () -> chat.chat("hello"));

@@ -821,6 +821,18 @@ public class LangChainAdapter extends AAdapter {
 		return (code == null) ? failure : failure.recording(code, failureInfo(provider, model, status, retryAfter, e));
 	}
 
+	private static final AString K_PARAM = Strings.intern("param");
+
+	/**
+	 * Whether a provider refused a request only because it was to be streamed,
+	 * as OpenAI does some models for an organisation it has not verified: a 400
+	 * that names {@code stream} as the parameter at fault.
+	 */
+	static boolean refusesStreaming(Throwable e) {
+		if (!Integer.valueOf(400).equals(httpStatus(e))) return false;
+		return Fields.STREAM.equals(RT.getIn(errorDetail(jsonObject(httpFailure(e).getMessage())), K_PARAM));
+	}
+
 	/** What a failed call records beside its code: who was asked, and what a provider that answered said. */
 	private static AMap<AString, ACell> failureInfo(String provider, String model, Integer status, Long retryAfter, Throwable e) {
 		AMap<AString, ACell> info = Maps.of(Fields.PROVIDER, Strings.create(provider), Fields.MODEL, Strings.create(model));
@@ -1002,10 +1014,11 @@ public class LangChainAdapter extends AAdapter {
 			boolean operatorUrl, String model) {
 		try {
 			OllamaModelCard card = OllamaModels.builder()
-				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null))
+				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null).withReadTimeout())
 				.baseUrl(baseUrl)
 				.timeout(Duration.ofSeconds(2))
-					.build()
+				.maxRetries(0)
+				.build()
 				.modelCard(model)
 				.content();
 			java.util.List<String> caps = (card != null) ? card.getCapabilities() : null;
@@ -1058,8 +1071,9 @@ public class LangChainAdapter extends AAdapter {
 	}
 
 	// Each model streams (StreamedChatModel), with the provider's ordinary model
-	// beside it to read an answer that comes as a plain JSON document. That one
-	// sends nothing, so it needs no more than its builder insists on.
+	// beside it to read an answer that comes as a plain JSON document, or to ask
+	// unstreamed where streaming is refused. The request it is given holds the
+	// call's settings already.
 	//
 	// Request/response logging is disabled by default — these flags would
 	// leak full prompts and completions (potentially sensitive user data)
@@ -1129,7 +1143,7 @@ public class LangChainAdapter extends AAdapter {
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		if (providerOptions != null) builder = builder.customParameters(providerOptions);
 		return new StreamedChatModel(builder.build(), OpenAiChatModel.builder().httpClientBuilder(http)
-			.apiKey(apiKey).baseUrl(baseUrl).modelName(model).maxRetries(0).build(), http::newCall);
+			.apiKey(apiKey).baseUrl(baseUrl).modelName(model).strictJsonSchema(true).maxRetries(0).build(), http::newCall);
 	}
 
 	static StreamedChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {

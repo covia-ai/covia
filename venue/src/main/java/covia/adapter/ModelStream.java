@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Flow;
 
+import convex.core.lang.RT;
+import convex.core.util.JSON;
+import covia.api.Fields;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.sse.CancellationUnsupportedHandle;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
@@ -29,14 +32,15 @@ final class ModelStream {
 	private static final String DONE = "[DONE]";
 	/** The name of the event with which a provider reports a failure inside a stream. */
 	private static final String ERROR_EVENT = "error";
-	/** How such an event's data begins where the format gives events no names, as OpenAI's doesn't. */
-	private static final String ERROR_DATA = "{\"error\"";
+	/** What the data of such an event holds where the format gives events no names, as OpenAI's doesn't. */
+	private static final String ERROR_MEMBER = "\"error\"";
 
 	private volatile long received;
 	private volatile Flow.Subscription connection;
 	private volatile boolean cancelled;
 	private volatile boolean closed;
 	private volatile boolean done;
+	private volatile boolean answering;
 	private volatile String error;
 	private volatile Runnable onEnd = () -> {};
 
@@ -58,6 +62,9 @@ final class ModelStream {
 
 	/** Whether the provider marked the end of its stream. */
 	boolean done() { return done; }
+
+	/** Whether the stream has been read to its end and held no event at all. */
+	boolean empty() { return closed && !answering; }
 
 	/** The failure the provider reported inside the stream, as it sent it, or null. */
 	String error() { return error; }
@@ -92,10 +99,21 @@ final class ModelStream {
 	}
 
 	void event(ServerSentEvent event) {
+		answering = true;
 		if (DONE.equals(event.data())) done = true;
 		body = null;
 		String data = event.data();
-		if (ERROR_EVENT.equals(event.event()) || (data != null && data.startsWith(ERROR_DATA))) error = data;
+		if (ERROR_EVENT.equals(event.event()) || isError(data)) error = data;
+	}
+
+	/** Whether an event without a name reports an error: alone, or beside the chunk's other fields, as OpenRouter does. */
+	private static boolean isError(String data) {
+		if (data == null || !data.contains(ERROR_MEMBER)) return false;
+		try {
+			return RT.getIn(JSON.parse(data), Fields.ERROR) != null;
+		} catch (RuntimeException e) {
+			return false; // not JSON: the model says so itself
+		}
 	}
 
 	/**
