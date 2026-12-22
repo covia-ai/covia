@@ -80,7 +80,20 @@ public class DiscordAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 	@Override protected BotRunner newBot(BotSpec spec,Managed managed){return new BotRunner(this,spec,apiUrl,managed);}
 	@Override protected boolean configurationMatches(BotRunner runner){return apiUrl.equals(runner.apiUrl);}
 	@Override protected String apiEndpoint(covia.adapter.messaging.MessagingBot<?> bot){return (bot instanceof BotRunner runner)?runner.apiUrl:apiUrl;}
-	String resolveToken(BotRunner runner){return resolveCredential(runner.spec().tokenRef(),runner);}
+	String resolveToken(BotRunner runner){return rawToken(resolveCredential(runner.spec().tokenRef(),runner));}
+	/** Discord's scheme for a bot token in an Authorization header. */
+	static final String BOT_SCHEME="Bot ";
+	/**
+	 * A bot token as the Gateway and {@link BotRunner} take it, without Discord's scheme. One
+	 * secret serves both ways of reaching Discord: the venue's Discord connection skill sends it
+	 * whole as an Authorization header, so it is stored as {@code Bot <token>}, and a bare token
+	 * is accepted too. Surrounding whitespace is dropped; null stays null.
+	 */
+	static String rawToken(String value){
+		if(value==null)return null;String v=value.strip();
+		if(v.regionMatches(true,0,BOT_SCHEME,0,BOT_SCHEME.length()))v=v.substring(BOT_SCHEME.length()).strip();
+		return v;
+	}
 	BotRunner runnerForTest(String name){return runner(name);}
 	BotRunner runnerForTest(AString owner,String name){return runner(owner,name);}
 	void forgetForTest(AString owner,String name){forgetRuntimeBot(owner,name);}

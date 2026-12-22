@@ -34,6 +34,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
+- Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
 
 ### Changed
 
@@ -65,12 +66,14 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).
 - A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
 - The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
+- Discord bots accept their token secret bare or as `Bot <token>`, the form the Discord connection skill needs, so one `DISCORD_BOT_TOKEN` stored as `Bot <token>` serves both; a prefixed token was sent as `Bot Bot <token>`.
 - A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.
 - `skill_load` or `context_load` of a key declared when the session was created leaves the declared entry in place, answering that it is pinned, so `context_unload` can no longer remove it afterwards.
 - `user:list` (and `GET /users`) no longer fails as a whole when a user is deleted while it runs, and `user:info` on a user deleted during the call answers not found (#756).
 - `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
 - `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
 - A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
+- The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
 
 ## [0.12.1] - 2026-11-23
 

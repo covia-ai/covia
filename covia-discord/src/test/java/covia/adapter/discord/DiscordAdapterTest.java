@@ -134,6 +134,25 @@ class DiscordAdapterTest {
 		assertEquals(List.of("abc","def"),MessagingText.split("abc def",3));
 	}
 
+	@Test void storedTokenWorksWithOrWithoutItsScheme() throws Exception {
+		run(OWNER,"v/ops/secret/set",Maps.of("name","DISCORD_HEADER_FORM","value","Bot header-form-token"));
+		run(OWNER,"v/ops/discord/create",Maps.of("name","header-form","token","s/DISCORD_HEADER_FORM","operation","v/test/ops/echo","open",true));
+		run(OWNER,"v/ops/secret/set",Maps.of("name","DISCORD_BARE_FORM","value","bare-form-token"));
+		run(OWNER,"v/ops/discord/create",Maps.of("name","bare-form","token","s/DISCORD_BARE_FORM","operation","v/test/ops/echo","open",true));
+		try{
+			gateway.awaitConnected("header-form-token");
+			gateway.awaitConnected("bare-form-token");
+			assertFalse(gateway.sinks.containsKey("Bot header-form-token"),"the Gateway gets the bare token");
+			run(OWNER,"v/ops/discord/send",Maps.of("bot","header-form","channel_id","out","content","hi"));
+			assertEquals("Bot header-form-token",take().authorization(),"REST calls carry the scheme once");
+			run(OWNER,"v/ops/discord/send",Maps.of("bot","bare-form","channel_id","out","content","hi"));
+			assertEquals("Bot bare-form-token",take().authorization());
+		}finally{
+			run(OWNER,"v/ops/discord/delete",Maps.of("name","header-form"));
+			run(OWNER,"v/ops/discord/delete",Maps.of("name","bare-form"));
+		}
+	}
+
 	@Test void runtimeBotsRequireSecretReferencesAndCanBeDeleted() throws Exception {
 		assertFailed(OWNER,"v/ops/discord/create",Maps.of("name","bad","token","literal","operation","v/test/ops/echo"));
 		run(OWNER,"v/ops/secret/set",Maps.of("name","DISCORD_CREATED","value","created-token"));

@@ -24,6 +24,15 @@ import covia.venue.TestEngine;
 class DiscordHelpersTest {
 	private static final AString OWNER = Strings.create("did:test:discord:owner");
 
+	@Test void botTokenIsAcceptedBareOrWithItsScheme() {
+		assertEquals("abc.def.ghi", DiscordAdapter.rawToken("abc.def.ghi"), "a bare token is used as it is");
+		assertEquals("abc.def.ghi", DiscordAdapter.rawToken("Bot abc.def.ghi"), "the header form loses its scheme");
+		assertEquals("abc.def.ghi", DiscordAdapter.rawToken("bot abc.def.ghi"), "the scheme is matched in any case");
+		assertEquals("abc.def.ghi", DiscordAdapter.rawToken("  Bot   abc.def.ghi\n"), "surrounding whitespace is dropped");
+		assertEquals("Bottle.token", DiscordAdapter.rawToken("Bottle.token"), "only the scheme and its space are taken off");
+		assertEquals(null, DiscordAdapter.rawToken(null));
+	}
+
 	@Test void validatesSpecsAndDoesNotLeakToken() {
 		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x", Maps.of("user", OWNER, "agent", "a"), false));
 		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x", Maps.of("token", "t", "user", OWNER, "agent", "a", "operation", "o"), false));

@@ -23,7 +23,7 @@
 						"properties": {
 							"provider": { "type": "string" },
 							"skill": { "type": "string" },
-							"configured": { "type": "boolean", "description": "True when at least one credential alternative exists in this caller's own store." },
+							"configured": { "type": "boolean", "description": "True when at least one credential alternative exists in this caller's own store and, for a provider with a site, site holds the baseUrl to call." },
 							"credentials": {
 								"type": "array",
 								"items": {
@@ -36,6 +36,18 @@
 									"required": ["ref", "configured"],
 									"additionalProperties": false
 								}
+							},
+							"site": {
+								"type": "object",
+								"description": "Present for a provider whose connection names a siteRecord: the user's site, checked to be an address of that service.",
+								"properties": {
+									"record": { "type": "string", "description": "The workspace path holding the user's site as {baseUrl}." },
+									"configured": { "type": "boolean", "description": "Whether the record holds an address of this service." },
+									"baseUrl": { "type": "string", "description": "The site every call goes to: the record's, or the provider's default site when nothing is recorded. Absent when there is none to call." },
+									"reason": { "type": "string", "description": "Why there is no baseUrl, and the form the record must have." }
+								},
+								"required": ["record", "configured"],
+								"additionalProperties": false
 							},
 							"available": { "type": "boolean", "description": "Whether every declared tool's adapter is live; this does not imply caller authority." },
 							"unavailableTools": {
