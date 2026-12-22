@@ -276,11 +276,12 @@ string whose meaning is defined by the producing adapter, not a universal
 Covia error taxonomy. By default there is no code: `job.fail(message)` and
 `job.fail(exception)` leave it absent, and the framework never infers one from
 message wording. Adapters opt in with `job.fail(code, message)`, or by failing
-with an exception whose type defines its code (`CoviaException.failureCode`);
+with an exception that has one (`CoviaException.failureCode`), from its type or
+given as it is raised (`CoviaException.recording`);
 use an adapter prefix to avoid collisions. `info` is an optional map of
 structured facts, which its producer defines: nothing a caller must know is
 only there. Adapters set it with `job.fail(code, message, info)` or an
-exception type's `CoviaException.failureInfo`, with or without a code.
+exception's `CoviaException.failureInfo`, with or without a code.
 
 For example, the agent adapter supplies `agent:unknown-session` when chat,
 query or context rejects a supplied session that does not exist. A client that
@@ -288,7 +289,8 @@ understands that specific contract can choose to start a fresh conversation.
 It also supplies `agent:suspended` for a request or chat to a suspended agent
 ([AGENT_LOOP.md](./AGENT_LOOP.md)). A model operation supplies
 `model:declined`, with `info: {provider, model, category}`, when the
-model's provider declined to answer
+model's provider declined to answer, and `model:not-sent`, `model:no-response`
+or `model:provider-error` when the call failed
 ([MODELS.md §5.3](./MODELS.md#53-inference-options-and-upstream-support)), and
 so do the agent task, chat, query or summary that made the call. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that

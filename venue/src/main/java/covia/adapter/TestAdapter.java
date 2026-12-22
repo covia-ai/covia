@@ -275,7 +275,7 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 case "neverfailllm": {
                     ACell r = handleNeverToolLlm(input, true);
                     return (r == null)
-                        ? CompletableFuture.failedFuture(new UnavailableException("scripted L3 failure"))
+                        ? CompletableFuture.failedFuture(new covia.exception.ConfigurationException("scripted L3 failure"))
                         : CompletableFuture.completedFuture(withMockTokens(r, input));
                 }
                 case "subgoalllm":
@@ -1891,6 +1891,7 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
      * agent run loop's failure rules (AGENT_LOOP.md §3.4): {@code setup}
      * ({@code ConfigurationException}), {@code unavailable}, {@code value} (a
      * failure value), {@code content} ({@code InvalidInputException}),
+     * {@code context} (as a provider refusing too long a context),
      * {@code bug} ({@code IllegalStateException}), {@code integrity} (an
      * {@code IntegrityException} not yet logged), {@code declined} (a
      * {@code ModelDeclinedException}) or {@code long-setup} (as
@@ -1909,10 +1910,12 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
             }
             String reason = FAILLLM_REASON.formatted(model[0]);
             return switch (model[0]) {
-                case "setup" -> throw new covia.exception.ConfigurationException(reason);
-                case "unavailable" -> throw new UnavailableException(reason);
+                case "setup" -> throw new covia.exception.ConfigurationException(reason).recording(LangChainAdapter.PROVIDER_ERROR, null);
+                case "unavailable" -> throw new UnavailableException(reason).recording(LangChainAdapter.NO_RESPONSE, null);
                 case "value" -> Status.failure(reason);
                 case "content" -> throw new InvalidInputException(reason);
+                case "context" -> throw new InvalidInputException(covia.adapter.agent.AbstractLLMAdapter.CONTEXT_TOO_LARGE
+                    + ": " + reason).recording(LangChainAdapter.PROVIDER_ERROR, Maps.of(Fields.HTTP_STATUS, 400));
                 case "bug" -> throw new IllegalStateException(reason);
                 case "integrity" -> throw new covia.exception.IntegrityException(reason);
                 case "declined" -> throw new covia.exception.ModelDeclinedException(reason, "test", model[0], null);

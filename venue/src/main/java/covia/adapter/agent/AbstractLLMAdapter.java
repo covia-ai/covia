@@ -24,6 +24,7 @@ import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
+import covia.adapter.LangChainAdapter;
 import covia.adapter.agent.ContextInspectable.Inspection;
 import covia.adapter.ToolCallArguments;
 import covia.api.Fields;
@@ -34,7 +35,6 @@ import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
 import covia.exception.ModelDeclinedException;
 import covia.exception.NotFoundException;
-import covia.exception.UnavailableException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Operation;
@@ -584,7 +584,10 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			JobFailedException failure = new JobFailedException(LLM_TIMEOUT_PREFIX + llmTimeoutMs
 				+ "ms (" + llmOperation + ")");
 			failure.initCause(e);
-			throw failure;
+			// The provider may be running the request, as when its own time runs out
+			AString modelId = RT.ensureString(model.config().get(K_MODEL));
+			throw failure.recording(LangChainAdapter.NO_RESPONSE,
+				(modelId == null) ? null : Maps.of(Fields.MODEL, modelId));
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			invocation.cancel(true);
@@ -596,13 +599,15 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 				JobFailedException failure = new JobFailedException(CONTEXT_TOO_LARGE_ADVICE.formatted(
 					llmOperation, Cells.storageSize(messages), reason));
 				failure.initCause(cause);
-				throw failure;
+				throw (cause instanceof CoviaException typed)
+					? failure.recording(typed.failureCode(), typed.failureInfo()) : failure;
 			}
-			// The setup the call runs under is wrong, or the provider cannot be
-			// reached after its own retries: the next call on this model would
-			// fail the same way, so it cannot be used. Anything else is about this
-			// request and fails only the work (AGENT_LOOP.md §3.4).
-			if (cause instanceof ConfigurationException || cause instanceof UnavailableException) {
+			// The setup the call runs under is wrong: the next call on this model
+			// would fail the same way, so it cannot be used. Anything else, a
+			// provider that did not answer included, is about this request and
+			// fails only the work, whose caller decides whether to try again
+			// (AGENT_LOOP.md §3.4).
+			if (cause instanceof ConfigurationException) {
 				throw new ModelUnusableException(LLM_CALL_FAILED.formatted(llmOperation, reason), cause);
 			}
 			// A decline is typed here however the operation reported it

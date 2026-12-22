@@ -73,7 +73,6 @@ import covia.exception.UnsupportedException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Status;
-import covia.test.IntegrationTest;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -850,7 +849,7 @@ public class LangChainAdapterTest {
 	public void testUnreadableImageIsTheRequestsFailure() {
 		// An image in the messages whose store is unavailable fails this request,
 		// never the provider: UnavailableException from a model call means only
-		// that the provider cannot be reached (AGENT_LOOP.md §3.4).
+		// that the provider did not answer it.
 		Engine engine = Engine.createTemp(null);
 		try {
 			Engine.addDemoAssets(engine);
@@ -1724,9 +1723,7 @@ public class LangChainAdapterTest {
 	/**
 	 * A hosted provider's configured IO timeout bounds a response that never
 	 * comes: the call fails long before the stalled server would answer.
-	 * Waits out real socket read timeouts, with the provider client's retries.
 	 */
-	@IntegrationTest
 	@Test
 	public void testHostedProviderIoTimeoutBoundsStalledResponse() throws Exception {
 		HttpServer stalled = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -1764,12 +1761,10 @@ public class LangChainAdapterTest {
 			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 			assertTrue(requestEntered.await(1, TimeUnit.SECONDS),
 				"the timeout must cover an actual in-flight provider request");
-			// The provider client retries transport failures, so the wall-clock
-			// bound is the per-attempt timeout plus its bounded retry/backoff policy.
 			// The fixture itself remains stalled for ten seconds: returning well
 			// before that proves the configured IO timeout is actually effective.
 			assertTrue(elapsedMs < 8_000,
-				"configured IO timeout should bound retries, elapsed=" + elapsedMs + "ms");
+				"configured IO timeout should bound the call, elapsed=" + elapsedMs + "ms");
 		} finally {
 			releaseResponse.countDown();
 			stalled.stop(0);

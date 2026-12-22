@@ -389,7 +389,7 @@ Catalog options are also published under the serving provider's `byModel`, so
 provider-plus-id calls and model overrides select the same defaults as presets.
 
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
-owns HTTP, retries, request serialization and response message conversion.
+owns HTTP, request serialization and response message conversion.
 
 | Option | Meaning | Current standard Claude defaults |
 |--------|---------|---------------------------------|
@@ -418,6 +418,34 @@ operation that wraps another passes the failure on by failing with the exception
 it received (`ModelDeclinedException`), whose code and info its own job then
 records. In an agent's session the declined content is not sent again
 ([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
+
+A call is sent to its provider once, whichever provider it is. One that fails
+is not sent again, since the provider may have run it and charged for it: the
+caller decides whether to retry. A call the provider did not answer, or
+answered with an HTTP error, fails with a code that says what became of it:
+
+| `errorCode` | What happened |
+|---|---|
+| `model:not-sent` | No connection was made (an unknown host, a refused connection, a failed TLS handshake, no connection in time), so the provider received nothing and sending it again is safe |
+| `model:no-response` | The connection was made, and it broke or the time ran out before the answer came. The provider may have run the request and charged for it |
+| `model:provider-error` | The provider answered with an HTTP error |
+
+`info` holds `provider` and `model`, and for `model:provider-error` whatever of
+these the answer gave:
+
+| `info` | Value |
+|---|---|
+| `httpStatus` | The HTTP status, always present |
+| `providerCode` | The error's own `code`, a string or a number, else its `type` |
+| `providerMetadata` | The error's `metadata`, when it is an object |
+| `retryAfter` | The seconds the answer's `Retry-After` asks the caller to wait |
+
+The message is complete without them ([ERRORS.md](ERRORS.md#messages)). An agent
+task, chat, query or summary that made the call fails with the same code and
+`info`. One whose agent stops waiting first (`llmTimeoutMs`) fails with
+`model:no-response`, its `info` holding only the `model`. Any other failure,
+such as a complete answer that cannot be read or that holds no answer, has no
+code.
 
 These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
 unknown models retain the portable system-message path and provider thinking
@@ -516,19 +544,23 @@ through `providerOptions` are also rejected because receiving a successful
 response without preserving its compaction block would lose continuation state.
 Existing context-budget handling and text tool-change notices remain available.
 
-Two gaps in LangChain4j 1.23.0 affect how a response is read:
+Three gaps in LangChain4j 1.23.0 affect how a response is read:
 
 1. Its Anthropic mapper reads stop reason `refusal` as `OTHER` and exposes
    neither the provider's stop reason nor its `stop_details`, so Covia reads
    both from the raw response metadata.
 2. An OpenAI-format response with no choices, which some compatible providers
    send holding only an error, arrives as an `InternalServerException`, the
-   exception an HTTP 5xx raises, and is not retried. A 5xx carries the HTTP
+   exception an HTTP 5xx raises. A 5xx carries the HTTP
    answer behind it and this does not, so Covia reads one without an HTTP
    answer as a response that holds no answer, which fails the call, and a 5xx
    as the provider failing. An error such a response holds reaches Covia only
    in the exception's own text, which is never passed on, so the failure does
    not say what the provider said.
+3. Its Anthropic and Ollama mappers read a response's content without checking
+   that it has any, so a successful one that holds only an error arrives as a
+   `NullPointerException`. Covia reads that too as a response that holds no
+   answer.
 
 ## 6. Discovery
 

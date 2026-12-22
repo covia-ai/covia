@@ -626,7 +626,11 @@ What happens next depends on what failed:
 - **The work.** An expected failure ([ERRORS.md](ERRORS.md)) belongs to the work
   the cycle took. The model gave up on the task (`fail_task`), reached the
   tool-call iteration limit, sent a conversation too big for the model or a
-  request the provider refused or gave no answer to, or an LLM call outlasted `llmTimeoutMs`. The
+  request the provider refused or gave no answer to, the provider could not be
+  reached, was rate-limiting or failed ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)),
+  or an LLM call outlasted `llmTimeoutMs`. Nothing is sent again: whoever asked
+  for the work decides whether to ask again, and its Job's code says whether
+  the provider got the request. The
   cycle's picked task fails, or the chat it was answering. Work it never
   took stays queued, and the agent carries on with it. A task the agent already
   resolved keeps its own outcome. When the model's provider declined the
@@ -642,23 +646,21 @@ What happens next depends on what failed:
   operation names ([AGENT_CONTEXT.md](AGENT_CONTEXT.md) §4). Every cycle
   resolves the setup again, and `agent:context` and `agent:step` fail with the
   same reason. During the cycle they raise it when a model call fails with
-  `ConfigurationException` (a refused key, a provider's 403, a missing model, an invalid
-  setting) or `UnavailableException` (the provider cannot be reached, or keeps
-  failing after the provider library's own retries), or returns a failure
-  value, which a level-3 operation returns only for a setup problem. A fault,
-  reported and logged at ERROR where it happened
-  ([ERRORS.md](ERRORS.md#scopes)), counts the same, as does an integrity
-  failure that escapes the transition, such as the model's key failing its
-  integrity check ([ERRORS.md](ERRORS.md)). The agent is suspended
+  `ConfigurationException` (a refused key, a provider's 403, a missing model,
+  an invalid setting), or returns a failure value, which a level-3 operation
+  returns only for a setup problem. A fault, reported and logged at ERROR where
+  it happened ([ERRORS.md](ERRORS.md#scopes)), counts the same, as does an
+  integrity failure that escapes the transition, such as the model's key
+  failing its integrity check ([ERRORS.md](ERRORS.md)). The agent is suspended
   with the reason or report as its `error` (#88: an agent whose key is missing
   stops after one cycle).
 - **The session's model cannot be used.** In a session that sets up its own
   model ([AGENT_SESSIONS.md](AGENT_SESSIONS.md) §4.4), a model that cannot be
   used (`ModelUnusableException`: the LLM operation or the provider it names
-  does not resolve, or a model call fails with `ConfigurationException`,
-  `UnavailableException` or a failure value) is that session's, not the
-  agent's. It fails the work the cycle took, as an expected failure does, and
-  the agent carries on with its other sessions. Each later message to that
+  does not resolve, or a model call fails with `ConfigurationException` or a
+  failure value) is that session's, not the agent's. It fails the work the
+  cycle took, as an expected failure does, and the agent carries on with its
+  other sessions. Each later message to that
   session fails the same way in a cycle of its own, so nothing is retried
   until its settings are changed. Any other reason the agent cannot continue,
   such as its `systemPrompt` entry, suspends the agent as above.

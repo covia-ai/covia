@@ -14,6 +14,9 @@ import convex.core.data.AString;
 @SuppressWarnings("serial")
 public class CoviaException extends RuntimeException {
 
+	private String code;
+	private transient AMap<AString, ACell> info;
+
 	public CoviaException(String message) {
 		super(message);
 	}
@@ -24,16 +27,32 @@ public class CoviaException extends RuntimeException {
 
 	/**
 	 * The {@code errorCode} a Job failed with this exception records, or null
-	 * for none. Only an exception type with a code of its own defines one: a
-	 * {@link JobFailedException} does not, since its code is its own Job's.
+	 * for none: the code its type defines, or the one whoever raised it
+	 * {@linkplain #recording gave it}. A {@link JobFailedException} has none,
+	 * since its code is its own Job's.
 	 */
 	public String failureCode() {
-		return null;
+		return code;
 	}
 
 	/** The {@code info} a Job failed with this exception records, or null for none. */
 	public AMap<AString, ACell> failureInfo() {
-		return null;
+		return info;
+	}
+
+	/**
+	 * Gives this failure the {@code errorCode} and {@code info} a Job failed
+	 * with it records, for a kind of failure that several exception types
+	 * report. Called as the failure is raised, before anyone else sees it.
+	 *
+	 * @param code the producer's code, or null for none
+	 * @param info the structured facts that go with it, or null for none
+	 * @return this failure
+	 */
+	public CoviaException recording(String code, AMap<AString, ACell> info) {
+		this.code = code;
+		this.info = info;
+		return this;
 	}
 
 	/**

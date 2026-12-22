@@ -1,11 +1,16 @@
 package covia.adapter;
 
+import java.net.CookieHandler;
+import java.net.URI;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
+import covia.grid.client.RetryPolicy;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import dev.langchain4j.exception.NonRetriableException;
@@ -17,8 +22,9 @@ import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
 import dev.langchain4j.http.client.sse.ServerSentEventParser;
 
-/** LangChain's transport extension: authorise the actual provider request on
- * every attempt, using the context of this invocation, including harness calls.
+/** LangChain's transport extension: authorise the actual provider request,
+ * using the context of this invocation, including harness calls, and keep the
+ * {@code Retry-After} its answer carries, which langchain4j's failure drops.
  * The upstream default JDK transport never follows redirects.
  *
  * <p>A request the JDK refuses to build, almost always because the API key
@@ -34,7 +40,20 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	private final Engine engine;
 	private final RequestContext ctx;
 	private final String configured;
-	private final HttpClientBuilder delegate = new JdkHttpClientBuilder();
+	private volatile Long retryAfter;
+	/** The JDK client shows every response's headers to its cookie handler. This one keeps no cookies. */
+	private final CookieHandler responseHeaders = new CookieHandler() {
+		@Override public Map<String, List<String>> get(URI uri, Map<String, List<String>> requestHeaders) {
+			return Map.of();
+		}
+		@Override public void put(URI uri, Map<String, List<String>> headers) {
+			String value = java.net.http.HttpHeaders.of(headers, (name, v) -> true).firstValue("Retry-After").orElse(null);
+			long wait = RetryPolicy.parseRetryAfterMs(value, System.currentTimeMillis());
+			retryAfter = (wait == 0) ? null : Math.ceilDiv(wait, 1000L);
+		}
+	};
+	private final HttpClientBuilder delegate = new JdkHttpClientBuilder()
+		.httpClientBuilder(java.net.http.HttpClient.newBuilder().cookieHandler(responseHeaders));
 
 	/**
 	 * @param configured the provider URL when the operator configured it, such
@@ -46,6 +65,11 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 		this.engine = engine;
 		this.ctx = ctx;
 		this.configured = configured;
+	}
+
+	/** The seconds the last answer asked its caller to wait before another request, or null when it didn't say. */
+	Long retryAfter() {
+		return retryAfter;
 	}
 
 	@Override public Duration connectTimeout() { return delegate.connectTimeout(); }
@@ -60,8 +84,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 				try {
 					engine.requireOutboundHttp(ctx, request.method().name(), request.url(), configured);
 				} catch (CoviaException refused) {
-					// The refusal is final: langchain4j retries anything not marked
-					// so. LangChainAdapter.providerFailure reports the refusal itself.
+					// The refusal is final: LangChainAdapter.providerFailure reports it itself.
 					throw new NonRetriableException(refused);
 				}
 			}

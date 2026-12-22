@@ -96,6 +96,10 @@ The whole answer also stays as the cause of the exception the adapter raises:
 langchain4j's `HttpException`, with the status and the response, is in its cause
 chain, in process only, for an adapter that wants more than the message.
 
+The job also records what the provider said as fields, its status and its own
+code among them, with an `errorCode` that says whether the provider got the
+request at all ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)).
+
 A provider that declined to answer is the exception: its own explanation never
 reaches the message. The failure is a `ModelDeclinedException`, which a job
 records as `errorCode: "model:declined"` with the provider, model and category

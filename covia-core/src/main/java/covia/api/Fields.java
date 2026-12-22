@@ -372,6 +372,14 @@ public class Fields {
 	/** Stable pseudonymous OAuth identity derived from the normalised email. */
 	public static final StringShort COVIA_UID = Strings.intern("covia_uid");
 	public static final StringShort PROVIDER = Strings.intern("provider");
+	/** In a failed model call's {@link #INFO}: the HTTP status the provider answered with. */
+	public static final StringShort HTTP_STATUS = Strings.intern("httpStatus");
+	/** In a failed model call's {@link #INFO}: the provider's own error code or type, as it sent it. */
+	public static final StringShort PROVIDER_CODE = Strings.intern("providerCode");
+	/** In a failed model call's {@link #INFO}: the {@code metadata} object of the provider's error, as it sent it. */
+	public static final StringShort PROVIDER_METADATA = Strings.intern("providerMetadata");
+	/** In a failed model call's {@link #INFO}: the seconds the provider asked its caller to wait. */
+	public static final StringShort RETRY_AFTER = Strings.intern("retryAfter");
 	public static final StringShort PROVIDER_SUB = Strings.intern("providerSub");
 	public static final StringShort SUB = Strings.intern("sub");
 	public static final StringShort KID = Strings.intern("kid");

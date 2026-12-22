@@ -294,7 +294,7 @@ public class GoalTreeLatticeFramesTest {
 			gate.release();
 			assertThrows(Exception.class, () -> chatJob.awaitResult(15000),
 				"chat must fail when the transition fails");
-			assertEquals(Agent.SUSPENDED, runEnd.await(), "transition failure suspends the agent");
+			assertEquals(Agent.SUSPENDED, runEnd.await(), "a model setup that fails suspends the agent");
 		}
 		assertEquals(Agent.SUSPENDED, ag.getStatus());
 		AVector<ACell> pendingAfter = ag.session(sid).pending();
