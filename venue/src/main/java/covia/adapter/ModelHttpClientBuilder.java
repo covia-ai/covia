@@ -1,5 +1,7 @@
 package covia.adapter;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.CookieHandler;
 import java.net.URI;
 import java.time.Duration;
@@ -22,6 +24,7 @@ import dev.langchain4j.http.client.HttpRequest;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
 import dev.langchain4j.http.client.sse.HttpResponseReceived;
 import dev.langchain4j.http.client.sse.HttpStreamingEvent;
+import dev.langchain4j.http.client.jdk.JdkHttpClient;
 import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
 import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.http.client.sse.ServerSentEventListener;
@@ -39,12 +42,15 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
  * call has no read timeout: how long to wait is the caller's to say (MODELS.md
  * §5.3). Any other request asks for one with {@link #withReadTimeout()}.</p>
  *
+ * <p>Everything built here shares one JDK client, whose thread and connections
+ * end when this is closed, after the call.</p>
+ *
  * <p>A request the JDK refuses to build, almost always because the API key
  * holds a character a header can't (a newline, a byte-order mark), fails
  * once with {@link #UNSENDABLE_REQUEST} and nothing of the original
  * exception: the JDK's message quotes the whole {@code Authorization} header,
  * key included, and langchain4j and the venue would log it (security#65).</p> */
-final class ModelHttpClientBuilder implements HttpClientBuilder {
+final class ModelHttpClientBuilder implements HttpClientBuilder, AutoCloseable {
 
 	static final String UNSENDABLE_REQUEST =
 		"The request to the model provider could not be built: a header, such as the API key, or the URL holds characters HTTP doesn't allow; check the apiKey input or the secret it comes from";
@@ -55,20 +61,10 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	private volatile ModelStream call = new ModelStream();
 	private BodyEditor editor = null;
 	private boolean timesReads = false;
-	private volatile Long retryAfter;
-	/** The JDK client shows every response's headers to its cookie handler. This one keeps no cookies. */
-	private final CookieHandler responseHeaders = new CookieHandler() {
-		@Override public Map<String, List<String>> get(URI uri, Map<String, List<String>> requestHeaders) {
-			return Map.of();
-		}
-		@Override public void put(URI uri, Map<String, List<String>> headers) {
-			String value = java.net.http.HttpHeaders.of(headers, (name, v) -> true).firstValue("Retry-After").orElse(null);
-			long wait = RetryPolicy.parseRetryAfterMs(value, System.currentTimeMillis());
-			retryAfter = (wait == 0) ? null : Math.ceilDiv(wait, 1000L);
-		}
-	};
-	private final HttpClientBuilder delegate = new JdkHttpClientBuilder()
-		.httpClientBuilder(java.net.http.HttpClient.newBuilder().cookieHandler(responseHeaders));
+	private final Answers answers = new Answers();
+	private final JdkHttpClientBuilder delegate = new JdkHttpClientBuilder()
+		.httpClientBuilder(java.net.http.HttpClient.newBuilder().cookieHandler(answers));
+	private JdkHttpClient transport = null;
 
 	/**
 	 * @param configured the provider URL when the operator configured it, such
@@ -82,6 +78,27 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 
 	ModelHttpClientBuilder(Consumer<HttpRequest> guard) {
 		this.guard = guard;
+	}
+
+	/**
+	 * The headers of the provider's answers: the JDK client shows every response's to its
+	 * cookie handler. This one keeps no cookies.
+	 *
+	 * <p>It refers to nothing else. The JDK client's own thread holds it, and ends by itself
+	 * only once nobody holds the client, so a handler that led back to the client would keep
+	 * both for good.</p>
+	 */
+	private static final class Answers extends CookieHandler {
+		volatile Long retryAfter;
+
+		@Override public Map<String, List<String>> get(URI uri, Map<String, List<String>> requestHeaders) {
+			return Map.of();
+		}
+		@Override public void put(URI uri, Map<String, List<String>> headers) {
+			String value = java.net.http.HttpHeaders.of(headers, (name, v) -> true).firstValue("Retry-After").orElse(null);
+			long wait = RetryPolicy.parseRetryAfterMs(value, System.currentTimeMillis());
+			retryAfter = (wait == 0) ? null : Math.ceilDiv(wait, 1000L);
+		}
 	}
 
 	/** Changes the bodies of a provider's requests and responses, where langchain4j's form of them isn't the provider's. */
@@ -113,7 +130,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 
 	/** The seconds the last answer asked its caller to wait before another request, or null when it didn't say. */
 	Long retryAfter() {
-		return retryAfter;
+		return answers.retryAfter;
 	}
 
 	@Override public Duration connectTimeout() { return delegate.connectTimeout(); }
@@ -124,8 +141,21 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 		return this;
 	}
 
+	/** Closes the client once nothing is being sent or received on it. Interrupting the caller ends what still is. */
+	@Override public void close() {
+		if (transport == null) return;
+		try {
+			transport.close();
+		} catch (IOException e) {
+			// Only the JDK client's own close can fail, and it doesn't
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** The timeouts are those set when this is first called. */
 	@Override public HttpClient build() {
-		HttpClient client = delegate.build();
+		if (transport == null) transport = delegate.build();
+		HttpClient client = transport;
 		return new HttpClient() {
 			private void require(HttpRequest request) {
 				try {
