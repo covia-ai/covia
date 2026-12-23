@@ -28,6 +28,7 @@ import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.UnavailableException;
+import covia.test.IntegrationTest;
 import covia.utils.NearestNames;
 import covia.venue.Config;
 import covia.venue.Engine;
@@ -52,6 +53,10 @@ public class P2PAdapterTest {
 		if (listens) p2p = p2p.assoc(Strings.create("port"), RT.cvm(0))
 			.assoc(Strings.create("url"), Strings.create("tcp://localhost:0"))
 			.assoc(Strings.create("allowPrivateURL"), CVMBool.TRUE);
+		return joined(name, p2p);
+	}
+
+	private static Engine joined(String name, AMap<AString, ACell> p2p) {
 		Engine engine = Engine.createTemp(Maps.of(Config.NAME, name, Config.ADAPTERS, Maps.of("p2p", p2p)));
 		Engine.addDemoAssets(engine);
 		return engine;
@@ -191,6 +196,11 @@ public class P2PAdapterTest {
 				"without a port the node only dials out");
 
 			P2PAdapter adapter = engine.findAdapter(P2PAdapter.class);
+			// No peers or other writes to trigger publication. Check the published root.
+			var host = adapter.node().getNodeServer().getHost();
+			ACell published = host.store().getRootData();
+			assertNotNull(RT.getIn(published, P2PLattice.KEY_ID, engine.getAccountKey()),
+				"joining publishes the venue's signed identity");
 			BlockingQueue<P2PAdapter.PeerEvent> events = new LinkedBlockingQueue<>();
 			adapter.subscribe(events::add);
 			AKeyPair other = AKeyPair.generate();
@@ -202,6 +212,8 @@ public class P2PAdapterTest {
 			assertEquals(P2PAdapter.APPEARED, await(events, e -> otherDid.equals(e.did()), "the merged record").type());
 
 			engine.configureAdapter("p2p", Maps.empty());
+			assertThrows(IllegalStateException.class, host::sync, "leaving closes the private host");
+			assertNull(host.store().getRootData(), "leaving clears the private memory store");
 			assertEquals(CVMBool.FALSE, RT.getIn(peers(engine), P2PAdapter.K_JOINED));
 			await(events, e -> P2PAdapter.REMOVED.equals(e.type()) && otherDid.equals(e.did()), "leaving lists it removed");
 		} finally {
@@ -254,6 +266,38 @@ public class P2PAdapterTest {
 		} finally {
 			blocker.close();
 			engine.close();
+		}
+	}
+
+	/** Two outbound-only venues know just the hub. The name and node record can arrive separately. */
+	@Test
+	@IntegrationTest
+	public void discoverThroughHubWithoutDirectRoute() throws Exception {
+		Engine hub = joined("Hub", true);
+		Engine first = null;
+		Engine second = null;
+		try {
+			AString hubDid = UCAN.toDIDKey(hub.getAccountKey());
+			ACell address = RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS, 0);
+			AMap<AString, ACell> viaHub = Maps.of("join", true, "peers", Vectors.of(Maps.of("did", hubDid, "address", address)));
+			first = joined("First", viaHub);
+			second = joined("Second", viaHub);
+			Engine observer = first;
+			AString other = UCAN.toDIDKey(second.getAccountKey());
+			TestSignal changed = new TestSignal();
+			try (var subscription = observer.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+				changed.await("the hub route and the other venue's name", () -> connected(observer, hubDid)
+					&& Strings.create("Second").equals(RT.getIn(entry(observer, other), Fields.NAME)));
+				assertEquals(P2PAdapter.OUTBOUND, entry(observer, hubDid).get(P2PAdapter.K_REACH));
+				AMap<AString, ACell> discovered = entry(observer, other);
+				assertEquals(CVMBool.FALSE, discovered.get(P2PAdapter.K_CONNECTED));
+				assertEquals(P2PAdapter.NONE, discovered.get(P2PAdapter.K_REACH));
+				assertEquals(Vectors.empty(), discovered.get(P2PAdapter.K_TRANSPORTS));
+			}
+		} finally {
+			if (second != null) second.close();
+			if (first != null) first.close();
+			hub.close();
 		}
 	}
 

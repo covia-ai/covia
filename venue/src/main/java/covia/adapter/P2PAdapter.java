@@ -248,8 +248,9 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	/**
-	 * Delivers peer changes to {@code listener} on the adapter's own thread
-	 * until the subscription is closed. Listeners must return promptly.
+	 * Delivers peer changes without replay. The watcher reports changes during
+	 * operation and the thread stopping the node reports removals. Listeners
+	 * must return promptly. Subscribe before reading the initial peer list.
 	 *
 	 * @param listener receives each change
 	 * @return the subscription
@@ -362,6 +363,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		P2PUser user = node.p2p();
 		user.setIdentity(P2PLattice.createIdentity(engine.config().getName(), Vectors.of(self), metadata, timestamp));
 		user.sync();
+		// Publish the working root before dialling the configured peers.
+		node.getNodeServer().getHost().sync();
 	}
 
 	/** Stops the running node, if any; caller holds this adapter's lock. */
@@ -444,8 +447,10 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	private static void closeQuietly(P2PNode node) {
-		try {
-			node.close();
+		var host = node.getNodeServer().getHost();
+		// The node stops networking. The adapter also owns the private host and store.
+		try (var store = host.store(); host; node) {
+			// Closed in reverse order, even if launch failed.
 		} catch (IOException | RuntimeException e) {
 			log.debug("Closing P2P node failed", e);
 		}

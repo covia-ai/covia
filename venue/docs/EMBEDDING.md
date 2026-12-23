@@ -343,6 +343,41 @@ guard's address rule. If your application ships its own provider, or sets
 adapter logs `HTTPAdapter.RESOLVER_INACTIVE` when installed. Keep the service
 file when you repackage the jar.
 
+### Watching P2P peers
+
+An embedded venue such as [Tau](https://github.com/covia-ai/tau) can use the
+same [P2P settings](CONFIG.md#p2p-network-adaptersp2p) as a headless venue.
+Joining publishes the venue's name and any declared DID under its node key
+before it dials its configured peers. Two outbound-only venues can learn
+each other's keys and names through a listening hub without a direct route.
+
+1. Look up `engine.findAdapter(P2PAdapter.class)`. It returns null if the
+   adapter is disabled or failed. Subscribe with `adapter.subscribe(listener)`
+   before the first read. There is no replay.
+2. Read `v/ops/p2p/peers` through `engine.jobs().invokeInternal` with an
+   empty map and a context with `p2p/read` on `<venue DID>/p2p`. The result
+   contains `joined`, `self` when joined, and a `peers` array. An active
+   adapter with joining off returns `joined: false` and an empty list.
+3. Have the listener schedule a refresh and return promptly. Serialize
+   reads off the UI thread and repeat a read if a change arrived during it.
+   A `PeerEvent` reports `appeared`, `updated`, `connected`, `disconnected`
+   or `removed` and carries the peer entry (the last entry on removal).
+   The name can arrive after the node record. A disconnected node can
+   remain listed. Refresh after configuration changes too, since joining
+   or leaving with no peers need not produce a peer event.
+4. Close the subscription when the view closes. If the adapter is replaced,
+   close the old subscription and repeat the lookup, subscription and read.
+
+Use the node's `did:key` to match entries. `connected` reports a live
+authenticated route (`reach` is `inbound` or `outbound`). Without one,
+`relay` in `reach` means the node lists a relay, with no guarantee of
+delivery. Otherwise `reach` is `none`. A name or `alsoKnownAs` is a claim
+by the signer. Discovery alone establishes neither a Covia venue nor a
+hosted agent, and grants no access. Keep privately saved links separate
+from bootstrap peers, which the venue actively dials. An explicit
+`v/ops/p2p/connect` needs `p2p/manage` on the same resource and lasts
+only until the node stops.
+
 ## User data
 
 Find a user with `engine.getVenueState().users().ensure(did)`, or with
