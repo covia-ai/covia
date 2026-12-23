@@ -438,10 +438,11 @@ Supported forms:
 
 - Omitted — for a **local venue** (a loopback `bindAddress` and no
   `trustedProxies`), `["loopback", "https://app.covia.ai",
-  "https://preview.covia.ai"]`; otherwise `"*"`. Any web page the person
+  "https://preview.covia.ai"]` and the origin of its `baseUrl`, which its own
+  pages have; otherwise `"*"`. Any web page the person
   visits can make their browser call a venue on their own machine, so by
-  default only pages served from that machine and Covia's own apps may read
-  its responses (security#60). Any other hosted page that should reach a local
+  default only pages served from that machine or by the venue itself, and
+  Covia's own apps, may read its responses (security#60). Any other hosted page that should reach a local
   venue must be listed, and a list given replaces the default, e.g.
   `["loopback", "https://app.covia.ai", "https://tools.example"]`.
 - `"*"` — allow every valid HTTP(S) origin. The default for a LAN or public
@@ -492,7 +493,8 @@ CORS stops another site reading responses, but a DNS-rebinding page
 (`attacker.example` re-pointed at `127.0.0.1`) makes same-origin requests that
 CORS never sees. They still carry the attacker's name in `Host`, so the venue
 refuses a request naming a host it does not answer to with **421 Misdirected
-Request**, before any route or CORS header (security#60).
+Request**, before any route or CORS header (security#60). The same holds for
+opening a WebSocket.
 
 ```json
 {
@@ -513,6 +515,10 @@ themselves), its `hostname`, and the host of `baseUrl`, plus the listed
 names. From a trusted proxy (`trustedProxies`) `X-Forwarded-Host` must pass
 too. A refused request is logged with the name it carried, so a missing
 entry shows up in the log.
+
+A venue that binds loopback and is reached through a tunnel is a local venue
+unless it sets `trustedProxies`. Set its `baseUrl` to the tunnel's address, and
+both the tunnel's name and the venue's own pages there are accepted.
 
 ## Browser security headers (`securityHeaders`)
 

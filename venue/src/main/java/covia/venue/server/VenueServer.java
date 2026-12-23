@@ -1207,6 +1207,7 @@ public class VenueServer {
 		// same-origin, so CORS never sees them; only the name they carry
 		// gives them away (security#60).
 		routes.before(ctx -> applyHostPolicy(ctx, hostPolicy));
+		WebSocketPolicy.before(routes, ctx -> applyHostPolicy(ctx, hostPolicy));
 
 		routes.exception(HttpResponseException.class, (e, ctx) -> {
 			// A status a route raised itself, such as BadRequestResponse

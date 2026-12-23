@@ -387,8 +387,8 @@ public class Config {
 	// ========== Server config keys ==========
 
 	/** Key for CORS allowed origins. Accepts a string, vector of strings, or
-	 * {@code false}; default is {@code "loopback"} and {@link #COVIA_APP_ORIGINS}
-	 * for a local venue (loopback bind, no {@code trustedProxies}) and {@code "*"}
+	 * {@code false}; default is {@code "loopback"}, {@link #COVIA_APP_ORIGINS} and
+	 * the origin of {@code baseUrl} for a local venue (loopback bind, no {@code trustedProxies}) and {@code "*"}
 	 * otherwise. The {@code "loopback"} sentinel matches literal
 	 * localhost/127.0.0.1/::1 origins on any port. */
 	public static final AString CORS_ORIGINS = Strings.intern("corsOrigins");
@@ -2274,22 +2274,35 @@ public class Config {
 	 */
 	public boolean allowsSocketOrigin(String origin) {
 		if (getCorsPolicy().allowedOriginHeader(origin) != null) return true;
-		AString base = RT.ensureString(config.get(BASE_URL));
-		if (base == null) return false;
+		String own = ownOrigin();
+		if (own == null) return false;
 		try {
-			URI own = URI.create(base.toString());
-			return ParsedOrigin.parse(own.getScheme() + "://" + own.getRawAuthority(), "baseUrl")
-				.equals(ParsedOrigin.parse(origin, "Origin header"));
+			return ParsedOrigin.parse(own, "baseUrl").equals(ParsedOrigin.parse(origin, "Origin header"));
 		} catch (IllegalArgumentException e) {
 			return false;
+		}
+	}
+
+	/** The origin of the venue's own pages, as its configured {@code baseUrl} names it, or null if none does. */
+	private String ownOrigin() {
+		AString base = RT.ensureString(config.get(BASE_URL));
+		if (base == null) return null;
+		try {
+			URI own = URI.create(base.toString());
+			String origin = own.getScheme() + "://" + own.getRawAuthority();
+			ParsedOrigin.parse(origin, "baseUrl");
+			return origin;
+		} catch (IllegalArgumentException e) {
+			return null;
 		}
 	}
 
 	/**
 	 * Parse {@code corsOrigins}. Supported forms:
 	 * <ul>
-	 *   <li>omitted: {@code "loopback"} and {@link #COVIA_APP_ORIGINS} for a
-	 *       local venue (loopback bind, no {@code trustedProxies}), otherwise
+	 *   <li>omitted: {@code "loopback"}, {@link #COVIA_APP_ORIGINS} and the
+	 *       origin of {@code baseUrl} for a local venue (loopback bind, no
+	 *       {@code trustedProxies}), otherwise
 	 *       {@code "*"} (security#60). A local venue is reachable from any page
 	 *       the person visits, so by default only pages served from their own
 	 *       machine and Covia's own apps may read its responses; any other
@@ -2305,9 +2318,12 @@ public class Config {
 	public CorsPolicy getCorsPolicy() {
 		ACell raw = config.get(CORS_ORIGINS);
 		if (raw == null) {
-			return isLocalVenue()
-				? new CorsPolicy(true, false, true, COVIA_APP_ORIGINS)
-				: new CorsPolicy(true, true, false, List.of());
+			if (!isLocalVenue()) return new CorsPolicy(true, true, false, List.of());
+			ArrayList<String> origins = new ArrayList<>(COVIA_APP_ORIGINS);
+			// A browser sends the Origin of the venue's own page on a POST too
+			String own = ownOrigin();
+			if (own != null) origins.add(own);
+			return new CorsPolicy(true, false, true, origins);
 		}
 		if (CVMBool.FALSE.equals(raw)) return new CorsPolicy(false, false, false, List.of());
 

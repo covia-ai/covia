@@ -585,6 +585,16 @@ public class VenueServerTest {
 		}
 	}
 
+	/** A local venue reached through a tunnel answers the pages it serves there, which send their Origin on a POST. */
+	@Test public void testLocalVenueAllowsItsOwnPagesByDefault() {
+		Config.CorsPolicy policy = new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.BASE_URL, Strings.create("https://My.Tunnel.example/venue"))).getCorsPolicy();
+		assertEquals("https://my.tunnel.example", policy.allowedOriginHeader("https://my.tunnel.example"));
+		assertNull(policy.allowedOriginHeader("http://my.tunnel.example"));
+		assertNull(policy.allowedOriginHeader("https://other.tunnel.example"));
+	}
+
 	/** Host-name rules of the policy, without a server (security#60). */
 	@Test public void testHostPolicy() {
 		assertFalse(new Config(Maps.empty()).getHostPolicy().enforced(),
