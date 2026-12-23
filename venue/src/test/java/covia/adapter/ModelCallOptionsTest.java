@@ -66,7 +66,7 @@ class ModelCallOptionsTest {
 				"{\"context_management\":{\"edits\":[{\"type\":\"compact_20260112\"}]}}")) {
 			var tuning = LangChainAdapter.extractTuning(Maps.of("maxTokens", 100,
 				"providerOptions", JSON.parse(raw)));
-			var error = assertThrows(UnsupportedException.class, () -> LangChainAdapter.buildAnthropicModel(
+			var error = assertThrows(UnsupportedException.class, () -> ProviderModels.anthropic(
 				"key", "https://api.anthropic.com/v1/", "model", Duration.ofSeconds(5), tuning));
 			assertEquals("compaction" + ModelCallOptions.UPSTREAM_REQUIRED, error.getMessage());
 		}
@@ -97,14 +97,14 @@ class ModelCallOptionsTest {
 			 {"role":"assistant","content":"answer"},{"role":"system","content":"update"},
 			 {"role":"user","content":"second"}]
 			"""));
-		var nativeMessages = LangChainAdapter.normaliseNativeSystemMessages(messages, Set.of(1L, 4L), Labels.BRACKET);
+		var nativeMessages = AnthropicProvider.placeNatively(messages, Set.of(1L, 4L), Labels.BRACKET);
 		assertEquals("second", RT.getIn(nativeMessages.messages(), 3L, "content").toString());
 		assertEquals("system", RT.getIn(nativeMessages.messages(), 4L, "role").toString());
 		assertEquals(Set.of(1L, 3L), nativeMessages.cacheMarks());
 		assertEquals("update", RT.getIn(messages, 3L, "content").toString());
 
 		// With no turn of the caller's after it, it takes the portable form in place
-		var lastAfterAnswer = LangChainAdapter.normaliseNativeSystemMessages(messages.subVector(0, 4), Set.of(), Labels.BRACKET)
+		var lastAfterAnswer = AnthropicProvider.placeNatively(messages.subVector(0, 4), Set.of(), Labels.BRACKET)
 			.messages();
 		assertEquals(4, lastAfterAnswer.count());
 		assertEquals("user", RT.getIn(lastAfterAnswer, 3L, "role").toString());
@@ -129,10 +129,10 @@ class ModelCallOptionsTest {
 	void aMarkOnALateSystemMessageStaysWhenItEndsTheRequestInPlace() {
 		AVector<ACell> loop = RT.ensureVector(JSON.parse(SKILL_LOAD_LOOP));
 		assertEquals(Set.of(1L, 5L),
-			LangChainAdapter.normaliseNativeSystemMessages(loop, Set.of(1L, 5L), Labels.BRACKET).cacheMarks());
+			AnthropicProvider.placeNatively(loop, Set.of(1L, 5L), Labels.BRACKET).cacheMarks());
 
 		AVector<ACell> withTurn = loop.conj(JSON.parse("{\"role\":\"user\",\"content\":\"task\"}"));
-		var placed = LangChainAdapter.normaliseNativeSystemMessages(withTurn, Set.of(5L), Labels.BRACKET);
+		var placed = AnthropicProvider.placeNatively(withTurn, Set.of(5L), Labels.BRACKET);
 		assertEquals("task", RT.getIn(placed.messages(), 4L, "content").toString());
 		assertEquals("tool notice", RT.getIn(placed.messages(), 6L, "content").toString());
 		assertEquals(Set.of(3L), placed.cacheMarks());
@@ -140,7 +140,7 @@ class ModelCallOptionsTest {
 		// Not at the end: the mark goes to the message before the system messages
 		AVector<ACell> answered = loop.conj(JSON.parse("{\"role\":\"assistant\",\"content\":\"answer\"}"));
 		assertEquals(Set.of(3L),
-			LangChainAdapter.normaliseNativeSystemMessages(answered, Set.of(5L), Labels.BRACKET).cacheMarks());
+			AnthropicProvider.placeNatively(answered, Set.of(5L), Labels.BRACKET).cacheMarks());
 	}
 
 	/**
@@ -171,11 +171,11 @@ class ModelCallOptionsTest {
 				{"maxTokens":1024,"modelOptions":{"cacheTtl":"5m","nativeSystemMessages":true}}
 				""");
 			var tuning = LangChainAdapter.extractTuning(input);
-			var model = LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
+			var model = ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
 			AVector<ACell> tools = RT.ensureVector(JSON.parse("[{\"name\":\"lookup\",\"description\":\"Look up data\"}]"));
 			AVector<ACell> loop = RT.ensureVector(JSON.parse(SKILL_LOAD_LOOP));
 
-			var ending = LangChainAdapter.normaliseNativeSystemMessages(loop, Set.of(1L, 5L), Labels.BRACKET);
+			var ending = AnthropicProvider.placeNatively(loop, Set.of(1L, 5L), Labels.BRACKET);
 			LangChainAdapter.callModel("anthropic", "claude-sonnet-5-5", model, ending.messages(), tools, null,
 				ending.cacheMarks());
 			ACell wire = request.get();
@@ -361,7 +361,7 @@ class ModelCallOptionsTest {
 				 "providerOptions":{"output_config":{"effort":"low"}}}
 				""");
 			var tuning = LangChainAdapter.extractTuning(input);
-			var model = LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
+			var model = ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
 			AVector<ACell> canonical = RT.ensureVector(JSON.parse("""
 				[{"role":"system","content":"head"},{"role":"user","content":"question"},
 				 {"role":"system","content":"late instruction"}]
@@ -394,7 +394,7 @@ class ModelCallOptionsTest {
 					"modelOptions", Maps.of("automaticCaching", true, "cacheTtl", "1h"));
 				var automatic = LangChainAdapter.extractTuning(automaticInput);
 				assertTrue(LangChainAdapter.cacheMarksOf(automaticInput, automatic).isEmpty());
-				LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), automatic)
+				ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), automatic)
 					.chat(ChatRequest.builder().messages(LangChainAdapter.toChatMessages(canonical,
 						LangChainAdapter.cacheMarksOf(automaticInput, automatic))).toolSpecifications(tool).build());
 				if (cache) assertEquals("1h", RT.getIn(request.get(), "cache_control", "ttl").toString());
@@ -446,7 +446,7 @@ class ModelCallOptionsTest {
 						case "enabled" -> "claude-haiku-4-5";
 						default -> "claude-sonnet-5-5";
 					};
-					LangChainAdapter.buildAnthropicModel("key", url, model, Duration.ofSeconds(5),
+					ProviderModels.anthropic("key", url, model, Duration.ofSeconds(5),
 						LangChainAdapter.extractTuning(input, profile)).chat(ChatRequest.builder().messages(messages).build());
 					ACell thinking = RT.getIn(request.get(), "thinking");
 					assertEquals(type, RT.getIn(thinking, "type").toString());
@@ -470,7 +470,7 @@ class ModelCallOptionsTest {
 				"providerOptions", Maps.of("thinking", explicitThinking));
 			ACell input = AbstractLLMAdapter.buildL3Input(configured,
 				convex.core.data.Vectors.of(Maps.of("role", "user", "content", "question")), null);
-			LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5),
+			ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5),
 				LangChainAdapter.extractTuning(input, profile)).chat(ChatRequest.builder().messages(messages).build());
 			assertEquals(explicitThinking, RT.getIn(request.get(), "thinking"));
 			assertTrue(beta.get().contains(ModelCallOptions.BINDING_BETA));

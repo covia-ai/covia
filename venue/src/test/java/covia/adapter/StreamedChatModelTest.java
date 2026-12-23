@@ -153,12 +153,12 @@ public class StreamedChatModelTest {
 	private static final AVector<ACell> HELLO = Vectors.of(Maps.of("role", "user", "content", "hello"));
 
 	private static StreamedChatModel anthropic(Provider provider) {
-		return LangChainAdapter.buildAnthropicModel("key", provider.url("/v1/"), "claude", Duration.ofSeconds(5),
+		return ProviderModels.anthropic("key", provider.url("/v1/"), "claude", Duration.ofSeconds(5),
 			LangChainAdapter.extractTuning(JSON.parse("{\"maxTokens\":100}")));
 	}
 
 	private static StreamedChatModel openAi(Provider provider) {
-		return LangChainAdapter.buildOpenAiModel("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
+		return ProviderModels.openAi("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
 			LangChainAdapter.ModelTuning.NONE);
 	}
 
@@ -241,7 +241,7 @@ public class StreamedChatModelTest {
 	}
 
 	private static StreamedChatModel ollama(Provider provider) {
-		return LangChainAdapter.buildOllamaModel(provider.url(""), "q", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
+		return ProviderModels.ollama(provider.url(""), "q", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
 	}
 
 	/** An endpoint that knows no streaming answers with the whole document, which is read as it is, without asking again. */
@@ -294,7 +294,7 @@ public class StreamedChatModelTest {
 				}
 			})) {
 				asked = provider.requests;
-				StreamedChatModel chat = LangChainAdapter.buildOpenAiModel("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
+				StreamedChatModel chat = ProviderModels.openAi("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
 					LangChainAdapter.extractTuning(JSON.parse("{\"temperature\":0.5,\"providerOptions\":{\"seed\":7}}")));
 				if (param.equals("messages")) {
 					assertInstanceOf(ResponseException.class, failure("openai", "gpt", chat));
