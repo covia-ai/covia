@@ -445,6 +445,21 @@ public class SkillsTest {
 	}
 
 	@Test
+	public void testSharedNamesListsDifferentSkillsInOrder() {
+		write("w/sn1/dup", Maps.of(Fields.DESCRIPTION, Strings.create("First")));
+		write("w/sn1/copy", Maps.of(Fields.DESCRIPTION, Strings.create("The same skill twice")));
+		write("w/sn2/dup", Maps.of(Fields.DESCRIPTION, Strings.create("Second")));
+		write("w/sn2/copy", Maps.of(Fields.DESCRIPTION, Strings.create("The same skill twice")));
+		write("w/sn3/dup", Maps.of(Fields.DESCRIPTION, Strings.create("Third")));
+
+		assertEquals(List.of(new Skills.SharedName("dup", List.of(
+				Strings.create("w/sn3/dup"), Strings.create("w/sn1/dup"), Strings.create("w/sn2/dup")))),
+			Skills.sharedNames(engine, ctx, new Skills.SkillSources(
+				Vectors.of(Strings.create("w/sn3/dup")),
+				Vectors.of(Strings.create("w/sn1"), Strings.create("w/sn2")))));
+	}
+
+	@Test
 	public void testAbsentSourceSkippedQuietly() {
 		Skills.SkillSources missing =
 			Skills.SkillSources.ofSkillsets(Vectors.of(Strings.create("w/no-such-dir")));

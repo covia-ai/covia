@@ -1352,6 +1352,43 @@ public class AgentAdapterTest {
 		assertFalse(warnings.toString().contains("load skill"), warnings.toString());
 	}
 
+	/** Skills may share a name; whoever sets the agent up is told, on create and on update (#806). */
+	@Test
+	public void testCreateAndUpdateWarnOfSkillsSharingAName() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		for (String path : new String[] {"w/shared-a/report", "w/shared-b/report", "w/shared-b/other"}) {
+			engine.jobs().invokeInternal("v/ops/covia/write", Maps.of("path", path,
+				"value", Maps.of(Fields.DESCRIPTION, "Skill at " + path)), ctx).get(5, java.util.concurrent.TimeUnit.SECONDS);
+		}
+		String warning = AgentAdapter.SHARED_SKILL_NAMES + "report (w/shared-a/report, w/shared-b/report)";
+		AMap<AString, ACell> config = Maps.of(
+			"operation", "v/ops/llmagent/chat",
+			"llmOperation", "v/ops/langchain/openai",
+			"model", "gpt-5.4-mini");
+
+		ACell both = Vectors.of(Strings.create("w/shared-a"), Strings.create("w/shared-b"));
+		ACell created = engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, config.assoc(Strings.create("skillsets"), both)), ctx).awaitResult(5000);
+		assertTrue(strings(RT.getIn(created, Fields.WARNINGS)).contains(warning), created.toString());
+
+		ACell one = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, Maps.of("skillsets", Vectors.of(Strings.create("w/shared-a")))), ctx).awaitResult(5000);
+		assertNull(RT.getIn(one, Fields.WARNINGS), "one skill has the name now: " + one);
+
+		// A pinned load that adds the second skillset counts as part of the setup.
+		ACell pinned = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, Maps.of("loads", Maps.of("w/shared-note",
+				Maps.of("skillsets", Vectors.of(Strings.create("w/shared-b")))))), ctx).awaitResult(5000);
+		assertTrue(strings(RT.getIn(pinned, Fields.WARNINGS)).contains(warning), pinned.toString());
+	}
+
+	private static java.util.List<String> strings(ACell values) {
+		java.util.List<String> out = new java.util.ArrayList<>();
+		AVector<ACell> vector = RT.ensureVector(values);
+		for (long i = 0; vector != null && i < vector.count(); i++) out.add(vector.get(i).toString());
+		return out;
+	}
+
 	/**
 	 * A venue source that does not resolve IS reported: these advisories are
 	 * read by agents, and a v/ path is published at boot or by a module, so one

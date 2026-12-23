@@ -41,6 +41,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
 - Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
+- `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
 
 ### Changed
 

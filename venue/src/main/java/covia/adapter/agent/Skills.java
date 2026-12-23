@@ -199,6 +199,12 @@ public final class Skills {
 	 */
 	public static List<SkillIndexEntry> listSkills(Engine engine, RequestContext ctx,
 			SkillSources sources) {
+		return listSkills(engine, ctx, sources, null);
+	}
+
+	/** As above, also adding to {@code hidden} (when non-null) each skill left out because its name was taken. */
+	private static List<SkillIndexEntry> listSkills(Engine engine, RequestContext ctx,
+			SkillSources sources, List<SkillIndexEntry> hidden) {
 		List<SkillIndexEntry> out = new ArrayList<>();
 		if (sources == null) return out;
 		Set<String> seen = new HashSet<>();
@@ -210,13 +216,13 @@ public final class Skills {
 				if (isContentRef(source.toString())) {
 					// A SKILL.md behind a content provider: the provider pins
 					// the read and the file's frontmatter is the metadata.
-					addEntry(out, seen, describe(engine, ctx, source, source, source));
+					addEntry(out, seen, hidden, describe(engine, ctx, source, source, source));
 					continue;
 				}
 				requireRead(engine, ctx, source);
 				ACell value = engine.resolvePathUnchecked(source, ctx);
 				if (value == null) continue;                          // absent → skip quietly
-				addEntry(out, seen, describe(engine, ctx, source, value, source));
+				addEntry(out, seen, hidden, describe(engine, ctx, source, value, source));
 			} catch (RuntimeException e) {
 				out.add(new SkillIndexEntry(null, null, source, rootMessage(e), null));
 			}
@@ -253,11 +259,36 @@ public final class Skills {
 							null));
 						continue;
 					}
-					addEntry(out, seen, describe(engine, ctx, path, member, path));
+					addEntry(out, seen, hidden, describe(engine, ctx, path, member, path));
 				}
 			} catch (RuntimeException e) {
 				out.add(new SkillIndexEntry(null, null, source, rootMessage(e), null));
 			}
+		}
+		return out;
+	}
+
+	/** A name that different skills share; loading it by name uses the first of {@code paths}. */
+	public record SharedName(String name, List<AString> paths) {}
+
+	/**
+	 * The names in {@code sources} that stand for more than one skill. It is
+	 * allowed, and the first in source order is the one a name loads. The same
+	 * content at two addresses is one skill, and a broken skill, which the index
+	 * shows as invalid, is not counted.
+	 */
+	public static List<SharedName> sharedNames(Engine engine, RequestContext ctx, SkillSources sources) {
+		List<SkillIndexEntry> hidden = new ArrayList<>();
+		List<SkillIndexEntry> listed = listSkills(engine, ctx, sources, hidden);
+		List<SharedName> out = new ArrayList<>();
+		for (SkillIndexEntry first : listed) {
+			if (first.id() == null) continue;
+			Set<convex.core.data.Hash> ids = new HashSet<>(Set.of(first.id()));
+			List<AString> paths = new ArrayList<>(List.of(first.path()));
+			for (SkillIndexEntry other : hidden) {
+				if (first.name().equals(other.name()) && other.id() != null && ids.add(other.id())) paths.add(other.path());
+			}
+			if (paths.size() > 1) out.add(new SharedName(first.name(), List.copyOf(paths)));
 		}
 		return out;
 	}
@@ -371,8 +402,12 @@ public final class Skills {
 	}
 
 	/** First-wins dedup by name; source-error entries always pass through. */
-	private static void addEntry(List<SkillIndexEntry> out, Set<String> seen, SkillIndexEntry entry) {
-		if (entry.name() != null && !seen.add(entry.name())) return;
+	private static void addEntry(List<SkillIndexEntry> out, Set<String> seen, List<SkillIndexEntry> hidden,
+			SkillIndexEntry entry) {
+		if (entry.name() != null && !seen.add(entry.name())) {
+			if (hidden != null) hidden.add(entry);
+			return;
+		}
 		out.add(entry);
 	}
 
