@@ -142,6 +142,18 @@ public final class Provenance {
 	}
 
 	/**
+	 * Whether {@code route} is that of a request its principal made itself,
+	 * which nothing carried here: one record, a direct start or a sign-in. A
+	 * route with any further record, or none, or one that cannot be read, is
+	 * not.
+	 */
+	public static boolean isUncarried(AVector<ACell> route) {
+		if (route == null || route.count() != 1) return false;
+		AMap<AString, ACell> start = RT.ensureMap(route.get(0));
+		return start != null && (isDirect(start) || RequestContext.SIGN_IN.equals(start.get(Fields.VIA)));
+	}
+
+	/**
 	 * Whether {@code record} is a direct start ({@link RequestContext#directRecord}),
 	 * which names no adapter. A route stored before in-process requests were
 	 * marked direct shows one as the sign-in it was written as then, with no

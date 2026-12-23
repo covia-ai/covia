@@ -773,6 +773,19 @@ public class RequestContext {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
+	/**
+	 * The input of the invocation this request is making, which a gate rules
+	 * on; null outside an invocation and within a gate's own evaluation.
+	 */
+	ACell getInvocationInput() {
+		return invocationInput;
+	}
+
+	/** Whether every gate counts as passing for now ({@link #withGatesPending}). */
+	boolean gatesPending() {
+		return gate == GATES_PENDING;
+	}
+
 	/** A gate evaluator that runs no gate and counts each as passing ({@link #withGatesPending}). */
 	private static final CapabilityGate GATES_PENDING = (gateOp, use) -> null;
 

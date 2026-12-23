@@ -1,0 +1,23 @@
+{
+	"name": "Rule Delete",
+	"description": "Deletes a rule in your namespace: uses of its resource need satisfy it no longer. Needs rule/manage on x/rule/<name>, from you in person and through no access token.",
+	"dateCreated": "2026-12-23T00:00:00Z",
+	"operation": {
+		"adapter": "rule:delete",
+		"readOnly": false,
+		"input": {
+			"type": "object",
+			"properties": {
+				"name": { "type": "string", "description": "The rule's name" }
+			},
+			"required": ["name"]
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"name": { "type": "string" },
+				"deleted": { "type": "boolean" }
+			}
+		}
+	}
+}

@@ -163,6 +163,23 @@ public final class Cap extends ALatticeComponent<AMap<AString, ACell>>
 		return resourceCovered && Capability.abilityCovers(can(), ability);
 	}
 
+	/**
+	 * Whether a use of {@code ability} on {@code resource} touches what it
+	 * names, both in the form its {@code with} is in: it covers the use
+	 * ({@link #covers}), or the use reaches over what it names, on a resource
+	 * that contains its own or with an ability that includes its own. A rule
+	 * applies to every use that touches it (RULES.md), so that acting on what
+	 * contains a resource does not go around a rule on it.
+	 */
+	public boolean touches(AString resource, AString ability) {
+		AString with = with();
+		AString can = can();
+		if (can == null || resource == null || ability == null) return false;
+		boolean resourceTouched = (with == null || with.count() == 0)
+			|| Capability.resourceCovers(with, resource) || Capability.resourceCovers(resource, with);
+		return resourceTouched && (Capability.abilityCovers(can, ability) || Capability.abilityCovers(ability, can));
+	}
+
 	/** Null when its url caveat, if any, covers {@code destination}; otherwise why not. */
 	public String urlDenial(AString destination) {
 		AString url = url();

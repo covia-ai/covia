@@ -347,6 +347,8 @@ public class CallableAdapter extends AAdapter {
 			if (!gated(ctx, callable)) throw hidden.get();
 			String refused = engine.jobs().evaluateCallableGate(callable.gate(), resource, input, ctx, call);
 			if (refused != null) throw new AuthException(GATE_REFUSED.formatted(resource, refused));
+			// Its gate admits the call; a rule on the callable still binds it
+			engine.requireRules(ctx, resource, Abilities.CALLABLE_CALL, null);
 		}
 		AString target = callable.operation();
 		Operation operation = engine.jobs().resolveOperation(target, engine.context(callable.owner(), callable.issuer()));

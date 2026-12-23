@@ -1,0 +1,38 @@
+{
+	"name": "Rule Create",
+	"description": "Places a rule on a resource of your own: whoever does can to with must satisfy the rule's caveats, whatever grant let the request in: your agents and access tokens are bound, you acting directly are not. A rule never grants anything. It applies to uses of the resource, of anything beneath it and of anything that contains it. Needs rule/manage on x/rule/<name>, from you in person and through no access token.",
+	"dateCreated": "2026-12-23T00:00:00Z",
+	"operation": {
+		"adapter": "rule:create",
+		"readOnly": false,
+		"input": {
+			"type": "object",
+			"properties": {
+				"name": { "type": "string", "description": "The rule's name, unique in your namespace: [a-z0-9-]{1,64}" },
+				"with": { "type": "string", "description": "The resource the rule is on, such as w/ledger or x/token. A bare path is in your namespace; left out, the rule is on your whole account." },
+				"can": { "type": "string", "description": "The ability the rule covers, such as crud/delete; it covers its sub-abilities" },
+				"nb": {
+					"type": "object",
+					"description": "What a use must satisfy, at least one of gate and url",
+					"properties": {
+						"gate": { "type": "string", "description": "An operation that decides each use, told the use and the request making it (UCAN.md, The gate's input) and run with your authority; the use proceeds only if it succeeds. A bare path is in your namespace; name a/<hash> to pin one definition." },
+						"url": { "type": "string", "description": "A URL prefix the use's destination must fall under" }
+					}
+				},
+				"description": { "type": "string", "description": "What the rule is for" }
+			},
+			"required": ["name", "can", "nb"]
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"name": { "type": "string" },
+				"with": { "type": "string" },
+				"can": { "type": "string" },
+				"nb": { "type": "object" },
+				"description": { "type": "string" },
+				"created": { "type": "integer" }
+			}
+		}
+	}
+}

@@ -72,6 +72,8 @@ import covia.adapter.LangChainAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.callable.Callable;
 import covia.adapter.callable.CallableAdapter;
+import covia.adapter.rule.RuleAdapter;
+import covia.exception.RuleRefusedException;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
 import covia.adapter.token.TokenAdapter;
@@ -110,6 +112,7 @@ import covia.grid.auth.VenueAuth;
 import covia.grid.client.VenueHTTP;
 import covia.lattice.Cap;
 import covia.lattice.CapabilityChecker;
+import covia.lattice.CapabilityGate;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
 import covia.lattice.Namespace;
@@ -1231,6 +1234,7 @@ public class Engine {
 			new Orchestrator(),
 			new TokenAdapter(),
 			new CallableAdapter(),
+			new RuleAdapter(),
 			new MCPAdapter(),
 			new LangChainAdapter(),
 			new CoviaAdapter(),
@@ -4891,13 +4895,20 @@ public class Engine {
 	 *  (a secret into an outbound request): a grant's {@code nb.url} caveat must
 	 *  cover it. */
 	public AString requireLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
+		AString owner = grantedLocalAccess(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+		return owner;
+	}
+
+	/** {@link #requireLocalAccess} before the rules on the resource are asked. */
+	private AString grantedLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
 			requireStanding(ctx);
-			return requireLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
+			return grantedLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
 		}
 		if (ownedByCaller(ctx, resource) || (ctx != null && controlsAgentAt(ctx, resource))) {
-			requireAuthority(ctx, resource, ability, destination);   // own namespace → scope seam
+			requireGrants(ctx, resource, ability, destination);      // own namespace → scope seam
 			AString owner = ownerOf(resource);
 			return (owner != null) ? owner : (ctx != null) ? ctx.getUserDID() : null;
 		}
@@ -5067,16 +5078,24 @@ public class Engine {
 	}
 
 	/**
-	 * {@code check} with {@code asset/read}, else with {@code crud/read}: either
-	 * ability over a hash is enough to read the asset's metadata. Reports the
-	 * refusal of the expected ability.
+	 * {@code check} with {@code asset/read}, else with {@code crud/read}: a
+	 * grant of either ability over a hash is enough to read the asset's
+	 * metadata. Reports the lack of the expected ability.
+	 *
+	 * <p>The second ability stands in for a missing grant only: a rule's
+	 * refusal is final, and each check asks the rules on both abilities
+	 * ({@link #ruleAbilities}).</p>
 	 */
 	private static <T> T assetRead(java.util.function.Function<AString, T> check) {
 		try {
 			return check.apply(Abilities.ASSET_READ);
+		} catch (RuleRefusedException refused) {
+			throw refused;
 		} catch (covia.exception.AuthException denied) {
 			try {
 				return check.apply(Capability.CRUD_READ);
+			} catch (RuleRefusedException refused) {
+				throw refused;
 			} catch (covia.exception.AuthException alsoDenied) {
 				throw denied;
 			}
@@ -5803,6 +5822,129 @@ public class Engine {
 		}, RT.ensureString(token.get(Fields.OWNER)));
 	}
 
+	// ========== Rules (RULES.md) ==========
+
+	/**
+	 * Why a rule on {@code resource} refuses this use, or null when the use
+	 * satisfies every rule that applies. The rules are those the resource's
+	 * owner has placed on its account's resources, asked of every request but
+	 * the owner's own direct one ({@link #actsDirectlyAs}), once its grants
+	 * and what narrows it allow the use: a rule never authorises.
+	 *
+	 * <p>A rule's gate is told the use and the request
+	 * ({@link #requestFacts}) and runs with the owner's authority. Within a
+	 * gate's own evaluation none can run, so a gated rule refuses there; a
+	 * question asked before the invocation's input exists
+	 * ({@link #authorityMayCover}) counts each as passing.</p>
+	 *
+	 * @param resource the resource the use is on, as {@code ctx} names it
+	 */
+	public String ruleDenial(RequestContext ctx, AString resource, AString ability, AString destination) {
+		if (ctx == null || resource == null || ability == null) return null;
+		if (!(getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter)) return null;
+		AString named = ruleResource(resource, ctx.getUserDID());
+		AString owner = ownerOf(named);
+		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
+		AVector<ACell> rules = adapter.rules(owner);
+		if (rules.isEmpty()) return null;
+		CapabilityGate gate = ctx.gatesPending() ? (gateOp, use) -> null
+			: ctx.isGateEvaluation() ? null
+			: (gateOp, use) -> jobs().evaluateRuleGate(gateOp, use, ctx, owner);
+		return CapabilityChecker.ruleDenial(rules, named, ruleAbilities(named, owner, ability), owner,
+			new CapabilityGate.Use(ctx.getOp(), ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
+	}
+
+	/**
+	 * The abilities whose rules a use of {@code ability} on {@code named}
+	 * must satisfy: its own and, where it reads {@code owner}'s assets, the
+	 * other ability that reads them. An asset's metadata is read with
+	 * {@code asset/read} or {@code crud/read}, so a rule on either binds both:
+	 * a data read of the assets or of what contains them is a read of an
+	 * asset, and a read of an asset is a data read there.
+	 */
+	private static List<AString> ruleAbilities(AString named, AString owner, AString ability) {
+		AString assets = Strings.create(owner + "/" + Namespace.A);
+		boolean within = Capability.resourceCovers(assets, named);
+		if ((within || Capability.resourceCovers(named, assets)) && Capability.abilityCovers(ability, Capability.CRUD_READ)) {
+			return List.of(ability, Abilities.ASSET_READ);
+		}
+		if (within && Capability.abilityCovers(ability, Abilities.ASSET_READ)) return List.of(ability, Capability.CRUD_READ);
+		return List.of(ability);
+	}
+
+	/**
+	 * Whether {@code ctx} is {@code owner} acting directly as themselves: in
+	 * person ({@link #inPersonDenial}), with nothing narrowing their
+	 * authority, and carried by nothing, its route being its own start alone
+	 * ({@link Provenance#isUncarried}). Such a request is not bound by the
+	 * rules its owner has set (RULES.md). One that came through an access
+	 * token, a callable's call, a schedule or any other carrier is, whatever
+	 * the context it runs in holds, and so is one under caps.
+	 */
+	public boolean actsDirectlyAs(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
+			&& inPersonDenial(ctx) == null && !ctx.isNarrowed() && ctx.getCaps() == null
+			&& Provenance.isUncarried(ctx.getRoute());
+	}
+
+	/**
+	 * {@code resource} as rules name it (RULES.md, "one name for rules"): one name
+	 * for each thing, in its account. An asset is {@code <owner>/a/<hash>}
+	 * however it was referred to, a bare hash included. What an agent holds
+	 * under its own DID lies beneath its place in its owner's account,
+	 * {@code <owner>/g/<agentId>/…}, so a rule on the account or on the agent
+	 * covers it. A use that names no resource is of the account. Anything
+	 * else is its path in {@code namespace} or under the DID it names.
+	 *
+	 * @param namespace the account a bare {@code resource} is in
+	 * @return the resource, or as given when it is in no account, as the
+	 *         venue's {@code v/} view and a scheme reference are
+	 */
+	public static AString ruleResource(AString resource, AString namespace) {
+		if (resource == null) return null;
+		AString holder = ownerOf(resource);
+		if (holder == null) holder = namespace;
+		if (holder == null) return resource;
+		AString account = covia.grid.Principals.isAgentDID(holder) ? covia.grid.Principals.userOf(holder) : holder;
+		Hash asset = AssetAdapter.parseAssetId(resource);
+		if (asset != null && account.equals(holder)) {
+			return Strings.create(account + "/" + Namespace.A + "/" + asset.toHexString());
+		}
+		String bare = CapabilityChecker.canonicalResource(resource.toString(), null);
+		if (bare.equals("v") || bare.startsWith("v/") || CapabilityChecker.isScheme(bare)) return resource;
+		// A use that names no resource is of the account itself
+		String named = bare.isEmpty() ? holder.toString() : CapabilityChecker.canonicalResource(resource.toString(), holder);
+		if (account.equals(holder)) return named.equals(resource.toString()) ? resource : Strings.create(named);
+		return Strings.create(account + "/" + Namespace.G + "/" + covia.grid.Principals.agentIdOf(holder)
+			+ named.substring(holder.toString().length()));
+	}
+
+	/**
+	 * Refuses a use that a rule on its resource refuses ({@link #ruleDenial}).
+	 * {@link #requireAuthority} and {@link #requireLocalAccess} ask this
+	 * themselves; an adapter that admits a use some other way, as a callable's
+	 * gate does, asks it once the use is admitted.
+	 *
+	 * @throws RuleRefusedException when a rule refuses it
+	 */
+	public void requireRules(RequestContext ctx, AString resource, AString ability, AString destination) {
+		String refused = ruleDenial(ctx, resource, ability, destination);
+		if (refused != null) {
+			throw new RuleRefusedException(refused, ruleResource(resource, ctx.getUserDID()), ability, ctx.getAuthorityDID());
+		}
+	}
+
+	/**
+	 * Requires a grant that names {@code ability} on {@code resource}, even
+	 * from a request whose scope is unrestricted
+	 * ({@link RequestContext#requireExplicitCapability}), and that the use
+	 * satisfies the rules on the resource.
+	 */
+	public void requireExplicitAuthority(RequestContext ctx, AString resource, AString ability) {
+		ctx.requireExplicitCapability(resource, ability);
+		requireRules(ctx, resource, ability, null);
+	}
+
 	// ========== Callables (CALLABLES.md) ==========
 
 	/** The callable {@code reference} names, while it stands; otherwise null, as while the callable adapter is not running. */
@@ -5993,7 +6135,10 @@ public class Engine {
 	 * not. No caller need classify a resource before asking.</li>
 	 * </ul>
 	 *
-	 * <p>Grants are additive: nothing subtracts.</p>
+	 * <p>Grants are additive: nothing subtracts. A use they cover must also
+	 * satisfy the rules its resource's owner has placed on it
+	 * ({@link #ruleDenial}), which bind every request but that owner's own
+	 * direct one and grant nothing.</p>
 	 */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability) {
 		return authorityCovers(ctx, resource, ability, null);
@@ -6014,9 +6159,18 @@ public class Engine {
 	/** As above for a use that sends a value to {@code destination}: a grant's
 	 *  {@code nb.url} caveat must cover it. */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability, AString destination) {
+		return grantsCover(ctx, resource, ability, destination)
+			&& ruleDenial(ctx, resource, ability, destination) == null;
+	}
+
+	/**
+	 * What {@link #authorityCovers} asks before the rules on the resource: do
+	 * the request's grants, as what narrows it leaves them, cover the use?
+	 */
+	private boolean grantsCover(RequestContext ctx, AString resource, AString ability, AString destination) {
 		if (ctx == null) return false;
 		RequestContext frame = authorityFrame(ctx);
-		if (frame != ctx) return authorityCovers(frame, ctx.inNamespace(resource), ability, destination);
+		if (frame != ctx) return grantsCover(frame, ctx.inNamespace(resource), ability, destination);
 		if (isAnothers(ctx, resource)) return crossUserAllows(ctx, resource, ability, destination) && narrowingsCover(ctx, resource, ability, destination);
 		return scopeOrHeldCovers(ctx, resource, ability, destination);
 	}
@@ -6066,13 +6220,19 @@ public class Engine {
 
 	/** As above for a use that sends a value to {@code destination}. */
 	public void requireAuthority(RequestContext ctx, AString resource, AString ability, AString destination) {
+		requireGrants(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+	}
+
+	/** Throwing form of {@link #grantsCover}. */
+	private void requireGrants(RequestContext ctx, AString resource, AString ability, AString destination) {
 		requireStanding(ctx);
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
-			requireAuthority(frame, ctx.inNamespace(resource), ability, destination);
+			requireGrants(frame, ctx.inNamespace(resource), ability, destination);
 			return;
 		}
-		if (authorityCovers(ctx, resource, ability, destination)) return;
+		if (grantsCover(ctx, resource, ability, destination)) return;
 		if (ctx != null && isAnothers(ctx, resource)) throw anothersDenial(ctx, resource, ability);
 		throw scopeDenial(ctx, resource, ability, destination);
 	}

@@ -977,6 +977,19 @@ public class JobManager {
 	}
 
 	/**
+	 * Evaluates a rule's gate (RULES.md): as a capability gate, with the same
+	 * input, outcome and limits, but run with the authority of {@code owner},
+	 * whose rule it is, as a Convex trust monitor runs as its actor, so it can
+	 * consult the owner's private records.
+	 *
+	 * @param request the request making the use the rule is on
+	 * @return null when the gate passes, else why not
+	 */
+	String evaluateRuleGate(AString gateOp, CapabilityGate.Use use, RequestContext request, AString owner) {
+		return runGate(gateOp, gateInput(use, request), engine.context(owner).asGateEvaluation(gateOp));
+	}
+
+	/**
 	 * A gate's input (UCAN.md §3.3, "Capability gates"): the operation being
 	 * authorised, its input and the principal that acted, the resource and
 	 * ability the check is on, where the use sends a value when it sends one,

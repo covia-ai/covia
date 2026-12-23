@@ -1774,7 +1774,7 @@ public final class Skills {
 					ResolvedSkill byRef = null;
 					try {
 						if (!isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
-							ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+							engine.requireExplicitAuthority(ctx, ref, Abilities.SKILL_LOAD);
 						}
 						byRef = resolveRef(engine, ctx, ref);
 					} catch (RuntimeException ignored) {
@@ -1792,7 +1792,7 @@ public final class Skills {
 			}
 		} else if (ref != null) {
 			if (!isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
-				ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+				engine.requireExplicitAuthority(ctx, ref, Abilities.SKILL_LOAD);
 			}
 			skill = resolveRef(engine, ctx, ref);
 		} else {
