@@ -2,6 +2,7 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -23,12 +24,15 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.core.store.MemoryStore;
+import convex.node.NodeConfig;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
+import covia.exception.InvalidInputException;
 import covia.exception.UnavailableException;
 import covia.test.IntegrationTest;
 import covia.utils.NearestNames;
@@ -66,6 +70,11 @@ public class P2PAdapterTest {
 
 	private static ACell peers(Engine engine) throws Exception {
 		return engine.jobs().runOperation(PEERS, Maps.empty(), engine.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+	}
+
+	private static AMap<AString, ACell> seed(Engine engine) throws Exception {
+		ACell self = RT.getIn(peers(engine), P2PAdapter.K_SELF);
+		return Maps.of("did", RT.getIn(self, Fields.DID), "address", RT.getIn(self, P2PAdapter.K_TRANSPORTS, 0));
 	}
 
 	@SuppressWarnings("unchecked")
@@ -200,6 +209,11 @@ public class P2PAdapterTest {
 			assertEquals(jobs, engine.jobs().getJobs(venue).count(), "p2p/peers is read-only");
 			assertEquals(CVMBool.TRUE, RT.getIn(joined, P2PAdapter.K_JOINED));
 			assertEquals(CVMBool.TRUE, RT.getIn(joined, P2PAdapter.K_SELF, P2PAdapter.K_RELAY));
+			ACell invalid = Maps.of("did", UCAN.toDIDKey(AKeyPair.generate().getAccountKey()), "address", "localhost:65536");
+			assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("peers", Vectors.of(invalid)), true));
+			ExecutionException refused = assertThrows(ExecutionException.class, () -> engine.jobs()
+				.invokeInternal(CONNECT, invalid, venue).get(WAIT_MS, TimeUnit.MILLISECONDS));
+			assertInstanceOf(InvalidInputException.class, refused.getCause());
 			assertEquals(UCAN.toDIDKey(engine.getAccountKey()), RT.getIn(joined, P2PAdapter.K_SELF, Fields.DID));
 			assertEquals(0, RT.ensureVector(RT.getIn(joined, P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS)).count(),
 				"without a port the node only dials out");
@@ -279,6 +293,97 @@ public class P2PAdapterTest {
 		}
 	}
 
+	/** Only host settings and the venue key survive. One lost seed leaves the other route usable. */
+	@Test
+	@IntegrationTest
+	public void restartAndLoseOneSeed() throws Exception {
+		Engine first = joined("First hub", true);
+		Engine second = null;
+		Engine home = null;
+		try {
+			second = joined("Second hub", true);
+			var one = seed(first);
+			var two = seed(second);
+			AString did1 = RT.ensureString(one.get(Fields.DID));
+			AString did2 = RT.ensureString(two.get(Fields.DID));
+			var settings = Maps.of("join", true, "peers", Vectors.of(one, two), "pollMs", 50);
+			var venue = TestEngine.restartable(Maps.of(Config.ADAPTERS, Maps.of("p2p", settings)));
+			AString self = UCAN.toDIDKey(venue.key().getAccountKey());
+			for (int run = 0; run < 3; run++) {
+				home = venue.start();
+				Engine.addDemoAssets(home);
+				Engine current = home;
+				TestSignal changed = new TestSignal();
+				try (var sub = current.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+					if (run < 2) changed.await("both bootstrap routes", () -> connected(current, did1) && connected(current, did2));
+					assertEquals(self, RT.getIn(peers(current), P2PAdapter.K_SELF, Fields.DID));
+					if (run == 1) first.disableAdapter("p2p");
+					if (run >= 1) {
+						changed.await("one surviving route", () -> !connected(current, did1) && connected(current, did2));
+					}
+				}
+				home.close();
+				home = null;
+			}
+			home = venue.start(Maps.of(Config.ADAPTERS, Maps.of("p2p", Maps.of("join", true))));
+			Engine.addDemoAssets(home);
+			assertEquals(Vectors.empty(), RT.getIn(peers(home), P2PAdapter.K_PEERS));
+		} finally {
+			if (home != null) home.close();
+			if (second != null) second.close();
+			first.close();
+		}
+	}
+
+	/** A plain Convex node publishes a name through a hub, then replaces it with an unnamed identity. */
+	@Test
+	@IntegrationTest
+	public void discoverNonCoviaNodeAndObserveIdentityReplacement() throws Exception {
+		Engine hub = joined("Hub", true);
+		Engine home = null;
+		var key = AKeyPair.generate();
+		var store = new MemoryStore();
+		var leaf = P2PNode.create(store, NodeConfig.port(-1), key, P2PLattice.ROOT)
+			.pointsOfPresence(hub.getAccountKey());
+		try (store; var host = leaf.getNodeServer().getHost(); leaf) {
+			home = joined("Home", false);
+			var target = seed(hub);
+			home.jobs().invokeInternal(CONNECT, target, home.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+			AString did = UCAN.toDIDKey(key.getAccountKey());
+			BlockingQueue<P2PAdapter.PeerEvent> changes = new LinkedBlockingQueue<>();
+			try (var sub = home.findAdapter(P2PAdapter.class).subscribe(changes::add)) {
+				leaf.launch();
+				var address = java.net.URI.create(target.get(P2PAdapter.K_ADDRESS).toString());
+				leaf.connect(hub.getAccountKey(), new InetSocketAddress(address.getHost(), address.getPort()))
+					.get(WAIT_MS, TimeUnit.MILLISECONDS);
+				await(changes, e -> did.equals(e.did()), "transitive discovery");
+				var before = entry(home, did);
+				assertEquals(Vectors.empty(), before.get(P2PAdapter.K_TRANSPORTS));
+				assertNotNull(before.get(P2PAdapter.K_UPDATED));
+				assertEquals(CVMBool.FALSE, before.get(P2PAdapter.K_CONNECTED));
+				assertEquals(P2PAdapter.VIA_RELAY, before.get(P2PAdapter.K_REACH));
+				assertNull(before.get(Fields.NAME));
+				var user = leaf.p2p();
+				var name = Strings.create("Plain Convex");
+				user.setIdentity(name, Vectors.of(key.getAccountKey()), 1);
+				user.sync();
+				host.sync();
+				await(changes, e -> did.equals(e.did()) && name.equals(e.peer().get(Fields.NAME)), "late identity");
+				user.setIdentity(null, Vectors.of(key.getAccountKey()), 2);
+				user.sync();
+				host.sync();
+				await(changes, e -> did.equals(e.did()) && P2PAdapter.UPDATED.equals(e.type())
+					&& e.peer().get(Fields.NAME) == null, "name withdrawn");
+				var after = entry(home, did);
+				assertNull(after.get(Fields.NAME));
+				assertEquals(before.get(P2PAdapter.K_UPDATED), after.get(P2PAdapter.K_UPDATED));
+			}
+		} finally {
+			if (home != null) home.close();
+			hub.close();
+		}
+	}
+
 	/** Two outbound-only venues know just the hub. The name and node record can arrive separately. */
 	@Test
 	@IntegrationTest
@@ -287,9 +392,9 @@ public class P2PAdapterTest {
 		Engine first = null;
 		Engine second = null;
 		try {
-			AString hubDid = UCAN.toDIDKey(hub.getAccountKey());
-			ACell address = RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS, 0);
-			AMap<AString, ACell> viaHub = Maps.of("join", true, "peers", Vectors.of(Maps.of("did", hubDid, "address", address)));
+			var target = seed(hub);
+			AString hubDid = RT.ensureString(target.get(Fields.DID));
+			AMap<AString, ACell> viaHub = Maps.of("join", true, "peers", Vectors.of(target));
 			first = joined("First", viaHub);
 			second = joined("Second", viaHub);
 			Engine observer = first;
@@ -322,16 +427,18 @@ public class P2PAdapterTest {
 		Engine sender = null;
 		Engine recipient = null;
 		try {
-			var relay = hub.findAdapter(P2PAdapter.class).node();
-			AString hubDid = UCAN.toDIDKey(hub.getAccountKey());
-			ACell address = RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS, 0);
-			ACell target = Maps.of("did", hubDid, "address", address);
+			var target = seed(hub);
+			AString hubDid = RT.ensureString(target.get(Fields.DID));
 			sender = joined("Sender", false);
 			recipient = joined("Recipient", false);
-			for (Engine venue : java.util.List.of(sender, recipient)) {
-				venue.jobs().invokeInternal(CONNECT, target, venue.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
-				relay.whenInboundConnectionUpgraded(venue.getAccountKey()).get(WAIT_MS, TimeUnit.MILLISECONDS);
-				assertEquals(CVMBool.TRUE, entry(venue, hubDid).get(P2PAdapter.K_RELAY));
+			TestSignal changed = new TestSignal();
+			try (var sub = hub.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+				for (Engine venue : java.util.List.of(sender, recipient)) {
+					venue.jobs().invokeInternal(CONNECT, target, venue.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+					AString did = UCAN.toDIDKey(venue.getAccountKey());
+					changed.await("hub's return route", () -> connected(hub, did));
+					assertEquals(CVMBool.TRUE, entry(venue, hubDid).get(P2PAdapter.K_RELAY));
+				}
 			}
 
 			long jobs = hub.jobs().getJobs(hub.venueContext()).count();

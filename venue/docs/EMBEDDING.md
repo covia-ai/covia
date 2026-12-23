@@ -368,8 +368,16 @@ each other's keys and names through a listening hub without a direct route.
 4. Close the subscription when the view closes. If the adapter is replaced,
    close the old subscription and repeat the lookup, subscription and read.
 
-Use the node's `did:key` to match entries. `connected` reports a live
-authenticated route (`reach` is `inbound` or `outbound`). Without one,
+Use the node's `did:key` to match entries. Each read takes the published
+records from one lattice snapshot and samples live routes separately.
+`transports` is present when the venue holds a signed node advertisement,
+including an empty array for a node advertising no listener. An entry
+known only by its route lacks this field. `updated` dates the advertisement.
+It says nothing about the age of the name, the last contact or the expiry
+of a route. See [what a peer entry establishes](adapters/P2P.md).
+
+`connected` reports a live authenticated route (`reach` is `inbound`
+or `outbound`). Without one,
 `reach` is `relay` if the node declares a point of presence, otherwise
 `none`. The separate boolean `relay` says the node offers to forward
 Convex point messages for others. Joining enables forwarding by default.

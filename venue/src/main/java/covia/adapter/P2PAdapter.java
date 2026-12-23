@@ -112,6 +112,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_JOINED =
 		"This venue has not joined the P2P network (adapters.p2p.join is not true)";
 	public static final String SELF_CONNECT = "That is this venue's own node";
+	public static final String BAD_PEER_PORT = "%s.address must have a TCP port from 1 to 65535, got: %s";
 
 	/** Refusals of the {@code adapters.p2p} settings; an unknown one's name is followed by {@link NearestNames#hint}. */
 	public static final String UNKNOWN_SETTING = "adapters.p2p: unknown setting '%s'%s";
@@ -286,9 +287,11 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	private ACell peers() {
 		Running r = running;
 		if (r == null) return Maps.of(K_JOINED, CVMBool.FALSE, K_PEERS, Vectors.empty());
+		ACell root = r.node.getCursor().get();
+		AccountKey self = engine.getAccountKey();
 		return Maps.of(K_JOINED, CVMBool.TRUE,
-			K_SELF, describe(r.node, engine.getAccountKey()),
-			K_PEERS, Vectors.create(list(r.node).values()));
+			K_SELF, describe(root, self, nodeInfo(root, self)),
+			K_PEERS, Vectors.create(list(r.node, root).values()));
 	}
 
 	private CompletableFuture<ACell> connect(ACell input) {
@@ -395,7 +398,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			// Taken before the read, so a change during it ends the next wait
 			CompletableFuture<ACell> changed = propagator.nextAnnounce();
 			try {
-				report(r, list(r.node), false);
+				report(r, list(r.node, r.node.getCursor().get()), false);
 			} catch (RuntimeException e) {
 				log.debug("P2P peer refresh failed", e);
 			}
@@ -461,14 +464,14 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	// ========== Peer list ==========
 
-	/** Every node known to {@code node} except the venue itself, by DID. */
-	private Map<String, AMap<AString, ACell>> list(P2PNode node) {
+	/** Read all signed records from one root. Live routes are sampled separately. */
+	private Map<String, AMap<AString, ACell>> list(P2PNode node, ACell root) {
 		AccountKey self = engine.getAccountKey();
 		LatticeConnectionManager links = node.getNodeServer().getPropagators().get(0).getConnectionManager();
 		Set<AccountKey> routes = links.getAuthenticatedRouteKeys();
 		Set<AccountKey> keys = new HashSet<>(routes);
-		AHashMap<ACell, SignedData<ACell>> nodes = owners(node, P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);
-		if (nodes != null) {
+		ACell registry = RT.getIn(root, P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);
+		if (registry instanceof AHashMap<?, ?> nodes) {
 			// Keys decoded from the network arrive as plain blobs
 			for (long i = 0; i < nodes.count(); i++) {
 				AccountKey key = RT.ensureAccountKey(nodes.entryAt(i).getKey());
@@ -478,13 +481,14 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		keys.remove(self);
 		Map<String, AMap<AString, ACell>> out = new TreeMap<>();
 		for (AccountKey key : keys) {
-			AMap<AString, ACell> entry = describe(node, key);
+			ACell info = nodeInfo(root, key);
+			AMap<AString, ACell> entry = describe(root, key, info);
 			AString reach;
 			if (routes.contains(key)) {
 				Convex outbound = links.getConnection(key);
 				reach = (outbound != null && outbound.isConnected()) ? OUTBOUND : INBOUND;
 			} else {
-				AVector<?> pops = RT.ensureVector(RT.getIn(signedValue(nodes, key), Keywords.POPS));
+				AVector<?> pops = RT.ensureVector(RT.getIn(info, Keywords.POPS));
 				reach = (pops != null && pops.count() > 0) ? VIA_RELAY : NONE;
 			}
 			entry = entry.assoc(K_CONNECTED, CVMBool.of(routes.contains(key))).assoc(K_REACH, reach);
@@ -493,11 +497,14 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		return out;
 	}
 
+	private static ACell nodeInfo(ACell root, AccountKey key) {
+		return signedValue(RT.getIn(root, P2PLattice.KEY_P2P, P2PLattice.KEY_NODES, key));
+	}
+
 	/** One node's entry from its signed NodeInfo and identity records; both come from the network, so types are checked. */
-	private static AMap<AString, ACell> describe(P2PNode node, AccountKey key) {
+	private static AMap<AString, ACell> describe(ACell root, AccountKey key, ACell info) {
 		AString did = UCAN.toDIDKey(key);
 		AMap<AString, ACell> entry = Maps.of(Fields.DID, did);
-		ACell info = signedValue(owners(node, P2PLattice.KEY_P2P, P2PLattice.KEY_NODES), key);
 		if (info != null) {
 			AVector<?> transports = RT.ensureVector(RT.getIn(info, Keywords.TRANSPORTS));
 			if (transports != null) {
@@ -514,7 +521,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			CVMLong updated = RT.ensureLong(RT.getIn(info, Keywords.TIMESTAMP));
 			if (updated != null) entry = entry.assoc(K_UPDATED, updated);
 		}
-		ACell identity = signedValue(owners(node, P2PLattice.KEY_ID), key);
+		ACell identity = signedValue(RT.getIn(root, P2PLattice.KEY_ID, key));
 		if (identity != null) {
 			AString name = RT.ensureString(RT.getIn(identity, P2PLattice.ID_NAME));
 			if (name != null) entry = entry.assoc(Fields.NAME, name);
@@ -524,15 +531,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		return entry;
 	}
 
-	@SuppressWarnings("unchecked")
-	private static AHashMap<ACell, SignedData<ACell>> owners(P2PNode node, Keyword... path) {
-		ACell value = node.getCursor().getOrDefault(null, path);
-		return (value instanceof AHashMap<?, ?> map) ? (AHashMap<ACell, SignedData<ACell>>) map : null;
-	}
-
-	private static ACell signedValue(AHashMap<ACell, SignedData<ACell>> owners, AccountKey key) {
-		if (owners == null) return null;
-		ACell slot = owners.get(key);
+	private static ACell signedValue(ACell slot) {
 		return (slot instanceof SignedData<?> signed) ? signed.getValue() : null;
 	}
 
@@ -619,8 +618,11 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		String text = address.toString();
 		try {
 			URI uri = new URI(text.contains("://") ? text : "tcp://" + text);
-			if (!"tcp".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() <= 0) {
+			if (!"tcp".equals(uri.getScheme()) || uri.getHost() == null) {
 				throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port, got: " + text);
+			}
+			if (uri.getPort() <= 0 || uri.getPort() > 65535) {
+				throw new IllegalArgumentException(BAD_PEER_PORT.formatted(where, text));
 			}
 			return new Peer(key, uri.getHost(), uri.getPort());
 		} catch (URISyntaxException e) {
