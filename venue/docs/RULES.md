@@ -377,16 +377,22 @@ names one refuses all but the owner acting directly
 
 **Listing an agent lists that agent alone.** A rule that lists an agent lets
 through whatever acts as it: a request through an access token that is the
-agent, and an agent it controls. Making such a way to act as an agent is
-therefore as much as changing the rules that list it, and asks the same
-(`Engine.standInDenial`): the agent itself may, and otherwise only a request
-that may change the account's rules, which to start with is the owner acting
-directly. So an unrestricted agent or access token of the same account does
-not become a listed agent by making a token with that `issuer`, by rotating
-or reading back a token the agent has, or by naming it as an agent's
-`controller`. Whoever may configure a listed agent still chooses what it is
-asked to do: an owner who lists an agent for something that matters keeps
-its configuration to themselves with a rule on the agent.
+agent, a call of a callable it issued, and an agent it controls. Making or
+changing such a way to act as an agent is therefore as much as changing the
+rules that list it, and asks the same (`Engine.standInDenial`): the agent
+itself may, and otherwise only a request that may change the account's
+rules, which to start with is the owner acting directly. So an unrestricted
+agent or access token of the same account does not become a listed agent by
+making a token with that `issuer`, by changing, rotating or reading back a
+token the agent has, by changing a callable it issued, or by naming it as an
+agent's `controller`.
+
+Whoever may configure a listed agent still chooses what it is asked to do,
+and whoever may delete it and create another under its id has an agent of
+the same DID, so one the rule still lists. An owner who lists an agent for
+something that matters keeps all three to themselves with a rule on the
+agent, `g/<id>`, that covers `agent/write` (configuring and deleting it) and
+`agent/create`.
 
 **Handing over the owner's identity.** A token that acts as the owner is the
 owner in person wherever it is presented, so `token-bearers` is the rule

@@ -33,7 +33,7 @@ there, so it serves only to exercise the rules with a second access point.
   bearer goes to that agent itself, and otherwise only to a request that may
   change the account's rules, which to start with is the user acting
   directly: no other agent or token of the account, of any caps, makes,
-  rotates or reads back a token that is an agent it is not.
+  changes, rotates or reads back a token that is an agent it is not.
 - **Authority.** A request through a token may do what the token's caps allow
   within the issuer's authority, both read at each point of action
   (`Engine.tokenContext`). The caps are fixed on the token, while the issuer's
@@ -97,7 +97,13 @@ however a token, callable or agent's caps narrow it (`Engine.actsWithAuthorityOf
 a delegate under `admin/sudo` acts as the user), and may itself do all that the token's
 caps allow, as they are and as they become. So a request through a token can
 change any of its issuer's tokens within its own caps, itself included, and
-none wider. Deleting a token only narrows, so it needs neither.
+none wider. Whoever holds a token's bearer is given what a change gives, so
+a change is also refused to a request that could not be handed the bearer
+for who it is: a user's token is changed by a request the rule
+`token-bearers` lets through (below), though it needs no `token/bearer`
+since it hands out no bearer, and an agent's by that agent or a request that
+may change the account's rules. Deleting a token only narrows, so it needs
+none of these.
 
 **Handing out a user's bearer is the user's alone to start with.** A request
 through a token a user issued is that user in person

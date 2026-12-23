@@ -5957,8 +5957,8 @@ public class Engine {
 
 	/**
 	 * Why {@code ctx} may not make another way to act as {@code principal},
-	 * such as an access token that is it or an agent it controls, or null when
-	 * it may. A rule may list an agent, and whatever acts as that agent is
+	 * such as an access token that is it, an agent it controls or a change to
+	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
 	 * then let through too, so making such a way for an agent the request is
 	 * not itself is as much as changing its account's rules and asks the same
 	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal

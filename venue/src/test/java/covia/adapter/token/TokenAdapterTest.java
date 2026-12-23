@@ -126,6 +126,10 @@ public class TokenAdapterTest {
 		RequestContext steward = agent(alice, "steward", Strings.create("unrestricted"));
 		ACell hers = Maps.of(Fields.NAME, "hers", Fields.ISSUER, alice, Fields.ACCESS, MCP);
 		assertTrue(failure(run("v/ops/token/create", hers, steward)).contains(notHer));
+		// Nor widens a token of hers, which would give its holder what she is in person
+		ACell widen = Maps.of(Fields.NAME, "mine", Fields.CAPS, "unrestricted");
+		assertTrue(failure(run("v/ops/token/update", widen, steward)).contains(notHer));
+		assertTrue(failure(run("v/ops/token/update", widen, delegate)).contains(notHer));
 
 		// She lists the agent on the rule: it now makes a token that acts as her, and nobody else does
 		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, TokenAdapter.BEARERS_RULE, Capability.NB,

@@ -287,7 +287,8 @@ public class TokenAdapter extends AAdapter {
 	 * ({@code rotate}); what is null stays as it is, and {@code access} replaces
 	 * all of its entries. Each needs a request acting with its issuer's
 	 * authority that covers its caps as they are and as they become, so no
-	 * request widens it beyond what it may do itself.
+	 * request widens it beyond what it may do itself, and one that could be
+	 * handed its bearer for who it is ({@link #requireMayChange}).
 	 */
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
@@ -299,6 +300,7 @@ public class TokenAdapter extends AAdapter {
 		if (id == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
 		if (rotate) requireMayHold(ctx, owner, name, token.issuer());
+		else requireMayChange(ctx, owner, name, token.issuer());
 		AMap<AString, ACell> entries = (asked == null) ? null : entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? null : engine.expandCaps(Caps.parse(caps));
 		if (caps != null) requireGivable(ctx, stored);
@@ -364,6 +366,25 @@ public class TokenAdapter extends AAdapter {
 	private void requireMayHold(RequestContext ctx, AString owner, AString name, AString issuer) {
 		if (Engine.agentIdIn(owner, issuer) == null) {
 			engine.requireAuthority(ctx, resource(name), Abilities.TOKEN_BEARER);
+			return;
+		}
+		String denial = engine.standInDenial(ctx, issuer);
+		if (denial != null) throw new AuthException(denial);
+	}
+
+	/**
+	 * Refuses a change to token {@code name}, which {@code issuer} issued in
+	 * {@code owner}'s account, by a request that could not be handed its
+	 * bearer for who it is: whoever holds the bearer already is given what
+	 * the change gives. So a user's is changed by a request the account's
+	 * rule on its bearers lets through ({@link #startingRules}), and an
+	 * agent's by that agent or where the account's rules could be changed
+	 * ({@link Engine#standInDenial}). The change hands out no bearer, so it
+	 * needs no {@code token/bearer}.
+	 */
+	private void requireMayChange(RequestContext ctx, AString owner, AString name, AString issuer) {
+		if (Engine.agentIdIn(owner, issuer) == null) {
+			engine.requireRules(ctx, resource(name), Abilities.TOKEN_BEARER, null);
 			return;
 		}
 		String denial = engine.standInDenial(ctx, issuer);

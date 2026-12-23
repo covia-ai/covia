@@ -414,11 +414,18 @@ class RuleAdapterTest {
 			"access", Maps.of("mcp", Maps.of("tools", Vectors.of(DELETE, "v/ops/rule/delete"))), Fields.CAPS, Caps.UNRESTRICTED);
 		ACell rotate = Maps.of(Fields.NAME, "as-trusted", Fields.ROTATE, true);
 		complete(run("v/ops/token/create", asTrusted, inPerson));
+		ACell reads = Maps.of(Fields.NAME, "reader", Fields.OPERATION, READ, Fields.CAPS, Caps.UNRESTRICTED);
+		ACell deletes = Maps.of(Fields.NAME, "reader", Fields.OPERATION, DELETE);
+		complete(run("v/ops/callable/create", reads, trusted));
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("narrow")).assoc(Fields.CAPS, Vectors.empty()), trusted));
+		ACell widen = Maps.of(Fields.NAME, "narrow", Fields.CAPS, Caps.UNRESTRICTED);
 		int n = 0;
 		for (RequestContext other : new RequestContext[] {steward, ownToken}) {
 			assertTrue(refused(DELETE, path("w/keep"), other).contains(notDirect));
 			assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), other));
 			assertEquals(notItsOwn, refused("v/ops/token/update", rotate, other), "nor takes a bearer the agent's token has");
+			assertEquals(notItsOwn, refused("v/ops/token/update", widen, other), "nor widens a token of the agent's that it may hold");
+			assertEquals(notItsOwn, refused("v/ops/callable/update", deletes, other), "nor changes what the agent's callable does");
 			assertEquals(notItsOwn, refused("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy" + (n++),
 				Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), other));
 			assertEquals(notItsOwn, refused("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "steward", Fields.CONTROLLER, trustedDID), other));
@@ -430,6 +437,8 @@ class RuleAdapterTest {
 		RequestContext through = engine.requestContext(owner, engine.tokens().lookup(RT.getIn(rotated, Fields.TOKEN).toString()));
 		assertEquals(trustedDID, through.getAuthorityDID());
 		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), trusted));
+		complete(run("v/ops/token/update", widen, trusted));
+		complete(run("v/ops/callable/update", Maps.of(Fields.NAME, "reader", Fields.DESCRIPTION, "Reads for me"), trusted));
 
 		// Whoever may change the rules could list itself, so it may make such a way too
 		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
