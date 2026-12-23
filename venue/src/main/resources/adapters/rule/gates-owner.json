@@ -1,0 +1,21 @@
+{
+	"name": "Rule Gate: Owner",
+	"description": "A gate that passes the owner of the resource being used when present in person, and a caller acting for a principal listed in callers, such as one of the owner's agents. With present: \"direct\" the owner passes only through no access token or callable; by default one of the owner's own access tokens counts as the owner. Give it present and callers as the args of the rule or capability naming it, or as operation defaults.",
+	"dateCreated": "2026-12-23T00:00:00Z",
+	"operation": {
+		"adapter": "rule:gates/owner",
+		"readOnly": true,
+		"input": {
+			"type": "object",
+			"properties": {
+				"present": { "type": "string", "enum": ["person", "direct"], "description": "What counts as the owner in person: person (the default), or direct, through no access token or callable" },
+				"callers": { "type": "array", "items": { "type": "string" }, "description": "The principals it also passes, by DID, with whatever acts for each" },
+				"with": { "type": "string", "description": "The resource being used, whose account's owner it passes" },
+				"can": { "type": "string", "description": "The ability being used" },
+				"caller": { "type": "string", "description": "The DID of the principal that acted" },
+				"request": { "type": "object", "description": "The request making the use (UCAN.md, The gate's input)" }
+			}
+		},
+		"output": { "type": "boolean" }
+	}
+}

@@ -55,6 +55,18 @@ public class RuleAdapter extends AAdapter {
 	/** Refusal of a request that is not the rules' owner present in person, or that an access token carries. */
 	public static final String NOT_PRESENT = "Rules are set only by the user present in person, through no access token";
 
+	public static final String NOT_THE_OWNER = "Only %s in person may do this, or a caller this gate lists";
+	public static final String NOT_DIRECT = "Only %s in person may do this, through no access token or callable, or a caller this gate lists";
+	public static final String PRESENT_INVALID = "present must be \"person\" or \"direct\"";
+	public static final String NO_RESOURCE = "This gate rules on a use of a resource: its input names none of an account's";
+
+	/** The owner gate's setting for what counts as the owner in person. */
+	static final AString PRESENT = Strings.intern("present");
+	/** {@link #PRESENT}: the owner, as the request first authenticated; the gate's default. */
+	static final AString PERSON = Strings.intern("person");
+	/** {@link #PRESENT}: the owner, through no access token or callable. */
+	static final AString DIRECT = Strings.intern("direct");
+
 	/** The key of the adapter's state the rules are under. */
 	static final AString RULES = Strings.intern("rules");
 
@@ -83,6 +95,7 @@ public class RuleAdapter extends AAdapter {
 		installAsset("rule/update", "/adapters/rule/update.json");
 		installAsset("rule/delete", "/adapters/rule/delete.json");
 		installAsset("rule/list",   "/adapters/rule/list.json");
+		installAsset("rule/gates/owner", "/adapters/rule/gates-owner.json");
 	}
 
 	@Override
@@ -93,6 +106,7 @@ public class RuleAdapter extends AAdapter {
 			case "update" -> update(ctx, input);
 			case "delete" -> Maps.of(Fields.NAME, delete(ctx, requireName(input)), Fields.DELETED, CVMBool.TRUE);
 			case "list" -> list(ctx);
+			case "gates/owner" -> ownerGate(input);
 			default -> throw new UnsupportedException("Unsupported rule operation: " + op);
 		}, VIRTUAL_EXECUTOR);
 	}
@@ -210,6 +224,42 @@ public class RuleAdapter extends AAdapter {
 		if (engine.inPersonDenial(ctx) != null || !ctx.getTokens().isEmpty()) throw new AuthException(NOT_PRESENT);
 	}
 
+	// ========== Standard gates ==========
+
+	/**
+	 * The owner gate (RULES.md, Standard gates): passes the owner of the
+	 * resource being used when present in person, and a caller acting for a
+	 * principal its {@code callers} lists ({@link Engine#actsFor}). The owner is
+	 * the account of the gate input's {@code with}, and is present when the
+	 * request's {@code authority} and {@code origin} are both that account;
+	 * with {@code present: "direct"}, only when nothing narrows the request.
+	 * Everything it reads is what the venue tells a gate.
+	 */
+	private ACell ownerGate(ACell input) {
+		AString holder = Engine.ownerOf(RT.ensureString(RT.getIn(input, Capability.WITH)));
+		if (holder == null) throw new InvalidInputException(NO_RESOURCE);
+		AString owner = account(holder);
+		ACell present = RT.getIn(input, PRESENT);
+		if (present != null && !PERSON.equals(present) && !DIRECT.equals(present)) throw new InvalidInputException(PRESENT_INVALID);
+		boolean direct = DIRECT.equals(present);
+		ACell request = RT.getIn(input, Fields.REQUEST);
+		if (owner.equals(RT.getIn(request, Fields.AUTHORITY)) && owner.equals(RT.getIn(request, Fields.ORIGIN))
+				&& !(direct && RT.getIn(request, Fields.NARROWED) != null)) return CVMBool.TRUE;
+		AString caller = RT.ensureString(RT.getIn(input, Fields.CALLER));
+		AVector<ACell> callers = RT.ensureVector(RT.getIn(input, Fields.CALLERS));
+		if (caller != null && callers != null) {
+			for (ACell listed : callers) {
+				if (engine.actsFor(caller, engine.expandPrincipal(RT.ensureString(listed)))) return CVMBool.TRUE;
+			}
+		}
+		throw new AuthException((direct ? NOT_DIRECT : NOT_THE_OWNER).formatted(owner));
+	}
+
+	/** The account {@code holder} is in: a user's own, an agent's owner's. */
+	private static AString account(AString holder) {
+		return Principals.isAgentDID(holder) ? Principals.userOf(holder) : holder;
+	}
+
 	// ========== What the operations take and return ==========
 
 	/** {@code record} with the capability and description {@code input} gives; what it leaves out stays. */
@@ -242,7 +292,7 @@ public class RuleAdapter extends AAdapter {
 		AString with = engine.expandPath(rule.with());
 		if (with != null && with.count() > 0) {
 			AString holder = Engine.ownerOf(with);
-			if (holder != null && !owner.equals(Principals.isAgentDID(holder) ? Principals.userOf(holder) : holder)) {
+			if (holder != null && !owner.equals(account(holder))) {
 				throw new InvalidInputException(WITH_NOT_OWN.formatted(holder));
 			}
 			// Kept under the one name the venue checks a use of it by, as a path in the account

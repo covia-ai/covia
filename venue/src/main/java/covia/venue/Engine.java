@@ -5847,9 +5847,9 @@ public class Engine {
 		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
 		AVector<ACell> rules = adapter.rules(owner);
 		if (rules.isEmpty()) return null;
-		CapabilityGate gate = ctx.gatesPending() ? (gateOp, use) -> null
+		CapabilityGate gate = ctx.gatesPending() ? (gateOp, args, use) -> null
 			: ctx.isGateEvaluation() ? null
-			: (gateOp, use) -> jobs().evaluateRuleGate(gateOp, use, ctx, owner);
+			: (gateOp, args, use) -> jobs().evaluateRuleGate(gateOp, args, use, ctx, owner);
 		return CapabilityChecker.ruleDenial(rules, named, ruleAbilities(named, owner, ability), owner,
 			new CapabilityGate.Use(ctx.getOp(), ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
 	}

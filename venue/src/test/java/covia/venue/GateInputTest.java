@@ -112,6 +112,18 @@ class GateInputTest {
 		assertFalse(request.containsKey(Fields.NARROWED), "nothing narrows a user's own request");
 	}
 
+	@Test void aGateIsGivenItsCapabilitysSettingsBeneathWhatTheVenueTells(TestInfo info) {
+		Recorder recorder = recorder();
+		AString user = TestEngine.uniqueDID(info);
+		ACell grant = Capability.create(Strings.create(ECHO), Abilities.INVOKE, Maps.of(Fields.GATE, GATE,
+			covia.lattice.Cap.ARGS, Maps.of("limit", 5, Fields.CALLER, "did:test:someone-else")));
+		complete(run(ECHO, Maps.of(Fields.MESSAGE, "hello"), RequestContext.of(user).withCaps(Vectors.of(grant))));
+
+		AMap<AString, ACell> told = told(recorder, user);
+		assertEquals(convex.core.data.prim.CVMLong.create(5), told.get(Strings.create("limit")));
+		assertEquals(user, told.get(Fields.CALLER), "a setting never stands in for what the venue tells");
+	}
+
 	@Test void anAgentIsTheCaller(TestInfo info) {
 		Recorder recorder = recorder();
 		AString owner = TestEngine.uniqueDID(info);

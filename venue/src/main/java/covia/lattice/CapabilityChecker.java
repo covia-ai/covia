@@ -81,7 +81,7 @@ public class CapabilityChecker {
 	 * complete path: every {@code nb.gate} must pass, while malformed or unknown
 	 * caveats reject that path. Paths are alternatives, so another structurally
 	 * valid path may still authorise. A missing evaluator rejects gated paths.
-	 * Repeated references to the same gate are evaluated once per authorisation
+	 * Repeated references to the same gate with the same settings are evaluated once per authorisation
 	 * decision because the use ({@link CapabilityGate.Use}) is identical
 	 * throughout that decision.</p>
 	 */
@@ -128,7 +128,10 @@ public class CapabilityChecker {
 	private static final class ProofCaveatEvaluator implements Predicate<AVector<ACell>> {
 		private final CapabilityGate.Use use;
 		private final CapabilityGate gate;
-		private final Map<AString, Boolean> gateResults = new HashMap<>();
+		private final Map<Asked, Boolean> gateResults = new HashMap<>();
+
+		/** One question to a gate: the gate and the settings its capability gives it. */
+		private record Asked(AString gate, AMap<AString, ACell> args) {}
 
 		private ProofCaveatEvaluator(CapabilityGate.Use use, CapabilityGate gate) {
 			this.use = use;
@@ -138,7 +141,7 @@ public class CapabilityChecker {
 		@Override
 		public boolean test(AVector<ACell> path) {
 			if (path == null) return false;
-			Set<AString> gates = new LinkedHashSet<>();
+			Set<Asked> gates = new LinkedHashSet<>();
 			for (long i = 0; i < path.count(); i++) {
 				AMap<AString, ACell> map = RT.castMap(path.get(i));
 				if (map == null) return false;
@@ -149,20 +152,20 @@ public class CapabilityChecker {
 					// normaliseProofs binds a bare gate to its link's issuer; one still
 					// bare came from a link it could not rewrite, so names no one's gate.
 					if (isBareGate(gateOp)) return false;
-					gates.add(gateOp);
+					gates.add(new Asked(gateOp, cap.args()));
 				}
 			}
 			if (gates.isEmpty()) return true;
 			if (gate == null) return false;
-			for (AString gateOp : gates) {
-				Boolean allowed = gateResults.get(gateOp);
-				if (allowed == null && !gateResults.containsKey(gateOp)) {
+			for (Asked asked : gates) {
+				Boolean allowed = gateResults.get(asked);
+				if (allowed == null && !gateResults.containsKey(asked)) {
 					try {
-						allowed = (gate.evaluate(gateOp, use) == null);
+						allowed = (gate.evaluate(asked.gate(), asked.args(), use) == null);
 					} catch (Throwable t) {
 						allowed = false;
 					}
-					gateResults.put(gateOp, allowed);
+					gateResults.put(asked, allowed);
 				}
 				if (!allowed) return false;
 			}
@@ -400,7 +403,8 @@ public class CapabilityChecker {
 		String detail = cap.urlDenial(use.destination());
 		if (detail != null || cap.gate() == null) return detail;
 		AString gateOp = bindGate(cap.gate(), ownerDID);
-		return (gate == null) ? "gate " + gateOp + " cannot be evaluated in this context" : gate.evaluate(gateOp, use);
+		return (gate == null) ? "gate " + gateOp + " cannot be evaluated in this context"
+			: gate.evaluate(gateOp, cap.args(), use);
 	}
 
 	/** Refusal by a rule: the ability, the resource the rule is on, and why its caveats refuse the use. */

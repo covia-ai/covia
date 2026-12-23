@@ -259,7 +259,7 @@ public class JobManager {
 	private RequestContext invocationContext(RequestContext ctx, ACell input) {
 		return ctx.isGateEvaluation()
 			? ctx.withInvocation(input, null)
-			: ctx.withInvocation(input, (gateOp, use) -> evaluateGate(gateOp, use, ctx));
+			: ctx.withInvocation(input, (gateOp, args, use) -> evaluateGate(gateOp, args, use, ctx));
 	}
 
 	/** HTTP submission: acknowledge a durable handle independently of adapter execution. */
@@ -954,8 +954,8 @@ public class JobManager {
 	 *
 	 * @param request the request whose invocation is being authorised
 	 */
-	String evaluateGate(AString gateOp, CapabilityGate.Use use, RequestContext request) {
-		return runGate(gateOp, gateInput(use, request),
+	String evaluateGate(AString gateOp, AMap<AString, ACell> args, CapabilityGate.Use use, RequestContext request) {
+		return runGate(gateOp, gateInput(args, use, request),
 			engine.authorityFrame(request).forGateEvaluation(gateOp));
 	}
 
@@ -973,7 +973,7 @@ public class JobManager {
 			RequestContext call) {
 		CapabilityGate.Use use = new CapabilityGate.Use(callable, input, invoker.getAuthorityDID(),
 			callable, Abilities.CALLABLE_CALL, null);
-		return runGate(gateOp, gateInput(use, invoker), call.asGateEvaluation(gateOp));
+		return runGate(gateOp, gateInput(null, use, invoker), call.asGateEvaluation(gateOp));
 	}
 
 	/**
@@ -985,18 +985,27 @@ public class JobManager {
 	 * @param request the request making the use the rule is on
 	 * @return null when the gate passes, else why not
 	 */
-	String evaluateRuleGate(AString gateOp, CapabilityGate.Use use, RequestContext request, AString owner) {
-		return runGate(gateOp, gateInput(use, request), engine.context(owner).asGateEvaluation(gateOp));
+	String evaluateRuleGate(AString gateOp, AMap<AString, ACell> args, CapabilityGate.Use use, RequestContext request,
+			AString owner) {
+		return runGate(gateOp, gateInput(args, use, request), engine.context(owner).asGateEvaluation(gateOp));
 	}
 
+	/** What the venue tells a gate, which no setting of the gate can stand in for. */
+	private static final AString[] TOLD = {Fields.OPERATION, Fields.INPUT, Fields.CALLER, Capability.WITH,
+		Capability.CAN, Fields.DESTINATION, Fields.REQUEST};
+
 	/**
-	 * A gate's input (UCAN.md §3.3, "Capability gates"): the operation being
+	 * A gate's input (UCAN.md, "The gate's input"): the operation being
 	 * authorised, its input and the principal that acted, the resource and
 	 * ability the check is on, where the use sends a value when it sends one,
-	 * and the request making it ({@link Engine#requestFacts}).
+	 * and the request making it ({@link Engine#requestFacts}). The settings its
+	 * capability gives the gate ({@code args}) lie beneath these, as an
+	 * operation's defaults do, so they never stand in for what the venue tells.
 	 */
-	private AMap<AString, ACell> gateInput(CapabilityGate.Use use, RequestContext request) {
-		AMap<AString, ACell> gateInput = Maps.of(Fields.OPERATION, use.operation(), Fields.INPUT, use.input());
+	private AMap<AString, ACell> gateInput(AMap<AString, ACell> args, CapabilityGate.Use use, RequestContext request) {
+		AMap<AString, ACell> gateInput = (args == null) ? Maps.empty() : args;
+		for (AString told : TOLD) gateInput = gateInput.dissoc(told);
+		gateInput = gateInput.assoc(Fields.OPERATION, use.operation()).assoc(Fields.INPUT, use.input());
 		if (use.caller() != null) gateInput = gateInput.assoc(Fields.CALLER, use.caller());
 		if (use.resource() != null) gateInput = gateInput.assoc(Capability.WITH, use.resource());
 		if (use.ability() != null) gateInput = gateInput.assoc(Capability.CAN, use.ability());

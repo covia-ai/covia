@@ -333,6 +333,17 @@ in the test adapter: `v/test/ops/allowgate`, `v/test/ops/denygate`, and
 `v/test/ops/amountgate` (passes iff `input.amount <= 2000` — the canonical
 argument-conditional example).
 
+A capability may give its gate settings as `nb.args`, an object, which the
+gate receives in its input beneath what the venue tells it, as an operation's
+defaults are:
+
+```
+{ with: "x/token", can: "admin/token",
+  nb: { gate: "v/ops/rule/gates/owner", args: { present: "direct" } } }
+```
+
+`args` with no `gate` makes the capability malformed.
+
 ##### The gate's input
 
 One shape for every gate, wherever it sits: on a grant, on a callable
@@ -382,8 +393,9 @@ monitor is asked: may this subject do this action to this object?
   a provider's gate is told who called and whom the request first
   authenticated as, through however many callables it came, as a Convex trust
   monitor is told its subject.
-- **The venue fills every field.** Nothing in it comes from the request's
-  content, so a gate may rely on it.
+- **The venue fills every field above.** Nothing in them comes from the
+  request's content or from `nb.args`, so a gate may rely on them. A gate's
+  settings, from `nb.args` or its operation's defaults, are its other fields.
 
 When a gate is an orchestration that relies on step output schemas, set
 `operation.strict: true` on the orchestration. Strict orchestration resolves

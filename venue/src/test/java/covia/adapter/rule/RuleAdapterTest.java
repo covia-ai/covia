@@ -236,6 +236,33 @@ class RuleAdapterTest {
 		return fail("the gate was not asked about " + caller);
 	}
 
+	@Test void theOwnerGatePassesTheOwnerInPersonAndCallersItsRuleLists(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		String gate = "v/ops/rule/gates/owner";
+		rule(owner, "mine", "w/", Capability.CRUD_DELETE, gate(gate));
+		RequestContext inPerson = RequestContext.of(owner);
+		RequestContext agent = RequestContext.ofAgent(owner, Strings.create("helper"));
+		RequestContext token = viaToken(owner, "full", Strings.create("unrestricted"));
+		AString agentDID = Principals.agentDID(owner, Strings.create("helper"));
+		Runnable refill = () -> write(owner, "w/a");
+
+		refill.run();
+		complete(run(DELETE, path("w/a"), inPerson));
+		refill.run();
+		complete(run(DELETE, path("w/a"), token));
+		refill.run();
+		assertTrue(refused(DELETE, path("w/a"), agent).contains(RuleAdapter.NOT_THE_OWNER.formatted(owner)));
+
+		ACell update = Maps.of(Fields.NAME, "mine", Capability.NB, Maps.of(Cap.GATE, gate,
+			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(agentDID))));
+		complete(run("v/ops/rule/update", update, inPerson));
+		assertTrue(refused(DELETE, path("w/a"), token).contains(RuleAdapter.NOT_DIRECT.formatted(owner)),
+			"with present: direct, the owner's own access token is not the owner");
+		complete(run(DELETE, path("w/a"), agent));
+		refill.run();
+		complete(run(DELETE, path("w/a"), inPerson));
+	}
+
 	@Test void aUrlRuleBoundsWhereAValueMayGo(TestInfo info) {
 		AString owner = TestEngine.uniqueDID(info);
 		rule(owner, "key", "s/KEY", Abilities.SECRET_USE, Maps.of(Cap.URL, "https://api.example.com/v1/"));
