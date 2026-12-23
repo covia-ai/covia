@@ -11,8 +11,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -527,33 +525,23 @@ public class AgentAdapter extends AAdapter {
 	/**
 	 * Refuses a change of who may talk to {@code owner}'s agent, or in one of
 	 * its sessions, that would lift an {@code accepts} of {@code "owner"}
-	 * ({@link Admission#opens}), unless {@code ctx} may change that owner's
-	 * rules ({@link Engine#mayChangeRulesOf}). The policy is a rule (RULES.md,
-	 * "An agent's accepts"), and nothing a rule binds lifts it: an agent that
-	 * may reconfigure a closed agent may still not open it.
+	 * ({@link Admission#opens}), unless {@code ctx} is that owner in person
+	 * ({@link Engine#inPersonDenial}), which a request through an access token
+	 * of their own is. The policy closes the agent to all but its owner
+	 * (RULES.md, "An agent's accepts"), so only its owner opens it: an agent
+	 * that may reconfigure a closed agent may still not open it.
 	 */
-	private void requireOwnerToOpen(AString owner, BooleanSupplier mayChangeRules, ACell before, ACell after) {
-		if (Admission.opens(before, after) && !mayChangeRules.getAsBoolean()) {
-			throw new AuthException(Admission.ONLY_OWNER_OPENS.formatted(owner));
-		}
-	}
-
-	/**
-	 * Whether {@code ctx} may change {@code owner}'s rules, asked when first
-	 * needed and once only: a change made inside a record's update may run
-	 * again, and the rule's gate should not.
-	 */
-	private BooleanSupplier mayChangeRules(RequestContext ctx, AString owner) {
-		AtomicReference<Boolean> known = new AtomicReference<>();
-		return () -> known.updateAndGet(was -> (was != null) ? was : engine.mayChangeRulesOf(ctx, owner));
+	private void requireOwnerToOpen(RequestContext ctx, AString owner, ACell before, ACell after) {
+		if (!Admission.opens(before, after)) return;
+		if (owner.equals(ctx.getAuthorityDID()) && engine.inPersonDenial(ctx) == null) return;
+		throw new AuthException(Admission.ONLY_OWNER_OPENS.formatted(owner));
 	}
 
 	/** What a change of a session's own settings needs of {@code ctx}: what changing the agent's config does, and its owner to open what was closed. */
 	private Agent.SettingsCheck settingsCheck(RequestContext ctx, AgentTarget target) {
-		BooleanSupplier mayChangeRules = mayChangeRules(ctx, target.ownerDID());
 		return (controller, before, after) -> {
 			requireController(ctx, target, controller, true);
-			requireOwnerToOpen(target.ownerDID(), mayChangeRules, before, after);
+			requireOwnerToOpen(ctx, target.ownerDID(), before, after);
 		};
 	}
 
@@ -1876,7 +1864,7 @@ public class AgentAdapter extends AAdapter {
 			return;
 		}
 		// A fork holds its source's state, so one more open than a closed source is an opening of it
-		requireOwnerToOpen(sourceTarget.ownerDID(), mayChangeRules(ctx, sourceTarget.ownerDID()), Admission.policy(sourceConfig), Admission.policy(forkConfig));
+		requireOwnerToOpen(ctx, sourceTarget.ownerDID(), Admission.policy(sourceConfig), Admission.policy(forkConfig));
 
 		ACell sourceState = sourceRecord.get(Agent.KEY_STATE);
 		AVector<ACell> sourceTimeline = null;
@@ -3458,12 +3446,11 @@ public class AgentAdapter extends AAdapter {
 		AMap<AString, ACell> newConfig;
 		try {
 			boolean configuring = (changes != null) || (controller != null);
-			BooleanSupplier mayChangeRules = mayChangeRules(ctx, target.ownerDID());
 			AMap<AString, ACell> committed = agent.update(current -> requireController(ctx, target, current, configuring),
 				controller, (changes == null) ? null : current -> {
 					AMap<AString, ACell> composed = storedCaps(Agent.mergeConfig(current, changes), false);
 					validateComposedConfig(composed);
-					requireOwnerToOpen(target.ownerDID(), mayChangeRules, Admission.policy(current), Admission.policy(composed));
+					requireOwnerToOpen(ctx, target.ownerDID(), Admission.policy(current), Admission.policy(composed));
 					return composed;
 				}, newState);
 			newConfig = (changes == null) ? null : committed;

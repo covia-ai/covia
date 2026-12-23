@@ -5958,9 +5958,7 @@ public class Engine {
 	 * it holds {@code rule/manage} on that account's rules and satisfies the
 	 * rule on them, which an account starts with letting only its owner
 	 * acting directly through ({@link RuleAdapter#startingRules}). So nothing
-	 * a rule binds lifts it unless the owner has said it may (RULES.md). A
-	 * change that would lift what an agent's config states as a rule asks
-	 * this too ({@link Admission#opens}).
+	 * a rule binds lifts it unless the owner has said it may (RULES.md).
 	 */
 	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
 		return ctx != null && owner != null
