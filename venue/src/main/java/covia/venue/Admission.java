@@ -29,8 +29,13 @@ import covia.api.Fields;
  * their chain of controllers, each only as far as its caps cover asking. The
  * policy is one of:</p>
  * <ul>
- *   <li>{@link #OWNER} (or absent) — nobody is admitted; a cross-user caller
- *       needs a presented proof, exactly as before.</li>
+ *   <li>Absent — nobody is admitted; a cross-user caller needs a presented
+ *       proof, and the owner's own agents ask as far as their caps cover
+ *       asking.</li>
+ *   <li>{@link #OWNER} — nobody is admitted, and the owner alone may talk to
+ *       the agent: the venue also reads it as a rule on the agent, which binds
+ *       the owner's own agents and a proof's holder (RULES.md, "An agent's
+ *       accepts"; {@code Engine.admissionRule}).</li>
  *   <li>{@link #VENUE} — the venue operator: the venue's own DID and whatever
  *       acts for it. This is distinct from "everyone hosted on this venue",
  *       which is deliberately not a class: it would usually be too broad, and
@@ -53,7 +58,7 @@ import covia.api.Fields;
  */
 public final class Admission {
 
-	/** Nobody besides the owner (the default when {@code accepts} is absent). */
+	/** Nobody besides the owner, the owner's own agents included: admits no one and is a rule on the agent. */
 	public static final AString OWNER = Strings.intern("owner");
 	/** The venue operator: the venue principal and the agents it owns. */
 	public static final AString VENUE = Strings.intern("venue");

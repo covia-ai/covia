@@ -258,6 +258,47 @@ operation's defaults are, so a setting never stands in for `caller`, `with` or
 them. `args` means the same on a grant's gate. A callable's own gate takes its
 settings as operation defaults ([CALLABLES.md](CALLABLES.md#standard-gates)).
 
+## An agent's accepts
+
+An agent's `config.accepts` is its owner's statement of who may talk to it
+([UCAN.md](UCAN.md), "Target-side admission"). It does two things, and the
+second is a rule:
+
+- A value that names others (`"venue"`, `"anyone"`, a list of principals)
+  admits them: they need no grant to ask. That is a grant kept on the
+  resource, and it adds to whoever could ask already.
+- `"owner"` says the owner alone. It is a rule on that agent for
+  `agent/request` and `agent/message`, with the `owner` gate and no callers,
+  that the venue reads from the config and asks beside the owner's stored
+  rules (`Engine.admissionRule`). So it binds whoever a rule binds: the
+  owner's other agents, a callable's call, a delegate and the holder of a
+  grant are refused, and the owner in person and the owner's own access
+  tokens pass. Like any rule on talking, it refuses a message a channel
+  binding brings and work a schedule fires, which are never the owner in
+  person.
+
+An agent that states no `accepts` has neither: outsiders need a grant, and the
+owner's own agents ask it as far as their caps cover asking. A list that
+names the owner's own DID admits what acts for the owner, their agents
+included, as a principal's name does everywhere ([AUTHORITY.md](AUTHORITY.md#admission)).
+
+| The owner wants | `accepts` |
+|-----------------|-----------|
+| Only me | `"owner"` |
+| Me and my agents, each as far as its caps go | none |
+| Those and others | a list, `"venue"` or `"anyone"` |
+
+A session's own `accepts` stands for the agent's in that session
+([AGENT_SESSIONS.md](AGENT_SESSIONS.md#44-session-settings)), so `"owner"`
+there closes one session of an open agent, and a list there opens one
+session of a closed one. A stored rule on the agent still binds every
+session beneath it.
+
+A value that names others does not bind those it leaves out who could ask
+already: an agent that accepts `[bob]` still takes its owner's agents and a
+grant's holder. Whether a list should close the agent to everyone it does not
+name is an open question.
+
 ## Rules an account starts with
 
 Each fixed check becomes a rule a new account holds, with the same effect as
@@ -300,6 +341,7 @@ Until then a gate that needs the owner refuses and says so.
 | The `rule` adapter, its record, abilities, operations and view | Built |
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
+| An agent's or session's `accepts: "owner"` as a rule | Built |
 | Rules an account starts with, replacing the fixed checks | Design |
 | Asking the owner | Design |
 
@@ -312,6 +354,9 @@ Until then a gate that needs the owner refuses and says so.
 4. Every guarded act needs one resource and one ability. Answering a request
    has none, and one access token is reached through two
    (`mcp/token`, `admin/token/mcp`).
+5. Whether an `accepts` that names others should also close the agent to
+   everyone it leaves out, the owner's agents and a grant's holder included,
+   as `"owner"` does ([An agent's accepts](#an-agents-accepts)).
 
 ## Related documents
 

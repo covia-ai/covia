@@ -44,6 +44,9 @@ public class RuleAdapter extends AAdapter {
 	/** The adapter's name. */
 	public static final String NAME = "rule";
 
+	/** The owner gate (RULES.md, Standard gates), as a rule or capability names it. */
+	public static final AString OWNER_GATE = Strings.intern("v/ops/rule/gates/owner");
+
 	public static final String NAME_INVALID = "name is required and must match [a-z0-9-]{1,64}";
 	public static final String RULE_NOT_FOUND = "No rule named %s";
 	public static final String RULE_EXISTS = "A rule named %s already exists: update or delete it";

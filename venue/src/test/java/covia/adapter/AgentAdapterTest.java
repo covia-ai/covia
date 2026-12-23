@@ -393,6 +393,46 @@ public class AgentAdapterTest {
 	}
 
 	/**
+	 * An accepts of "owner" closes an agent, or one session, to all but its
+	 * owner: the owner's other agents are refused there, and where a session
+	 * says otherwise the session's own accepts governs it.
+	 */
+	@Test
+	public void testOwnerAcceptsIsTheOwnerAloneInAnAgentOrASession() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "only-me", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "any-of-mine", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "only-me-helper",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("only-me-helper")));
+		String notTheOwner = covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID);
+
+		Blob mine = sessionStartedBy(alice, closed);
+		assertEquals(Status.COMPLETE, inSession("request", alice, closed, mine).getStatus(), "the owner talks to it as before");
+		assertEquals(Status.COMPLETE, inSession("message", alice, closed, mine).getStatus());
+		Job asked = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, closed, Fields.INPUT, Maps.of("ask", "new")), helper);
+		assertThrows(covia.exception.JobFailedException.class, () -> asked.awaitResult(5000));
+		assertTrue(asked.getErrorMessage().contains(notTheOwner), asked::getErrorMessage);
+		assertEquals(Status.FAILED, inSession("message", helper, closed, mine).getStatus(), "nor in a session of the owner's");
+
+		// A session's own accepts governs that session, wider or narrower.
+		assertEquals(Status.COMPLETE, updateSession(alice, closed, mine,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(ALICE_DID)))).getStatus());
+		assertEquals(Status.COMPLETE, inSession("request", helper, closed, mine).getStatus(),
+			"the owner opened this session to what acts for them");
+		Blob shared = sessionStartedBy(helper, open);
+		assertEquals(Status.COMPLETE, inSession("request", helper, open, shared).getStatus());
+		assertEquals(Status.COMPLETE, updateSession(alice, open, shared,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus());
+		Job shut = inSession("request", helper, open, shared);
+		assertEquals(Status.FAILED, shut.getStatus(), "the owner closed this session to all but themselves");
+		assertTrue(shut.getErrorMessage().contains(notTheOwner), shut::getErrorMessage);
+		assertEquals(Status.COMPLETE, inSession("request", alice, open, shared).getStatus());
+		assertNotNull(sessionStartedBy(helper, open), "the agent's other sessions are as they were");
+	}
+
+	/**
 	 * A session's own accepts stands for the agent's in that session: whoever
 	 * it admits may talk to the agent there and add to it, even a caller the
 	 * agent does not admit, and nowhere else. Only who may change the agent's

@@ -1027,8 +1027,10 @@ they may now be narrowed to `a/`. Signed grants name `<ownerDID>/a/`.
 **Target-side admission (#447).** Before proofs are consulted, the two "talk"
 rows — `agent/request` (`agent:request`, `agent:trigger`) and `agent/message`
 (`agent:message`, `agent:chat`, `agent:query`) on `<ownerDID>/g/<id>` — may be
-admitted by the agent record's own `config.accepts`: `"owner"` (default:
-nobody without a delegation), `"venue"` (the venue operator — the venue
+admitted by the agent record's own `config.accepts`: none stated (the
+default: nobody without a delegation), `"owner"` (nobody, and the owner
+alone may talk to it: a [rule](RULES.md#an-agents-accepts) on the agent that
+binds the owner's own agents and a delegation's holder too), `"venue"` (the venue operator — the venue
 principal and what acts for it, never every user hosted here), `"anyone"`
 (every caller, the anonymous public principal included), or an array of
 principal DIDs (a user of this venue perhaps in short form,
