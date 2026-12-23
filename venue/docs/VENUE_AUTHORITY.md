@@ -77,11 +77,14 @@ For the division with capability enforcement and authentication, see
   a bot brings and work carried on from what a job or an event kept are each
   refused, and so is a call an agent or another principal's callable made
   into a callable of the user's, through however many callables: a user's
-  call into a callable of their own is still that user. The acts: answering
-  approval requests, `secret:extract`, `user:export` and `user:clone` from one's own account, minting one's own
+  call into a callable of their own is still that user. The acts:
+  `secret:extract`, `user:export` and `user:clone` from one's own account, minting one's own
   identity token (`auth:identity-token`), making, rotating or reading the
   bearer of an access token one issues ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)),
-  and reading or changing one's own sign-in keys.
+  and reading or changing one's own sign-in keys. Answering approval
+  requests asks the same of whoever answers, as the rule `hitl-answers`
+  every account starts with, which its owner may change
+  ([RULES.md](RULES.md#rules-an-account-starts-with)).
 - **Revocation.** Nothing revokes a grant; only sign-in keys can be revoked
   (`ManagedUsers`).
 

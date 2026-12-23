@@ -187,7 +187,7 @@ kept bearer retains its source-authority and storage restrictions.
 | `mcp:create-token`, `mcp:update-token`, `mcp:delete-token` | `mcp/token` on `U/x/token/<name>`, for tokens accepted at MCP alone; creation and update give caps only within the request's own, and update needs authority covering the token's caps; deletion only narrows | Retain independently managed MCP token permissions |
 | Agent configuration/controller changes | `agent/write` plus controller-authority checks where required | Retain separate agent management and authority checks |
 | `auth:identity-token` | Caller identity, scope/sub-principal and signing-key custody checks, and for a user's identity the user in person | Identity issuance remains identity-bound: a delegate acting as the user under `admin/sudo` cannot mint the user's token |
-| `hitl:respond` | Responder must hold its own whole authority, in person ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today)); grant answers also follow granting rules | Approval remains attributable to the responder; admin authority must not manufacture someone else's consent |
+| `hitl:respond` | Responder holds `hitl/respond` on the request and satisfies the inbox owner's rule `hitl-answers`, which starts as the owner in person alone ([RULES.md](RULES.md#rules-an-account-starts-with)); a delegate under `admin/sudo` is not the owner in person; grant answers also follow granting rules | Approval remains attributable to the responder; admin authority must not manufacture someone else's consent |
 
 `user:sudo` is a call into the target user, as `sudo` is on Unix: the request
 acts with that user's whole authority, the delegate its caller, and what it
@@ -196,10 +196,12 @@ The grants the delegate presents neither bound nor add to it. Entry is checked
 once, when the call is made, whatever request makes it: an agent's tool call
 or a scheduled event included. Acts that need the user in person refuse it
 ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In person"),
-among them answering the user's approval requests, `secret:extract`,
+among them `secret:extract`,
 `user:export` and minting the user's identity token. Requests through access tokens and
 callables cannot enter it, and nobody enters the venue's own DID or its public
-principal. A narrower delegation is a plain grant, under which the delegate
+principal. Answering the user's approval requests refuses it too, until the
+user lists the delegate's own principal on the rule `hitl-answers`, which a
+delegate acting as the user cannot be ([RULES.md](RULES.md)). A narrower delegation is a plain grant, under which the delegate
 acts as itself.
 
 Sensitive domain actions need an explicit place in the review without all

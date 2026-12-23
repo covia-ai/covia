@@ -363,6 +363,7 @@ grant that covers the act.
 |------|----|----------------------------|-------|
 | `rules` | `rule/manage` at `x/rule` | Only the owner acting directly, whom no rule binds | Built |
 | `token-bearers` | `token/bearer` at `x/token` | Only the owner in person, which a request through one of their own access tokens is | Built |
+| `hitl-answers` | `hitl/respond` at `h/` | Only the owner in person, which a request through one of their own access tokens is | Built |
 
 A starting rule's name belongs to one adapter: a second adapter that declares
 it is refused at registration. A starting rule binds from its adapter's
@@ -405,12 +406,24 @@ that acts as an agent of the owner's ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
 and passes exactly the rules that list the agent. Only that agent, or a
 request that may change the account's rules, makes one (above).
 
+**Handing over answers.** Answering an approval request is the ability
+`hitl/respond` on the request, `h/<id>` in the inbox's account, so a token or
+agent whose caps are a list answers only when they name it. An owner who
+lists an agent on `hitl-answers` lets it answer in their place. A grant an
+answer approves is issued with the authority of the request that answers, by
+the rule for every grant ([UCAN.md](UCAN.md) §4.1), so a listed agent
+approves no more than it could grant itself. One check stays in code, since
+an approval a requester gives itself is no approval: an agent answers no
+request it asked, nor one that an agent above or below it in its chain of
+controllers asked. A token ask ([HITL_TOKEN_TRANSPORT.md](HITL_TOKEN_TRANSPORT.md))
+is answered with a token the owner's own key signed, so only the owner
+answers one.
+
 The fixed checks still in code, each to become a starting rule with the same
 effect as today:
 
 | Today, in code | As a rule |
 |----------------|-----------|
-| Only the user in person answers their approval requests | `owner`, on answering a request, which has no ability of its own yet |
 | Only the user in person exports or clones their account, or mints their identity token | `owner`, on each |
 | Only the user in person reads a secret back | `owner`, on `secret/extract` at `s/` |
 | Only a grant that names it loads a skill or a tool | A gate that passes a caller whose own caps name the act |
@@ -439,7 +452,7 @@ Until then a gate that needs the owner refuses and says so.
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | An agent's or session's `accepts: "owner"` as a rule | Built |
-| Rules an account starts with, declared by adapters: `rules` on changing rules, `token-bearers` on a token that acts as its owner | Built |
+| Rules an account starts with, declared by adapters: `rules` on changing rules, `token-bearers` on a token that acts as its owner, `hitl-answers` on answering its approval requests | Built |
 | The other fixed checks as starting rules: answering approvals, reading a secret back, exporting an account, the identity token | Design |
 | Asking the owner | Design |
 
@@ -451,9 +464,8 @@ Until then a gate that needs the owner refuses and says so.
 2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
    user it hosts.
 3. How a waiting call carries on after an approval.
-4. Every guarded act needs one resource and one ability. Answering a request
-   has none, and one access token is reached through two
-   (`mcp/token`, `admin/token/mcp`).
+4. Every guarded act needs one resource and one ability. One access token is
+   reached through two (`mcp/token`, `admin/token/mcp`).
 5. Whether an `accepts` that names others should also close the agent to
    everyone it leaves out, the owner's agents and a grant's holder included,
    as `"owner"` does ([An agent's accepts](#an-agents-accepts)).

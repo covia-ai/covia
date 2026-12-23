@@ -11,6 +11,9 @@ import convex.core.data.ACell;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
+import convex.core.lang.RT;
+import covia.grid.hitl.Hitl;
 import covia.api.Fields;
 import covia.exception.CoviaException;
 import covia.exception.JobFailedException;
@@ -92,10 +95,24 @@ class StoppedRuleAdapterTest {
 		String onlyOwner = Admission.ONLY_OWNER_OPENS.formatted(owner);
 		assertEquals(onlyOwner, refused(UPDATE, open, steward));
 
+		ACell full = complete("v/ops/token/create", Maps.of(Fields.NAME, "full",
+			"access", Maps.of("mcp", Maps.of("tools", Vectors.of("v/ops/hitl/respond"))), Fields.CAPS, Caps.UNRESTRICTED), inPerson);
+		RequestContext ownToken = engine.requestContext(owner, engine.tokens().lookup(RT.getIn(full, Fields.TOKEN).toString()));
+		Job asked = engine.jobs().invokeOperation("v/ops/hitl/request",
+			Hitl.request("Go").ask(Hitl.approval("go", "Go ahead?").required()).build(), inPerson);
+		ACell go = Hitl.answer(asked.getID().toHexString()).answer("go", true).build();
+
 		assertTrue(engine.disableAdapter(RuleAdapter.NAME));
 		assertTrue(engine.startingRules().containsKey(RuleAdapter.RULES_RULE), "a stopped adapter's starting rules stand");
 		assertEquals(onlyOwner, refused(UPDATE, open, steward), "an agent of any caps still cannot open what accepts closed");
 		assertNotNull(refused("v/ops/covia/delete", Maps.of(Fields.PATH, "w/keep"), steward), "a stored rule still binds");
 		complete(UPDATE, open, inPerson);
+
+		// Answering an approval request is a starting rule whose gate cannot run: only the owner acting directly answers
+		assertNotNull(refused("v/ops/hitl/respond", go, steward));
+		assertNotNull(refused("v/ops/hitl/respond", go, ownToken), "her own token is not her acting directly");
+		assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
+		complete("v/ops/hitl/respond", go, inPerson);
+		assertEquals(Status.COMPLETE, asked.getStatus(), asked::getErrorMessage);
 	}
 }

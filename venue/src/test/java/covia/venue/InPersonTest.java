@@ -30,6 +30,9 @@ import covia.lattice.Caps;
  */
 class InPersonTest {
 
+	/** The refusal of the rule on answering a user's approval requests, which the owner follows. */
+	private static final String NOT_THE_OWNER = covia.adapter.rule.RuleAdapter.NOT_THE_OWNER;
+
 	private static final Engine engine = TestEngine.ENGINE;
 
 	private static final long HOUR = 3600;
@@ -111,7 +114,7 @@ class InPersonTest {
 		try {
 			Job answer = await(engine.jobs().invokeOperation("v/ops/hitl/respond", approval(asked), message));
 			assertEquals(Status.FAILED, answer.getStatus(), "a bot's message may not answer the user's approval requests");
-			assertEquals(Engine.NOT_IN_PERSON, answer.getErrorMessage());
+			assertTrue(answer.getErrorMessage().contains(NOT_THE_OWNER.formatted(alice)), answer::getErrorMessage);
 			assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
 		} finally {
 			asked.cancel();
@@ -127,8 +130,8 @@ class InPersonTest {
 				Vectors.of(Capability.create(Strings.create("v/ops/hitl/respond"), Abilities.INVOKE))));
 			assertEquals(alice, restricted.getOrigin());
 			Job refused = await(engine.jobs().invokeOperation("v/ops/hitl/respond", approval(asked), restricted));
-			assertEquals(Status.FAILED, refused.getStatus(), "a restricted token lacks the user's whole authority");
-			assertEquals(covia.adapter.HITLAdapter.ANSWER_NEEDS_WHOLE_AUTHORITY, refused.getErrorMessage());
+			assertEquals(Status.FAILED, refused.getStatus(), "a restricted token answers only when its caps name answering");
+			assertTrue(refused.getErrorMessage().contains(Abilities.HITL_RESPOND.toString()), refused::getErrorMessage);
 			assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
 
 			// An unrestricted token is its issuer's whole authority, as ACCESS_TOKENS.md says
@@ -191,7 +194,7 @@ class InPersonTest {
 			Job answer = await(engine.jobs().invokeOperation("v/ops/hitl/respond", approval(asked),
 				engine.jobs().callerContext(held)));
 			assertEquals(Status.FAILED, answer.getStatus(), "work resumed as the user may not answer for them");
-			assertEquals(Engine.NOT_IN_PERSON, answer.getErrorMessage());
+			assertTrue(answer.getErrorMessage().contains(NOT_THE_OWNER.formatted(alice)), answer::getErrorMessage);
 			assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
 
 			await(engine.jobs().invokeOperation("v/ops/hitl/respond", approval(asked), own));

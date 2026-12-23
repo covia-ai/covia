@@ -49,10 +49,13 @@ authority.
 
 Two protections already hold, from COG-16/COG-17 and the sub-principal work:
 
-- **Only the human answers.** `HITLAdapter.handleRespond` refuses a
-  sub-principal context and reads only the caller's own inbox, so an agent
-  cannot answer its own token request (the same guard that stops an agent
-  laundering `ucan:issue` through HITL).
+- **Only the human answers, to start with.** `HITLAdapter.handleRespond`
+  reads only the inbox of the account the request acts in, and the rule
+  `hitl-answers` lets through only that account's owner in person until the
+  owner lists someone else ([RULES.md](RULES.md#rules-an-account-starts-with)).
+  An agent never answers a request it asked itself, listed or not, and a
+  token ask is answered only with a token the owner's own key signed, which
+  no agent holds.
 - **The responder is authoritative over their own key.** The venue must **not**
   police `att ⊆ requested caps`: the human reviewed — and may have edited — the
   capabilities in the UI, and it is their signature. The venue validates

@@ -25,6 +25,7 @@ import convex.auth.ucan.UCANValidator;
 import covia.adapter.hitl.HitlValidation;
 import covia.adapter.notify.NotificationAdapter;
 import covia.adapter.notify.NotificationSource;
+import covia.adapter.rule.RuleAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -44,6 +45,7 @@ import covia.venue.Ids;
 import covia.venue.JobManager;
 import covia.grid.Status;
 import covia.grid.hitl.Hitl;
+import covia.lattice.Cap;
 import covia.venue.RequestContext;
 import covia.venue.HitlRequest;
 import covia.venue.UcanJwtValidator;
@@ -104,8 +106,11 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	/** Refusal of an approved grant when the venue has no granting surface. */
 	public static final String GRANTS_UNAVAILABLE = "This venue cannot issue capability grants: its ucan adapter is not running";
 
-	/** Why a request may not answer an ask: it holds less than the inbox owner's whole authority. */
-	public static final String ANSWER_NEEDS_WHOLE_AUTHORITY = "Answering a HITL request needs all of the inbox owner's authority, which this request (through an access token) does not hold";
+	/** Why a principal may not answer a request: it asked it, or one acting for it did, or it acts for the one that did. The principal follows. */
+	public static final String OWN_REQUEST = "Nobody answers a HITL request they had a hand in asking: ";
+
+	/** The name of the rule on answering an inbox's requests, which every account starts with. */
+	public static final AString ANSWERS_RULE = Strings.intern("hitl-answers");
 
 	/** In a request job's adapter data: the DID of the user it was sent to. */
 	static final AString TARGET = Hitl.USER;
@@ -157,6 +162,29 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	@Override
 	public String getName() {
 		return NAME;
+	}
+
+	/** Refusal of an answer that names no request. */
+	public static final String ID_REQUIRED = "id is required";
+
+	/** The capability resource a request is: {@code h/<id>} in the inbox's account. */
+	public static AString resource(Blob id) {
+		return Strings.create(INBOX + id.toHexString());
+	}
+
+	/**
+	 * Answering an inbox's requests is its owner's alone to start with, in
+	 * person, and nobody else's until the owner lists them here: an answer may
+	 * approve a grant, and an answer the asker could give itself asks nobody.
+	 */
+	@Override
+	public AMap<AString, ACell> startingRules() {
+		return Maps.of(ANSWERS_RULE, Maps.of(
+			Capability.WITH, INBOX,
+			Capability.CAN, Abilities.HITL_RESPOND,
+			Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE),
+			Fields.DESCRIPTION, Strings.create("Guards answering the requests in this account's inbox. It starts as the owner "
+				+ "in person alone; a principal listed in callers may answer too, and approves no more than it could grant itself.")));
 	}
 
 	/** Public settings: maxGrantLifetimeSecs and defaultTimeoutSecs — plain operating parameters, nothing an operator would keep private. */
@@ -487,35 +515,18 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 
 	@SuppressWarnings("unchecked")
 	private ACell handleRespond(RequestContext ctx, ACell input) {
-		// Answering is a GRANTING SURFACE (COG-17): an approved ask mints a
-		// venue-signed UCAN under the responder's authority. The responder is the
-		// inbox owner, so an agent reaching here would answer its OWN request and
-		// grant itself authority as its owner, with the owner's whole authority
-		// rather than the agent's own caps, laundered through the one surface
-		// that exists to put a human in the loop. A capability scope is no
-		// defence: the grant is issued under the owner's context, whatever the
-		// agent's scope. So the gate is on identity, not on scope.
-		if (ctx.isSubPrincipal()) {
-			throw new AuthException("Agents cannot answer HITL requests: "
-				+ ctx.getAuthorityDID() + " would be responding on behalf of "
-				+ ctx.getUserDID() + ", and an approved ask issues a capability grant. "
-				+ "Only the human who owns the inbox can answer.");
-		}
-		// The inbox is the user's, and any grant approved here is issued under the
-		// user's own identity.
+		// The inbox is the namespace the request acts in, and to start with only
+		// its owner in person answers there (startingRules). An approved ask is
+		// granted by whoever answers, with the authority they answer with, so
+		// nobody approves more than they could grant themselves (issueGrants).
 		AString caller = ctx.getUserDID();
 		if (caller == null) throw new AuthException("Authentication required");
-		// For the same reason, only a request with all of that user's authority
-		// answers: not one an access token narrows to less.
-		if (!engine.holdsAuthorityOf(ctx, caller)) throw new AuthException(ANSWER_NEEDS_WHOLE_AUTHORITY);
-		// And only the human in person: not a callable's call, a delegate acting
-		// for the user, or work the venue carries on later
-		String notInPerson = engine.inPersonDenial(ctx);
-		if (notInPerson != null) throw new AuthException(notInPerson);
 		ACell given = RT.getIn(input, Hitl.ID);
-		if (given == null) throw new InvalidInputException("id is required");
 		// A request's id is its job's: as a Blob, or in hex with or without 0x
-		Blob id = HexId.parse(given);
+		Blob id = (given == null) ? null : HexId.parse(given);
+		// Asked before anything is looked up, so a caller that may not answer learns nothing of the inbox
+		engine.requireAuthority(ctx, (id == null) ? INBOX : resource(id), Abilities.HITL_RESPOND);
+		if (given == null) throw new InvalidInputException(ID_REQUIRED);
 
 		// Structural authorisation: respond reads the CALLER's own inbox only.
 		User user = engine.getVenueState().users().user(caller);
@@ -536,6 +547,16 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 			throw new InvalidStateException("HITL request " + given + " has expired");
 		}
 
+		// An answer is a second party's: an agent answers nothing it asked itself, nor what an
+		// agent above or below it in its chain of controllers asked. The inbox's owner is at
+		// the head of every such chain, and is the one party an answer is always owed by or to.
+		AString responder = ctx.getAuthorityDID();
+		AString asker = Attribution.caller(record, caller);
+		if (!caller.equals(responder) && !caller.equals(asker)
+				&& (engine.actsFor(responder, asker) || engine.actsFor(asker, responder))) {
+			throw new AuthException(OWN_REQUEST + responder);
+		}
+
 		AString outcome = RT.ensureString(RT.getIn(input, Hitl.OUTCOME));
 		AString comment = RT.ensureString(RT.getIn(input, Hitl.COMMENT));
 		Job job = engine.jobs().getJob(id);
@@ -543,24 +564,24 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		// carried as this request was
 		AVector<ACell> route = ctx.getRoute();
 		if (Hitl.REJECT.equals(outcome)) {
-			return resolveReject(user, id, comment, job, route);
+			return resolveReject(user, responder, id, comment, job, route);
 		}
 		if (Hitl.ANSWER.equals(outcome)) {
-			return resolveAnswer(user, id, record, input, comment, job, route);
+			return resolveAnswer(ctx, user, id, record, input, comment, job, route);
 		}
 		throw new InvalidInputException("outcome must be 'answer' or 'reject'");
 	}
 
-	private ACell resolveReject(User user, Blob id, AString comment, Job job, AVector<ACell> route) {
+	private ACell resolveReject(User user, AString responder, Blob id, AString comment, Job job, AVector<ACell> route) {
 		AMap<AString, ACell> response = Maps.of(Hitl.OUTCOME, Hitl.REJECT);
 		if (comment != null) response = response.assoc(Hitl.COMMENT, comment);
-		if (!resolveRequest(user.getDID(), id, Hitl.REJECTED, response, user.getDID(), route,
+		if (!resolveRequest(user.getDID(), id, Hitl.REJECTED, response, responder, route,
 				response.assoc(Hitl.ID, id).assoc(Hitl.STATUS, Hitl.REJECTED), job, null)) throw new ConflictException(REQUEST_ALREADY_RESOLVED);
 		return Maps.of(Hitl.ID, id, Hitl.STATUS, Hitl.REJECTED);
 	}
 
 	@SuppressWarnings("unchecked")
-	private ACell resolveAnswer(User user, Blob id, AMap<AString, ACell> record,
+	private ACell resolveAnswer(RequestContext ctx, User user, Blob id, AMap<AString, ACell> record,
 			ACell input, AString comment, Job job, AVector<ACell> route) {
 		AVector<ACell> asks = (AVector<ACell>) RT.getIn(record, Hitl.ASKS);
 		ACell answersCell = RT.getIn(input, Hitl.ANSWERS);
@@ -572,7 +593,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		AVector<ACell> triggered = HitlValidation.validateAnswers(asks, answers);
 		AVector<ACell> approved = HitlValidation.intersectEchoedGrants(RT.getIn(input, Hitl.GRANTS), triggered);
 		UCANAdapter.Grant grant = (approved.count() > 0)
-			? issueGrants(user.getDID(), Attribution.caller(record, user.getDID()), approved)
+			? issueGrants(ctx, Attribution.caller(record, user.getDID()), approved)
 			: null;
 
 		// Transported self-sovereign tokens (COG-19): a token ask's answer is a
@@ -612,7 +633,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		// in its own durable session.
 		if (transported.count() > 0) output = output.assoc(Hitl.TOKENS, transported);
 		AMap<AString, ACell> result = output;
-		if (!resolveRequest(user.getDID(), id, Hitl.ANSWERED, response, user.getDID(), route, result, job, grant)) throw new ConflictException(REQUEST_ALREADY_RESOLVED);
+		if (!resolveRequest(user.getDID(), id, Hitl.ANSWERED, response, ctx.getAuthorityDID(), route, result, job, grant)) throw new ConflictException(REQUEST_ALREADY_RESOLVED);
 		return Maps.of(Hitl.ID, id, Hitl.STATUS, Hitl.ANSWERED);
 	}
 
@@ -676,7 +697,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	 *  it commits ({@link UCANAdapter#audit}). Token exp = earliest grant exp,
 	 *  defaulted; explicit null is unbounded and mints a genuinely non-expiring
 	 *  token (exp: null, Convex #678) — permitted only when no venue ceiling is set. */
-	private UCANAdapter.Grant issueGrants(AString responder, AString requester, AVector<ACell> approved) {
+	private UCANAdapter.Grant issueGrants(RequestContext responder, AString requester, AVector<ACell> approved) {
 		if (requester == null) throw new IllegalStateException("record has no requester identity");
 		long now = engine.currentTimestamp().longValue() / 1000;
 		Long maxLifetime = configuredMaxGrantLifetimeSecs();
@@ -708,8 +729,8 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 			if (grantExp != null && (exp == null || grantExp < exp)) exp = grantExp;
 		}
 		if (!(engine.getAdapter("ucan") instanceof UCANAdapter ucan)) throw new ConfigurationException(GRANTS_UNAVAILABLE);
-		RequestContext issuer = engine.context(responder);
-		return ucan.mint(issuer, Maps.of(UCAN.AUD, requester, UCAN.ATT, approved,
+		// Granted with the authority the answer was given with, under every check ucan:issue makes
+		return ucan.mint(responder, Maps.of(UCAN.AUD, requester, UCAN.ATT, approved,
 			UCAN.EXP, (exp == null) ? null : CVMLong.create(exp)));
 	}
 

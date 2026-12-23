@@ -95,7 +95,7 @@ class MessagingBindingAuthorityTest {
 				covia.grid.hitl.Hitl.answer(asked.getID().toHexString()).answer("pay", true).build(), acting);
 			TestEngine.awaitJob(answer, Job::isFinished, 10000, () -> "hitl:respond never finished");
 			assertEquals(Status.FAILED, answer.getStatus(), "a bot may not answer its user's approval requests");
-			assertEquals(Engine.NOT_IN_PERSON, answer.getErrorMessage());
+			assertTrue(answer.getErrorMessage().contains(covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(owner)), answer::getErrorMessage);
 			assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
 		} finally {
 			asked.cancel();

@@ -90,6 +90,9 @@ public final class Abilities {
 	/** Cancel or trigger a scheduled event ({@code <account>/x/schedule/<id>}). */
 	public static final AString SCHEDULE_MANAGE = Strings.intern("schedule/manage");
 	public static final AString HITL_REQUEST  = Strings.intern("hitl/request");
+	/** Answer or reject a HITL request in an inbox ({@code <did>/h/<id>}). The
+	 *  account's rules guard it from the start. */
+	public static final AString HITL_RESPOND  = Strings.intern("hitl/respond");
 	/** Change a user's settings ({@code user:update-config}, {@code user:set-config}),
 	 *  on {@code <did>/config}, or on {@code <did>/config/<key>} for one setting. */
 	public static final AString USER_CONFIG = Strings.intern("user/config");

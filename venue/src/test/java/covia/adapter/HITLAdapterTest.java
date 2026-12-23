@@ -27,6 +27,9 @@ import convex.core.lang.RT;
 import covia.adapter.notify.NotificationAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.lattice.Caps;
+import covia.lattice.Cap;
+import covia.adapter.rule.RuleAdapter;
 import covia.exception.JobFailedException;
 import covia.grid.Job;
 import covia.grid.Principals;
@@ -653,6 +656,71 @@ public class HITLAdapterTest {
 		assertEquals(ALICE_DID, token.getAudience(), "audience is the requester");
 		assertEquals(Strings.create(ALICE_DID + "/w/reports/"),
 			RT.getIn(token.getCapabilities().get(0), Capability.WITH));
+	}
+
+	/** The error of an answer that must be refused. */
+	private String refusal(RequestContext ctx, AMap<AString, ACell> input) {
+		Job answer = engine.jobs().invokeOperation("v/ops/hitl/respond", input, ctx);
+		TestEngine.awaitJob(answer, Job::isFinished, 10000, () -> "hitl:respond never finished");
+		assertEquals(Status.FAILED, answer.getStatus(), "the answer should be refused");
+		return answer.getErrorMessage();
+	}
+
+	private RequestContext agent(String id, ACell caps) {
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id, Fields.CONFIG,
+			Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, caps)), ALICE).awaitResult(5000);
+		return engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create(id)));
+	}
+
+	/**
+	 * Answering is a rule every account starts with (RULES.md): only the owner
+	 * in person to begin with. The owner lists an agent, which then answers
+	 * and approves no more than it could grant itself; an agent of any caps
+	 * that is not listed does not, and nobody answers what it asked itself.
+	 */
+	@Test
+	public void answeringIsARuleTheOwnerHandsOverAndNeverToTheAsker() {
+		RequestContext clerk = agent("clerk", Vectors.of(
+			Capability.create(Strings.create("v/ops/"), Abilities.INVOKE),
+			Capability.create(Strings.create("h/"), Abilities.HITL_RESPOND),
+			Capability.create(Strings.create("w/reports/"), Strings.create("grant/crud/read"))));
+		RequestContext steward = agent("steward", Caps.UNRESTRICTED);
+		RequestContext asker = agent("asker", Caps.UNRESTRICTED);
+		String notHer = RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID);
+
+		Job reports = request(ALICE, Hitl.request("g")
+			.ask(Hitl.approval("access", "Grant?").grant("w/reports/", "crud/read")).build());
+		AMap<AString, ACell> approve = Hitl.answer(reports.getID().toHexString())
+			.answer("access", true).echo("w/reports/", "crud/read").build();
+		assertTrue(refusal(clerk, approve).contains(notHer), "holding the ability is not being listed");
+		assertTrue(refusal(steward, approve).contains(notHer), "nor is holding all of her authority");
+
+		engine.jobs().invokeOperation("v/ops/rule/update", Maps.of(Fields.NAME, HITLAdapter.ANSWERS_RULE, Capability.NB,
+			Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE, Cap.ARGS, Maps.of(Fields.CALLERS,
+				Vectors.of(clerk.getAuthorityDID(), asker.getAuthorityDID())))), ALICE).awaitResult(5000);
+		assertTrue(refusal(steward, approve).contains(notHer), "listing one agent lists no other");
+		respond(clerk, approve);
+		assertEquals(Status.COMPLETE, reports.getStatus(), reports::getErrorMessage);
+		assertNotNull(RT.getIn(reports.getOutput(), "token"), "it approves what it could grant itself");
+
+		// It approves nothing it could not grant
+		Job everything = request(ALICE, Hitl.request("g")
+			.ask(Hitl.approval("access", "Grant?").grant("w/private/", "crud")).build());
+		try {
+			assertTrue(refusal(clerk, Hitl.answer(everything.getID().toHexString())
+				.answer("access", true).echo("w/private/", "crud").build()).startsWith(Engine.GRANT_BEYOND_SCOPE));
+			assertEquals(Status.INPUT_REQUIRED, everything.getStatus(), "the request stays open");
+		} finally {
+			everything.cancel();
+		}
+
+		// A listed agent answers nothing it asked itself: somebody else does
+		Job own = request(asker, Hitl.request("Mine").ask(Hitl.approval("go", "Go ahead?").required()).build());
+		AMap<AString, ACell> go = Hitl.answer(own.getID().toHexString()).answer("go", true).build();
+		assertEquals(HITLAdapter.OWN_REQUEST + asker.getAuthorityDID(), refusal(asker, go));
+		assertEquals(Status.INPUT_REQUIRED, own.getStatus(), "the request stays open");
+		respond(clerk, go);
+		assertEquals(Status.COMPLETE, own.getStatus(), own::getErrorMessage);
 	}
 
 	/**

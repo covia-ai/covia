@@ -235,6 +235,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `websocket/send` | - | Send on a WebSocket the venue keeps, with the sender's own `outbound/websocket` for its address |
 | `schedule/manage` | - | Cancel or trigger a scheduled event (`<owner>/x/schedule/<id>`); `crud/read` on it lists it ([GRID_SCHEDULER.md](GRID_SCHEDULER.md) §5) |
 | `hitl/request` | - | Deliver a human-in-the-loop question to another user's inbox; asking within one's own user family needs no capability |
+| `hitl/respond` | - | Answer or reject a request in an inbox (`<owner>/h/<id>`). Guarded by the starting rule `hitl-answers`, which lets through only the inbox's owner in person until the owner lists someone else ([RULES.md](RULES.md#rules-an-account-starts-with)) |
 | `user/config` | - | Change a user's settings (`user:update-config`, `user:set-config`) on `<did>/config`, or one setting on `<did>/config/<setting>`; a user holds it for their own ([GRID_LATTICE_DESIGN.md](GRID_LATTICE_DESIGN.md#user-config-record)) |
 | `admin/user/create` | - | Create an account |
 | `admin/user/delete` | - | Delete an account |
@@ -975,7 +976,7 @@ record is an entry no grant of theirs covers.
 | `secret:list` | `{ with: "s/", can: "crud/read" }` (names only) |
 | `secret:set` | `secret/write` on `s/<name>` |
 | `hitl:list` | `{ with: "h/", can: "crud/read" }` |
-| `hitl:request` | `hitl/request` on another user's `h/`; requests within the acting authority's own user family need no capability. Approved grants pass the issuance checks (§4.1); responding requires the inbox owner in person with whole authority |
+| `hitl:request` | `hitl/request` on another user's `h/`; requests within the acting authority's own user family need no capability. Approved grants pass the issuance checks (§4.1) for the request that answers; responding needs `hitl/respond` on the request and the inbox owner's rule `hitl-answers` |
 | Job status/result, REST GET/SSE, Grid Job reads and A2A GetTask | `job/read` on `<owner>/j/<id>` |
 | Job cancel/pause/resume/delete, including REST controls | `job/manage` on `<owner>/j/<id>`; response is an acknowledgement |
 | Job message delivery and task-specific agent continuation | `job/message` on `<owner>/j/<id>`; agent routes also enforce agent access |
@@ -1204,15 +1205,17 @@ capabilities, read from her `config.caps` at each check. Carol can write to `w/d
 controls grants what its owner could grant of its own right, its owner's
 resources and its own, and never what others granted its owner; with caps, or
 under a capped controller, only what they include the right to grant
-(`grant/<can>`). `hitl:respond` refuses an agent
-context outright, because answering an ask mints a grant *as the inbox owner*:
-an agent reaching it would approve its own request with authority it may not
-have. An agent that needs more asks its human, and only the human can answer.
-A request through an access token answers only with all of the inbox owner's
-authority ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)), and only the owner in person
-answers: never a callable's call, a delegate acting as the owner, an
-operation a bot runs, or work a job or scheduled event carries on later
-([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In person").
+(`grant/<can>`). An agent that needs more asks its human. Answering
+(`hitl:respond`) needs `hitl/respond` on the request and must satisfy the
+inbox owner's rule `hitl-answers`, which to start with lets through only the
+owner in person: never an agent, a callable's call, a delegate acting as the
+owner, an operation a bot runs, or work a job or scheduled event carries on
+later ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In
+person"). An owner may list an agent on that rule
+([RULES.md](RULES.md#rules-an-account-starts-with)). The grant an answer
+approves is issued with the answering request's own authority, so a listed
+agent approves only what it could grant, and no agent answers a request it,
+or an agent above or below it in its chain of controllers, asked.
 
 That guard is pinned to identity. An unrestricted agent holds no scope, which
 the `authorityCovers` fast path passes; a scope-based defence would therefore

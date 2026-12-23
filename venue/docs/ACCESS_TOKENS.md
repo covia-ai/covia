@@ -79,9 +79,14 @@ unrestricted. A restricted token's request therefore cannot:
   config or controller;
 - read or manage its user's account (`user:info` of itself, authentication
   keys, export and import);
-- answer HITL asks (`hitl:respond`);
 - make an agent act (`llmagent:chat` or `goaltree:chat` invoked directly),
   whether its issuer is the agent's owner or the agent itself.
+
+Answering an approval request (`hitl:respond`) is not among these. It needs
+the ability `hitl/respond` on the request, which caps that are a list hold
+only by naming it, and the rule `hitl-answers` every account starts with
+([RULES.md](RULES.md#rules-an-account-starts-with)); a grant the answer
+approves is one the request could issue itself.
 
 Whatever its caps, a request through a token never acts for another user
 (`admin/sudo`), never counts as the venue, and cannot create a messaging bot,

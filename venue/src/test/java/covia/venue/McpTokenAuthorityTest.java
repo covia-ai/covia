@@ -263,9 +263,9 @@ public class McpTokenAuthorityTest {
 			done(tool(unrestricted, op, Maps.of(Fields.DID, alice)));
 		}
 
-		// Answering an ask mints a grant as the inbox owner: checked before the ask is looked up
-		assertEquals(HITLAdapter.ANSWER_NEEDS_WHOLE_AUTHORITY, refusal(tool(restricted, "v/ops/hitl/respond", Maps.empty())));
-		assertNotEquals(HITLAdapter.ANSWER_NEEDS_WHOLE_AUTHORITY, refusal(tool(unrestricted, "v/ops/hitl/respond", Maps.empty())),
+		// Answering an ask needs the ability to, which caps that are a list hold only by name: checked before the ask is looked up
+		assertNotEquals(HITLAdapter.ID_REQUIRED, refusal(tool(restricted, "v/ops/hitl/respond", Maps.empty())));
+		assertEquals(HITLAdapter.ID_REQUIRED, refusal(tool(unrestricted, "v/ops/hitl/respond", Maps.empty())),
 			"an unrestricted token gets as far as the missing id");
 
 		// Acting for another user, or as an agent, starts from the user's own authority
