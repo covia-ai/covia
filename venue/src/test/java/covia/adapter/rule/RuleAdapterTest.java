@@ -23,6 +23,7 @@ import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
 import covia.exception.RuleRefusedException;
 import covia.grid.Job;
@@ -385,6 +386,25 @@ class RuleAdapterTest {
 		complete(run("v/ops/rule/delete", rules, inPerson));
 		assertTrue(refused("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), steward).contains(notDirect));
 		complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), inPerson));
+	}
+
+	/** An adapter that declares a starting rule another adapter declares already. */
+	static final class Rival extends AAdapter {
+		@Override public String getName() { return "rule-rival"; }
+		@Override public String getDescription() { return "Declares a starting rule that is taken"; }
+		@Override public AMap<AString, ACell> startingRules() {
+			return Maps.of(RuleAdapter.RULES_RULE, Maps.of(Capability.WITH, "w/", Capability.CAN, Capability.CRUD_DELETE, Capability.NB, gate(DENY)));
+		}
+		@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+			return CompletableFuture.completedFuture(input);
+		}
+	}
+
+	@Test void aStartingRulesNameBelongsToOneAdapter() {
+		ConfigurationException refused = assertThrows(ConfigurationException.class, () -> engine.registerAdapter(new Rival()));
+		assertEquals(Engine.STARTING_RULE_TAKEN.formatted("rule-rival", RuleAdapter.RULES_RULE, RuleAdapter.NAME), refused.getMessage());
+		assertNull(engine.getAdapter("rule-rival"));
+		assertEquals(Abilities.RULE_MANAGE, RT.getIn(engine.startingRules(), RuleAdapter.RULES_RULE, Capability.CAN));
 	}
 
 	@Test void onlyItsOwnerPresentInPersonSetsARule(TestInfo info) {

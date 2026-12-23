@@ -361,6 +361,22 @@ grant that covers the act.
 | Rule | On | Lets through to start with | State |
 |------|----|----------------------------|-------|
 | `rules` | `rule/manage` at `x/rule` | Only the owner acting directly, whom no rule binds | Built |
+| `token-bearers` | `token/bearer` at `x/token` | Only the owner in person, which a request through one of their own access tokens is | Built |
+
+A starting rule's name belongs to one adapter: a second adapter that declares
+it is refused at registration. Starting rules and an account's own bind while
+their adapter is installed, running or not, so stopping an adapter lifts no
+guard another relies on. While the `rule` adapter is stopped no rule can be
+changed and its gates cannot run, so a rule that names one refuses all but
+the owner acting directly ([decision 12](#decisions)).
+
+**Handing over the owner's identity.** A token that acts as the owner is the
+owner in person wherever it is presented, so `token-bearers` is the rule
+that guards the owner's identity. Listing an agent there is the owner's
+choice to make and is not the recommended one. The alternative is a token
+that acts as an agent of the owner's ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
+`issuer`): it is bounded by that agent's caps, is never the owner in person,
+and passes exactly the rules that list the agent.
 
 The fixed checks still in code, each to become a starting rule with the same
 effect as today:
@@ -368,7 +384,6 @@ effect as today:
 | Today, in code | As a rule |
 |----------------|-----------|
 | Only the user in person answers their approval requests | `owner`, on answering a request, which has no ability of its own yet |
-| Only the user in person makes, rotates or reads the bearer of their own access token | `owner`, on `admin/token` at `x/token` |
 | Only the user in person exports or clones their account, or mints their identity token | `owner`, on each |
 | Only the user in person reads a secret back | `owner`, on `secret/extract` at `s/` |
 | Only a grant that names it loads a skill or a tool | A gate that passes a caller whose own caps name the act |
@@ -397,15 +412,16 @@ Until then a gate that needs the owner refuses and says so.
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | An agent's or session's `accepts: "owner"` as a rule | Built |
-| Rules an account starts with, declared by adapters, and `rules` on changing rules | Built |
-| The other fixed checks as starting rules | Design |
+| Rules an account starts with, declared by adapters: `rules` on changing rules, `token-bearers` on a token that acts as its owner | Built |
+| The other fixed checks as starting rules: answering approvals, reading a secret back, exporting an account, the identity token | Design |
 | Asking the owner | Design |
 
 ## Open questions
 
-1. How an access token is named on a starting rule. A rule's `callers` lists
-   principals, and a token is not one until it can act as a principal its
-   issuer controls.
+1. Whether a request that token administration admits should also need a
+   grant of `token/bearer`, so that a restricted token of the owner's makes
+   further tokens only when its caps say so. Today the rule alone guards it,
+   as the fixed check did.
 2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
    user it hosts.
 3. How a waiting call carries on after an approval.

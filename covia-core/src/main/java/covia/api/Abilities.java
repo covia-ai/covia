@@ -74,6 +74,11 @@ public final class Abilities {
 	/** Administer access tokens directly: its leaf {@code admin/token/<access point>}
 	 *  covers the tokens accepted there ({@code <did>/x/token/<name>}). */
 	public static final AString ADMIN_TOKEN   = Strings.intern("admin/token");
+	/** Receive the bearer of an access token a user issued, which acts as that
+	 *  user in person: making the token, rotating it or reading its bearer again
+	 *  ({@code <did>/x/token/<name>}). Asked of the account's rules, of a request
+	 *  the token's administration already admits. */
+	public static final AString TOKEN_BEARER  = Strings.intern("token/bearer");
 	/** Administer access tokens accepted at MCP, such as fetching a bearer again. */
 	public static final AString ADMIN_TOKEN_MCP = Strings.intern("admin/token/mcp");
 	/** Call a callable without passing its gate ({@code <owner>/x/callable/<name>}). */

@@ -22,12 +22,14 @@ import convex.core.lang.RT;
 import covia.adapter.AAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.TestAdapter;
+import covia.adapter.rule.RuleAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
+import covia.lattice.Cap;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -88,13 +90,14 @@ public class TokenAdapterTest {
 	}
 
 	/**
-	 * A request through a user's token is that user in person, so only the user
-	 * in person makes or rotates one: not a delegate acting as the user under
-	 * admin/sudo, nor work the venue carries on for the user. An agent's token
-	 * is never in person, so an agent makes its own.
+	 * A request through a user's token is that user in person, so to start
+	 * with only the user in person makes or rotates one: not a delegate acting
+	 * as the user under admin/sudo, nor work the venue carries on for the
+	 * user. That is a rule the account starts with, so the user may list who
+	 * else does. An agent's token is never in person, so an agent makes its own.
 	 */
 	@Test
-	public void onlyTheUserInPersonMakesOrRotatesTheirToken() {
+	public void onlyTheUserInPersonMakesOrRotatesTheirTokenUntilTheySayWhoElse() {
 		AKeyPair aliceKey = AKeyPair.generate(), bobKey = AKeyPair.generate();
 		AString alice = UCAN.toDIDKey(aliceKey.getAccountKey()), bob = UCAN.toDIDKey(bobKey.getAccountKey());
 		engine.getVenueState().users().ensure(alice);
@@ -102,16 +105,69 @@ public class TokenAdapterTest {
 		UCAN sudo = UCAN.create(aliceKey, bobKey.getAccountKey(), System.currentTimeMillis() / 1000 + 300,
 			Vectors.of(Capability.create(alice, Abilities.ADMIN_SUDO)), Vectors.empty());
 		RequestContext delegate = engine.sudoContext(RequestContext.of(bob).withProofs(Vectors.of(sudo.toMap())), alice);
+		String notHer = RuleAdapter.NOT_THE_OWNER.formatted(alice);
+		ACell rotate = Maps.of(Fields.NAME, "mine", Fields.ROTATE, true);
 
 		complete(create(RequestContext.of(alice), "mine", MCP));
-		assertEquals(Engine.NOT_IN_PERSON, failure(create(delegate, "theirs", MCP)), "a delegate acts as her, but is not her");
-		assertEquals(Engine.NOT_IN_PERSON, failure(create(engine.context(alice), "later", MCP)), "nor is work carried on for her");
-		assertEquals(Engine.NOT_IN_PERSON, failure(run("v/ops/token/update",
-			Maps.of(Fields.NAME, "mine", Fields.ROTATE, true), delegate)));
-		complete(run("v/ops/token/update", Maps.of(Fields.NAME, "mine", Fields.ROTATE, true), RequestContext.of(alice)));
+		assertTrue(failure(create(delegate, "theirs", MCP)).contains(notHer), "a delegate acts as her, but is not her");
+		assertTrue(failure(create(engine.context(alice), "later", MCP)).contains(notHer), "nor is work carried on for her");
+		assertTrue(failure(run("v/ops/token/update", rotate, delegate)).contains(notHer));
+		complete(run("v/ops/token/update", rotate, RequestContext.of(alice)));
+		ACell full = complete(run("v/ops/token/create", Maps.of(Fields.NAME, "full", Fields.ACCESS, MCP,
+			Fields.CAPS, "unrestricted"), RequestContext.of(alice)));
+		// Her own token is her in person
+		complete(run("v/ops/token/update", rotate,
+			engine.requestContext(alice, engine.tokens().lookup(RT.getIn(full, Fields.TOKEN).toString()))));
 
 		complete(create(agent(alice, "minter", Vectors.of(cap("v/ops/", Abilities.INVOKE),
 			cap("x/token/", Abilities.ADMIN_TOKEN_MCP))), "agents", MCP));
+
+		// An agent with all of her authority may name her as the issuer, and still does not receive her bearer
+		RequestContext steward = agent(alice, "steward", Strings.create("unrestricted"));
+		ACell hers = Maps.of(Fields.NAME, "hers", Fields.ISSUER, alice, Fields.ACCESS, MCP);
+		assertTrue(failure(run("v/ops/token/create", hers, steward)).contains(notHer));
+
+		// She lists the agent on the rule: it now makes a token that acts as her, and nobody else does
+		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, TokenAdapter.BEARERS_RULE, Capability.NB,
+			Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE, Cap.ARGS, Maps.of(Fields.CALLERS, Vectors.of(steward.getAuthorityDID())))),
+			RequestContext.of(alice)));
+		assertEquals(alice, RT.getIn(complete(run("v/ops/token/create", hers, steward)), Fields.ISSUER));
+		assertTrue(failure(create(delegate, "theirs", MCP)).contains(notHer));
+	}
+
+	/**
+	 * A token names the principal it acts as: its maker by default, or an
+	 * agent of the account, which makes it that agent and never the user in
+	 * person. Its maker must act with that principal's authority.
+	 */
+	@Test
+	public void aTokenActsAsThePrincipalItNames(TestInfo info) {
+		AString alice = TestEngine.uniqueDID(info), bob = TestEngine.uniqueDID("TokenAdapterTest-aTokenActsAsThePrincipalItNames-bob");
+		RequestContext owner = RequestContext.of(alice);
+		RequestContext helper = agent(alice, "helper", Vectors.of(cap("v/ops/", Abilities.INVOKE), cap("x/token/", Abilities.ADMIN_TOKEN)));
+		AString helperDID = helper.getAuthorityDID();
+		agent(alice, "other", Vectors.empty());
+
+		ACell made = complete(run("v/ops/token/create", Maps.of(Fields.NAME, "for-helper", Fields.ISSUER, helperDID,
+			Fields.ACCESS, MCP, Fields.CAPS, "unrestricted"), owner));
+		assertEquals(helperDID, RT.getIn(made, Fields.ISSUER));
+		RequestContext through = engine.requestContext(alice, engine.tokens().lookup(RT.getIn(made, Fields.TOKEN).toString()));
+		assertEquals(helperDID, through.getAuthorityDID(), "a request through it is the agent");
+		assertNotNull(engine.inPersonDenial(through), "and never the user in person");
+
+		// A restricted agent names itself, never a sibling or its user
+		complete(run("v/ops/token/create", Maps.of(Fields.NAME, "own", Fields.ISSUER, helperDID, Fields.ACCESS, MCP), helper));
+		AString other = Principals.agentDID(alice, Strings.create("other"));
+		assertEquals(TokenAdapter.ISSUER_MAY_NOT_CREATE.formatted(other),
+			failure(run("v/ops/token/create", Maps.of(Fields.NAME, "siblings", Fields.ISSUER, other, Fields.ACCESS, MCP), helper)));
+		assertEquals(TokenAdapter.ISSUER_MAY_NOT_CREATE.formatted(alice),
+			failure(run("v/ops/token/create", Maps.of(Fields.NAME, "users", Fields.ISSUER, alice, Fields.ACCESS, MCP), helper)));
+
+		// The issuer is in the account, and an agent it has
+		for (AString outside : new AString[] {bob, Principals.agentDID(bob, Strings.create("helper")), Principals.agentDID(alice, Strings.create("nobody"))}) {
+			assertEquals(TokenAdapter.ISSUER_NOT_IN_ACCOUNT.formatted(outside),
+				failure(run("v/ops/token/create", Maps.of(Fields.NAME, "outside", Fields.ISSUER, outside, Fields.ACCESS, MCP), owner)));
+		}
 	}
 
 	private static Set<String> names(ACell listed) {

@@ -1493,6 +1493,8 @@ public class Engine {
 	 */
 	public synchronized void registerAdapter(AAdapter adapter) {
 		if (venueState == null) throw new IllegalStateException(ADAPTER_BEFORE_PREPARE);
+		String clash = startingRuleClash(adapter);
+		if (clash != null) throw new ConfigurationException(clash);
 		// Adapters collected at start-up were migrated in the venue's start-up transaction.
 		if (!migratedAtStart.remove(adapter)) migrateAdapterState(adapter);
 		String name = adapter.getName();
@@ -5952,10 +5954,11 @@ public class Engine {
 	private volatile StartingRules startingRules;
 
 	/**
-	 * The rules every account starts with, by name: those each loaded adapter
-	 * declares on what it guards ({@link AAdapter#startingRules}). An account
-	 * holding a rule of one's name is bound by its own instead
-	 * ({@link #rulesOf}).
+	 * The rules every account starts with, by name: those each installed
+	 * adapter declares on what it guards ({@link AAdapter#startingRules}),
+	 * whether it is running or not, so that stopping one adapter lifts no
+	 * guard another relies on. An account holding a rule of one's name is
+	 * bound by its own instead ({@link #rulesOf}).
 	 */
 	public AMap<AString, ACell> startingRules() {
 		long version = adapterRegistryVersion.get();
@@ -5963,17 +5966,44 @@ public class Engine {
 		if (known != null && known.version() == version) return known.rules();
 		AMap<AString, ACell> declared = Maps.empty();
 		for (AAdapter adapter : adapters.values()) declared = declared.merge(adapter.startingRules());
+		for (AAdapter adapter : disabledAdapters.values()) declared = declared.merge(adapter.startingRules());
 		startingRules = new StartingRules(version, declared);
 		return declared;
+	}
+
+	/** Refusal to register an adapter whose starting rule another adapter declares already; the adapter, the rule and the other adapter follow. */
+	public static final String STARTING_RULE_TAKEN = "Adapter %s declares the starting rule %s, which adapter %s declares already";
+
+	/** Why {@code adapter} cannot be registered beside the others for the starting rules it declares, or null when it can. */
+	private String startingRuleClash(AAdapter adapter) {
+		AMap<AString, ACell> declared = adapter.startingRules();
+		if (declared.isEmpty()) return null;
+		List<AAdapter> others = new java.util.ArrayList<>(adapters.values());
+		others.addAll(disabledAdapters.values());
+		for (AAdapter other : others) {
+			if (other.getName().equals(adapter.getName())) continue;
+			for (var entry : other.startingRules().entrySet()) {
+				if (declared.containsKey(entry.getKey())) {
+					return STARTING_RULE_TAKEN.formatted(adapter.getName(), entry.getKey(), other.getName());
+				}
+			}
+		}
+		return null;
 	}
 
 	/**
 	 * The rules that bind uses of {@code owner}'s resources: those every
 	 * account starts with ({@link #startingRules}), each as the owner has
-	 * changed it ({@link #asStarted}), and those the owner has added.
+	 * changed it ({@link #asStarted}), and those the owner has added. They
+	 * bind while the rule adapter is installed, running or not: stopped, it
+	 * changes none and its own gates cannot run, so a rule that names one
+	 * refuses all but the owner acting directly.
 	 */
 	public AVector<ACell> rulesOf(AString owner) {
-		AMap<AString, ACell> stored = (getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter) ? adapter.stored(owner) : Maps.empty();
+		// Read without the engine's monitor, which a starting venue holds while its adapters check rules
+		AAdapter rule = adapters.get(RuleAdapter.NAME);
+		if (rule == null) rule = disabledAdapters.get(RuleAdapter.NAME);
+		AMap<AString, ACell> stored = (rule instanceof RuleAdapter adapter) ? adapter.stored(owner) : Maps.empty();
 		AMap<AString, ACell> starting = startingRules();
 		AVector<ACell> rules = Vectors.empty();
 		for (var entry : starting.entrySet()) {
