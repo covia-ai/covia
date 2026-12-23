@@ -60,18 +60,19 @@ public final class WebhookInbox {
 	/** Persist before acknowledging. Duplicate deliveries return the original receipt. */
 	public AMap<AString, ACell> accept(String eventId, ACell input) {
 		Objects.requireNonNull(input);
+		AMap<AString, ACell> record;
 		synchronized (engine) {
-			AMap<AString, ACell> record = get(eventId);
+			record = get(eventId);
 			if (record == null) {
 				record = Maps.of(Fields.ID, Strings.create(eventId), Fields.INPUT, input,
 					Fields.STATUS, PENDING, RECEIVED_AT, engine.currentTimestamp());
 				workspace.write(path(eventId), record);
 			}
-			// Flush duplicates too: the original write may have survived in memory
-			// after a failed durability barrier, before the provider retried.
-			engine.flush();
-			return record;
 		}
+		// Flush duplicates too: the original write may have survived in memory
+		// after a failed durability barrier, before the provider retried.
+		engine.flush();
+		return record;
 	}
 
 	/** Claim once before starting any Job or send. False means already claimed/completed. */
@@ -80,21 +81,22 @@ public final class WebhookInbox {
 			AMap<AString, ACell> record = require(eventId);
 			if (!PENDING.equals(record.get(Fields.STATUS))) return false;
 			workspace.write(path(eventId), record.assoc(Fields.STATUS, STARTED));
-			engine.flush();
-			return true;
 		}
+		engine.flush();
+		return true;
 	}
 
 	/** Mark complete only after processing and any required outbound response. */
 	public void complete(String eventId) {
 		synchronized (engine) {
 			AMap<AString, ACell> record = require(eventId);
-			if (COMPLETE.equals(record.get(Fields.STATUS))) { engine.flush(); return; }
-			if (!STARTED.equals(record.get(Fields.STATUS))) throw new IllegalStateException(NOT_STARTED);
-			workspace.write(path(eventId), record.assoc(Fields.STATUS, COMPLETE)
-				.assoc(COMPLETED_AT, engine.currentTimestamp()));
-			engine.flush();
+			if (!COMPLETE.equals(record.get(Fields.STATUS))) {
+				if (!STARTED.equals(record.get(Fields.STATUS))) throw new IllegalStateException(NOT_STARTED);
+				workspace.write(path(eventId), record.assoc(Fields.STATUS, COMPLETE)
+					.assoc(COMPLETED_AT, engine.currentTimestamp()));
+			}
 		}
+		engine.flush();
 	}
 
 	/** Complete a local session handoff inside its venue transaction. The input
@@ -115,16 +117,17 @@ public final class WebhookInbox {
 	 * remains COMPLETE even if a later flush or reply fails; the caller must
 	 * report that failure without claiming the input was rolled back. */
 	public AMap<AString, ACell> fail(String eventId, String reason, String error, long now) {
+		AMap<AString, ACell> record;
 		synchronized (engine) {
-			AMap<AString, ACell> record = require(eventId);
+			record = require(eventId);
 			if (!PENDING.equals(record.get(Fields.STATUS)) && !STARTED.equals(record.get(Fields.STATUS))) return null;
 			record = record.assoc(Fields.STATUS, FAILED).assoc(Fields.REASON, Strings.create(Objects.requireNonNull(reason)))
 				.assoc(FAILED_AT, CVMLong.create(now));
 			if (error != null) record = record.assoc(LAST_ERROR, Strings.create(error));
 			workspace.write(path(eventId), record);
-			engine.flush();
-			return record;
 		}
+		engine.flush();
+		return record;
 	}
 
 	public AMap<AString, ACell> get(String eventId) {
@@ -155,17 +158,17 @@ public final class WebhookInbox {
 
 	/** Provider chooses a retention horizon longer than its retry/replay window. */
 	public int pruneCompleted(long beforeMillis) {
+		int removed = 0;
 		synchronized (engine) {
-			int removed = 0;
 			for (AMap<AString, ACell> record : records(COMPLETE)) {
 				if (record.get(COMPLETED_AT) instanceof CVMLong time && time.longValue() < beforeMillis
 						&& record.get(Fields.ID) instanceof AString id) {
 					if (workspace.delete(path(id.toString()))) removed++;
 				}
 			}
-			if (removed > 0) engine.flush();
-			return removed;
 		}
+		if (removed > 0) engine.flush();
+		return removed;
 	}
 
 	private AMap<AString, ACell> require(String eventId) {

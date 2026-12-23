@@ -2,6 +2,7 @@ package covia.adapter.remote;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 import convex.core.data.ACell;
@@ -121,7 +122,9 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 	 * Terminal cleanup removes listeners and the live map entry, not external work.
 	 */
 	protected final I bindInteraction(Job job, I interaction) {
-		synchronized (job) {
+		ReentrantLock lock = engine.remoteJobs().lockOf(job);
+		lock.lock();
+		try {
 			Binding binding = new Binding(job, interaction);
 			Binding existing = interactions.putIfAbsent(job.getID(), binding);
 			if (existing != null) return existing.interaction;
@@ -134,6 +137,8 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 				binding.release.accept(job);
 			}
 			return interaction;
+		} finally {
+			lock.unlock();
 		}
 	}
 
@@ -177,13 +182,17 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 	@Override
 	public final void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
 		I live;
-		synchronized (job) {
+		ReentrantLock lock = engine.remoteJobs().lockOf(job);
+		lock.lock();
+		try {
 			if (job.isFinished()) throw new InvalidStateException(INTERACTION_ENDED);
 			live = interaction(job);
 			if (live == null) {
 				live = restoreInteraction(job);
 				if (live != null) live = bindInteraction(job, live);
 			}
+		} finally {
+			lock.unlock();
 		}
 		if (live == null) throw new InvalidStateException(NO_INTERACTION);
 		live.deliver(messageRecord);

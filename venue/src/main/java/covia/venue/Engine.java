@@ -946,6 +946,11 @@ public class Engine {
 	 * durability to someone outside: before acknowledging (an accepted job
 	 * handle, a webhook receipt, a login) and before an external effect that
 	 * must not be repeated after a crash. Each call does its own fsync.</p>
+	 *
+	 * <p>Never call it inside {@code synchronized}. It waits for the host's
+	 * lock, and on Java 21 to 23 a virtual thread that waits while it holds a
+	 * monitor keeps its carrier thread. A few of those leave the thread that has
+	 * the lock nothing to run on, and the venue stops for good.</p>
 	 */
 	public void flush() {
 		try {
