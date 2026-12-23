@@ -280,6 +280,17 @@ public final class Loads {
 		return spec instanceof AMap<?, ?> m && KIND_TOOLS.equals(m.get(K_KIND));
 	}
 
+	/** The keys of the agent-managed entries outside {@code keep}, in load
+	 *  order; none when {@code keep} is null. */
+	static AVector<ACell> agentManagedExcept(AMap<AString, ACell> loads, Set<AString> keep) {
+		AVector<ACell> keys = Vectors.empty();
+		if (keep == null) return keys;
+		for (Map.Entry<AString, ACell> entry : ordered(loads)) {
+			if (isAgentManaged(entry.getValue()) && !keep.contains(entry.getKey())) keys = keys.conj(entry.getKey());
+		}
+		return keys;
+	}
+
 	/** True when at least one visible entry in a tier is agent-managed. */
 	static boolean hasAgentManaged(AMap<AString, ACell> loads) {
 		if (loads == null) return false;

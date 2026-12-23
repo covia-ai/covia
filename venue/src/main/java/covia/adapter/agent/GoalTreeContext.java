@@ -707,8 +707,9 @@ public class GoalTreeContext {
 	 * @param frame the frame after it, the same frame when nothing was replaced
 	 * @param replaced live entries the summary replaced; 0 when nothing was
 	 * @param kept exchanges kept after the summary
+	 * @param dropped keys of the loads dropped with what was replaced, in load order
 	 */
-	public record Compaction(AMap<AString, ACell> frame, long replaced, long kept) {
+	public record Compaction(AMap<AString, ACell> frame, long replaced, long kept, AVector<ACell> dropped) {
 		public boolean applied() { return replaced > 0; }
 	}
 
@@ -739,10 +740,22 @@ public class GoalTreeContext {
 	 *
 	 * @param provenance optional non-rendered fields for the summary
 	 */
-	@SuppressWarnings("unchecked")
 	public static Compaction compact(AMap<AString, ACell> frame, String summary,
 			AMap<AString, ACell> provenance, int keep) {
-		Compaction none = new Compaction(frame, 0, 0);
+		return compact(frame, summary, provenance, keep, null);
+	}
+
+	/**
+	 * {@link #compact(AMap, String, AMap, int)}, which also drops every
+	 * agent-managed load whose key is not in {@code keepLoads}. Pinned loads
+	 * stay, and a compaction that replaces nothing drops nothing.
+	 *
+	 * @param keepLoads keys of the loads to keep, or null to keep them all
+	 */
+	@SuppressWarnings("unchecked")
+	public static Compaction compact(AMap<AString, ACell> frame, String summary,
+			AMap<AString, ACell> provenance, int keep, java.util.Set<AString> keepLoads) {
+		Compaction none = new Compaction(frame, 0, 0, Vectors.empty());
 		AVector<ACell> conversation = activeConversation(frame);
 		AVector<ACell> replaced = compactedPart(conversation, keep);
 		if (replaced.isEmpty()) return none;
@@ -761,7 +774,7 @@ public class GoalTreeContext {
 			}
 		}
 		// Compaction starts a fresh provider-visible context around the summary.
-		// Keep the active load declarations, but invalidate their materialised
+		// Keep the active load declarations the caller did not drop, but invalidate their materialised
 		// bodies, contributions and tool schemas; watched values likewise get a
 		// fresh baseline. The next inference resolves all of that outside the
 		// atomic state update and installs the replacement prefix in one shot.
@@ -781,9 +794,12 @@ public class GoalTreeContext {
 		compacted = compacted.dissoc(K_RENDERED_CONTEXT)
 			.dissoc(K_OBSERVATIONS);
 		AMap<AString, ACell> loads = getLoads(compacted);
-		AMap<AString, ACell> reloads = Loads.invalidateAgentMaterialisation(loads);
+		AVector<ACell> dropped = Loads.agentManagedExcept(loads, keepLoads);
+		AMap<AString, ACell> reloads = loads;
+		for (ACell key : dropped) reloads = reloads.dissoc((AString) key);
+		reloads = Loads.invalidateAgentMaterialisation(reloads);
 		if (reloads != loads) compacted = withLoads(compacted, reloads);
-		return new Compaction(compacted, live, keep);
+		return new Compaction(compacted, live, keep, dropped);
 	}
 
 	/**
