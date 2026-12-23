@@ -5856,28 +5856,35 @@ public class Engine {
 
 	/**
 	 * The abilities whose rules a use of {@code ability} on {@code named}
-	 * must satisfy: its own and, where it reads in {@code owner}'s assets, the
+	 * must satisfy: its own and, where it reads {@code owner}'s assets, the
 	 * other ability that reads them. An asset's metadata is read with
-	 * {@code asset/read} or {@code crud/read}, so a rule on either binds both.
+	 * {@code asset/read} or {@code crud/read}, so a rule on either binds both:
+	 * a data read of the assets or of what contains them is a read of an
+	 * asset, and a read of an asset is a data read there.
 	 */
 	private static List<AString> ruleAbilities(AString named, AString owner, AString ability) {
 		AString assets = Strings.create(owner + "/" + Namespace.A);
-		if (!Capability.resourceCovers(named, assets) && !Capability.resourceCovers(assets, named)) return List.of(ability);
-		if (Capability.abilityCovers(ability, Capability.CRUD_READ)) return List.of(ability, Abilities.ASSET_READ);
-		if (Capability.abilityCovers(ability, Abilities.ASSET_READ)) return List.of(ability, Capability.CRUD_READ);
+		boolean within = Capability.resourceCovers(assets, named);
+		if ((within || Capability.resourceCovers(named, assets)) && Capability.abilityCovers(ability, Capability.CRUD_READ)) {
+			return List.of(ability, Abilities.ASSET_READ);
+		}
+		if (within && Capability.abilityCovers(ability, Abilities.ASSET_READ)) return List.of(ability, Capability.CRUD_READ);
 		return List.of(ability);
 	}
 
 	/**
 	 * Whether {@code ctx} is {@code owner} acting directly as themselves: in
-	 * person ({@link #inPersonDenial}), through no access token, and with
-	 * nothing narrowing their authority. Such a request is not bound by the
-	 * rules its owner has set (RULES.md); one that comes through the owner's
-	 * own access token, or under caps, is.
+	 * person ({@link #inPersonDenial}), with nothing narrowing their
+	 * authority, and carried by nothing, its route being its own start alone
+	 * ({@link Provenance#isUncarried}). Such a request is not bound by the
+	 * rules its owner has set (RULES.md). One that came through an access
+	 * token, a callable's call, a schedule or any other carrier is, whatever
+	 * the context it runs in holds, and so is one under caps.
 	 */
 	public boolean actsDirectlyAs(RequestContext ctx, AString owner) {
 		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
-			&& inPersonDenial(ctx) == null && ctx.getTokens().isEmpty() && ctx.getCaps() == null;
+			&& inPersonDenial(ctx) == null && !ctx.isNarrowed() && ctx.getCaps() == null
+			&& Provenance.isUncarried(ctx.getRoute());
 	}
 
 	/**
@@ -5886,8 +5893,8 @@ public class Engine {
 	 * however it was referred to, a bare hash included. What an agent holds
 	 * under its own DID lies beneath its place in its owner's account,
 	 * {@code <owner>/g/<agentId>/…}, so a rule on the account or on the agent
-	 * covers it. Anything else is its path in {@code namespace} or under the
-	 * DID it names.
+	 * covers it. A use that names no resource is of the account. Anything
+	 * else is its path in {@code namespace} or under the DID it names.
 	 *
 	 * @param namespace the account a bare {@code resource} is in
 	 * @return the resource, or as given when it is in no account, as the
@@ -5905,7 +5912,8 @@ public class Engine {
 		}
 		String bare = CapabilityChecker.canonicalResource(resource.toString(), null);
 		if (bare.equals("v") || bare.startsWith("v/") || CapabilityChecker.isScheme(bare)) return resource;
-		String named = CapabilityChecker.canonicalResource(resource.toString(), holder);
+		// A use that names no resource is of the account itself
+		String named = bare.isEmpty() ? holder.toString() : CapabilityChecker.canonicalResource(resource.toString(), holder);
 		if (account.equals(holder)) return named.equals(resource.toString()) ? resource : Strings.create(named);
 		return Strings.create(account + "/" + Namespace.G + "/" + covia.grid.Principals.agentIdOf(holder)
 			+ named.substring(holder.toString().length()));

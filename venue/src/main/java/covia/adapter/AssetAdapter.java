@@ -408,6 +408,8 @@ public class AssetAdapter extends AAdapter {
 
 	private ACell handleList(ACell input, RequestContext ctx, boolean expandMetadata) {
 		engine.requireAuthority(ctx,Strings.create(""), Abilities.ASSET_READ);
+		// The listing reads the caller's assets, so the rules on them are asked of it
+		engine.requireRules(ctx, Namespace.A, Abilities.ASSET_READ, null);
 		long offset = 0, limit = 100;
 		ACell offsetCell = RT.getIn(input, Fields.OFFSET);
 		if (offsetCell instanceof CVMLong l) offset = Math.max(0, l.longValue());

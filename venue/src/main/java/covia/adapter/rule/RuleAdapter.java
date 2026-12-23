@@ -50,9 +50,9 @@ public class RuleAdapter extends AAdapter {
 	public static final String RULE_MALFORMED = "The rule is malformed: %s";
 	public static final String CAVEAT_REQUIRED = "nb is required: a rule needs a gate or a url caveat for a use to satisfy";
 	public static final String WITH_NOT_OWN = "with must name a resource of your own: %s is another principal's";
+	public static final String WITH_NOT_IN_ACCOUNT = "with must name a resource in your account: %s is in none";
 	public static final String DESCRIPTION_INVALID = "description must be a string";
 	/** Refusal of a request that is not the rules' owner present in person, or that an access token carries. */
-	public static final String WITH_NOT_IN_ACCOUNT = "with must name a resource in your account: %s is in none";
 	public static final String NOT_PRESENT = "Rules are set only by the user present in person, through no access token";
 
 	/** The key of the adapter's state the rules are under. */

@@ -65,17 +65,21 @@ nothing subtracts" stays true of grants.
    namespace. No caller classifies itself. Whatever admits a use some other
    way asks the rules itself once it has (`Engine.requireRules`): a call a
    callable's gate admits, a job an access token reaches because it asked for
-   it (`AccessControl.canAccessJob`), and a skill or tool loaded under a
-   grant that must name it (`Engine.requireExplicitAuthority`).
+   it (`AccessControl.canAccessJob`), a skill or tool loaded under a grant
+   that must name it (`Engine.requireExplicitAuthority`), and a listing of
+   the caller's assets, whose grant check names no resource (`asset:list`).
 3. **A rule does not bind its owner acting directly.** A request whose
-   authority is the owner, made in person, through no access token and with
-   nothing narrowing it (`Engine.actsDirectlyAs`), is not asked the owner's
+   authority is the owner, made in person, with nothing narrowing it and
+   nothing carrying it (`Engine.actsDirectlyAs`), is not asked the owner's
    rules: they are the owner's own, and whoever sets them is not subject to
-   them. A request through one of the owner's own access tokens is bound,
-   since choosing a token is choosing its limits, and so are the owner's
-   agents and anything acting for the owner. So an owner can always read,
-   change and remove a rule, and none locks them out. Rules a venue places
-   over the users it hosts would bind an owner too; they are an open question.
+   them. Nothing carried it when its route is its own start alone, a direct
+   start or a sign-in (`Provenance.isUncarried`). So a request through one of
+   the owner's own access tokens is bound, since choosing a token is choosing
+   its limits, and so are a callable's call whoever makes it, work a schedule
+   fires even when the owner scheduled it, the owner's agents, and anything
+   else acting for the owner. An owner can therefore always read, change and
+   remove a rule, and none locks them out. Rules a venue places over the
+   users it hosts would bind an owner too; they are an open question.
 4. **Every rule that applies must be satisfied.** Nothing picks the most
    specific, so adding a rule never loosens anything and the order of rules
    means nothing.
@@ -88,7 +92,7 @@ nothing subtracts" stays true of grants.
    use's includes the rule's. A grant covers only downwards; a rule must also
    reach upwards, because it protects and does not permit. An asset's
    metadata is read with `asset/read` or with `crud/read`, so a rule on
-   either binds a read made with the other. One ability stands in for
+   either binds a read made with the other (`Engine.ruleAbilities`). One ability stands in for
    another only where a grant is missing: a rule's refusal is final
    (`RuleRefusedException`).
 7. **A rule is on a resource, not on the choice of operation.** Choosing what
@@ -110,6 +114,7 @@ nothing subtracts" stays true of grants.
    | A path, bare or under the owner's DID | `<owner>/<path>` |
    | An asset, as `<hash>`, `a/<hash>` or `<owner>/a/<hash>` | `<owner>/a/<hash>` |
    | What an agent holds under its own DID, `<agentDID>/<path>` | `<owner>/g/<agentId>/<path>` |
+   | No resource at all | `<owner>`, the account |
 
    So a rule on the account, on `g/` or on one agent covers what that agent
    holds under its own DID, its keys included.
