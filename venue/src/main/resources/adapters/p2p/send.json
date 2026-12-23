@@ -1,0 +1,30 @@
+{
+  "name": "Send a private P2P agent request",
+  "description": "Experimental one-turn A2A text request to a node's explicitly advertised agent. Requires p2p/send on <venue DID>/p2p. The other venue authenticates the sending node and checks admission. A timeout leaves the outcome unknown. Do not resubmit automatically.",
+  "operation": {
+    "adapter": "p2p:send",
+    "toolName": "p2p_send",
+    "activityLabel": "Asking a peer agent",
+    "input": {
+      "type": "object",
+      "properties": {
+        "did": { "type": "string", "description": "Destination node did:key from p2p/peers." },
+        "agentId": { "type": "string", "description": "Full advertised <ownerDID>/g/<id>." },
+        "text": { "type": "string", "minLength": 1, "maxLength": 8192, "description": "1 to 8192 UTF-8 bytes. Keep requests and replies short on Convex 0.8.20 because encrypted messages over 4 KiB can be lost." }
+      },
+      "required": ["did", "agentId", "text"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "did": { "type": "string" },
+        "agentId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "output": {}
+      },
+      "required": ["did", "agentId", "messageId", "taskId", "output"]
+    }
+  }
+}

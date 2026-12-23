@@ -152,6 +152,8 @@ public final class Abilities {
 	/** Connect the venue's P2P node to a peer (covia#587) — guarded on
 	 *  {@code <venue DID>/p2p}. */
 	public static final AString P2P_MANAGE = Strings.intern("p2p/manage");
+	/** Ask an advertised agent as the venue's node, on {@code <venue DID>/p2p}. */
+	public static final AString P2P_SEND = Strings.intern("p2p/send");
 	/** Read the venue host's Tailscale daemon: its state, the tailnet's
 	 *  devices and who is behind an address — guarded on
 	 *  {@code <venue DID>/tailscale}. */

@@ -19,6 +19,7 @@
           "properties": {
             "did": { "type": "string" },
             "name": { "type": "string" },
+            "agents": { "type": "array", "items": { "type": "string" }, "description": "Agent addresses this node explicitly advertises." },
             "alsoKnownAs": { "type": "array", "items": { "type": "string" } },
             "transports": { "type": "array", "items": { "type": "string" } },
             "relay": { "type": "boolean" },
@@ -34,6 +35,7 @@
             "properties": {
               "did": { "type": "string" },
               "name": { "type": "string" },
+              "agents": { "type": "array", "items": { "type": "string" }, "description": "Addresses offered by this node. A signed offer grants no access and may be stale." },
               "alsoKnownAs": { "type": "array", "items": { "type": "string" } },
               "connected": { "type": "boolean" },
               "reach": { "type": "string", "enum": ["outbound", "inbound", "relay", "none"] },
