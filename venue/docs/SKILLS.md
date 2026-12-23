@@ -488,5 +488,5 @@ Venue-installed skills ship as classpath resources registered by an adapter via 
 | SKILL.md frontmatter and translation to metadata | `Skills.parseFrontmatter`, `Skills.parseSkillText`; content refs via `Skills.resolveContentSkill` |
 | `content.inline` (asset-model inline content) | `Engine.resolveContent` |
 | Index injection + skill rendering + loads-tools rule | `ContextAssembler` (`skillsIndex`), `Loads` (`elements`), `ToolPalette` (`loadPalette`) |
-| `skill_load` glue | `LLMAgentAdapter.handleSkillLoad` (session tier), `GoalTreeAdapter.runFrame` (frame tier) |
+| `skill_load` tool | `FrameTools` (`skillLoad`), `HarnessTools.skillLoad` |
 | Venue skill install | `AAdapter.installSkill` → `v/skills/<name>` |

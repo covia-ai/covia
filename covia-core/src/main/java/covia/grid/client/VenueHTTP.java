@@ -1245,7 +1245,6 @@ public class VenueHTTP extends Venue {
 		Blob jobID=job.getID();
 		CompletableFuture<AMap<AString, ACell>> future = getJobData(jobID).thenApply(data->{
 			job.updateData(data);
-			// System.out.println(JSONUtils.toJSONPretty(data));
 			return data;
 		});
 		future.get(5,TimeUnit.SECONDS);

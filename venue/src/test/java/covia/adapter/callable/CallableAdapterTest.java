@@ -332,8 +332,9 @@ public class CallableAdapterTest {
 
 		// Even the venue calling the venue's own callable does not act as the venue
 		AString venue = engine.getDIDString();
-		complete(create(engine.venueContext(), unique("venue", info), "v/ops/covia/read", Caps.UNRESTRICTED, null));
-		RequestContext asVenue = engine.callContext(engine.venueContext(), reference(venue, unique("venue", info)));
+		String name = TestEngine.uniqueName("venue-callable");
+		complete(create(engine.venueContext(), name, "v/ops/covia/read", Caps.UNRESTRICTED, null));
+		RequestContext asVenue = engine.callContext(engine.venueContext(), reference(venue, name));
 		assertFalse(engine.isDirectVenue(asVenue));
 		assertTrue(engine.isDirectVenue(engine.venueContext()));
 	}
@@ -785,9 +786,5 @@ public class CallableAdapterTest {
 		}
 		assertNotNull(offered, step::toString);
 		assertEquals(inputSchema("v/ops/covia/append", bobs), RT.getIn(offered, covia.adapter.agent.AbstractLLMAdapter.K_PARAMETERS));
-	}
-
-	private static String unique(String prefix, TestInfo info) {
-		return (prefix + "-" + Integer.toHexString(info.getDisplayName().hashCode())).toLowerCase();
 	}
 }

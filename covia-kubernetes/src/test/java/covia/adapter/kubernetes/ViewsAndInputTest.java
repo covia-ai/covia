@@ -41,13 +41,12 @@ class ViewsAndInputTest {
 	@Test
 	void aTableKeepsDefaultColumnsAndAddsTheNamespaceWhenSpanning() {
 		ACell table = JSON.parse("""
-			{"kind":"Table","metadata":{"continue":"next-page"},
+			{"kind":"Table",
 			 "columnDefinitions":[{"name":"Name","priority":0},{"name":"IP","priority":1},{"name":"Age","priority":0}],
 			 "rows":[{"cells":["web-1","10.0.0.1","5d"],"object":{"metadata":{"name":"web-1","namespace":"shop"}}}]}""");
 		Views.Table spanning = Views.table(table, true);
 		assertEquals("[\"Namespace\",\"Name\",\"Age\"]", JSON.toString(spanning.columns()));
 		assertEquals("[[\"shop\",\"web-1\",\"5d\"]]", JSON.toString(spanning.rows()));
-		assertEquals("next-page", spanning.next());
 		assertEquals("[\"Name\",\"Age\"]", JSON.toString(Views.table(table, false).columns()));
 	}
 
@@ -65,6 +64,22 @@ class ViewsAndInputTest {
 		assertEquals(20, in.integer("tail", 1, 100));
 		assertTrue(in.flag("dryRun"));
 		assertThrows(InvalidInputException.class, () -> in.integer("tail", 1, 10));
+	}
+
+	@Test
+	void timesAreSecondsOrDurationsWithinBounds() {
+		KubeInput in = KubeInput.read("op", Maps.of("since", "10m", "timeout", 45), List.of("since", "timeout", "for"));
+		assertEquals(600, in.seconds("since", "refused", 1, 600));
+		assertEquals(45, in.seconds("timeout", "refused", 0, 600));
+		assertNull(in.seconds("for", "refused", 0, 600), "absent");
+		assertEquals("refused", assertThrows(InvalidInputException.class, () -> in.seconds("since", "refused", 1, 599)).getMessage());
+		for (String bad : List.of("soon", "0", "-5m", "5 fortnights")) {
+			KubeInput other = KubeInput.read("op", Maps.of("since", bad), List.of("since"));
+			assertThrows(InvalidInputException.class, () -> other.seconds("since", "refused", 1, 600), bad);
+		}
+		assertEquals("5m", Text.duration(300));
+		assertEquals("90s", Text.duration(90));
+		assertEquals("1h", Text.duration(3600));
 	}
 
 	@Test
@@ -87,5 +102,7 @@ class ViewsAndInputTest {
 			KubeClient.says("{\"kind\":\"Status\",\"details\":{\"causes\":[{\"field\":\"spec.selector\",\"message\":\"Required value\"}]}}"));
 		assertEquals(KubeClient.SAYS.formatted("upstream down"), KubeClient.says("upstream down"));
 		assertEquals("", KubeClient.says(""));
+		assertEquals("", KubeClient.says(null));
+		assertEquals("", KubeClient.says("{\"kind\":\"Status\",\"code\":503}"), "a Status with nothing to say");
 	}
 }

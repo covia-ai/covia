@@ -613,7 +613,6 @@ public class DLFSAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testWriteReachesRootCursor() {
 		// Write a file via DLFS adapter
 		run("v/ops/dlfs/create-drive", Maps.of("name", "sync-test"));
@@ -661,7 +660,6 @@ public class DLFSAdapterTest {
 			Files.writeString(file, "first");
 			Files.delete(file);
 
-			var root = isolated.getRootCursor();
 			application.host().attachPublisher(value -> {
 				if (blockNextSync.compareAndSet(true, false)) {
 					syncEntered.countDown();

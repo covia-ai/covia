@@ -90,12 +90,19 @@ not the whole Kubernetes API: most other changes are a manifest given to
     until Kubernetes' default progress deadline has passed.
   - Pods are judged with the workload that owns them, so one broken
     Deployment is one finding, with the pods that explain it.
+  - A finding names its cause where the cluster's state shows it, such as the
+    workload scaled to 0 behind a Service with no endpoints, so an agent's
+    next call is the fix or the one log it needs.
+  - What has been made good is not reported: a failed Job is kept as history,
+    so it stops being a problem once its CronJob succeeds again.
   - A survey never reports what it could not read as healthy: each gap is
     named, with its reason.
   - `overview` adds what tells an agent new to a cluster how it is run: the
     API groups installed beyond Kubernetes' own, from the discovery the
     adapter already holds, and the field managers that write its workloads,
-    from the cluster's own record of who owns each field.
+    from the cluster's own record of who owns each field. It sets what pods
+    request beside what nodes offer, since a cluster that is full by requests
+    refuses new pods however idle it is.
 - **Skills carry the judgement; operations stay plain.** An operation's
   description says what it does and how it fails. The skill family says when
   to use which, in what order, and what a failure means for the next step:
@@ -137,11 +144,18 @@ not the whole Kubernetes API: most other changes are a manifest given to
   earlier manifest to roll back; the other two need requests that `apply`
   cannot make.
 - **Review is a call.** Nothing watches a cluster or receives its alerts
-  between calls, so an agent learns of a fault at its next review. `health`
-  judges built-in kinds only, since each custom kind would cost another list;
-  `overview` shows which are installed, and `list` and `wait` read them. Nor
-  does it see usage: CPU and memory use, latency and error rates are metrics,
-  which no operation reads.
+  between calls, so an agent learns of a fault at its next review, which the
+  monitoring skill teaches it to schedule for itself. `health` judges built-in
+  kinds only, since each custom kind would cost another list; `overview` shows
+  which are installed, and `list` and `wait` read them. Nor does it judge
+  load: `list` reads the CPU and memory in use now as `NodeMetrics` and
+  `PodMetrics` where the cluster runs metrics-server, but trends, latency and
+  error rates live in a monitoring system, which no operation reads.
+- **A grant on one namespace is found only by naming it.** Whether a caller
+  may read a namespace is asked of one namespace at a time, so a caller whose
+  only grant is on a namespace that is neither the default nor allow-listed
+  must name it. `clusters` and a review of everything would otherwise have to
+  list the cluster's namespaces for a caller not yet known to hold any grant.
 - **No exec, attach or port-forward.** An operation is one request with one
   answer, so there is no interactive session or tunnel into a pod, and `logs`
   returns a snapshot rather than a stream.

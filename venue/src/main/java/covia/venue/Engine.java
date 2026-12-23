@@ -1,7 +1,6 @@
 package covia.venue;
 
 import covia.lattice.CoviaPath;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -102,11 +101,9 @@ import covia.exception.UnsupportedException;
 import covia.exception.WrongScopeException;
 import covia.grid.AContent;
 import covia.grid.Asset;
-import covia.grid.Attribution;
 import covia.grid.Grid;
 import covia.grid.HexId;
 import covia.grid.Job;
-import covia.grid.Operation;
 import covia.grid.Venue;
 import covia.grid.auth.VenueAuth;
 import covia.grid.client.VenueHTTP;
@@ -290,7 +287,10 @@ public class Engine {
 	private volatile Lifecycle lifecycle = Lifecycle.NEW;
 	private boolean launchClaimed;
 	private boolean launchInProgress;
+	/** Ends the launch's wait for its hook when the launch is cancelled or the engine closes. */
 	private final CompletableFuture<Void> launchCancelled = new CompletableFuture<>();
+	/** The readiness future of {@link #launchAsync}, null for a launch on the caller's thread. */
+	private volatile CompletableFuture<Engine> launchReady;
 	public static final String LAUNCH_ALREADY_CLAIMED = "Engine launch requires a new or prepared engine and may be called only once";
 	public static final String START_DURING_LAUNCH = "Engine activation is owned by the in-progress launch";
 
@@ -465,6 +465,7 @@ public class Engine {
 	public CompletableFuture<Engine> launchAsync(Function<Engine, ? extends CompletionStage<?>> beforeStart) {
 		claimLaunch();
 		CompletableFuture<Engine> ready = new CompletableFuture<>();
+		launchReady = ready;
 		ready.whenComplete((engine, failure) -> {
 			if (ready.isCancelled()) launchCancelled.completeExceptionally(new CancellationException());
 		});
@@ -487,8 +488,14 @@ public class Engine {
 		launchInProgress = true;
 	}
 
+	/**
+	 * Reads the readiness future itself: {@link #launchCancelled} follows it in a
+	 * callback, which a thread waiting on the future may still be running when
+	 * {@code cancel} returns to its caller.
+	 */
 	private void checkLaunchCancellation() {
-		if (launchCancelled.isDone()) throw new CancellationException();
+		CompletableFuture<Engine> ready = launchReady;
+		if (launchCancelled.isDone() || (ready != null && ready.isCancelled())) throw new CancellationException();
 	}
 
 	private Engine launchInternal(Function<Engine, ? extends CompletionStage<?>> beforeStart) throws IOException {
@@ -3634,7 +3641,7 @@ public class Engine {
 		}
 	}
 
-	private AMap<AString,ACell> STATUS_MAP=Maps.of(Fields.STATUS,Fields.OK);
+	private static final AMap<AString,ACell> STATUS_MAP=Maps.of(Fields.STATUS,Fields.OK);
 
 	public AMap<AString,ACell> getStatus() {
 		AMap<AString,ACell> status=STATUS_MAP;

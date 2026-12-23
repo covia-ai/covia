@@ -50,7 +50,6 @@ public class LoadsTest {
 	private RequestContext ctx;
 
 	private static final AString K_BUDGET = Strings.intern("budget");
-	private static final AString K_TS     = Strings.intern("ts");
 
 	@BeforeEach
 	public void setup(TestInfo info) {

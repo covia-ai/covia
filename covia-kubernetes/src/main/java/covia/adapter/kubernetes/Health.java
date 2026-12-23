@@ -1,13 +1,29 @@
 package covia.adapter.kubernetes;
 
+import static covia.adapter.kubernetes.KubeObject.conditionOf;
+import static covia.adapter.kubernetes.KubeObject.controllerOf;
+import static covia.adapter.kubernetes.KubeObject.created;
+import static covia.adapter.kubernetes.KubeObject.isSo;
+import static covia.adapter.kubernetes.KubeObject.isTrue;
+import static covia.adapter.kubernetes.KubeObject.list;
+import static covia.adapter.kubernetes.KubeObject.map;
+import static covia.adapter.kubernetes.KubeObject.millis;
+import static covia.adapter.kubernetes.KubeObject.name;
+import static covia.adapter.kubernetes.KubeObject.namespace;
+import static covia.adapter.kubernetes.KubeObject.num;
+import static covia.adapter.kubernetes.KubeObject.str;
+
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -16,9 +32,7 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
-import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
-import convex.core.lang.RT;
 
 /**
  * What is wrong in a {@link Survey}, judged as an operations team would judge
@@ -30,16 +44,18 @@ import convex.core.lang.RT;
  * default progress deadline for a Deployment) have passed, and then a
  * problem. What does not clear by itself is a problem at once: a pod failing
  * outright ({@link Readiness#failingOutright}), a Deployment past its
- * progress deadline, a failed Job, a lost volume, a Service with nothing to
- * serve, a node that is not ready, under pressure or cordoned, and a pod
- * stuck terminating. Restarts and Warning events are the past-tense findings
- * bounded by {@code since}.</p>
+ * progress deadline, a failed Job that no later run of its CronJob has made
+ * good, a lost volume, a Service with nothing to serve, a node that is not
+ * ready, under pressure or cordoned, and a pod stuck terminating. Restarts and
+ * Warning events are the past-tense findings bounded by {@code since}.</p>
  */
 final class Health {
 
 	/** How long something may be heading towards its desired state before it is a problem. */
 	static final long GRACE_SECONDS = 600;
 	static final int MAX_PODS_DESCRIBED = 5;
+	/** Most problems, and most things in progress, in one result. */
+	static final int MAX_FINDINGS = 50;
 	static final int MAX_WARNINGS = 50;
 
 	static final String DEFAULT_CLASS_ANNOTATION = "storageclass.kubernetes.io/is-default-class";
@@ -51,28 +67,32 @@ final class Health {
 	public static final String PODS_STUCK = "pods stuck terminating";
 	public static final String PODS_RESTARTED = "pods restarted in the last %s";
 	public static final String RESTARTED = "container %s restarted %s ago after %s, %d restarts in all";
-	public static final String PODS_CANNOT_RUN = "its pods cannot run";
+	public static final String PODS_CANNOT_RUN = "pods that cannot run";
 	public static final String FAILED = "failed";
 	public static final String VOLUME_LOST = "its volume is lost";
 	public static final String WAITING_FOR_VOLUME = "waiting for a volume (%s)";
 	public static final String NO_SUCH_CLASS = "waiting for a volume from storage class %s, which does not exist";
 	public static final String NO_LB_ADDRESS = "its load balancer has no address yet";
 	public static final String NO_ENDPOINTS = "no ready endpoints";
+	public static final String SCALED_TO_NOTHING = "no ready endpoints: %s, which it serves, is scaled to 0";
 	public static final String NO_MATCHING_PODS = "no ready endpoints: no pod matches its selector %s";
 	public static final String MATCHING_NOT_READY = "no ready endpoints: its %d pods matching %s are not ready";
+	public static final String NOT_ENDPOINTS = "no ready endpoints: its %d pods matching %s are ready but not among its endpoints";
+	public static final String NO_SUCH_PORT = "no usable endpoints: its ready pods matching %s have no container port named %s";
 	public static final String NODE_NOT_READY = "not ready";
 	public static final String CORDONED = "cordoned";
 	public static final String MORE_PODS = "and %d more";
 	public static final String NOTE_NONE = "No problems found: checked %s.";
+	public static final String NOTE_MORE_FINDINGS = " Showing %d of %d %s; name a namespace to see the rest.";
 	public static final String NOTE_MORE_WARNINGS = " Showing the %d newest of %d Warning events.";
 	public static final String NOTE_UNCHECKED = " Some objects could not be read, so they were not checked; see unchecked.";
 
-	private static final ResourceType DEPLOYMENT = workload("Deployment", "deployments");
-	private static final ResourceType STATEFUL_SET = workload("StatefulSet", "statefulsets");
-	private static final ResourceType DAEMON_SET = workload("DaemonSet", "daemonsets");
-
-	private static ResourceType workload(String kind, String plural) {
-		return new ResourceType("apps", "v1", kind, plural, "", List.of(), true, false);
+	/** Kinds judged with their pods, by the part that holds them. */
+	private static final Map<Survey.Part, ResourceType> WORKLOADS = new LinkedHashMap<>();
+	static {
+		for (Survey.Part p : List.of(Survey.DEPLOYMENTS, Survey.STATEFUL_SETS, Survey.DAEMON_SETS)) {
+			WORKLOADS.put(p, new ResourceType(p.group(), "v1", p.kind(), p.plural(), "", List.of(), true, false));
+		}
 	}
 
 	enum Level { PROBLEM, IN_PROGRESS }
@@ -95,12 +115,7 @@ final class Health {
 			if (owner != null) m = m.assoc(KubeFields.OWNER, Strings.create(owner));
 			m = m.assoc(KubeFields.PROBLEM, Strings.create(problem));
 			if (forSeconds != null) m = m.assoc(KubeFields.FOR, Strings.create(Text.age(forSeconds)));
-			if (!pods.isEmpty()) {
-				AVector<ACell> v = Vectors.empty();
-				for (String p : pods) v = v.conj(Strings.create(p));
-				m = m.assoc(KubeFields.PODS, v);
-			}
-			return m;
+			return pods.isEmpty() ? m : m.assoc(KubeFields.PODS, KubeObject.cells(pods));
 		}
 	}
 
@@ -118,11 +133,14 @@ final class Health {
 	/**
 	 * What a survey found.
 	 *
-	 * @param warnings     The newest Warning events within {@code since}, at most {@link #MAX_WARNINGS}
-	 * @param warningTotal How many Warning events there were within {@code since}
-	 * @param checked      How many objects of each sort were judged
+	 * @param now          When it was judged, in milliseconds since the epoch
+	 * @param sinceSeconds How far back restarts and Warning events were counted
+	 * @param warnings     The newest Warning events within {@code sinceSeconds}, at most {@link #MAX_WARNINGS}
+	 * @param warningTotal How many Warning events there were within {@code sinceSeconds}
+	 * @param checked      How many objects of each sort were judged, for the sorts that were read
 	 */
-	record Report(List<Finding> findings, List<Warning> warnings, int warningTotal, Map<AString, Long> checked) {
+	record Report(long now, long sinceSeconds, List<Finding> findings, List<Warning> warnings, int warningTotal,
+			Map<AString, Long> checked) {
 
 		List<Finding> at(Level level) {
 			return findings.stream().filter(f -> f.level() == level).toList();
@@ -133,12 +151,19 @@ final class Health {
 	private final long now;
 	private final long cutoff;
 	private final long sinceSeconds;
+	private final Map<Survey.Part, Map<String, AMap<AString, ACell>>> workloads = new LinkedHashMap<>();
+	private final Map<String, AMap<AString, ACell>> jobs;
+	private final Map<String, AMap<AString, ACell>> cronJobs;
+	private final List<Finding> out = new ArrayList<>();
 
 	private Health(Survey survey, long now, long sinceSeconds) {
 		this.survey = survey;
 		this.now = now;
 		this.sinceSeconds = sinceSeconds;
 		this.cutoff = sinceSeconds >= now / 1000 ? Long.MIN_VALUE : now - sinceSeconds * 1000;
+		for (Survey.Part part : WORKLOADS.keySet()) workloads.put(part, index(part));
+		this.jobs = index(Survey.JOBS);
+		this.cronJobs = index(Survey.CRON_JOBS);
 	}
 
 	/**
@@ -150,15 +175,10 @@ final class Health {
 	}
 
 	private Report report() {
-		List<Finding> out = new ArrayList<>();
-		Map<String, AMap<AString, ACell>> deployments = index(Survey.DEPLOYMENTS);
-		Map<String, AMap<AString, ACell>> statefulSets = index(Survey.STATEFUL_SETS);
-		Map<String, AMap<AString, ACell>> daemonSets = index(Survey.DAEMON_SETS);
-		Map<String, AMap<AString, ACell>> jobs = index(Survey.JOBS);
 		Map<String, String> replicaSetOwners = new HashMap<>();
 		for (AMap<AString, ACell> rs : survey.of(Survey.REPLICA_SETS)) {
-			ACell ref = controller(rs);
-			if (ref != null && "Deployment".equals(Readiness.str(ref, "kind"))) replicaSetOwners.put(key(rs), Readiness.str(ref, "name"));
+			ACell ref = controllerOf(rs);
+			if ("Deployment".equals(str(ref, "kind"))) replicaSetOwners.put(key(rs), str(ref, "name"));
 		}
 
 		// Each pod under the workload it belongs to, so a broken workload is one finding with its pods
@@ -166,58 +186,71 @@ final class Health {
 		record Loose(ACell pod, String owner) {}
 		List<Loose> loose = new ArrayList<>();
 		for (AMap<AString, ACell> pod : survey.of(Survey.PODS)) {
-			String ns = namespace(pod);
-			ACell ref = controller(pod);
-			if (ref == null) {
-				loose.add(new Loose(pod, null));
-				continue;
-			}
-			String kind = Readiness.str(ref, "kind");
-			String name = Readiness.str(ref, "name");
-			String owner = null;
+			ACell ref = controllerOf(pod);
+			String kind = str(ref, "kind");
+			String owner = str(ref, "name");
 			if ("ReplicaSet".equals(kind)) {
-				String d = replicaSetOwners.get(ns + "/" + name);
-				if (d == null) d = deploymentByTemplateHash(pod, name);
-				if (d != null && deployments.containsKey(ns + "/" + d)) owner = "Deployment/" + ns + "/" + d;
-			} else if (("StatefulSet".equals(kind) && statefulSets.containsKey(ns + "/" + name))
-					|| ("DaemonSet".equals(kind) && daemonSets.containsKey(ns + "/" + name))
-					|| ("Job".equals(kind) && jobs.containsKey(ns + "/" + name))) {
-				owner = kind + "/" + ns + "/" + name;
+				String d = replicaSetOwners.get(namespace(pod) + "/" + owner);
+				if (d == null) d = deploymentByTemplateHash(pod, owner);
+				if (d != null && judged("Deployment", namespace(pod) + "/" + d)) {
+					kind = "Deployment";
+					owner = d;
+				}
 			}
-			if (owner != null) podsOf.computeIfAbsent(owner, k -> new ArrayList<>()).add(pod);
-			else loose.add(new Loose(pod, kind + " " + name));
+			String key = namespace(pod) + "/" + owner;
+			if (judged(kind, key)) podsOf.computeIfAbsent(kind + " " + key, k -> new ArrayList<>()).add(pod);
+			else loose.add(new Loose(pod, ownerName(pod)));
 		}
 
-		for (AMap<AString, ACell> d : deployments.values()) workload(out, DEPLOYMENT, d, podsOf.get("Deployment/" + key(d)));
-		for (AMap<AString, ACell> s : statefulSets.values()) workload(out, STATEFUL_SET, s, podsOf.get("StatefulSet/" + key(s)));
-		for (AMap<AString, ACell> d : daemonSets.values()) workload(out, DAEMON_SET, d, podsOf.get("DaemonSet/" + key(d)));
-		for (AMap<AString, ACell> j : jobs.values()) job(out, j, podsOf.get("Job/" + key(j)));
-		for (Loose l : loose) pod(out, l.pod(), l.owner());
-		claims(out);
-		services(out);
-		nodes(out);
+		Function<String, List<ACell>> pods = k -> podsOf.getOrDefault(k, List.of());
+		for (var type : WORKLOADS.entrySet()) {
+			for (var w : workloads.get(type.getKey()).entrySet()) {
+				workload(type.getValue(), w.getValue(), pods.apply(type.getValue().kind() + " " + w.getKey()));
+			}
+		}
+		for (var j : jobs.entrySet()) job(j.getValue(), pods.apply("Job " + j.getKey()));
+		for (Loose l : loose) pod(l.pod(), l.owner());
+		claims();
+		services();
+		nodes();
 
 		out.sort(Comparator.comparing((Finding f) -> f.namespace() == null ? "" : f.namespace())
 			.thenComparing(Finding::kind).thenComparing(Finding::name));
 		List<Warning> warnings = warnings();
+		return new Report(now, sinceSeconds, out, warnings.subList(0, Math.min(MAX_WARNINGS, warnings.size())),
+			warnings.size(), checked());
+	}
+
+	/** Whether {@code key} is a workload or Job of {@code kind} that was read, so its pods are judged with it. */
+	private boolean judged(String kind, String key) {
+		if ("Job".equals(kind)) return jobs.containsKey(key);
+		for (var w : workloads.entrySet()) if (w.getKey().kind().equals(kind)) return w.getValue().containsKey(key);
+		return false;
+	}
+
+	private Map<AString, Long> checked() {
 		Map<AString, Long> checked = new LinkedHashMap<>();
-		checked.put(KubeFields.WORKLOADS, (long) (deployments.size() + statefulSets.size() + daemonSets.size()));
-		checked.put(KubeFields.JOBS, (long) jobs.size());
-		checked.put(KubeFields.PODS, (long) survey.of(Survey.PODS).size());
-		checked.put(KubeFields.NODES, (long) survey.of(Survey.NODES).size());
-		checked.put(KubeFields.CLAIMS, (long) survey.of(Survey.CLAIMS).size());
-		checked.put(KubeFields.SERVICES, (long) survey.of(Survey.SERVICES).size());
-		return new Report(out, warnings.subList(0, Math.min(MAX_WARNINGS, warnings.size())), warnings.size(), checked);
+		count(checked, KubeFields.WORKLOADS, Survey.DEPLOYMENTS, Survey.STATEFUL_SETS, Survey.DAEMON_SETS);
+		count(checked, KubeFields.JOBS, Survey.JOBS);
+		count(checked, KubeFields.PODS, Survey.PODS);
+		count(checked, KubeFields.NODES, Survey.NODES);
+		count(checked, KubeFields.CLAIMS, Survey.CLAIMS);
+		count(checked, KubeFields.SERVICES, Survey.SERVICES);
+		return checked;
+	}
+
+	private void count(Map<AString, Long> checked, AString sort, Survey.Part... parts) {
+		for (Survey.Part p : parts) if (survey.wasRead(p)) checked.merge(sort, (long) survey.of(p).size(), Long::sum);
 	}
 
 	// ------------------------------------------------------------ workloads and pods
 
 	/** A Deployment, StatefulSet or DaemonSet, judged with its pods. */
-	private void workload(List<Finding> out, ResourceType type, AMap<AString, ACell> object, List<ACell> pods) {
+	private void workload(ResourceType type, AMap<AString, ACell> object, List<ACell> pods) {
 		List<ACell> live = new ArrayList<>();
 		List<ACell> replacing = new ArrayList<>();
 		List<String> stuck = new ArrayList<>();
-		if (pods != null) for (ACell pod : pods) {
+		for (ACell pod : pods) {
 			if (terminating(pod)) {
 				Long s = stuckFor(pod);
 				if (s != null) stuck.add(describe(pod, STUCK_TERMINATING.formatted(Text.age(s))));
@@ -243,19 +276,18 @@ final class Health {
 		boolean met = verdict.state() == Readiness.State.MET;
 		if (met && outright.isEmpty() && stuck.isEmpty()) {
 			if (!restarted.isEmpty()) {
-				out.add(finding(Level.PROBLEM, type.kind(), object, null,
-					PODS_RESTARTED.formatted(KubernetesAdapter.duration(sinceSeconds)), null, restarted));
+				find(Level.PROBLEM, type.kind(), object, null, PODS_RESTARTED.formatted(Text.duration(sinceSeconds)), null, restarted);
 			}
 			return;
 		}
 		Long forSeconds = met ? null : waitingFor(type, object, live, replacing);
-		Level level = verdict.state() == Readiness.State.FAILED || !outright.isEmpty() || !stuck.isEmpty()
-			|| (forSeconds != null && forSeconds > GRACE_SECONDS) ? Level.PROBLEM : Level.IN_PROGRESS;
+		boolean certain = verdict.state() == Readiness.State.FAILED || !outright.isEmpty() || !stuck.isEmpty();
 		List<String> described = new ArrayList<>(outright);
 		described.addAll(notReady);
 		described.addAll(stuck);
 		described.addAll(restarted);
-		out.add(finding(level, type.kind(), object, null, met ? PODS_STUCK : verdict.detail(), forSeconds, described));
+		find(certain ? Level.PROBLEM : graced(forSeconds), type.kind(), object, null,
+			!met ? verdict.detail() : outright.isEmpty() ? PODS_STUCK : PODS_CANNOT_RUN, forSeconds, described);
 	}
 
 	/**
@@ -265,219 +297,223 @@ final class Health {
 	 * on the object, by anyone, its controller's status updates included.
 	 */
 	private Long waitingFor(ResourceType type, ACell object, List<ACell> live, List<ACell> replacing) {
-		Long since = null;
-		for (ACell pod : live) {
-			if (Readiness.podProblem(pod) == null) continue;
-			Long t = unreadySince(pod);
-			if (t != null && (since == null || t < since)) since = t;
+		Long since = earliest(live.stream().filter(p -> Readiness.podProblem(p) != null).map(Health::unreadySince).toList());
+		if (since == null) since = earliest(replacing.stream().map(Health::deletionAsked).toList());
+		if (since == null && type.kind().equals("Deployment")) {
+			since = millis(str(conditionOf(object, "Progressing"), "lastUpdateTime"));
 		}
-		for (ACell pod : since == null ? replacing : List.<ACell>of()) {
-			Long deadline = millis(Readiness.str(pod, "metadata", "deletionTimestamp"));
-			if (deadline == null) continue;
-			long t = deadline - Readiness.num(pod, 0, "metadata", "deletionGracePeriodSeconds") * 1000;
-			if (since == null || t < since) since = t;
+		if (since == null) {
+			for (ACell change : list(object, "metadata", "managedFields")) {
+				Long t = millis(str(change, "time"));
+				if (t != null && (since == null || t > since)) since = t;
+			}
 		}
-		if (since == null && type == DEPLOYMENT) {
-			since = millis(Readiness.str(Readiness.conditionOf(object, "Progressing"), "lastUpdateTime"));
-		}
-		if (since == null) since = lastChange(object);
-		return since == null ? null : Math.max(0, (now - since) / 1000);
+		return ageOf(since);
 	}
 
-	/** The latest time any field manager changed the object, from its managedFields; null when none says. */
-	private static Long lastChange(ACell object) {
-		Long last = null;
-		AVector<ACell> fields = RT.ensureVector(Readiness.at(object, "metadata", "managedFields"));
-		if (fields != null) for (long i = 0; i < fields.count(); i++) {
-			Long t = millis(Readiness.str(fields.get(i), "time"));
-			if (t != null && (last == null || t > last)) last = t;
-		}
-		return last;
-	}
-
-	private void job(List<Finding> out, AMap<AString, ACell> job, List<ACell> pods) {
+	private void job(AMap<AString, ACell> job, List<ACell> pods) {
 		String owner = ownerName(job);
-		ACell failed = Readiness.conditionOf(job, "Failed");
-		if ("True".equals(Readiness.str(failed, "status"))) {
-			out.add(finding(Level.PROBLEM, "Job", job, owner, FAILED + Readiness.reasonOf(failed), null, List.of()));
+		if (isSo(job, "Failed")) {
+			ACell failed = conditionOf(job, "Failed");
+			if (madeGood(job, failed)) return;
+			find(Level.PROBLEM, "Job", job, owner, FAILED + Readiness.reasonOf(failed), ageOf(millis(str(failed, "lastTransitionTime"))), List.of());
 			return;
 		}
-		if ("True".equals(Readiness.str(Readiness.conditionOf(job, "Complete"), "status")) || pods == null) return;
+		if (isSo(job, "Complete")) return;
 		List<String> outright = new ArrayList<>();
 		for (ACell pod : pods) {
 			if (terminating(pod) || finished(pod)) continue;
 			String hard = Readiness.failingOutright(pod);
 			if (hard != null) outright.add(describe(pod, hard));
 		}
-		if (!outright.isEmpty()) out.add(finding(Level.PROBLEM, "Job", job, owner, PODS_CANNOT_RUN, null, outright));
+		if (!outright.isEmpty()) find(Level.PROBLEM, "Job", job, owner, PODS_CANNOT_RUN, null, outright);
+	}
+
+	/** Whether the CronJob that made a failed Job has succeeded since, so the Job is only kept as history. */
+	private boolean madeGood(AMap<AString, ACell> job, ACell failed) {
+		ACell ref = controllerOf(job);
+		if (!"CronJob".equals(str(ref, "kind"))) return false;
+		Long success = millis(str(cronJobs.get(namespace(job) + "/" + str(ref, "name")), "status", "lastSuccessfulTime"));
+		Long failure = millis(str(failed, "lastTransitionTime"));
+		return success != null && failure != null && success > failure;
 	}
 
 	/** A pod not judged as part of a workload: its own, or one whose owner was not read. */
-	private void pod(List<Finding> out, ACell pod, String owner) {
+	private void pod(ACell pod, String owner) {
 		if (terminating(pod)) {
 			Long s = stuckFor(pod);
-			if (s != null) out.add(finding(Level.PROBLEM, "Pod", pod, owner, STUCK_TERMINATING.formatted(Text.age(s)), s, List.of()));
+			if (s != null) find(Level.PROBLEM, "Pod", pod, owner, STUCK_TERMINATING.formatted(Text.age(s)), s, List.of());
 			return;
 		}
-		String phase = Readiness.str(pod, "status", "phase");
+		String phase = str(pod, "status", "phase");
 		if ("Succeeded".equals(phase)) return;
 		if ("Failed".equals(phase)) {
-			String reason = Readiness.str(pod, "status", "reason");
-			String message = Readiness.str(pod, "status", "message");
-			String why = reason != null || message != null
-				? (reason == null ? "" : reason) + (reason != null && message != null ? ": " : "") + (message == null ? "" : Readiness.clip(message))
-				: Readiness.podProblem(pod);
-			out.add(finding(Level.PROBLEM, "Pod", pod, owner, FAILED + (why == null ? "" : " (" + why + ")"), null, List.of()));
-			return;
-		}
-		String hard = Readiness.failingOutright(pod);
-		if (hard != null) {
-			out.add(finding(Level.PROBLEM, "Pod", pod, owner, hard, ageOf(unreadySince(pod)), List.of()));
+			// An eviction or another refusal by the node says why on the pod itself, a failed container on the container
+			String why = Readiness.reasonOf(map(pod, "status"));
+			find(Level.PROBLEM, "Pod", pod, owner, FAILED + (why.isEmpty() ? " (" + Readiness.podProblem(pod) + ")" : why), null, List.of());
 			return;
 		}
 		String problem = Readiness.podProblem(pod);
 		if (problem == null) {
 			String r = restarts(pod);
-			if (r != null) out.add(finding(Level.PROBLEM, "Pod", pod, owner, r, null, List.of()));
+			if (r != null) find(Level.PROBLEM, "Pod", pod, owner, r, null, List.of());
 			return;
 		}
 		Long forSeconds = ageOf(unreadySince(pod));
-		out.add(finding(graced(forSeconds), "Pod", pod, owner, problem, forSeconds, List.of()));
+		find(Readiness.failingOutright(pod) != null ? Level.PROBLEM : graced(forSeconds), "Pod", pod, owner, problem, forSeconds, List.of());
 	}
 
 	/** {@code "container web restarted 4m ago after OOMKilled, 3 restarts in all"} for containers restarted within {@code since}; else null. */
 	private String restarts(ACell pod) {
-		AVector<ACell> statuses = RT.ensureVector(RT.getIn(pod, KubeFields.STATUS, KubeFields.CONTAINER_STATUSES));
-		if (statuses == null) return null;
 		List<String> parts = new ArrayList<>();
-		for (long i = 0; i < statuses.count(); i++) {
-			ACell s = statuses.get(i);
-			Long finished = millis(Readiness.str(s, "lastState", "terminated", "finishedAt"));
+		for (ACell s : list(pod, "status", "containerStatuses")) {
+			Long finished = millis(str(s, "lastState", "terminated", "finishedAt"));
 			if (finished == null || finished < cutoff) continue;
-			String reason = Readiness.str(s, "lastState", "terminated", "reason");
-			long code = Readiness.num(s, -1, "lastState", "terminated", "exitCode");
+			String reason = str(s, "lastState", "terminated", "reason");
+			long code = num(s, -1, "lastState", "terminated", "exitCode");
 			String how = (reason == null ? "exit" : reason) + (code < 0 || "Completed".equals(reason) ? "" : " (exit code " + code + ")");
-			parts.add(RESTARTED.formatted(Readiness.str(s, "name"), Text.age(Math.max(0, (now - finished) / 1000)), how,
-				Readiness.num(s, 0, "restartCount")));
+			parts.add(RESTARTED.formatted(str(s, "name"), Text.age(ageOf(finished)), how, num(s, 0, "restartCount")));
 		}
 		return parts.isEmpty() ? null : String.join("; ", parts);
 	}
 
 	// ------------------------------------------------------------ claims, services, nodes
 
-	private void claims(List<Finding> out) {
+	private void claims() {
 		Map<String, AMap<AString, ACell>> classes = new HashMap<>();
 		String defaultClass = null;
 		for (AMap<AString, ACell> c : survey.of(Survey.STORAGE_CLASSES)) {
-			String name = Readiness.str(c, "metadata", "name");
-			classes.put(name, c);
-			if ("true".equals(Readiness.str(c, "metadata", "annotations", DEFAULT_CLASS_ANNOTATION))) defaultClass = name;
+			classes.put(name(c), c);
+			if ("true".equals(str(c, "metadata", "annotations", DEFAULT_CLASS_ANNOTATION))) defaultClass = name(c);
 		}
 		boolean classesKnown = survey.covers(Survey.STORAGE_CLASSES, null);
 		for (AMap<AString, ACell> claim : survey.of(Survey.CLAIMS)) {
-			String phase = Readiness.str(claim, "status", "phase");
+			String phase = str(claim, "status", "phase");
 			if ("Lost".equals(phase)) {
-				out.add(finding(Level.PROBLEM, "PersistentVolumeClaim", claim, null, VOLUME_LOST, null, List.of()));
+				find(Level.PROBLEM, "PersistentVolumeClaim", claim, null, VOLUME_LOST, null, List.of());
 				continue;
 			}
 			if (phase != null && !"Pending".equals(phase)) continue;
 			// A claim whose class binds on first use waits for a pod, and a pod waiting on it is reported itself
-			ACell named = Readiness.at(claim, "spec", "storageClassName");
 			String problem;
-			if (named instanceof AString s && s.isEmpty()) {
+			if (KubeObject.at(claim, "spec", "storageClassName") instanceof AString s && s.isEmpty()) {
 				problem = WAITING_FOR_VOLUME.formatted("no storage class");
 			} else {
-				String className = named instanceof AString s ? s.toString() : defaultClass;
+				String named = str(claim, "spec", "storageClassName");
+				String className = named != null ? named : defaultClass;
 				if (className == null || !classesKnown) continue;
 				AMap<AString, ACell> cls = classes.get(className);
 				if (cls == null) {
 					problem = NO_SUCH_CLASS.formatted(className);
-				} else if ("WaitForFirstConsumer".equals(Readiness.str(cls, "volumeBindingMode"))) {
+				} else if ("WaitForFirstConsumer".equals(str(cls, "volumeBindingMode"))) {
 					continue;
 				} else {
 					problem = WAITING_FOR_VOLUME.formatted("storage class " + className);
 				}
 			}
 			Long forSeconds = ageOf(created(claim));
-			out.add(finding(graced(forSeconds), "PersistentVolumeClaim", claim, null, problem, forSeconds, List.of()));
+			find(graced(forSeconds), "PersistentVolumeClaim", claim, null, problem, forSeconds, List.of());
 		}
 	}
 
-	private void services(List<Finding> out) {
+	/** Something wrong with a Service, how long it has been so when known, and whether it will not clear by itself. */
+	private record Issue(String problem, Long forSeconds, boolean certain) {
+		Level level() {
+			return certain ? Level.PROBLEM : graced(forSeconds);
+		}
+	}
+
+	private void services() {
+		// Ready endpoints of each Service, and those of them in a slice that has ports
 		Map<String, Integer> ready = new HashMap<>();
+		Map<String, Integer> withPorts = new HashMap<>();
 		for (AMap<AString, ACell> slice : survey.of(Survey.ENDPOINT_SLICES)) {
-			String service = Readiness.str(slice, "metadata", "labels", SERVICE_NAME_LABEL);
+			String service = str(slice, "metadata", "labels", SERVICE_NAME_LABEL);
 			if (service == null) continue;
 			int n = 0;
-			AVector<ACell> endpoints = RT.ensureVector(RT.getIn(slice, KubeFields.ENDPOINTS));
-			if (endpoints != null) for (long i = 0; i < endpoints.count(); i++) {
-				// An endpoint's ready condition is true unless it says false
-				if (!(Readiness.at(endpoints.get(i), "conditions", "ready") instanceof CVMBool b) || b.booleanValue()) n++;
+			for (ACell endpoint : list(slice, "endpoints")) {
+				// An endpoint is ready unless it says it is not
+				if (KubeObject.at(endpoint, "conditions", "ready") == null || isTrue(endpoint, "conditions", "ready")) n++;
 			}
 			ready.merge(namespace(slice) + "/" + service, n, Integer::sum);
+			if (!list(slice, "ports").isEmpty()) withPorts.merge(namespace(slice) + "/" + service, n, Integer::sum);
 		}
 		for (AMap<AString, ACell> svc : survey.of(Survey.SERVICES)) {
-			String ns = namespace(svc);
-			String type = Readiness.str(svc, "spec", "type");
+			String type = str(svc, "spec", "type");
 			if ("ExternalName".equals(type)) continue;
-			List<String> issues = new ArrayList<>();
-			Level level = Level.IN_PROGRESS;
-			Long forSeconds = null;
-			if ("LoadBalancer".equals(type)) {
-				AVector<ACell> ingress = RT.ensureVector(Readiness.at(svc, "status", "loadBalancer", "ingress"));
-				if (ingress == null || ingress.count() == 0) {
-					forSeconds = ageOf(created(svc));
-					level = graced(forSeconds);
-					issues.add(NO_LB_ADDRESS);
-				}
+			List<Issue> issues = new ArrayList<>();
+			if ("LoadBalancer".equals(type) && list(svc, "status", "loadBalancer", "ingress").isEmpty()) {
+				issues.add(new Issue(NO_LB_ADDRESS, ageOf(created(svc)), false));
 			}
-			AMap<AString, ACell> selector = RT.castMap(Readiness.at(svc, "spec", "selector"));
-			if (selector != null && selector.count() > 0 && survey.covers(Survey.ENDPOINT_SLICES, ns)
-					&& ready.getOrDefault(ns + "/" + Readiness.str(svc, "metadata", "name"), 0) == 0) {
-				String selectorText = selectorText(selector);
-				if (!survey.covers(Survey.PODS, ns)) {
-					issues.add(NO_ENDPOINTS);
-					level = Level.PROBLEM;
-				} else {
-					List<ACell> matching = new ArrayList<>();
-					for (AMap<AString, ACell> pod : survey.of(Survey.PODS)) {
-						if (ns.equals(namespace(pod)) && !terminating(pod) && !finished(pod) && matches(pod, selector)) matching.add(pod);
-					}
-					if (matching.isEmpty()) {
-						issues.add(NO_MATCHING_PODS.formatted(selectorText));
-						level = Level.PROBLEM;
-					} else {
-						Long since = null;
-						for (ACell pod : matching) {
-							Long t = unreadySince(pod);
-							if (t != null && (since == null || t < since)) since = t;
-						}
-						Long unready = ageOf(since);
-						if (unready != null && (forSeconds == null || unready > forSeconds)) forSeconds = unready;
-						if (graced(unready) == Level.PROBLEM) level = Level.PROBLEM;
-						issues.add(MATCHING_NOT_READY.formatted(matching.size(), selectorText));
-					}
-				}
+			AMap<AString, ACell> selector = map(svc, "spec", "selector");
+			if (!selector.isEmpty() && survey.covers(Survey.ENDPOINT_SLICES, namespace(svc))) {
+				int endpoints = ready.getOrDefault(key(svc), 0);
+				boolean usable = list(svc, "spec", "ports").isEmpty() ? endpoints > 0 : withPorts.getOrDefault(key(svc), 0) > 0;
+				if (endpoints == 0) issues.add(noEndpoints(svc, selector));
+				else if (!usable) issues.add(new Issue(NO_SUCH_PORT.formatted(LabelSelector.text(selector), namedPorts(svc)), null, true));
 			}
-			if (!issues.isEmpty()) out.add(finding(level, "Service", svc, null, String.join("; ", issues), forSeconds, List.of()));
+			if (issues.isEmpty()) continue;
+			boolean problem = issues.stream().anyMatch(i -> i.level() == Level.PROBLEM);
+			Long longest = issues.stream().map(Issue::forSeconds).filter(Objects::nonNull).max(Long::compare).orElse(null);
+			find(problem ? Level.PROBLEM : Level.IN_PROGRESS, "Service", svc, null,
+				String.join("; ", issues.stream().map(Issue::problem).toList()), longest, List.of());
 		}
 	}
 
-	private void nodes(List<Finding> out) {
+	/** Why a Service has no ready endpoints: its workload is scaled to 0, nothing matches, or what matches is not ready. */
+	private Issue noEndpoints(ACell svc, AMap<AString, ACell> selector) {
+		String ns = namespace(svc);
+		String text = LabelSelector.text(selector);
+		if (!survey.covers(Survey.PODS, ns)) return new Issue(NO_ENDPOINTS, null, true);
+		List<ACell> matching = new ArrayList<>();
+		for (AMap<AString, ACell> pod : survey.of(Survey.PODS)) {
+			if (ns.equals(namespace(pod)) && !terminating(pod) && !finished(pod)
+					&& LabelSelector.matches(selector, map(pod, "metadata", "labels"))) matching.add(pod);
+		}
+		if (matching.isEmpty()) {
+			for (Survey.Part part : List.of(Survey.DEPLOYMENTS, Survey.STATEFUL_SETS)) {
+				for (AMap<AString, ACell> w : workloads.get(part).values()) {
+					if (ns.equals(namespace(w)) && num(w, 1, "spec", "replicas") == 0
+							&& LabelSelector.matches(selector, map(w, "spec", "template", "metadata", "labels"))) {
+						return new Issue(SCALED_TO_NOTHING.formatted(part.kind() + " " + name(w)), null, true);
+					}
+				}
+			}
+			return new Issue(NO_MATCHING_PODS.formatted(text), null, true);
+		}
+		List<ACell> readyPods = matching.stream().filter(p -> Readiness.podProblem(p) == null).toList();
+		if (readyPods.isEmpty()) {
+			return new Issue(MATCHING_NOT_READY.formatted(matching.size(), text),
+				ageOf(earliest(matching.stream().map(Health::unreadySince).toList())), false);
+		}
+		return new Issue(NOT_ENDPOINTS.formatted(readyPods.size(), text),
+			ageOf(earliest(readyPods.stream().map(Health::changedReadiness).toList())), false);
+	}
+
+	/** The container port names a Service sends to, which Kubernetes looks up in each pod. */
+	private static String namedPorts(ACell svc) {
+		Set<String> names = new TreeSet<>();
+		for (ACell port : list(svc, "spec", "ports")) {
+			String target = str(port, "targetPort");
+			if (target != null) names.add(target);
+		}
+		return String.join(" or ", names);
+	}
+
+	private void nodes() {
 		for (AMap<AString, ACell> node : survey.of(Survey.NODES)) {
 			List<String> issues = new ArrayList<>();
 			Long forSeconds = null;
-			ACell ready = Readiness.conditionOf(node, "Ready");
-			if (!"True".equals(Readiness.str(ready, "status"))) {
-				issues.add(NODE_NOT_READY + (ready == null ? "" : Readiness.reasonOf(ready)));
-				forSeconds = ageOf(millis(Readiness.str(ready, "lastTransitionTime")));
+			if (!isSo(node, "Ready")) {
+				ACell ready = conditionOf(node, "Ready");
+				issues.add(NODE_NOT_READY + Readiness.reasonOf(ready));
+				forSeconds = ageOf(millis(str(ready, "lastTransitionTime")));
 			}
 			for (String pressure : NODE_PRESSURES) {
-				ACell c = Readiness.conditionOf(node, pressure);
-				if ("True".equals(Readiness.str(c, "status"))) issues.add(pressure + Readiness.reasonOf(c));
+				if (isSo(node, pressure)) issues.add(pressure + Readiness.reasonOf(conditionOf(node, pressure)));
 			}
-			if (Readiness.at(node, "spec", "unschedulable") instanceof CVMBool b && b.booleanValue()) issues.add(CORDONED);
-			if (!issues.isEmpty()) out.add(finding(Level.PROBLEM, "Node", node, null, String.join("; ", issues), forSeconds, List.of()));
+			if (isTrue(node, "spec", "unschedulable")) issues.add(CORDONED);
+			if (!issues.isEmpty()) find(Level.PROBLEM, "Node", node, null, String.join("; ", issues), forSeconds, List.of());
 		}
 	}
 
@@ -486,34 +522,80 @@ final class Health {
 	private List<Warning> warnings() {
 		List<Warning> found = new ArrayList<>();
 		for (AMap<AString, ACell> e : survey.of(Survey.EVENTS)) {
-			if (!"Warning".equals(Readiness.str(e, "type"))) continue;
+			if (!"Warning".equals(str(e, "type"))) continue;
 			// Events written through events.k8s.io carry eventTime and series instead of lastTimestamp
-			String last = firstOf(Readiness.str(e, "series", "lastObservedTime"), Readiness.str(e, "lastTimestamp"),
-				Readiness.str(e, "eventTime"), Readiness.str(e, "metadata", "creationTimestamp"));
+			String last = firstOf(str(e, "series", "lastObservedTime"), str(e, "lastTimestamp"), str(e, "eventTime"),
+				str(e, "metadata", "creationTimestamp"));
 			Long at = millis(last);
 			if (at == null || at < cutoff) continue;
-			String ns = Readiness.str(e, "involvedObject", "namespace");
-			String object = Readiness.str(e, "involvedObject", "kind") + " " + (ns == null ? "" : ns + "/")
-				+ Readiness.str(e, "involvedObject", "name");
-			long count = Math.max(1, Math.max(Readiness.num(e, 0, "series", "count"), Readiness.num(e, 0, "count")));
-			String message = Readiness.str(e, "message");
-			found.add(new Warning(object, Readiness.str(e, "reason"), message == null ? null : Readiness.clip(message),
-				count, last, at));
+			String ns = str(e, "involvedObject", "namespace");
+			String object = str(e, "involvedObject", "kind") + " " + (ns == null ? "" : ns + "/") + str(e, "involvedObject", "name");
+			long count = Math.max(1, Math.max(num(e, 0, "series", "count"), num(e, 0, "count")));
+			String message = str(e, "message");
+			found.add(new Warning(object, str(e, "reason"), message == null ? null : Readiness.clip(message), count, last, at));
 		}
 		found.sort(Comparator.comparingLong(Warning::at).reversed().thenComparing(Warning::object));
 		return found;
 	}
 
+	// ------------------------------------------------------------ the result
+
+	/** The health operation's fields after the cluster's name and the scope. */
+	static AMap<AString, ACell> render(Survey survey, Report report) {
+		AMap<AString, ACell> checked = Maps.empty();
+		List<String> counted = new ArrayList<>();
+		for (var e : report.checked().entrySet()) {
+			checked = checked.assoc(e.getKey(), CVMLong.create(e.getValue()));
+			counted.add(e.getValue() + " " + e.getKey());
+		}
+		AVector<ACell> warnings = Vectors.empty();
+		for (Warning w : report.warnings()) warnings = warnings.conj(w.toCell());
+		List<Finding> problems = report.at(Level.PROBLEM);
+		List<Finding> inProgress = report.at(Level.IN_PROGRESS);
+
+		StringBuilder note = new StringBuilder();
+		if (report.findings().isEmpty() && !counted.isEmpty()) note.append(NOTE_NONE.formatted(Text.series(counted)));
+		if (problems.size() > MAX_FINDINGS) note.append(NOTE_MORE_FINDINGS.formatted(MAX_FINDINGS, problems.size(), "problems"));
+		if (inProgress.size() > MAX_FINDINGS) note.append(NOTE_MORE_FINDINGS.formatted(MAX_FINDINGS, inProgress.size(), "in progress"));
+		if (report.warningTotal() > report.warnings().size()) {
+			note.append(NOTE_MORE_WARNINGS.formatted(report.warnings().size(), report.warningTotal()));
+		}
+		if (!survey.unchecked().isEmpty()) note.append(NOTE_UNCHECKED);
+
+		AMap<AString, ACell> result = Maps.of(
+			KubeFields.CHECKED_AT, Strings.create(Instant.ofEpochMilli(report.now()).toString()),
+			KubeFields.SINCE, Strings.create(Text.duration(report.sinceSeconds())),
+			KubeFields.CHECKED, checked,
+			KubeFields.PROBLEMS, cells(problems),
+			KubeFields.IN_PROGRESS, cells(inProgress),
+			KubeFields.WARNINGS, warnings);
+		if (!note.isEmpty()) result = result.assoc(KubeFields.NOTE, Strings.create(note.toString().strip()));
+		return survey.addUnchecked(result);
+	}
+
+	private static AVector<ACell> cells(List<Finding> findings) {
+		AVector<ACell> v = Vectors.empty();
+		for (Finding f : findings.subList(0, Math.min(MAX_FINDINGS, findings.size()))) v = v.conj(f.toCell());
+		return v;
+	}
+
 	// ------------------------------------------------------------ helpers
 
-	private Finding finding(Level level, String kind, ACell object, String owner, String problem, Long forSeconds, List<String> pods) {
-		List<String> shown = pods;
-		if (pods.size() > MAX_PODS_DESCRIBED) {
-			shown = new ArrayList<>(pods.subList(0, MAX_PODS_DESCRIBED));
-			shown.add(MORE_PODS.formatted(pods.size() - MAX_PODS_DESCRIBED));
-		}
-		return new Finding(level, kind, namespace(object), Readiness.str(object, "metadata", "name"), owner, problem,
-			forSeconds, List.copyOf(shown));
+	private void find(Level level, String kind, ACell object, String owner, String problem, Long forSeconds, List<String> pods) {
+		out.add(new Finding(level, kind, namespace(object), name(object), owner, problem, forSeconds, shown(pods)));
+	}
+
+	/** A pod as a finding or a failed wait names it: {@code name (why)}. */
+	static String describe(ACell pod, String why) {
+		return name(pod) + " (" + why + ")";
+	}
+
+	/** The first few of {@code pods}, and how many more there are. */
+	static List<String> shown(List<String> pods) {
+		if (pods.size() <= MAX_PODS_DESCRIBED) return List.copyOf(pods);
+		List<String> shown = new ArrayList<>(pods.subList(0, MAX_PODS_DESCRIBED));
+		shown.add(MORE_PODS.formatted(pods.size() - MAX_PODS_DESCRIBED));
+		return shown;
 	}
 
 	private static Level graced(Long forSeconds) {
@@ -524,8 +606,8 @@ final class Health {
 		return since == null ? null : Math.max(0, (now - since) / 1000);
 	}
 
-	private static String describe(ACell pod, String why) {
-		return Readiness.str(pod, "metadata", "name") + " (" + why + ")";
+	private static Long earliest(List<Long> times) {
+		return times.stream().filter(Objects::nonNull).min(Long::compare).orElse(null);
 	}
 
 	private Map<String, AMap<AString, ACell>> index(Survey.Part part) {
@@ -535,26 +617,13 @@ final class Health {
 	}
 
 	private static String key(ACell object) {
-		return namespace(object) + "/" + Readiness.str(object, "metadata", "name");
-	}
-
-	private static String namespace(ACell object) {
-		return Readiness.str(object, "metadata", "namespace");
-	}
-
-	/** The owner reference marked as the object's controller, or null. */
-	static ACell controller(ACell object) {
-		AVector<ACell> refs = RT.ensureVector(Readiness.at(object, "metadata", "ownerReferences"));
-		if (refs != null) for (long i = 0; i < refs.count(); i++) {
-			if (Readiness.at(refs.get(i), "controller") instanceof CVMBool b && b.booleanValue()) return refs.get(i);
-		}
-		return null;
+		return namespace(object) + "/" + name(object);
 	}
 
 	/** {@code "CronJob nightly"} for an object with a controller, else null. */
 	private static String ownerName(ACell object) {
-		ACell ref = controller(object);
-		return ref == null ? null : Readiness.str(ref, "kind") + " " + Readiness.str(ref, "name");
+		ACell ref = controllerOf(object);
+		return ref == null ? null : str(ref, "kind") + " " + str(ref, "name");
 	}
 
 	/**
@@ -563,70 +632,45 @@ final class Health {
 	 * after itself and the pod template's hash, which its pods carry as a label.
 	 */
 	private static String deploymentByTemplateHash(ACell pod, String replicaSet) {
-		String hash = Readiness.str(pod, "metadata", "labels", TEMPLATE_HASH_LABEL);
+		String hash = str(pod, "metadata", "labels", TEMPLATE_HASH_LABEL);
 		if (hash == null || !replicaSet.endsWith("-" + hash)) return null;
 		return replicaSet.substring(0, replicaSet.length() - hash.length() - 1);
 	}
 
 	private static boolean terminating(ACell pod) {
-		return Readiness.str(pod, "metadata", "deletionTimestamp") != null;
+		return str(pod, "metadata", "deletionTimestamp") != null;
 	}
 
 	private static boolean finished(ACell pod) {
-		String phase = Readiness.str(pod, "status", "phase");
+		String phase = str(pod, "status", "phase");
 		return "Succeeded".equals(phase) || "Failed".equals(phase);
 	}
 
 	/** How long a terminating pod has outlived its grace period, once that exceeds {@link #GRACE_SECONDS}; else null. */
 	private Long stuckFor(ACell pod) {
-		Long deadline = millis(Readiness.str(pod, "metadata", "deletionTimestamp"));
-		if (deadline == null) return null;
-		long over = (now - deadline) / 1000;
-		return over > GRACE_SECONDS ? over : null;
+		Long over = ageOf(millis(str(pod, "metadata", "deletionTimestamp")));
+		return over != null && over > GRACE_SECONDS ? over : null;
+	}
+
+	/** When a terminating pod was told to stop: its deletion time is the end of the grace period that began then. */
+	private static Long deletionAsked(ACell pod) {
+		Long deadline = millis(str(pod, "metadata", "deletionTimestamp"));
+		return deadline == null ? null : deadline - num(pod, 0, "metadata", "deletionGracePeriodSeconds") * 1000;
 	}
 
 	/** When a pod stopped being ready, or was created when it never was. */
 	private static Long unreadySince(ACell pod) {
-		ACell ready = Readiness.conditionOf(pod, "Ready");
-		if (ready != null && !"True".equals(Readiness.str(ready, "status"))) {
-			Long t = millis(Readiness.str(ready, "lastTransitionTime"));
-			if (t != null) return t;
-		}
-		return created(pod);
+		return isSo(pod, "Ready") ? created(pod) : changedReadiness(pod);
 	}
 
-	private static Long created(ACell object) {
-		return millis(Readiness.str(object, "metadata", "creationTimestamp"));
-	}
-
-	private static boolean matches(ACell pod, AMap<AString, ACell> selector) {
-		for (long i = 0; i < selector.count(); i++) {
-			var e = selector.entryAt(i);
-			ACell label = Readiness.at(pod, "metadata", "labels", String.valueOf(e.getKey()));
-			if (label == null || !label.equals(e.getValue())) return false;
-		}
-		return true;
-	}
-
-	private static String selectorText(AMap<AString, ACell> selector) {
-		List<String> terms = new ArrayList<>();
-		for (long i = 0; i < selector.count(); i++) terms.add(selector.entryAt(i).getKey() + "=" + selector.entryAt(i).getValue());
-		terms.sort(null);
-		return String.join(",", terms);
+	/** When a pod last became ready or stopped being so; when it was created, if it does not say. */
+	private static Long changedReadiness(ACell pod) {
+		Long t = millis(str(conditionOf(pod, "Ready"), "lastTransitionTime"));
+		return t != null ? t : created(pod);
 	}
 
 	private static String firstOf(String... values) {
 		for (String v : values) if (v != null) return v;
 		return null;
-	}
-
-	/** An RFC 3339 time as Kubernetes writes it, to milliseconds since the epoch; null when absent or unreadable. */
-	static Long millis(String time) {
-		if (time == null) return null;
-		try {
-			return Instant.parse(time).toEpochMilli();
-		} catch (DateTimeParseException e) {
-			return null;
-		}
 	}
 }

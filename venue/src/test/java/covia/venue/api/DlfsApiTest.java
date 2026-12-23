@@ -15,7 +15,6 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 
 import convex.auth.ucan.UCAN;
 import convex.core.crypto.AKeyPair;
-import convex.core.data.ACell;
 import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;

@@ -42,6 +42,12 @@ record ResourceType(
 		return sb.append('/').append(plural).toString();
 	}
 
+	/** Its objects in {@code namespace}, or wherever there are any when null, as a message names them. */
+	String allIn(String namespace) {
+		if (!namespaced) return plural + " on the cluster";
+		return plural + (namespace == null ? " in any namespace" : " in namespace \"" + namespace + "\"");
+	}
+
 	/** The path of one object. */
 	String objectPath(String namespace, String name) {
 		return collectionPath(namespace) + "/" + name;

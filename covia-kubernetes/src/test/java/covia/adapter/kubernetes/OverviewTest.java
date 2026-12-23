@@ -1,9 +1,11 @@
 package covia.adapter.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -57,7 +59,7 @@ class OverviewTest {
 			parse("""
 				{"metadata":{"name":"w1"},"spec":{"unschedulable":true},
 				 "status":{"conditions":[{"type":"Ready","status":"False"}],"allocatable":{"cpu":"4","memory":"8388608Ki"},
-				 "nodeInfo":{"kubeletVersion":"v1.31.2"}}}""")));
+				 "nodeInfo":{"kubeletVersion":"v1.31.2"}}}""")), null);
 		assertEquals(CVMLong.create(2), get(summary, "count"));
 		assertEquals(CVMLong.create(1), get(summary, "ready"));
 		assertEquals(CVMLong.create(1), get(summary, "cordoned"));
@@ -66,6 +68,33 @@ class OverviewTest {
 		assertEquals("7.8", get(summary, "cpu").toString());
 		assertEquals("24Gi", get(summary, "memory").toString());
 		assertEquals(1, RT.ensureVector(get(summary, "kubeletVersions")).count());
+		assertFalse(summary.containsKey(KubeFields.CPU_REQUESTED), "pods that were not all read cannot be summed");
+	}
+
+	@Test
+	void whatPodsAskOfTheNodesCountsOnlyThoseHoldingAPlace() {
+		String requests = """
+			{"metadata":{"name":"%s"},"spec":{%s"containers":[{"resources":{"requests":{"cpu":"500m","memory":"1Gi"}}}]},
+			 "status":{"phase":"%s"}}""";
+		AMap<AString, ACell> summary = Overview.nodes(List.of(), List.of(
+			parse(requests.formatted("running", "\"nodeName\":\"w1\",", "Running")),
+			parse(requests.formatted("finished", "\"nodeName\":\"w1\",", "Succeeded")),
+			parse(requests.formatted("unplaced", "", "Pending"))));
+		assertEquals("0.5", get(summary, "cpuRequested").toString());
+		assertEquals("1Gi", get(summary, "memoryRequested").toString());
+	}
+
+	@Test
+	void aPodAsksForTheMostItNeedsAtOnce() {
+		// A sidecar (0.1) starts first, then the init container (1) beside it; the containers (0.2 + 0.3) run with the sidecar
+		String spec = """
+			{"spec":{"overhead":{"cpu":"50m"},%s
+			 "initContainers":[{"restartPolicy":"Always","resources":{"requests":{"cpu":"100m"}}},{"resources":{"requests":{"cpu":"%s"}}}],
+			 "containers":[{"resources":{"requests":{"cpu":"200m"}}},{"resources":{"requests":{"cpu":"300m"}}},{}]}}""";
+		assertEquals(0, new BigDecimal("1.15").compareTo(Overview.request(parse(spec.formatted("", "1")), "cpu")), "initialising needs most");
+		assertEquals(0, new BigDecimal("0.65").compareTo(Overview.request(parse(spec.formatted("", "200m")), "cpu")), "running needs most");
+		assertEquals(0, new BigDecimal("2.05").compareTo(Overview.request(
+			parse(spec.formatted("\"resources\":{\"requests\":{\"cpu\":\"2\"}},", "1")), "cpu")), "a request on the pod replaces its containers'");
 	}
 
 	@Test
@@ -83,7 +112,7 @@ class OverviewTest {
 
 	@Test
 	void managersAreWhoWritesEachWorkload() {
-		Survey survey = new Survey(Survey.Scope.cluster(), byKind("""
+		Survey survey = new Survey(Scope.cluster(), byKind("""
 			{"kind":"Deployment","metadata":{"name":"web","namespace":"shop","managedFields":[
 			  {"manager":"helm","operation":"Update"},{"manager":"kube-controller-manager","operation":"Update"},
 			  {"manager":"helm","operation":"Update","subresource":"scale"},{"manager":"autoscaler","operation":"Update","subresource":"scale"}]}}""",
@@ -101,7 +130,7 @@ class OverviewTest {
 	@Test
 	void theNamespaceTableCountsWhatWasReadAndMarksWhatWasNot() {
 		// Pods in kitchen could not be read, so the table cannot say how many there are
-		Survey survey = new Survey(Survey.Scope.namespaces(List.of("kitchen", "shop"), "limited"),
+		Survey survey = new Survey(Scope.namespaces(List.of("kitchen", "shop"), "limited"),
 			byKind("""
 				{"kind":"Pod","metadata":{"name":"web-1","namespace":"shop"},"status":{"phase":"Failed","reason":"Evicted"}}""",
 				"""

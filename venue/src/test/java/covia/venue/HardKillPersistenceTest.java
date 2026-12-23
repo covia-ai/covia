@@ -45,8 +45,7 @@ import covia.test.DurabilityTest;
  *       and asserts the writes are readable.</li>
  * </ol>
  *
- * <p>See {@code venue/docs/PERSISTENCE.md} §7 for the test plan these
- * implement.</p>
+ * <p>See {@code venue/docs/PERSISTENCE.md} (Testing) for what covers what.</p>
  */
 // Durability guarantee: forks real JVMs / relaunches venues to prove crash
 // and restart survival. Slow and unavoidably so — excluded from the default

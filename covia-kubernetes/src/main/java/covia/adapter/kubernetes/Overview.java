@@ -1,8 +1,18 @@
 package covia.adapter.kubernetes;
 
+import static covia.adapter.kubernetes.KubeObject.cells;
+import static covia.adapter.kubernetes.KubeObject.isSo;
+import static covia.adapter.kubernetes.KubeObject.isTrue;
+import static covia.adapter.kubernetes.KubeObject.list;
+import static covia.adapter.kubernetes.KubeObject.map;
+import static covia.adapter.kubernetes.KubeObject.name;
+import static covia.adapter.kubernetes.KubeObject.namespace;
+import static covia.adapter.kubernetes.KubeObject.str;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -20,7 +30,6 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
-import convex.core.lang.RT;
 import io.kubernetes.client.custom.Quantity;
 import io.kubernetes.client.custom.QuantityFormatException;
 
@@ -63,7 +72,7 @@ final class Overview {
 	static AMap<AString, ACell> render(Survey survey, Health.Report report, ResourceCatalog catalog) {
 		AMap<AString, ACell> result = Maps.empty();
 		if (!survey.of(Survey.NODES).isEmpty() || survey.covers(Survey.NODES, null)) {
-			result = result.assoc(KubeFields.NODES, nodes(survey.of(Survey.NODES)));
+			result = result.assoc(KubeFields.NODES, nodes(survey.of(Survey.NODES), survey.covers(Survey.PODS, null) ? survey.of(Survey.PODS) : null));
 		}
 		result = result.assoc(KubeFields.NAMESPACES, namespaces(survey, report));
 		List<Map.Entry<String, List<String>>> groups = extensions(catalog);
@@ -71,7 +80,7 @@ final class Overview {
 		for (var g : groups.subList(0, Math.min(MAX_EXTENSION_GROUPS, groups.size()))) {
 			List<String> kinds = g.getValue();
 			AMap<AString, ACell> entry = Maps.of(KubeFields.GROUP, Strings.create(g.getKey()),
-				KubeFields.KINDS, strings(kinds.subList(0, Math.min(MAX_KINDS_SHOWN, kinds.size()))));
+				KubeFields.KINDS, cells(kinds.subList(0, Math.min(MAX_KINDS_SHOWN, kinds.size()))));
 			if (kinds.size() > MAX_KINDS_SHOWN) entry = entry.assoc(KubeFields.MORE, CVMLong.create(kinds.size() - MAX_KINDS_SHOWN));
 			ext = ext.conj(entry);
 		}
@@ -84,10 +93,11 @@ final class Overview {
 		String note = problems + inProgress == 0 ? NOTE_HEALTHY : NOTE_PROBLEMS.formatted(problems, inProgress);
 		if (groups.size() > MAX_EXTENSION_GROUPS) note += NOTE_MORE_GROUPS.formatted(MAX_EXTENSION_GROUPS, groups.size());
 		if (!survey.unchecked().isEmpty()) note += NOTE_UNCHECKED;
-		return result.assoc(KubeFields.NOTE, Strings.create(note));
+		return survey.addUnchecked(result.assoc(KubeFields.NOTE, Strings.create(note)));
 	}
 
-	static AMap<AString, ACell> nodes(List<AMap<AString, ACell>> nodes) {
+	/** The nodes in sum, with what {@code pods} ask of them; null when not every pod was read. */
+	static AMap<AString, ACell> nodes(List<AMap<AString, ACell>> nodes, List<AMap<AString, ACell>> pods) {
 		long ready = 0;
 		long cordoned = 0;
 		Map<String, Long> roles = new TreeMap<>();
@@ -95,11 +105,11 @@ final class Overview {
 		BigDecimal cpu = BigDecimal.ZERO;
 		BigDecimal memory = BigDecimal.ZERO;
 		for (AMap<AString, ACell> n : nodes) {
-			if ("True".equals(Readiness.str(Readiness.conditionOf(n, "Ready"), "status"))) ready++;
-			if (Readiness.at(n, "spec", "unschedulable") instanceof CVMBool b && b.booleanValue()) cordoned++;
+			if (isSo(n, "Ready")) ready++;
+			if (isTrue(n, "spec", "unschedulable")) cordoned++;
 			List<String> own = new ArrayList<>();
-			AMap<AString, ACell> labels = RT.castMap(Readiness.at(n, "metadata", "labels"));
-			if (labels != null) for (long i = 0; i < labels.count(); i++) {
+			AMap<AString, ACell> labels = map(n, "metadata", "labels");
+			for (long i = 0; i < labels.count(); i++) {
 				String label = String.valueOf(labels.entryAt(i).getKey());
 				if (label.startsWith(ROLE_LABEL_PREFIX) && label.length() > ROLE_LABEL_PREFIX.length()) {
 					own.add(label.substring(ROLE_LABEL_PREFIX.length()));
@@ -107,21 +117,59 @@ final class Overview {
 			}
 			if (own.isEmpty()) own.add(NO_ROLE);
 			for (String r : own) roles.merge(r, 1L, Long::sum);
-			String kubelet = Readiness.str(n, "status", "nodeInfo", "kubeletVersion");
+			String kubelet = str(n, "status", "nodeInfo", "kubeletVersion");
 			if (kubelet != null) kubelets.add(kubelet);
-			cpu = cpu.add(quantity(Readiness.str(n, "status", "allocatable", "cpu")));
-			memory = memory.add(quantity(Readiness.str(n, "status", "allocatable", "memory")));
+			cpu = cpu.add(quantity(str(n, "status", "allocatable", "cpu")));
+			memory = memory.add(quantity(str(n, "status", "allocatable", "memory")));
 		}
 		AMap<AString, ACell> roleCounts = Maps.empty();
 		for (var r : roles.entrySet()) roleCounts = roleCounts.assoc(Strings.create(r.getKey()), CVMLong.create(r.getValue()));
-		return Maps.of(
+		AMap<AString, ACell> result = Maps.of(
 			KubeFields.COUNT, CVMLong.create(nodes.size()),
 			KubeFields.READY, CVMLong.create(ready),
 			KubeFields.CORDONED, CVMLong.create(cordoned),
 			KubeFields.ROLES, roleCounts,
-			KubeFields.CPU, Strings.create(cpu.setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()),
+			KubeFields.CPU, Strings.create(oneDecimal(cpu)),
 			KubeFields.MEMORY, Strings.create(gibibytes(memory)),
-			KubeFields.KUBELET_VERSIONS, strings(new ArrayList<>(kubelets)));
+			KubeFields.KUBELET_VERSIONS, cells(kubelets));
+		return pods == null ? result : result
+			.assoc(KubeFields.CPU_REQUESTED, Strings.create(oneDecimal(requested(pods, "cpu"))))
+			.assoc(KubeFields.MEMORY_REQUESTED, Strings.create(gibibytes(requested(pods, "memory"))));
+	}
+
+	/** What the pods placed on nodes, and not finished, ask for of {@code resource}: what the scheduler counts as taken. */
+	private static BigDecimal requested(List<AMap<AString, ACell>> pods, String resource) {
+		BigDecimal total = BigDecimal.ZERO;
+		for (AMap<AString, ACell> pod : pods) {
+			String phase = str(pod, "status", "phase");
+			if (str(pod, "spec", "nodeName") == null || "Succeeded".equals(phase) || "Failed".equals(phase)) continue;
+			total = total.add(request(pod, resource));
+		}
+		return total;
+	}
+
+	/**
+	 * What one pod asks for, as the scheduler reckons it: its containers and
+	 * sidecars together, or its hungriest init container with the sidecars
+	 * started before it when that is more; a request on the pod itself
+	 * replaces both. The pod's overhead is added.
+	 */
+	static BigDecimal request(ACell pod, String resource) {
+		BigDecimal sidecars = BigDecimal.ZERO;
+		BigDecimal starting = BigDecimal.ZERO;
+		for (ACell c : list(pod, "spec", "initContainers")) {
+			BigDecimal r = quantity(str(c, "resources", "requests", resource));
+			if ("Always".equals(str(c, "restartPolicy"))) sidecars = sidecars.add(r);
+			else starting = starting.max(sidecars.add(r));
+		}
+		BigDecimal running = sidecars;
+		for (ACell c : list(pod, "spec", "containers")) running = running.add(quantity(str(c, "resources", "requests", resource)));
+		String whole = str(pod, "spec", "resources", "requests", resource);
+		return (whole != null ? quantity(whole) : running.max(starting)).add(quantity(str(pod, "spec", "overhead", resource)));
+	}
+
+	private static String oneDecimal(BigDecimal n) {
+		return n.setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
 	}
 
 	/** A Kubernetes quantity ({@code 3800m}, {@code 16302012Ki}) as a number; zero when absent or unreadable. */
@@ -138,18 +186,18 @@ final class Overview {
 
 	/** Bytes as gibibytes to one decimal place, as {@code 62.8Gi}. */
 	static String gibibytes(BigDecimal bytes) {
-		return bytes.divide(GIBIBYTE, 1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "Gi";
+		return oneDecimal(bytes.divide(GIBIBYTE)) + "Gi";
 	}
 
 	/** One row per namespace: how many of each kind it holds (null where they could not be read) and its problems. */
 	private static AMap<AString, ACell> namespaces(Survey survey, Health.Report report) {
 		Set<String> names = new TreeSet<>();
-		for (AMap<AString, ACell> ns : survey.of(Survey.NAMESPACES)) names.add(Readiness.str(ns, "metadata", "name"));
+		for (AMap<AString, ACell> ns : survey.of(Survey.NAMESPACES)) names.add(name(ns));
 		for (String ns : survey.scope().namespaces()) if (ns != null) names.add(ns);
 		Map<String, Map<String, Long>> counts = new HashMap<>();
 		for (Survey.Part part : COUNTED) {
 			for (AMap<AString, ACell> o : survey.of(part)) {
-				String ns = Readiness.str(o, "metadata", "namespace");
+				String ns = namespace(o);
 				if (ns == null) continue;
 				names.add(ns);
 				counts.computeIfAbsent(ns, k -> new HashMap<>()).merge(part.kind(), 1L, Long::sum);
@@ -168,7 +216,7 @@ final class Overview {
 			}
 			rows = rows.conj(row.conj(CVMLong.create(problems.getOrDefault(ns, 0L))));
 		}
-		return Maps.of(KubeFields.COLUMNS, strings(NAMESPACE_COLUMNS), KubeFields.ROWS, rows);
+		return Maps.of(KubeFields.COLUMNS, cells(NAMESPACE_COLUMNS), KubeFields.ROWS, rows);
 	}
 
 	/** Each API group beyond Kubernetes' own with its kinds, by group name. */
@@ -193,11 +241,9 @@ final class Overview {
 		for (Survey.Part part : List.of(Survey.DEPLOYMENTS, Survey.STATEFUL_SETS, Survey.DAEMON_SETS, Survey.CRON_JOBS)) {
 			for (AMap<AString, ACell> o : survey.of(part)) {
 				Set<String> seen = new HashSet<>();
-				AVector<ACell> fields = RT.ensureVector(Readiness.at(o, "metadata", "managedFields"));
-				if (fields != null) for (long i = 0; i < fields.count(); i++) {
-					ACell f = fields.get(i);
-					String manager = Readiness.str(f, "manager");
-					if (manager == null || Readiness.str(f, "subresource") != null || CONTROL_PLANE_MANAGERS.contains(manager)) continue;
+				for (ACell f : list(o, "metadata", "managedFields")) {
+					String manager = str(f, "manager");
+					if (manager == null || str(f, "subresource") != null || CONTROL_PLANE_MANAGERS.contains(manager)) continue;
 					if (seen.add(manager)) counts.merge(manager, 1L, Long::sum);
 				}
 			}
@@ -209,24 +255,18 @@ final class Overview {
 
 	private static AVector<ACell> storageClasses(Survey survey) {
 		List<AMap<AString, ACell>> classes = new ArrayList<>(survey.of(Survey.STORAGE_CLASSES));
-		classes.sort((a, b) -> Readiness.str(a, "metadata", "name").compareTo(Readiness.str(b, "metadata", "name")));
+		classes.sort(Comparator.comparing(KubeObject::name));
 		AVector<ACell> out = Vectors.empty();
 		for (AMap<AString, ACell> c : classes) {
-			String mode = Readiness.str(c, "volumeBindingMode");
+			String mode = str(c, "volumeBindingMode");
 			AMap<AString, ACell> entry = Maps.of(
-				KubeFields.NAME, Strings.create(Readiness.str(c, "metadata", "name")),
-				KubeFields.DEFAULT, CVMBool.create("true".equals(Readiness.str(c, "metadata", "annotations", Health.DEFAULT_CLASS_ANNOTATION))),
+				KubeFields.NAME, Strings.create(name(c)),
+				KubeFields.DEFAULT, CVMBool.create("true".equals(str(c, "metadata", "annotations", Health.DEFAULT_CLASS_ANNOTATION))),
 				KubeFields.BINDING_MODE, Strings.create(mode == null ? "Immediate" : mode));
-			String provisioner = Readiness.str(c, "provisioner");
+			String provisioner = str(c, "provisioner");
 			if (provisioner != null) entry = entry.assoc(KubeFields.PROVISIONER, Strings.create(provisioner));
 			out = out.conj(entry);
 		}
 		return out;
-	}
-
-	private static AVector<ACell> strings(List<String> values) {
-		AVector<ACell> v = Vectors.empty();
-		for (String s : values) v = v.conj(Strings.create(s));
-		return v;
 	}
 }

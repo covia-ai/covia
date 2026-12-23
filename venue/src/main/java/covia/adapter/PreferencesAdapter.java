@@ -337,7 +337,6 @@ public class PreferencesAdapter extends AAdapter {
 		return parent;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static ACell withoutValue(ACell list, ACell value, String path) {
 		if (list == null) return null;
 		if (!(list instanceof AVector<?> vec)) throw new InvalidInputException(NOT_A_LIST.formatted("remove with a value", path));
@@ -355,7 +354,6 @@ public class PreferencesAdapter extends AAdapter {
 		return ((AVector<ACell>) vec).conj(value);
 	}
 
-	@SuppressWarnings("unchecked")
 	private static ACell insertIn(ACell parent, String[] keys, int last, ACell value) {
 		if (!(parent instanceof AVector<?> vec)) throw new InvalidInputException(NOT_A_LIST.formatted("insert", prefix(keys, last)));
 		long idx = position(vec, keys, last, true);

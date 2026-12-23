@@ -40,7 +40,6 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
-import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
@@ -950,12 +949,6 @@ public class ClaudeCodeAdapterTest {
 
 	private static long pidOf(RequestContext ctx, String session) {
 		return ((CVMLong) sessionStatus(ctx, session).get(ClaudeSession.K_PID)).longValue();
-	}
-
-	private static int liveInProject(String project) {
-		int n = 0;
-		for (ClaudeSession s : adapter.knownSessions()) if (s.isLive() && s.project.name().equals(project)) n++;
-		return n;
 	}
 
 	private static int liveTotal() {

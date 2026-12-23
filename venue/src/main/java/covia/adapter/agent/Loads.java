@@ -141,7 +141,6 @@ public final class Loads {
 		public AString activityLabel(String name) { return toolPalette.activityLabel(name); }
 
 		/** The live surface in provider-message form. */
-		@SuppressWarnings("unchecked")
 		public AVector<ACell> elements() {
 			return (AVector<ACell>) instructionElements.concat(
 				ContextAssembler.contextExchanges(exchanges));
@@ -657,7 +656,6 @@ public final class Loads {
 		return new Resolved(instructions, exchanges, observations, diagnostics);
 	}
 
-	@SuppressWarnings("unchecked")
 	private static Element element(Engine engine, RequestContext ctx, ContextLoader loader,
 			AString key, AMap<AString, ACell> meta, Set<convex.core.data.Hash> seenSkillIds,
 			AString dialect, boolean agentManaged) {
@@ -723,11 +721,5 @@ public final class Loads {
 			+ " more bytes beyond this entry's budget of " + budget
 			+ " — reload it with a larger budget, or fetch the value with a tool)";
 		return RT.ensureMap(msg).assoc(AbstractLLMAdapter.K_CONTENT, Strings.create(s.substring(0, cut) + trailer));
-	}
-
-	private static AVector<ACell> vector(List<? extends ACell> cells) {
-		AVector<ACell> out = Vectors.empty();
-		for (ACell cell : cells) out = out.conj(cell);
-		return out;
 	}
 }

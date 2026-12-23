@@ -1,5 +1,7 @@
 package covia.adapter.kubernetes;
 
+import static covia.adapter.kubernetes.KubeObject.str;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -137,7 +139,7 @@ final class Manifests {
 
 	private static String label(int index, int total, AMap<AString, ACell> o) {
 		String kind = kindOf(o);
-		String name = str(RT.getIn(o, KubeFields.METADATA, KubeFields.NAME));
+		String name = KubeObject.name(o);
 		String base = total == 1 ? "the manifest" : "manifest object " + (index + 1);
 		if (kind != null && name != null) return base + " (" + kind + " \"" + name + "\")";
 		if (kind != null) return base + " (" + kind + ")";
@@ -145,10 +147,10 @@ final class Manifests {
 	}
 
 	private static void check(AMap<AString, ACell> o, String label) {
-		if (str(o.get(KubeFields.API_VERSION)) == null) throw new InvalidInputException(MISSING_FIELD.formatted(label, "apiVersion"));
+		if (str(o, "apiVersion") == null) throw new InvalidInputException(MISSING_FIELD.formatted(label, "apiVersion"));
 		if (kindOf(o) == null) throw new InvalidInputException(MISSING_FIELD.formatted(label, "kind"));
-		if (str(RT.getIn(o, KubeFields.METADATA, KubeFields.NAME)) == null) {
-			if (str(RT.getIn(o, KubeFields.METADATA, KubeFields.GENERATE_NAME)) != null) {
+		if (KubeObject.name(o) == null) {
+			if (str(o, "metadata", "generateName") != null) {
 				throw new InvalidInputException(GENERATE_NAME.formatted(label));
 			}
 			throw new InvalidInputException(MISSING_FIELD.formatted(label, "metadata.name"));
@@ -156,19 +158,7 @@ final class Manifests {
 	}
 
 	static String kindOf(AMap<AString, ACell> o) {
-		return str(o.get(KubeFields.KIND));
-	}
-
-	static String nameOf(AMap<AString, ACell> o) {
-		return str(RT.getIn(o, KubeFields.METADATA, KubeFields.NAME));
-	}
-
-	static String namespaceOf(AMap<AString, ACell> o) {
-		return str(RT.getIn(o, KubeFields.METADATA, KubeFields.NAMESPACE));
-	}
-
-	static String str(ACell cell) {
-		return cell instanceof AString s && !s.isEmpty() ? s.toString() : null;
+		return str(o, "kind");
 	}
 
 	/**

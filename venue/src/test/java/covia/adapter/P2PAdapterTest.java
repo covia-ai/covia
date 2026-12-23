@@ -195,7 +195,6 @@ public class P2PAdapterTest {
 			adapter.subscribe(events::add);
 			AKeyPair other = AKeyPair.generate();
 			AString otherDid = UCAN.toDIDKey(other.getAccountKey());
-			var cursor = adapter.node().getNodeServer().getCursor();
 			adapter.node().getApplication().mergeAt(P2PLattice.createSignedEntry(other,
 				P2PLattice.createNodeInfo(Vectors.empty(), Strings.create("test"), Strings.create("1"),
 					Vectors.empty(), false, convex.core.util.Utils.getCurrentTimestamp())), P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);

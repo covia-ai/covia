@@ -522,6 +522,40 @@ public class VenueStartupTest {
 	}
 
 	@Test
+	public void aCancelledLaunchNeverActivatesWhileTheCallersCallbackRuns() throws Exception {
+		AKeyPair key = AKeyPair.generate();
+		try (EtchStore store = TestTemp.etch("embedded-cancel-callback")) {
+			Engine engine = TestEngine.application(store).mount(key, config(key, 0));
+			StartupAdapter adapter = new StartupAdapter();
+			CompletableFuture<Void> hook = new CompletableFuture<>();
+			CompletableFuture<Void> inHook = new CompletableFuture<>();
+			CompletableFuture<Void> inCallback = new CompletableFuture<>();
+			CompletableFuture<Void> callbackMayEnd = new CompletableFuture<>();
+			CompletableFuture<Engine> ready = engine.launchAsync(prepared -> {
+				prepared.registerAdapter(adapter);
+				inHook.complete(null);
+				return hook;
+			});
+			// The future runs the newest callback first, so this one holds up the engine's own
+			ready.whenComplete((launched, failure) -> {
+				inCallback.complete(null);
+				callbackMayEnd.join();
+			});
+			try {
+				inHook.get(10, TimeUnit.SECONDS);
+				Thread.startVirtualThread(() -> ready.cancel(true));
+				inCallback.get(10, TimeUnit.SECONDS);
+				hook.complete(null);
+				assertTrue(adapter.closed.await(5, TimeUnit.SECONDS));
+				assertEquals(0, adapter.starts.get(), "the launch was cancelled before it reached activation");
+			} finally {
+				callbackMayEnd.complete(null);
+				engine.close();
+			}
+		}
+	}
+
+	@Test
 	public void closingEmbeddedEngineReleasesPendingLaunch() throws Exception {
 		AKeyPair key = AKeyPair.generate();
 		try (EtchStore store = TestTemp.etch("embedded-close")) {

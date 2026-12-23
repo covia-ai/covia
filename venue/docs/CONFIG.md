@@ -3324,15 +3324,18 @@ else the first allowed namespace, else `default`.
 `kubernetes/write` (apply, delete, secret, scale, restart) on `<owner>/kubernetes/<cluster>/<namespace>`
 for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
 cluster-wide objects, which also covers every namespace; `kubernetes` covers
-both abilities. A caller with no grant anywhere on a cluster is refused before
-anything is sent to it. Every request to the API server also needs the
-caller's outbound HTTP authority for its URL (`outbound/http/<method>`, see
-[OUTBOUND.md](OUTBOUND.md)); the API server is the operator's endpoint, so it
-passes the address policy. Redirects are not followed. The venue's own
-Kubernetes credentials are the ceiling: grants divide what that account may
-do. Write access to a namespace lets a caller run any pod the account may
-create there, and so reach that namespace's Secrets, so give the venue an
-account limited to what any granted caller may do.
+both abilities. A call is refused before anything is sent to the cluster unless
+its caller holds a grant on the cluster, its default namespace, an allow-listed
+one, or a namespace the call names (in `namespace`, or in the objects of a
+manifest). So a caller granted only some other namespace names it in every call,
+and `clusters` does not list the cluster to them. Every request to the API
+server also needs the caller's outbound HTTP authority for its URL
+(`outbound/http/<method>`, see [OUTBOUND.md](OUTBOUND.md)); the API server is
+the operator's endpoint, so it passes the address policy. Redirects are not
+followed. The venue's own Kubernetes credentials are the ceiling: grants divide
+what that account may do. Write access to a namespace lets a caller run any pod
+the account may create there, and so reach that namespace's Secrets, so give the
+venue an account limited to what any granted caller may do.
 
 **A limited account.** A ServiceAccount bound to the `edit` role in one
 namespace may manage workloads there and nothing elsewhere. Its long-lived
@@ -3388,7 +3391,11 @@ can use only one):
   limit?, continue?, full?}` — the server's table, the columns `kubectl get`
   prints (`columns` and `rows`, with a Namespace column when the list spans
   namespaces), or the objects with `full: true`. At most 500 a page (default
-  100); `continue` fetches the next.
+  100); `continue` fetches the next. `allNamespaces` (or `namespace: "all"`)
+  lists the whole cluster for a caller who may read all of it, otherwise each
+  namespace the caller may read (`namespaces`), found as `overview` finds
+  them: up to `limit` objects from each, and `note` names those that have
+  more, since no one token continues several lists.
 - `logs {pod, namespace?, container?, tail?, since?, previous?, timestamps?}`
   — a container's last lines (default 200, at most 10 000, cut at 256 KiB).
   `pod` may name a workload as `kind/name` (Deployment, StatefulSet,
@@ -3449,7 +3456,9 @@ can use only one):
   `condition=<Type>=<Status>`; the type is matched without regard to case),
   by watching it, and answers `{met: true, for, state}`. Ready is judged as
   `kubectl rollout status` judges it: a Deployment, StatefulSet or DaemonSet
-  whose rollout is complete, a ReplicaSet with its replicas ready, a Pod whose
+  whose rollout is complete (one whose update strategy is `OnDelete` only needs
+  its pods ready, as nothing replaces them until they are deleted; a paused
+  one says so), a ReplicaSet with its replicas ready, a Pod whose
   Ready condition is True, a complete Job, a bound PersistentVolumeClaim, a
   Service with an address (a LoadBalancer's external one), and any other kind
   with a Ready condition that is True. `timeout` is a duration (`30s`, `5m`,
@@ -3458,7 +3467,8 @@ can use only one):
   timeout the job fails with `UnavailableException` saying where the object
   stands and, for a workload, up to five of its pods that are not ready and
   why (a container waiting and its reason, how its last run ended, a pod that
-  cannot be scheduled). What will not change by itself fails at once with
+  cannot be scheduled, a Ready condition that is False though the containers
+  are ready). What will not change by itself fails at once with
   `InvalidStateException`: a rollout past its progress deadline, a failed Job
   or Pod, a Pod that has run to completion. An object deleted while awaited is
   `NotFoundException`. Each watch lasts at most 50 seconds, within the
@@ -3479,7 +3489,9 @@ can use only one):
   cluster, or a list cut at 5000. The call fails only when nothing could be
   read. The result has `server`, `version`, the scope (`allNamespaces` or
   `namespace`), `nodes` (`count`, `ready`, `cordoned`, `roles`, allocatable
-  `cpu` and `memory`, `kubeletVersions`), `namespaces` (a table with a row
+  `cpu` and `memory`, `kubeletVersions`, and, when every pod was read,
+  `cpuRequested` and `memoryRequested`: what the unfinished pods placed on
+  nodes request, as the scheduler reckons it), `namespaces` (a table with a row
   per namespace counting its Deployments, StatefulSets, DaemonSets, Jobs,
   CronJobs, pods, Services, Ingresses, claims and problems, null where a kind
   could not be read), `extensions` (each API group beyond Kubernetes' own,
@@ -3495,19 +3507,22 @@ can use only one):
   Pods are judged with the Deployment (through its ReplicaSets, or their
   template hash when those were not read), StatefulSet, DaemonSet or Job that
   owns them, with up to five that explain the finding; `owner` names a
-  controller that was not judged instead. Problems are:
+  controller that was not judged instead. Each holds at most 50, and `note`
+  says how many there are. Problems are:
   - a workload past its progress deadline, or with a pod whose container
     waits for a reason that does not clear by itself (`CrashLoopBackOff`,
     `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`,
     `InvalidImageName`, `CreateContainerConfigError`,
     `CreateContainerError`, `RunContainerError`);
   - a pod stuck terminating more than 10 minutes past its grace period;
-  - a failed Job, named with its CronJob, or a running one whose pods cannot
-    run;
+  - a failed Job, named with its CronJob, until that CronJob succeeds again,
+    or a running one whose pods cannot run;
   - a pod of its own that failed (an eviction says why) or fails as above;
   - a claim whose volume is lost;
-  - a Service with no ready endpoint whose selector matches no pod, or whose
-    pods could not be read;
+  - a Service with no ready endpoint whose selector matches no pod, saying so
+    when its workload is scaled to 0, or whose pods could not be read; and one
+    whose ready pods have no container port of the name its `targetPort` gives
+    (a wrong port number cannot be told from the cluster's state);
   - a node that is not Ready, is under memory, disk or PID pressure, has its
     network unavailable, or is cordoned;
   - pods restarted within `since`.
@@ -3520,7 +3535,8 @@ can use only one):
     does not exist (a class that binds on first use waits for a pod, which is
     judged itself);
   - a LoadBalancer waiting for an address;
-  - a Service with no ready endpoint whose matching pods are not ready yet.
+  - a Service with no ready endpoint whose matching pods are not ready yet, or
+    are ready and not yet among its endpoints.
 
   For a workload the 10 minutes count from the first of these that is known:
   its longest-unready pod, a pod of it being replaced, a Deployment's last
@@ -3532,7 +3548,8 @@ can use only one):
   `lastTimestamp` or `eventTime`), each `{object, reason, message, count,
   last}`. `since` is a duration or seconds, default 1 hour, the cluster's
   default event lifetime. `checked` counts the workloads, jobs, pods, nodes,
-  claims and services judged, and `checkedAt` is the venue's time. Custom
+  claims and services judged, leaving out any that could not be read, and
+  `checkedAt` is the venue's time. Custom
   resources are not judged.
 
 Written for agents: a kind may be named as `kubectl` names it (`Deployment`,

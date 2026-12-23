@@ -62,7 +62,6 @@ import covia.venue.AssetStore;
 import covia.venue.Config;
 import covia.venue.JobManager;
 import covia.venue.RequestContext;
-import covia.venue.SecretStore;
 import covia.venue.server.AuthMiddleware;
 import covia.venue.server.SseServer;
 import io.javalin.config.RoutesConfig;

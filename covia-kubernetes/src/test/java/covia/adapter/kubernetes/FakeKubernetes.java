@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -79,7 +80,9 @@ public final class FakeKubernetes implements AutoCloseable {
 		new Kind("discovery.k8s.io", "v1", "endpointslices", "EndpointSlice", true),
 		new Kind("networking.k8s.io", "v1", "ingresses", "Ingress", true, "ing"),
 		new Kind("storage.k8s.io", "v1", "storageclasses", "StorageClass", false, "sc"),
-		new Kind("cert-manager.io", "v1", "certificates", "Certificate", true, "cert"));
+		new Kind("cert-manager.io", "v1", "certificates", "Certificate", true, "cert"),
+		new Kind("metrics.k8s.io", "v1beta1", "nodes", "NodeMetrics", false),
+		new Kind("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", true));
 
 	private final HttpServer server;
 	private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -95,6 +98,8 @@ public final class FakeKubernetes implements AutoCloseable {
 	/** What happens once, when the next watch of an object path has started. */
 	private final Map<String, Runnable> onWatch = new ConcurrentHashMap<>();
 	private final List<Watcher> watchers = new CopyOnWriteArrayList<>();
+	/** API groups whose backing service does not answer, as an aggregated API's may not. */
+	private final Set<String> down = ConcurrentHashMap.newKeySet();
 
 	public FakeKubernetes() throws IOException {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -197,6 +202,12 @@ public final class FakeKubernetes implements AutoCloseable {
 		onWatch.put(path, action);
 	}
 
+	/** Makes the service behind an API group fail, or answer again. */
+	public void setDown(String group, boolean isDown) {
+		if (isDown) down.add(group);
+		else down.remove(group);
+	}
+
 	/** Queues an event for every open watch of {@code path}. */
 	private void changed(String path, String type, JsonObject o) {
 		String event = event(type, o);
@@ -244,7 +255,8 @@ public final class FakeKubernetes implements AutoCloseable {
 				case "/apis" -> json(ex, 200, groups());
 				default -> {
 					String group = discoveryGroup(rawPath);
-					if (group != null) json(ex, 200, discovery(group, "v1"));
+					if (group != null && down.contains(group)) status(ex, 503, "ServiceUnavailable", "service unavailable");
+					else if (group != null) json(ex, 200, discovery(group, rawPath.substring(rawPath.lastIndexOf('/') + 1)));
 					else resource(ex, method, rawPath, query, body);
 				}
 			}
@@ -268,17 +280,19 @@ public final class FakeKubernetes implements AutoCloseable {
 		return false;
 	}
 
-	/** The API groups beyond the core one, each served at v1. */
+	/** The API groups beyond the core one, each served at one version. */
 	private static String groups() {
 		JsonArray groups = new JsonArray();
-		for (String g : KINDS.stream().map(Kind::group).filter(g -> !g.isEmpty()).distinct().toList()) {
+		Map<String, String> served = new LinkedHashMap<>();
+		for (Kind k : KINDS) if (!k.group().isEmpty()) served.put(k.group(), k.version());
+		for (var g : served.entrySet()) {
 			JsonObject v = new JsonObject();
-			v.addProperty("groupVersion", g + "/v1");
-			v.addProperty("version", "v1");
+			v.addProperty("groupVersion", g.getKey() + "/" + g.getValue());
+			v.addProperty("version", g.getValue());
 			JsonArray versions = new JsonArray();
 			versions.add(v);
 			JsonObject group = new JsonObject();
-			group.addProperty("name", g);
+			group.addProperty("name", g.getKey());
 			group.add("versions", versions);
 			group.add("preferredVersion", v.deepCopy());
 			groups.add(group);
@@ -289,11 +303,11 @@ public final class FakeKubernetes implements AutoCloseable {
 		return list.toString();
 	}
 
-	/** The group whose discovery document {@code path} asks for ({@code /apis/<group>/v1}), or null. */
+	/** The group whose discovery document {@code path} asks for ({@code /apis/<group>/<version>}), or null. */
 	private static String discoveryGroup(String path) {
 		String[] parts = path.split("/");
-		if (parts.length != 4 || !parts[1].equals("apis") || !parts[3].equals("v1")) return null;
-		return KINDS.stream().anyMatch(k -> k.group().equals(parts[2])) ? parts[2] : null;
+		if (parts.length != 4 || !parts[1].equals("apis")) return null;
+		return KINDS.stream().anyMatch(k -> k.group().equals(parts[2]) && k.version().equals(parts[3])) ? parts[2] : null;
 	}
 
 	private static String discovery(String group, String version) {
@@ -318,7 +332,7 @@ public final class FakeKubernetes implements AutoCloseable {
 				scale.addProperty("namespaced", true);
 				resources.add(scale);
 			}
-			if (k.plural().equals("pods")) {
+			if (k.kind().equals("Pod")) {
 				JsonObject log = new JsonObject();
 				log.addProperty("name", "pods/log");
 				log.addProperty("kind", "Pod");

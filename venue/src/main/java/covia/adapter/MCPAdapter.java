@@ -20,7 +20,6 @@ import convex.core.data.prim.AInteger;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.api.Fields;
-import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
 import covia.exception.InvalidDefinitionException;
 import covia.exception.InvalidInputException;
@@ -752,7 +751,6 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	 * other groups still refresh. Fails outright only when nothing could be
 	 * refreshed at all.
 	 */
-	@SuppressWarnings("unchecked")
 	ACell refreshPath(RequestContext ctx, String path) {
 		boolean venuePath = path.startsWith("v/");
 		if (venuePath) requireVenueManage(ctx);
@@ -941,7 +939,6 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 
 	/** Removes defaulted keys from a JSON schema's {@code required} list —
 	 *  the caller may omit them. The properties stay declared (overridable). */
-	@SuppressWarnings("unchecked")
 	static ACell subtractRequired(ACell schema, AMap<AString, ACell> defaults) {
 		AMap<AString, ACell> s = RT.ensureMap(schema);
 		if (s == null) return schema;

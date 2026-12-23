@@ -21,7 +21,6 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.TestAdapter;
-import covia.adapter.agent.LLMAgentAdapter;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
@@ -255,7 +254,6 @@ public class LLMAgentAdapterTest {
 			Fields.MESSAGES, Vectors.of(Maps.of("content", "second message"))
 		);
 		ACell output2 = step(adapter,RequestContext.of(ALICE_DID), input2);
-		ACell state2 = RT.getIn(output2, Agent.KEY_STATE);
 
 		AString response = RT.ensureString(RT.getIn(output2, Fields.RESPONSE));
 		assertEquals("second message", response.toString());
@@ -403,7 +401,6 @@ public class LLMAgentAdapterTest {
 		Agent multiAgent = multiUser.agent("multi-run-agent");
 		Blob multiSid = Blob.fromHex("11110001111100011111000111110001");
 		multiAgent.sessions().create(multiSid, ALICE_DID, null);
-		AString multiSidHex = Strings.create(multiSid.toHexString());
 
 		// First run — deliver directly to avoid auto-wake race
 		multiAgent.session(multiSid).appendPending(Maps.of(
@@ -1683,7 +1680,6 @@ public class LLMAgentAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testParallelCompleteTaskPairsAllResultsAndSkipsLaterSideEffects() {
 		engine.jobs().invokeOperation(
 			"v/ops/agent/create",
@@ -1910,7 +1906,6 @@ public class LLMAgentAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testTokensOnTimelineSessionJobAndContext() throws Exception {
 		// The full accounting pipeline over two chat cycles: timeline entries
 		// carry per-cycle usage, session meta.tokens accumulates across
@@ -2459,25 +2454,15 @@ public class LLMAgentAdapterTest {
 		assertTrue(response.toString().contains("Tool returned:"));
 	}
 
-	// ========== Built-in tools: message_agent ==========
+	// ========== agent:message ==========
 
 	@Test
-	public void testMessageAgentBuiltIn() {
-		// Create two agents
-		createTestAgent("sender-agent");
+	public void testAgentReceivesMessage() {
 		createTestAgent("receiver-agent");
-
-		// Manually call the built-in via processChat
-		LLMAgentAdapter adapter = (LLMAgentAdapter) engine.getAdapter("llmagent");
-
-		// Use test:toolllm-style mock that calls message_agent — but we can test
-		// the built-in directly by checking the tool dispatch
-		// For now, verify the agent exists and can receive messages
 		User user = engine.getVenueState().users().user(ALICE_DID);
 		Agent receiver = user.agent("receiver-agent");
 		assertFalse(receiver.sessions().hasPending());
 
-		// Deliver via agent:message (existing path) to verify receiver works.
 		// Delivery is verified through the op's result envelope — the receiver's
 		// run loop wakes on delivery and may drain session.pending before this
 		// test could read it, so internal pending state is not assertable here.
@@ -2888,18 +2873,6 @@ public class LLMAgentAdapterTest {
 	public void testBuildConfigToolsStringEntries() {
 		LLMAgentAdapter adapter = (LLMAgentAdapter) engine.getAdapter("llmagent");
 
-		AVector<ACell> toolsVec = Vectors.of(
-			(ACell) Strings.create("v/ops/agent/create"),
-			(ACell) Strings.create("v/ops/agent/list")
-		);
-
-		// Use reflection-free approach: call processChat with tools in config
-		// and verify the tools are present by checking configToolMap
-		// Actually, buildConfigTools is private — but we can test via processChat
-		// and check output state. However, the refactored pure helpers cover
-		// the logic. Let's test the integration path instead.
-
-		// Create agent with custom tools config, call processChat, verify it works
 		ACell config = Maps.of(
 			"llmOperation", "v/test/ops/llm",
 			"tools", Vectors.of("v/ops/agent/create", "v/ops/agent/list")

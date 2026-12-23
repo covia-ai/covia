@@ -23,10 +23,8 @@ import convex.core.lang.RT;
 import covia.adapter.UCANAdapter;
 import covia.api.Fields;
 import covia.api.Abilities;
-import covia.exception.AuthException;
 import covia.grid.Job;
 import covia.grid.auth.UcanTokens;
-import covia.lattice.CapabilityChecker;
 
 /**
  * Tests for the UCAN capability flow: issue tokens, present as proofs,

@@ -393,11 +393,6 @@ public class NamedUserAuthTest {
 		assertNotNull(job);
 	}
 
-	private void assertAccepted(VenueHTTP client) throws Exception {
-		Job job = client.invokeAndWait(OP_ECHO, Maps.of(Fields.VALUE, "ok"));
-		assertNotNull(job);
-	}
-
 	/**
 	 * Asserts the venue refused the token. The refusal is a {@link
 	 * ResponseException} — the type the client already raises for any non-2xx

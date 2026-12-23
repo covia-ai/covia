@@ -48,7 +48,6 @@ public class VenueKeystoreTest {
 		PFXTools.saveStore(ks, KEYSTORE_FILE, STOREPASS.toCharArray());
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> ksConfig(String path, String alias,
 			String storepass, String keypass) {
 		AMap<AString, ACell> m = Maps.empty();

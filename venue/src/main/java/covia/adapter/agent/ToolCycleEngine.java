@@ -287,7 +287,6 @@ final class ToolCycleEngine {
 	 * @param clock the venue's clock, which stamps each tool result and event
 	 *        the batch produces
 	 */
-	@SuppressWarnings("unchecked")
 	static <C> BatchResult executeBatch(AVector<ACell> toolCalls, int iteration,
 			Registry<C> registry, C context, BatchSink sink, Supplier<CVMLong> clock, Logger log) {
 		List<Decoded> decoded = new ArrayList<>();

@@ -99,7 +99,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	private static final AString FIELD_FROM = Strings.intern("from");
 	private static final AString FIELD_TO = Strings.intern("to");
 	private static final AString FIELD_MODE = Strings.intern("mode");
-	private static final AString FIELD_READ_ONLY = Strings.intern("readOnly");
 	private static final AString FIELD_TEMP = Strings.intern("temp");
 	private static final AString FIELD_PREFIX = Strings.intern("prefix");
 	private static final AString FIELD_DLFS = Strings.intern("dlfs");

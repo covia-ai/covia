@@ -20,7 +20,6 @@ import covia.lattice.Covia;
 import covia.lattice.Namespace;
 import covia.lattice.Entry;
 import covia.lattice.Owner;
-import covia.lattice.ValuePath;
 import convex.lattice.NoSuchPathException;
 import covia.lattice.Workspace;
 import convex.lattice.cursor.StampedCursor;
@@ -160,7 +159,6 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 	 *
 	 * @return AssetStore wrapping the user's "a" cursor
 	 */
-	@SuppressWarnings("unchecked")
 	public AssetStore assets() {
 		return new AssetStore(collection(Namespace.A, Index.none()));
 	}

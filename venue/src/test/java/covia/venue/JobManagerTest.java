@@ -41,7 +41,6 @@ import covia.exception.UnsupportedException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Status;
-import covia.lattice.CoviaPath;
 import covia.test.Rendezvous;
 
 /**

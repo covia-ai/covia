@@ -182,7 +182,6 @@ public class GoalTreeContext {
 	 * given id — the frame-settling pop-dedupe: never synthesise a second
 	 * result for a call the parent already has one for.
 	 */
-	@SuppressWarnings("unchecked")
 	public static boolean hasToolResultFor(AMap<AString, ACell> frame, AString id) {
 		if (id == null) return false;
 		AVector<ACell> conv = activeConversation(frame);
@@ -224,7 +223,6 @@ public class GoalTreeContext {
 	 * complete() tool's input was the value and is not stored) — the caller
 	 * substitutes an honest "result may be lost" note.
 	 */
-	@SuppressWarnings("unchecked")
 	public static ACell terminalValue(AMap<AString, ACell> frame) {
 		AVector<ACell> conv = activeConversation(frame);
 		if (conv == null) conv = Vectors.empty();
@@ -328,7 +326,6 @@ public class GoalTreeContext {
 	 * Generates a root goal description from a combination of pending work.
 	 * Summarises multiple messages and tasks into a single description.
 	 */
-	@SuppressWarnings("unchecked")
 	public static String describeTransitionInput(
 			AVector<ACell> messages, AVector<ACell> tasks, AVector<ACell> pending) {
 		int msgCount = (messages != null) ? (int) messages.count() : 0;
@@ -933,7 +930,6 @@ public class GoalTreeContext {
 	/**
 	 * Appends a turn to the active frame's conversation.
 	 */
-	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> appendTurn(AMap<AString, ACell> frame, ACell turn) {
 		return appendTurns(frame, Vectors.of(turn));
 	}
@@ -1070,7 +1066,6 @@ public class GoalTreeContext {
 	 * Counts live (non-segment) turns in a frame's conversation.
 	 */
 	public static long countLiveTurns(AMap<AString, ACell> frame) {
-		@SuppressWarnings("unchecked")
 		AVector<ACell> conversation = activeConversation(frame);
 		if (conversation == null) return 0;
 		long count = 0;

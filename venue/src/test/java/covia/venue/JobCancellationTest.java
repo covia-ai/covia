@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -644,12 +643,6 @@ public class JobCancellationTest {
 		var sessions = agent.getSessions();
 		if (sessions == null || sessions.count() == 0) return null;
 		return Strings.create(sessions.entrySet().iterator().next().getKey().toHexString());
-	}
-
-	private Job getAgentRunJob(String agentId) {
-		// The agent's run creates a transition job — look for it
-		// by checking active jobs. This is a best-effort helper.
-		return null; // Not critical for the test assertions
 	}
 
 	/** Yields until {@code thread} is parked, or has finished. */

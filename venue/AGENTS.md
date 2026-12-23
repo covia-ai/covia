@@ -157,11 +157,16 @@ a `ReentrantLock`.
   identity no earlier run used. A class with an engine of its own starts it in
   `@BeforeAll` and closes it in `@AfterAll`, and venue-global state a class
   writes (the public identity's drives and secrets) must not stop a second
-  run: it removes that state in `@AfterAll` or overwrites it
+  run: it names that state with `TestEngine.uniqueName`, overwrites it, or
+  removes it in `@AfterAll`
+- A test of something the venue checks against the time (an expiry, a
+  not-before) takes the time from `engine.currentTimestamp()`: the shared
+  engine's clock is held where the run started, so the system clock drifts
+  ahead of it
 - Cross-venue tests use the shared `TwoVenueTestServer` (static venues,
   per-test identities) — never spin venues per test
 - That the venue's state survives a restart is tested once, for the whole
-  state (`VenuePersistenceTest`, `docs/PERSISTENCE.md` §7): a feature's tests
+  state (`VenuePersistenceTest`, `docs/PERSISTENCE.md`, Testing): a feature's tests
   never re-check it for their own state, and relaunch only to test what start-up does
 - Launching a venue is the expensive part: tell a feature's story as one
   scenario on one store, and

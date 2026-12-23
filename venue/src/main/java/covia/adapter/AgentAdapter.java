@@ -38,7 +38,6 @@ import convex.core.json.schema.JsonSchema;
 import convex.core.util.Utils;
 import covia.adapter.agent.AbstractLLMAdapter;
 import covia.adapter.agent.CannotContinueException;
-import covia.adapter.agent.ContextAssembler;
 import covia.adapter.agent.ConversationHistory;
 import covia.adapter.agent.ConversationRenderer;
 import covia.adapter.agent.GoalTreeContext;
@@ -58,7 +57,6 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.JobFailedException;
 import covia.exception.NotFoundException;
-import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.adapter.agent.ExternalAgents;
 import covia.grid.HexId;
@@ -2623,7 +2621,6 @@ public class AgentAdapter extends AAdapter {
 	 * full state, history, and timeline are read via
 	 * {@code covia:read path=g/<agentId>/state} etc.
 	 */
-	@SuppressWarnings("unchecked")
 	private AMap<AString, ACell> buildAgentSummary(AgentTarget target, Agent agent) {
 		AString agentId = target.agentId();
 		AMap<AString, ACell> record = agent.getRecord();
@@ -3258,7 +3255,6 @@ public class AgentAdapter extends AAdapter {
 	private record DeleteRequest(AVector<AString> agentIds, boolean batch) {}
 
 	/** Parse the backward-compatible single-id form or the exact-id batch form. */
-	@SuppressWarnings("unchecked")
 	private static DeleteRequest parseDeleteRequest(ACell input) {
 		ACell singleCell = RT.getIn(input, Fields.AGENT_ID);
 		ACell batchCell = RT.getIn(input, K_AGENT_IDS);
@@ -3401,7 +3397,6 @@ public class AgentAdapter extends AAdapter {
 		job.completeWith(identify(target, Maps.of(Fields.STATUS, Agent.SLEEPING)));
 	}
 
-	@SuppressWarnings("unchecked")
 	private void handleUpdate(Job job, ACell input, RequestContext ctx) {
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
 			Abilities.AGENT_WRITE, false);
@@ -3649,7 +3644,6 @@ public class AgentAdapter extends AAdapter {
 
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
 			Abilities.AGENT_WRITE, false);
-		AString agentId = target.agentId();
 
 		ACell given = RT.getIn(input, Fields.SESSION_ID);
 		if (given == null) { job.fail("sessionId is required"); return; }
@@ -3754,7 +3748,6 @@ public class AgentAdapter extends AAdapter {
 	private void handleRenameSession(Job job, ACell input, RequestContext ctx) {
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
 			Abilities.AGENT_WRITE, false);
-		AString agentId = target.agentId();
 
 		ACell given = RT.getIn(input, Fields.SESSION_ID);
 		if (given == null) { job.fail("sessionId is required"); return; }
@@ -3879,7 +3872,6 @@ public class AgentAdapter extends AAdapter {
 	/** Explicit owner-side provider-prefix rebuild for one idle session. The
 	 * conversation and loads are untouched; only materialised renderedContext
 	 * cells are removed, so equal config can be refreshed from current sources. */
-	@SuppressWarnings("unchecked")
 	private void handleReloadContext(Job job, ACell input, RequestContext ctx) {
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
 			Abilities.AGENT_WRITE, false);
@@ -5075,7 +5067,6 @@ public class AgentAdapter extends AAdapter {
 	 * after the re-check sees the empty launcher slot and launches its own
 	 * loop — the CAS in {@code wakeAgent} guarantees at most one survives.</p>
 	 */
-	@SuppressWarnings("unchecked")
 	private void executeRunLoop(AString agentId, AString ownerDID, CompletableFuture<ACell> completion) {
 		// Each cycle runs under the agent's harness context (Engine.harnessContext)
 		// — never a waking caller's: its controller's frame, driving the agent's
@@ -6902,7 +6893,6 @@ public class AgentAdapter extends AAdapter {
 		// resolved once per cycle through the loads machinery.
 		ACell prompt = config.get(K_SYSTEM_PROMPT);
 		if (prompt instanceof AMap<?, ?> pm) {
-			@SuppressWarnings("unchecked")
 			AMap<AString, ACell> entry = (AMap<AString, ACell>) pm;
 			Loads.validateSpec(entry, "config", K_SYSTEM_PROMPT);
 			if (!Loads.declaresSource(entry)) {

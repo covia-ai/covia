@@ -48,7 +48,6 @@ import covia.venue.TwoVenueTestServer;
 public class CrossVenueTest {
 
 	private static final AString OP_GRID_RUN = Strings.create("v/ops/grid/run");
-	private static final AString OP_STRING_CONCAT = Strings.create("v/ops/jvm/string-concat");
 
 	// ============== Sanity: the harness has two distinct venues ==============
 

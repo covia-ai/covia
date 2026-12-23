@@ -169,7 +169,6 @@ public final class ContextAssembler {
 			pinnedSkills = (pinnedSkills != null) ? pinnedSkills : Maps.empty();
 		}
 
-		@SuppressWarnings("unchecked")
 		public AVector<ACell> baseTools() {
 			return (AVector<ACell>) tools.slice(baseToolStart, baseToolEnd);
 		}
@@ -650,7 +649,6 @@ public final class ContextAssembler {
 
 	/** Renders the initial vectors. Cached callers persist the returned value
 	 * before the provider invocation; uncached callers use and discard it. */
-	@SuppressWarnings("unchecked")
 	public static Rendered initialise(Spec spec) {
 		Prompt p = new Prompt(spec.budget(), spec.cachePrefix());
 		p.tools(fixedManifest(spec.tools()));
@@ -699,7 +697,6 @@ public final class ContextAssembler {
 		return out;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> concat(AVector<ACell> a, AVector<ACell> b) {
 		return a.isEmpty() ? b : (AVector<ACell>) a.concat(b);
 	}
@@ -1030,7 +1027,6 @@ public final class ContextAssembler {
 	 * context_unload. When a skill contributes several data entries, its map
 	 * value becomes a vector rather than repeating the key or making more calls.
 	 */
-	@SuppressWarnings("unchecked")
 	static AVector<ACell> contextExchanges(AVector<ACell> entries) {
 		return contextExchanges(entries, null);
 	}

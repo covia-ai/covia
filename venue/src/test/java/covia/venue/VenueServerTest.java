@@ -1064,7 +1064,7 @@ public class VenueServerTest {
 	public void testHTTPInvokeAgentCreate() throws Exception {
 		// Reproduce: POST /invoke with agent:create — should not hang
 		HttpClient client = TestHTTP.CLIENT;
-		String body = "{\"operation\": \"v/ops/agent/create\", \"input\": {\"agentId\": \"HttpTestAgent\"}}";
+		String body = "{\"operation\": \"v/ops/agent/create\", \"input\": {\"agentId\": \"" + TestEngine.uniqueName("HttpTestAgent") + "\"}}";
 		HttpRequest req = HttpRequest.newBuilder()
 			.uri(new URI("http://localhost:" + PORT + "/api/v1/invoke"))
 			.POST(HttpRequest.BodyPublishers.ofString(body))

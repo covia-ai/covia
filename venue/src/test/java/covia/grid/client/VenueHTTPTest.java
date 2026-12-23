@@ -33,7 +33,6 @@ import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
-import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.TestAdapter;
 import covia.api.Fields;
@@ -149,7 +148,7 @@ public class VenueHTTPTest {
 
 		// Without a reason, the error names the job as before.
 		Job plain = client.startJob(OP_NEVER, Maps.empty());
-		AMap<AString, ACell> plainCancelled = client.cancelJob(plain.getID().toHexString()).join();
+		client.cancelJob(plain.getID().toHexString()).join();
 		assertTrue(RT.getIn(client.getJobData(plain.getID()).join(), Fields.ERROR).toString().startsWith(Job.CANCELLED + ": "));
 	}
 

@@ -191,6 +191,36 @@ class KubernetesAdapterTest {
 	}
 
 	@Test
+	void aGroupThatDoesNotAnswerLeavesTheRestDiscovered() throws Exception {
+		try (FakeKubernetes partly = new FakeKubernetes()) {
+			Path config = partly.kubeconfig(dir, "partly.yaml", FakeKubernetes.TOKEN, "shop");
+			partly.setDown("metrics.k8s.io", true);
+			ClusterSpec spec = ClusterSpec.parse("partly", in("kubeconfig", config.toString(), "user", OWNER.toString()), true);
+			KubeClient client = new KubeClient(spec, () -> engine);
+			try {
+				List<String> kinds = client.catalog(OWNER_CTX, false).types().stream().map(ResourceType::kind).toList();
+				assertTrue(kinds.containsAll(List.of("Pod", "Deployment", "Certificate")), kinds.toString());
+				assertFalse(kinds.contains("NodeMetrics"), kinds.toString());
+				partly.setDown("metrics.k8s.io", false);
+				assertTrue(client.catalog(OWNER_CTX, true).types().stream().anyMatch(k -> k.kind().equals("NodeMetrics")));
+			} finally {
+				client.close();
+			}
+		}
+	}
+
+	@Test
+	void measuredUseIsListedByItsOwnKinds() {
+		fake.put("""
+			{"apiVersion":"metrics.k8s.io/v1beta1","kind":"PodMetrics","metadata":{"name":"web-1","namespace":"shop"},
+			 "containers":[{"name":"app","usage":{"cpu":"12m","memory":"30Mi"}}]}""");
+		ACell measured = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "podmetrics", "full", true));
+		assertEquals("metrics.k8s.io/v1beta1", str(measured, "apiVersion"));
+		assertTrue(str(measured, "items").contains("30Mi"), str(measured, "items"));
+		assertEquals("v1", str(adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "pods")), "apiVersion"), "pods are still Pods");
+	}
+
+	@Test
 	void getTakesKubectlNamesAndStripsBookkeeping() {
 		ACell web = adapter.get(OWNER_CTX, in("cluster", "dev", "name", "deployments.apps/web"));
 		assertEquals("web", str(web, "metadata", "name"));
@@ -250,7 +280,7 @@ class KubernetesAdapterTest {
 	void anEmptyListSaysSo() {
 		ACell result = adapter.list(OWNER_CTX, in("cluster", "dev", "kind", "configmaps", "namespace", "empty"));
 		assertEquals("0", str(result, "count"));
-		assertEquals(KubernetesAdapter.NOTE_EMPTY.formatted("configmaps", "in namespace \"empty\""), str(result, "note"));
+		assertEquals(KubernetesAdapter.NOTE_EMPTY.formatted("configmaps in namespace \"empty\""), str(result, "note"));
 	}
 
 	@Test
@@ -485,23 +515,17 @@ class KubernetesAdapterTest {
 	}
 
 	@Test
-	void sinceTakesDurations() {
-		assertEquals("600", KubernetesAdapter.since(Strings.create("10m")));
-		assertEquals("45", KubernetesAdapter.since(convex.core.data.prim.CVMLong.create(45)));
-		assertThrows(InvalidInputException.class, () -> KubernetesAdapter.since(Strings.create("soon")));
-		assertThrows(InvalidInputException.class, () -> KubernetesAdapter.since(Strings.create("0")));
+	void aWaitsTimeoutIsBounded() {
+		assertEquals(KubernetesAdapter.DEFAULT_WAIT_SECONDS, KubernetesAdapter.timeout(waiting(Maps.empty())));
+		assertEquals(0, KubernetesAdapter.timeout(waiting(Maps.of("timeout", "0"))));
+		assertEquals(KubernetesAdapter.MAX_WAIT_SECONDS, KubernetesAdapter.timeout(waiting(Maps.of("timeout", "1h"))));
+		InvalidInputException tooLong = assertThrows(InvalidInputException.class,
+			() -> KubernetesAdapter.timeout(waiting(Maps.of("timeout", "61m"))));
+		assertEquals(KubernetesAdapter.BAD_TIMEOUT, tooLong.getMessage());
 	}
 
-	@Test
-	void aWaitsTimeoutIsBounded() {
-		assertEquals(KubernetesAdapter.DEFAULT_WAIT_SECONDS, KubernetesAdapter.timeout(null));
-		assertEquals(0, KubernetesAdapter.timeout(Strings.create("0")));
-		assertEquals(KubernetesAdapter.MAX_WAIT_SECONDS, KubernetesAdapter.timeout(Strings.create("1h")));
-		InvalidInputException tooLong = assertThrows(InvalidInputException.class, () -> KubernetesAdapter.timeout(Strings.create("61m")));
-		assertEquals(KubernetesAdapter.BAD_TIMEOUT, tooLong.getMessage());
-		assertEquals("5m", KubernetesAdapter.duration(300));
-		assertEquals("90s", KubernetesAdapter.duration(90));
-		assertEquals("1h", KubernetesAdapter.duration(3600));
+	private static KubeInput waiting(ACell input) {
+		return KubeInput.read("kubernetes:wait", input, KubernetesAdapter.WAIT_FIELDS);
 	}
 
 	private static String deployment(String name, int replicas, String status) {

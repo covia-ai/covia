@@ -27,7 +27,6 @@ import convex.core.json.schema.JsonSchema;
 import convex.core.util.JSON;
 import covia.api.Abilities;
 import covia.api.Fields;
-import covia.exception.AuthException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.venue.Engine;

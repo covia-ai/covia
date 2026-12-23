@@ -14,9 +14,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -72,7 +69,6 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	/** The most sockets one user and its agents may keep, when none is configured. */
 	public static final long DEFAULT_MAX_PER_USER = 20;
 
-	private static final Logger log = LoggerFactory.getLogger(WebSocketAdapter.class);
 	private static final AString ADAPTER = Strings.intern(NAME);
 
 	static final AString K_STATE = Strings.intern("state");

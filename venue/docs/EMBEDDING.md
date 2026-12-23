@@ -396,7 +396,7 @@ so the application decides who reaches them.
   the venue does not know is refused. A commit is in memory until the host's next sync saves it; call
   `engine.flush()` before acknowledging it elsewhere. `CoviaApplication.transact`
   is the same transaction over every mounted venue and any owner's drives
-  ([PERSISTENCE.md](PERSISTENCE.md#50-the-venues-working-copy-forks-are-transactions)).
+  ([PERSISTENCE.md](PERSISTENCE.md#the-venues-working-copy-and-transactions)).
 - **Secrets.** Use `user.secrets().store(name, value, keys)` and
   `decrypt(name, keys)`, with `keys = SecretStore.keys(engine.getKeyPair())`.
 - **Agent conversations.** Read a session frame through

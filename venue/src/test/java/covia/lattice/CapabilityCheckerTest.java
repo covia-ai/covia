@@ -15,7 +15,6 @@ import convex.core.data.Vectors;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.grid.Job;
-import covia.lattice.CapabilityChecker;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.TestEngine;
@@ -36,7 +35,6 @@ public class CapabilityCheckerTest {
 
 	// ========== Helpers ==========
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> caps(Object... capPairs) {
 		AVector<ACell> result = Vectors.empty();
 		for (int i = 0; i < capPairs.length; i += 2) {

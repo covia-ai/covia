@@ -503,7 +503,6 @@ public final class ToolPalette {
 		return out;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> concat(AVector<ACell> first, AVector<ACell> second) {
 		return (AVector<ACell>) first.concat(second);
 	}

@@ -71,7 +71,6 @@ public class AgentWorkspaceTest {
 				.agent("workspace-agent");
 			Blob wsSid = Blob.fromHex("55550001555500015555000155550001");
 			wsAgent.sessions().create(wsSid, ALICE_DID, null);
-			AString wsSidHex = Strings.create(wsSid.toHexString());
 			wsAgent.session(wsSid).appendPending(Maps.of(
 				Strings.intern("content"), Strings.create("Learn about lattice technology")));
 

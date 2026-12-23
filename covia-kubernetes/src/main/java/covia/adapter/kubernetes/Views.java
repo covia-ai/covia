@@ -1,5 +1,8 @@
 package covia.adapter.kubernetes;
 
+import static covia.adapter.kubernetes.KubeObject.list;
+import static covia.adapter.kubernetes.KubeObject.num;
+
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,7 +14,6 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
-import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 
 /**
@@ -79,27 +81,24 @@ final class Views {
 	 * namespaces, and one row of cells per object.
 	 */
 	static Table table(ACell serverTable, boolean withNamespace) {
-		AVector<ACell> defs = RT.ensureVector(RT.getIn(serverTable, KubeFields.COLUMN_DEFINITIONS));
+		AVector<ACell> defs = list(serverTable, "columnDefinitions");
 		List<Integer> shown = new ArrayList<>();
 		AVector<ACell> columns = Vectors.empty();
 		if (withNamespace) columns = columns.conj(NAMESPACE_COLUMN);
-		if (defs != null) for (int i = 0; i < defs.count(); i++) {
-			ACell def = defs.get(i);
-			if (RT.getIn(def, KubeFields.PRIORITY) instanceof CVMLong p && p.longValue() > 0) continue;
+		for (int i = 0; i < defs.count(); i++) {
+			if (num(defs.get(i), 0, "priority") > 0) continue;
 			shown.add(i);
-			columns = columns.conj(RT.getIn(def, KubeFields.NAME));
+			columns = columns.conj(RT.getIn(defs.get(i), KubeFields.NAME));
 		}
 		AVector<ACell> rows = Vectors.empty();
-		AVector<ACell> serverRows = RT.ensureVector(RT.getIn(serverTable, KubeFields.ROWS));
-		if (serverRows != null) for (long r = 0; r < serverRows.count(); r++) {
-			ACell row = serverRows.get(r);
-			AVector<ACell> cells = RT.ensureVector(RT.getIn(row, KubeFields.CELLS));
+		for (ACell row : list(serverTable, "rows")) {
+			AVector<ACell> cells = list(row, "cells");
 			AVector<ACell> out = Vectors.empty();
 			if (withNamespace) out = out.conj(RT.getIn(row, KubeFields.OBJECT, KubeFields.METADATA, KubeFields.NAMESPACE));
-			for (int i : shown) out = out.conj(cells != null && i < cells.count() ? cells.get(i) : null);
+			for (int i : shown) out = out.conj(i < cells.count() ? cells.get(i) : null);
 			rows = rows.conj(out);
 		}
-		return new Table(columns, rows, Manifests.str(RT.getIn(serverTable, KubeFields.METADATA, KubeFields.CONTINUE)));
+		return new Table(columns, rows);
 	}
 
 	/** A table for a server that answered with a plain list: name, namespace and creation time. */
@@ -108,23 +107,20 @@ final class Views {
 			? Vectors.of(NAMESPACE_COLUMN, NAME_COLUMN, CREATED_COLUMN)
 			: Vectors.of(NAME_COLUMN, CREATED_COLUMN);
 		AVector<ACell> rows = Vectors.empty();
-		AVector<ACell> items = RT.ensureVector(RT.getIn(list, KubeFields.ITEMS));
-		if (items != null) for (long i = 0; i < items.count(); i++) {
-			ACell meta = RT.getIn(items.get(i), KubeFields.METADATA);
+		for (ACell item : list(list, "items")) {
+			ACell meta = RT.getIn(item, KubeFields.METADATA);
 			AVector<ACell> row = Vectors.empty();
 			if (withNamespace) row = row.conj(RT.getIn(meta, KubeFields.NAMESPACE));
 			row = row.conj(RT.getIn(meta, KubeFields.NAME)).conj(RT.getIn(meta, KubeFields.CREATION_TIMESTAMP));
 			rows = rows.conj(row);
 		}
-		return new Table(columns, rows, Manifests.str(RT.getIn(list, KubeFields.METADATA, KubeFields.CONTINUE)));
+		return new Table(columns, rows);
 	}
 
-	/** Column names, rows of cells, and the server's token for the next page, or null. */
-	record Table(AVector<ACell> columns, AVector<ACell> rows, String next) {
+	/** Column names and rows of cells. */
+	record Table(AVector<ACell> columns, AVector<ACell> rows) {
 		Table plus(Table more) {
-			AVector<ACell> all = rows;
-			for (long i = 0; i < more.rows.count(); i++) all = all.conj(more.rows.get(i));
-			return new Table(columns, all, null);
+			return new Table(columns, rows.concat(more.rows));
 		}
 	}
 }

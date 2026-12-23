@@ -204,8 +204,17 @@ public class TestEngine {
 	 * {@code "-run<n>"}.
 	 */
 	public static AString uniqueDID(String discriminator) {
+		return Strings.create("did:key:z6Mk-test-" + uniqueName(discriminator));
+	}
+
+	/**
+	 * A name no earlier run used, for what a test makes under an identity every
+	 * run shares, such as the venue's or the public one: the discriminator, and
+	 * {@code "-run<n>"} after the first run.
+	 */
+	public static String uniqueName(String discriminator) {
 		int run = RUN.get();
-		return Strings.create("did:key:z6Mk-test-" + discriminator + (run > 1 ? "-run" + run : ""));
+		return discriminator + (run > 1 ? "-run" + run : "");
 	}
 
 	/**
@@ -214,8 +223,7 @@ public class TestEngine {
 	 * user the venue hosts. The discriminator must be a valid username.
 	 */
 	public static AString uniqueManagedDID(String discriminator) {
-		int run = RUN.get();
-		return ENGINE.managedUserDID(Strings.create(discriminator + (run > 1 ? "-run" + run : "")));
+		return ENGINE.managedUserDID(Strings.create(uniqueName(discriminator)));
 	}
 
 	/**

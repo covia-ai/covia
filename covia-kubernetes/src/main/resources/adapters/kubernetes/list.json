@@ -1,6 +1,6 @@
 {
 	"name": "List Kubernetes objects",
-	"description": "Objects of one kind as the table kubectl prints (for pods: name, ready, status, restarts, age), in a namespace or across all of them. Narrow with labelSelector (\"app=web\") or fieldSelector (\"status.phase=Running\"). Pass full: true for the objects themselves instead of the table. Large lists come in pages: call again with continue.",
+	"description": "Objects of one kind as the table kubectl prints (for pods: name, ready, status, restarts, age), in a namespace or across all of them. Narrow with labelSelector (\"app=web\") or fieldSelector (\"status.phase=Running\"). Pass full: true for the objects themselves instead of the table. Large lists come in pages: call again with continue. When you may read only some namespaces, a list across all of them reads each of those.",
 	"operation": {
 		"adapter": "kubernetes:list",
 		"readOnly": true,
@@ -11,7 +11,7 @@
 				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
 				"kind": { "type": "string", "description": "Kind of object: pods, deploy, Service, events, a custom resource's kind…" },
 				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace. \"all\" lists across namespaces" },
-				"allNamespaces": { "type": "boolean", "description": "List across every namespace you may reach" },
+				"allNamespaces": { "type": "boolean", "description": "List across every namespace you may read" },
 				"labelSelector": { "type": "string", "description": "Label selector, such as app=web or tier in (front,back)" },
 				"fieldSelector": { "type": "string", "description": "Field selector, such as status.phase=Running or involvedObject.name=web-1" },
 				"limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Most items per page (default 100)" },
@@ -28,7 +28,9 @@
 				"cluster": { "type": "string" },
 				"kind": { "type": "string" },
 				"apiVersion": { "type": "string" },
-				"namespace": { "type": "string" },
+				"namespace": { "type": "string", "description": "The namespace listed" },
+				"allNamespaces": { "type": "boolean", "description": "Present when the whole cluster was listed" },
+				"namespaces": { "type": "array", "items": { "type": "string" }, "description": "The namespaces listed, when not the whole cluster" },
 				"count": { "type": "integer" },
 				"columns": { "type": "array", "items": { "type": "string" } },
 				"rows": { "type": "array", "items": { "type": "array" } },

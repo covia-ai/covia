@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
 import java.util.concurrent.CountDownLatch;
@@ -210,7 +209,6 @@ public class EnginePersistenceTest {
 	}
 
 	private static final AString ALICE_DID = Strings.create("did:key:z6MkAlicePersistTest");
-	private static final AString BOB_DID   = Strings.create("did:key:z6MkBobPersistTest");
 
 	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> testConfig(String storePath, String seedHex) {

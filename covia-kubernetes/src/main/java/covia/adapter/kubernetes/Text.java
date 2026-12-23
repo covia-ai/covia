@@ -1,5 +1,7 @@
 package covia.adapter.kubernetes;
 
+import java.util.List;
+
 /** Small text helpers for forgiving input and readable messages. */
 final class Text {
 	private Text() {}
@@ -37,6 +39,19 @@ final class Text {
 		long hours = minutes / 60;
 		if (hours < 48) return hours + "h";
 		return hours / 24 + "d";
+	}
+
+	/** Seconds as a caller would write them, exactly: {@code 1h}, {@code 5m}, {@code 90s}. */
+	static String duration(long seconds) {
+		if (seconds > 0 && seconds % 3600 == 0) return seconds / 3600 + "h";
+		if (seconds > 0 && seconds % 60 == 0) return seconds / 60 + "m";
+		return seconds + "s";
+	}
+
+	/** {@code a, b and c}. */
+	static String series(List<String> items) {
+		int last = items.size() - 1;
+		return last < 1 ? String.join("", items) : String.join(", ", items.subList(0, last)) + " and " + items.get(last);
 	}
 
 	/** The root cause's message, or its type when it has none. */

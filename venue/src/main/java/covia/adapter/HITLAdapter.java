@@ -485,7 +485,6 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 
 	// ========== hitl:respond — resolve record and job ==========
 
-	@SuppressWarnings("unchecked")
 	private ACell handleRespond(RequestContext ctx, ACell input) {
 		// Answering is a GRANTING SURFACE (COG-17): an approved ask mints a
 		// venue-signed UCAN under the responder's authority. The responder is the

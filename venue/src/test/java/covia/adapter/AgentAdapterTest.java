@@ -3254,7 +3254,6 @@ public class AgentAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testLlmToolTrailPersistedOnceInSessionHistory() {
 		engine.jobs().invokeOperation("v/ops/agent/create",
 			Maps.of(Fields.AGENT_ID, "tool-history-agent",
@@ -4648,7 +4647,6 @@ public class AgentAdapterTest {
 	 * system turn (#290).
 	 */
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testToolFailureRecordedAndVisibleInContext() {
 		// toolllm calls covia_read once, then reports the tool result as
 		// text. The scope grants no read on the target resource.
@@ -4944,7 +4942,6 @@ public class AgentAdapterTest {
 	 * caller could see an empty timeline immediately after a successful
 	 * task return — exactly the bug fixed in S2.7c‑2.</p>
 	 */
-	@SuppressWarnings("unchecked")
 	@Test
 	public void testCallerSeesTimelineAfterAwait() {
 		engine.jobs().invokeOperation(
@@ -6585,7 +6582,6 @@ public class AgentAdapterTest {
 		User user = engine.getVenueState().users().user(ALICE_DID);
 		Agent agent = user.agent("multi-task");
 
-		java.util.Random rng = new java.util.Random(123);
 		Blob task1 = engine.jobs().invokeOperation("v/test/ops/echo", Maps.empty(), RequestContext.of(ALICE_DID)).getID();
 		Blob task2 = engine.jobs().invokeOperation("v/test/ops/echo", Maps.empty(), RequestContext.of(ALICE_DID)).getID();
 		Blob task3 = engine.jobs().invokeOperation("v/test/ops/echo", Maps.empty(), RequestContext.of(ALICE_DID)).getID();
@@ -6884,7 +6880,6 @@ public class AgentAdapterTest {
 	// ========== Templates as lattice data (v/agents/templates/) ==========
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testTemplatesDiscoverableInLattice() {
 		// covia_list path=v/agents/templates returns the 8 standard templates
 		Job job = engine.jobs().invokeOperation(

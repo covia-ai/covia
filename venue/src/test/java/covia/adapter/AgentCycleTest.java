@@ -752,7 +752,7 @@ public class AgentCycleTest {
 		String gateName = gateName("fifo");
 		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName)) {
 			Agent agent = stepTaskAgent(owner, "fifo");
-			Job first = chat(owner, "fifo", null, "hold:" + gateName + " reply");
+			chat(owner, "fifo", null, "hold:" + gateName + " reply");
 			awaitGate(gate);
 			// Queued behind the held cycle, each in a session of its own
 			Job chatA = chat(owner, "fifo", null, "chat-a");

@@ -2,14 +2,12 @@ package covia.adapter.agent;
 
 import java.util.function.UnaryOperator;
 
-import org.slf4j.Logger;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Blob;
-import convex.core.data.Maps;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
