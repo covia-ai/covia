@@ -93,8 +93,8 @@ public final class Skills {
 	private static final AString K_BUDGET  = Strings.intern("budget");
 	private static final AString K_LABEL   = Strings.intern("label");
 	private static final AString K_TS      = Strings.intern("ts");
-	/** On an appended entry, the {@link ResolvedSkill#textId} of the text appended. */
-	private static final AString K_CONTENT_ID = Strings.intern("contentId");
+	/** On a loads entry, the {@link ResolvedSkill#contentId} of the skill the model was given. */
+	static final AString K_CONTENT_ID = Strings.intern("contentId");
 	private static final AString K_LOADED  = Strings.intern("loaded");
 	/** In a load's result, the key its content was loaded under already. */
 	static final AString K_EXISTING = Strings.intern("existing");
@@ -140,9 +140,9 @@ public final class Skills {
 			return (body != null) ? body : description;
 		}
 
-		/** Identity of what a renderer shows: the metadata and the text, which
-		 *  content read from a live file can change while the metadata stays. */
-		convex.core.data.Hash textId() {
+		/** Identity of the skill as it reads now: its metadata and its text, which
+		 *  content read from a live source can change while the metadata stays. */
+		convex.core.data.Hash contentId() {
 			return Vectors.of(id, Strings.create(displayBody())).getHash();
 		}
 
@@ -1117,7 +1117,7 @@ public final class Skills {
 			Fields.TOOLS, skill.toolOps(),
 			K_SKILLS, skill.skills(),
 			K_SKILLSETS, skill.skillsets());
-		return meta.assoc(K_CONTENT_ID, skill.textId());
+		return meta.assoc(K_CONTENT_ID, skill.contentId());
 	}
 
 	/** Refreshes the fields derived from a loaded skill's current source while
@@ -1132,6 +1132,7 @@ public final class Skills {
 			if (!meta.containsKey(Fields.TOOLS)) meta = meta.assoc(Fields.TOOLS, skill.toolOps());
 			if (!meta.containsKey(K_SKILLS)) meta = meta.assoc(K_SKILLS, skill.skills());
 			if (!meta.containsKey(K_SKILLSETS)) meta = meta.assoc(K_SKILLSETS, skill.skillsets());
+			if (!meta.containsKey(K_CONTENT_ID)) meta = meta.assoc(K_CONTENT_ID, skill.contentId());
 			return meta;
 		} catch (RuntimeException e) {
 			if (!meta.containsKey(Fields.TOOLS)) meta = meta.assoc(Fields.TOOLS, Vectors.empty());
@@ -1688,11 +1689,11 @@ public final class Skills {
 	/** What a load answers when the skill's text is in the conversation already; the skill's name goes in. */
 	static final String ALREADY_LOADED = "%s is already loaded, unchanged: its instructions are above.";
 
-	/** {@link #load(Engine, RequestContext, SkillSources, ACell, AMap, AVector, AString)}
+	/** {@link #load(Engine, RequestContext, SkillSources, ACell, AMap, AMap)}
 	 *  for a context rendered afresh for each model call. */
 	public static LoadOutcome load(Engine engine, RequestContext ctx,
 			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads) {
-		return load(engine, ctx, sources, toolInput, effectiveLoads, null, null);
+		return load(engine, ctx, sources, toolInput, effectiveLoads, null);
 	}
 
 	/** The key {@code skill} is loaded under: its own path, else that of an
@@ -1704,20 +1705,32 @@ public final class Skills {
 	}
 
 	/**
-	 * Whether the model's context holds {@code skill}'s text as it reads now,
-	 * from its loads entry {@code prior}. An appended text is the one whose
-	 * identity the entry records. A watched entry appends its own changes. Any
-	 * other was rendered with the frame's initial context.
+	 * Whether the model has {@code skill} as it reads now, by its loads entry
+	 * {@code prior} under {@code key}. The entry records which version it was
+	 * given, or for a pinned entry, which is not rewritten, the frame's
+	 * rendering does. Without either, the skill is read again for each call.
 	 */
-	private static boolean isShown(ResolvedSkill skill, AMap<AString, ACell> prior, boolean watched,
-			AVector<ACell> rendered, AString dialect) {
-		if (watched) return true;
-		if (Loads.isAppended(prior)) return skill.textId().equals(prior.get(K_CONTENT_ID));
-		if (rendered == null) return true;
-		ACell message = renderSkillMessage(dialect, skill.name(), skill.path(), skill.displayBody(),
-			Loads.isAgentManaged(prior));
-		for (ACell sent : rendered) if (message.equals(sent)) return true;
-		return false;
+	private static boolean isCurrent(ResolvedSkill skill, AString key, AMap<AString, ACell> prior,
+			AMap<AString, ACell> pinned) {
+		ACell given = prior.get(K_CONTENT_ID);
+		if (given == null) {
+			if (pinned == null) return !Loads.isAppended(prior);
+			given = pinned.get(key);
+		}
+		return skill.contentId().equals(given);
+	}
+
+	/** The version of each pinned skill in {@code loads}, as materialised for a
+	 *  rendering: its key and {@link ResolvedSkill#contentId}. */
+	static AMap<AString, ACell> pinnedVersions(AMap<AString, ACell> loads) {
+		AMap<AString, ACell> versions = Maps.empty();
+		if (loads == null) return versions;
+		for (var entry : loads.entrySet()) {
+			if (!isSkillEntry(entry.getValue()) || Loads.isAgentManaged(entry.getValue())) continue;
+			ACell version = RT.getIn(entry.getValue(), K_CONTENT_ID);
+			if (version != null) versions = versions.assoc(entry.getKey(), version);
+		}
+		return versions;
 	}
 
 	/**
@@ -1730,19 +1743,18 @@ public final class Skills {
 	 * any failure (the handler renders it as an {@code Error:} tool result).
 	 *
 	 * <p><b>One copy of a text</b>: when {@code effectiveLoads} holds this skill,
-	 * under this path or another, and its text as it now reads is in the
-	 * model's context, nothing is appended: the outcome names the existing
-	 * entry in {@code existing}, and its {@code entryMeta} is null, or the
-	 * entry with a new budget. When the text there is an older one, or none,
-	 * the skill is loaded again under the key it has.</p>
+	 * under this path or another, and the model has it as it now reads, nothing
+	 * is appended: the outcome names the existing entry in {@code existing}, and
+	 * its {@code entryMeta} is null, or the entry with a new budget. When the
+	 * skill has changed since, it is loaded again under the key it has.</p>
 	 *
-	 * @param rendered the messages of the frame's persisted initial context, or
-	 *        null when it is rendered afresh for each model call
-	 * @param dialect the agent's label dialect, which {@code rendered} is written in
+	 * @param pinned the version of each pinned skill in the frame's persisted
+	 *        initial context ({@link #pinnedVersions}), or null when that
+	 *        context is rendered afresh for each model call
 	 */
 	static LoadOutcome load(Engine engine, RequestContext ctx,
 			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads,
-			AVector<ACell> rendered, AString dialect) {
+			AMap<AString, ACell> pinned) {
 		AString name = RT.ensureString(RT.getIn(toolInput, Fields.NAME));
 		AString ref = RT.ensureString(RT.getIn(toolInput, AbstractLLMAdapter.K_REF));
 		if (name == null && ref == null) {
@@ -1802,13 +1814,13 @@ public final class Skills {
 			throw new InvalidInputException("skill_load volatile must be a boolean");
 		}
 
-		// Its text is in the conversation → a notice, never a second copy (#760).
+		// The model has it as it reads now → a notice, never a second copy (#760).
 		// A new budget only weighs the entry, so it is recorded without one.
 		if (loadedAs != null) {
 			AMap<AString, ACell> prior = RT.ensureMap(effectiveLoads.get(loadedAs));
 			boolean watches = Loads.isVolatile(prior);
 			boolean switches = volatileCell != null && watches != CVMBool.TRUE.equals(volatileCell);
-			if (!switches && isShown(skill, prior, watches, rendered, dialect)) {
+			if (!switches && isCurrent(skill, loadedAs, prior, pinned)) {
 				AMap<AString, ACell> rebudgeted = null;
 				if (RT.getIn(toolInput, K_BUDGET) != null && Loads.isAgentManaged(prior)) {
 					rebudgeted = prior.assoc(K_BUDGET, CVMLong.create(budget));
@@ -1820,6 +1832,8 @@ public final class Skills {
 					K_EXISTING, loadedAs,
 					Fields.MESSAGE, Strings.create(ALREADY_LOADED.formatted(skill.name()))));
 			}
+			// Loading a watched skill again leaves the watch on
+			if (watches && volatileCell == null) volatileCell = CVMBool.TRUE;
 		}
 
 		AMap<AString, ACell> entryMeta = buildSkillLoadMeta(budget, skill, engine.currentTimestamp());

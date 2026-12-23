@@ -417,6 +417,7 @@ public final class Loads {
 					.dissoc(Fields.TOOLS)
 					.dissoc(Skills.K_SKILLS)
 					.dissoc(Skills.K_SKILLSETS)
+					.dissoc(Skills.K_CONTENT_ID)
 					.dissoc(AbstractLLMAdapter.K_LABEL);
 			}
 			if (reset != meta) updated = updated.assoc(entry.getKey(), reset);
@@ -448,7 +449,8 @@ public final class Loads {
 		boolean incompleteSkill = Skills.isSkillEntry(meta)
 			&& (!meta.containsKey(Fields.TOOLS)
 				|| !meta.containsKey(Skills.K_SKILLS)
-				|| !meta.containsKey(Skills.K_SKILLSETS));
+				|| !meta.containsKey(Skills.K_SKILLSETS)
+				|| !(isAppended(meta) || meta.containsKey(Skills.K_CONTENT_ID)));
 		if (incompleteSkill) meta = Skills.materialiseLoadMeta(engine, ctx, key, meta);
 		if (meta.get(Fields.TOOLS) != null && !meta.containsKey(K_TOOL_BINDINGS)) {
 			meta = ToolPalette.materialiseLoadToolBindings(engine, ctx, meta);

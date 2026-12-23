@@ -296,8 +296,7 @@ class FrameTools {
 			skillSources, sourceConfig);
 		ContextAssembler.Rendered rendered = (activeFrame == null) ? null
 			: ContextAssembler.rendered(Vectors.of((ACell) activeFrame), sourceConfig, cachePrefix);
-		if (rendered != null) scope.rendered = rendered.messages();
-		scope.dialect = labels;
+		if (rendered != null) scope.pinnedSkills = rendered.pinnedSkills();
 		return scope;
 	}
 

@@ -34,9 +34,8 @@ import covia.venue.RequestContext;
 import covia.venue.TestEngine;
 
 /**
- * A model is sent a loaded skill's text once: a {@code skill_load} appends it only
- * when the conversation does not hold the text as it now reads, however the skill
- * came to be loaded (SKILLS.md §5.3).
+ * A model is sent a skill once: a {@code skill_load} appends it only when the model
+ * does not have it as it now reads, however it came to be loaded (SKILLS.md §5.3).
  *
  * <p>Each test counts the copies in what the stand-in model was last sent.</p>
  */
@@ -94,7 +93,11 @@ public class SkillReloadTest {
 		ACell session;
 
 		Conversation(TestInfo info, String runtime, AMap<AString, ACell> extra) {
-			owner = RequestContext.of(TestEngine.uniqueDID(info.getTestMethod().get().getName() + runtime));
+			this(info, runtime, runtime, extra);
+		}
+
+		Conversation(TestInfo info, String name, String runtime, AMap<AString, ACell> extra) {
+			owner = RequestContext.of(TestEngine.uniqueDID(info.getTestMethod().get().getName() + name));
 			write("w/model", Maps.of("name", "Stand-in model", "operation", Maps.of("adapter", "caller:chat")));
 			writeSkill(FIRST);
 			AMap<AString, ACell> config = Maps.of(Fields.OPERATION, "v/ops/" + runtime + "/chat",
@@ -122,6 +125,11 @@ public class SkillReloadTest {
 			AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, AGENT, Fields.MESSAGE, message);
 			if (session != null) input = input.assoc(Fields.SESSION_ID, session);
 			session = RT.getIn(run("v/ops/agent/chat", input), Fields.SESSION_ID);
+		}
+
+		void compact() {
+			run("v/ops/agent/compact-session", Maps.of(Fields.AGENT_ID, AGENT, Fields.SESSION_ID, session,
+				"summary", "The skill was loaded.", "keep", 0));
 		}
 
 		List<AVector<ACell>> sent() { return MODEL.sent.get(owner.getUserDID()); }
@@ -202,8 +210,7 @@ public class SkillReloadTest {
 		Conversation c = new Conversation(info, runtime, Maps.empty());
 		c.say(LOAD);
 		c.writeSkill(SECOND);
-		c.run("v/ops/agent/compact-session", Maps.of(Fields.AGENT_ID, AGENT, Fields.SESSION_ID, c.session,
-			"summary", "The skill was loaded.", "keep", 0));
+		c.compact();
 		c.say(LOAD);
 		c.assertCopies(0, 1);
 		c.assertAlreadyLoaded();
@@ -225,6 +232,50 @@ public class SkillReloadTest {
 		c.say(byDID);
 		c.assertCopies(1, 1);
 		c.assertAlreadyLoaded();
+	}
+
+	/** A skill that gained a tool is a changed one, wherever the model has its text. */
+	@Test
+	public void aToolTheSkillGainedIsBroughtByLoadingItAgain(TestInfo info) {
+		for (String runtime : RUNTIMES) {
+			for (String from : new String[] {"config", "compaction", "load", "watch"}) {
+				aToolTheSkillGainedIsBroughtByLoadingItAgain(runtime, from, info);
+			}
+		}
+	}
+
+	private void aToolTheSkillGainedIsBroughtByLoadingItAgain(String runtime, String from, TestInfo info) {
+		boolean configured = "config".equals(from);
+		boolean watched = "watch".equals(from);
+		Conversation c = new Conversation(info, runtime + from, runtime, configured
+			? Maps.of(Fields.LOADS, Maps.of(ALPHA, Maps.of("skill", CVMBool.TRUE))) : Maps.empty());
+		c.say(configured ? "hello" : watched ? "call skill_load {\"name\":\"alpha\",\"volatile\":true}" : LOAD);
+		if ("compaction".equals(from)) {
+			c.compact();
+			c.say("hello"); // the text goes back as the next context is rendered
+		}
+		c.write(ALPHA, Maps.of("description", "Alpha skill", "content", Maps.of("inline", FIRST),
+			"skill", Maps.of("tools", Vectors.of(Strings.create("v/ops/covia/read")))));
+		c.say(LOAD);
+		c.write("w/note", "A-NOTE");
+		c.say("call covia_read {\"path\":\"w/note\"}");
+		AVector<ACell> last = c.sent().get(c.sent().size() - 1);
+		assertEquals(1, copies(last, "A-NOTE"), () -> from + ": the tool answered in " + last);
+		c.assertCopies(watched ? 1 : 2, 0);
+		assertEquals(watched, Loads.isVolatile(c.entry()), "a watched skill stays watched");
+
+		c.say(LOAD);
+		c.assertAlreadyLoaded();
+	}
+
+	@Test
+	public void aSkillTheConfigLoadsUnderTwoPathsIsSentOnce(TestInfo info) {
+		Conversation c = new Conversation(info, "goaltree", Maps.of(Fields.LOADS, Maps.of(
+			ALPHA, Maps.of("skill", CVMBool.TRUE), "w/skills/beta", Maps.of("skill", CVMBool.TRUE))));
+		c.write("w/skills/beta", Maps.of("description", "Alpha skill", "content", Maps.of("inline", FIRST)));
+		c.say(LOAD);
+		c.say("call skill_load {\"name\":\"beta\"}");
+		c.assertCopies(1, 0);
 	}
 
 	/** A body read from another path can change while the skill's own metadata stays. */

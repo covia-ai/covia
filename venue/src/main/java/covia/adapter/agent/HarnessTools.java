@@ -441,11 +441,9 @@ final class HarnessTools {
 		final Skills.SkillSources skillSources;
 		final AMap<AString, ACell> config;
 		AMap<AString, ACell> loads;
-		/** The messages of the frame's persisted initial context, or null when
-		 *  it is rendered afresh for each model call. */
-		AVector<ACell> rendered;
-		/** The label dialect {@link #rendered} is written in. */
-		AString dialect;
+		/** The version of each pinned skill in the frame's persisted initial
+		 *  context, or null when it is rendered afresh for each model call. */
+		AMap<AString, ACell> pinnedSkills;
 
 		LoadScope(Engine engine, RequestContext context,
 				AMap<AString, ACell> loads, AMap<AString, ACell> outerLoads,
@@ -592,7 +590,7 @@ final class HarnessTools {
 		try {
 			Skills.LoadOutcome outcome = Skills.load(scope.engine, scope.context,
 				scope.skillSources, input,
-				ContextChain.effective(scope.outerLoads, scope.loads), scope.rendered, scope.dialect);
+				ContextChain.effective(scope.outerLoads, scope.loads), scope.pinnedSkills);
 			ACell kept = keptPinned(outcome.path(), scope);
 			if (kept != null) return kept;
 			if (outcome.entryMeta() != null) scope.loads = scope.loads.assoc(outcome.path(), outcome.entryMeta());
