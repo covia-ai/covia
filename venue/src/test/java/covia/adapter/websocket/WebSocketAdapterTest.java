@@ -9,6 +9,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -85,6 +86,9 @@ class WebSocketAdapterTest {
 	}
 
 	@AfterAll static void close() { engine.close(); }
+
+	/** One left retrying would connect to a later test's server, should that be given the same port. */
+	@AfterEach void closeSockets(TestInfo info) { adapter.onUserDeleted(TestEngine.uniqueDID(info), null); }
 
 	private static AString did(TestInfo info) {
 		AString did = TestEngine.uniqueDID(info);
@@ -241,6 +245,25 @@ class WebSocketAdapterTest {
 			assertEquals(CVMBool.TRUE, RT.getIn(first, "truncated"));
 			assertNotNull(RT.getIn(listed(agent).get(0), Fields.ERROR), "and it says why the rest were not added");
 		}
+	}
+
+	/** A reader back at once for the next message is not answered by the arrival of the one it has. */
+	@Test void aWaitingReaderIsAnsweredOnlyByANewMessage(TestInfo info) throws Exception {
+		int count = 20_000;
+		AgentSocket socket = new AgentSocket(adapter, did(info), NAME, Maps.empty(), SocketSettings.DEFAULT);
+		java.util.concurrent.CompletableFuture<Void> sent = java.util.concurrent.CompletableFuture.runAsync(() -> {
+			for (int i = 1; i <= count; i++) socket.message(null, "m" + i);
+		});
+		long place = 0;
+		String latest;
+		do {
+			ACell read = socket.receive(place, AgentSocket.MAX_KEPT, 60_000).get(10, java.util.concurrent.TimeUnit.SECONDS);
+			AVector<ACell> messages = RT.ensureVector(RT.getIn(read, Fields.MESSAGES));
+			assertFalse(messages.isEmpty(), "answered with nothing long before its wait was over");
+			latest = RT.getIn(messages.get(messages.count() - 1), Fields.TEXT).toString();
+			place = RT.ensureLong(RT.getIn(read, "last")).longValue();
+		} while (!latest.equals("m" + count));
+		sent.get(10, java.util.concurrent.TimeUnit.SECONDS);
 	}
 
 	@Test void anOperationRunsForEachMessageAsWhoeverOpenedTheSocket(TestInfo info) throws Exception {
