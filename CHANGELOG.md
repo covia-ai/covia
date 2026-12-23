@@ -86,6 +86,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - An A2A task that fails, is rejected or is cancelled says why in its status message, and a job mirroring a failed remote task gives the remote's reason (#630).
 - `grid:run`, `grid:jobResult`, `job:result` and remote agent calls fail with the `errorCode` and `info` of the job they ran or waited for, not only its `error`.
 - A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).
+- Joining the P2P network publishes the venue's signed identity immediately, even when no further updates follow.
 - A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
 - The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
 - Discord bots accept their token secret bare or as `Bot <token>`, the form the Discord connection skill needs, so one `DISCORD_BOT_TOKEN` stored as `Bot <token>` serves both; a prefixed token was sent as `Bot Bot <token>`.
