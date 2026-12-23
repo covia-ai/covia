@@ -15,7 +15,8 @@
 					"type": "object",
 					"description": "What a use must satisfy, at least one of gate and url",
 					"properties": {
-						"gate": { "type": "string", "description": "An operation that decides each use, told the use and the request making it (UCAN.md, The gate's input) and run with your authority; the use proceeds only if it succeeds. A bare path is in your namespace; name a/<hash> to pin one definition." },
+						"gate": { "type": "string", "description": "An operation that decides each use, told the use and the request making it (UCAN.md, The gate's input) and run with your authority; the use proceeds only if it succeeds. v/ops/rule/gates/owner passes you in person and callers you list. A bare path is in your namespace; name a/<hash> to pin one definition." },
+						"args": { "type": "object", "description": "Settings given to the gate with each use, beneath what the venue tells it; for v/ops/rule/gates/owner, present and callers" },
 						"url": { "type": "string", "description": "A URL prefix the use's destination must fall under" }
 					}
 				},

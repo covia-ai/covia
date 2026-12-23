@@ -333,6 +333,17 @@ in the test adapter: `v/test/ops/allowgate`, `v/test/ops/denygate`, and
 `v/test/ops/amountgate` (passes iff `input.amount <= 2000` — the canonical
 argument-conditional example).
 
+A capability may give its gate settings as `nb.args`, an object, which the
+gate receives in its input beneath what the venue tells it, as an operation's
+defaults are:
+
+```
+{ with: "x/token", can: "admin/token",
+  nb: { gate: "v/ops/rule/gates/owner", args: { present: "direct" } } }
+```
+
+`args` with no `gate` makes the capability malformed.
+
 ##### The gate's input
 
 One shape for every gate, wherever it sits: on a grant, on a callable
@@ -353,6 +364,8 @@ monitor is asked: may this subject do this action to this object?
     caller?:    <DID that called into that authority: a callable's caller, a delegate under admin/sudo>,
     origin?:    <DID the request authenticated as where it entered the venue>,
     entry?:     "direct" | "auth" | "token" | <another adapter's name>,
+    inPerson?:  true,
+    direct?:    true,
     narrowed?:  true,
     tokens?:    [ "<ownerDID>/x/token/<name>", ... ],
     callable?:  "<ownerDID>/x/callable/<name>"
@@ -375,15 +388,24 @@ monitor is asked: may this subject do this action to this object?
   owner of the resource being checked, by path. Another principal's are
   counted by `narrowed` alone, so a gate never learns the names of tokens
   that are not its resource's owner's.
-- **A user present in person** is a `request` whose `authority` and `origin`
-  are the same user. A gate that must tell that user from one of their access
-  tokens also requires that `narrowed` is absent.
+- **`inPerson`** is true when the request's `authority` is a user present in
+  person ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In
+  person"). A gate reads it and never works it out from `authority`, `caller`
+  and `origin`: an agent the user handed the request to, calling a callable
+  of the user's, has that user as `authority` and `origin` and is not the
+  user.
+- **`direct`** is true when that user acts directly: in person, with no
+  access token, callable or caps narrowing the request, and nothing having
+  carried it. It is the request [a rule](RULES.md#decisions) does not bind
+  its owner by, so a gate that must tell a user from one of their access
+  tokens reads it.
 - **`caller` and `origin` are always given in full**, whoever owns the gate:
   a provider's gate is told who called and whom the request first
   authenticated as, through however many callables it came, as a Convex trust
   monitor is told its subject.
-- **The venue fills every field.** Nothing in it comes from the request's
-  content, so a gate may rely on it.
+- **The venue fills every field above.** Nothing in them comes from the
+  request's content or from `nb.args`, so a gate may rely on them. A gate's
+  settings, from `nb.args` or its operation's defaults, are its other fields.
 
 When a gate is an orchestration that relies on step output schemas, set
 `operation.strict: true` on the orchestration. Strict orchestration resolves

@@ -2,13 +2,13 @@
 
 A rule is a requirement a principal places on a resource of its own: whoever
 does `can` to `with` must satisfy it, whatever let the request in, except the
-owner acting directly as themselves. A grant adds
-authority and a token's or callable's caps narrow it; a rule does neither. It
-is Covia's form of a Convex trust monitor on the object, where `nb.gate` is one
-on a grant and a callable's gate is one on a function.
+owner acting directly as themselves. A grant adds authority and a token's or
+callable's caps narrow it; a rule does neither. It is Covia's form of a Convex
+trust monitor on the object, where `nb.gate` is one on a grant and a
+callable's gate is one on a function.
 
-Rules themselves are built. The standard `owner` gate, the rules an account
-starts with and asking the owner are a design: [What is built](#what-is-built)
+Rules and the standard `owner` gate are built. The rules an account starts
+with and asking the owner are a design: [What is built](#what-is-built)
 says which parts this build has.
 
 ## Why
@@ -77,9 +77,11 @@ nothing subtracts" stays true of grants.
    the owner's own access tokens is bound, since choosing a token is choosing
    its limits, and so are a callable's call whoever makes it, work a schedule
    fires even when the owner scheduled it, the owner's agents, and anything
-   else acting for the owner. An owner can therefore always read, change and
-   remove a rule, and none locks them out. Rules a venue places over the
-   users it hosts would bind an owner too; they are an open question.
+   else acting for the owner. A message a channel binding brings is never
+   the user in person (`Engine.channelContext`), so it is bound as well. An
+   owner can therefore always read, change and remove a rule, and none locks
+   them out. Rules a venue places over the users it hosts would bind an owner
+   too; they are an open question.
 4. **Every rule that applies must be satisfied.** Nothing picks the most
    specific, so adding a rule never loosens anything and the order of rules
    means nothing.
@@ -157,7 +159,7 @@ record: {
   id:           <random string, fixed at creation>,
   with:         <resource the rule is on>,
   can:          <ability it covers>,
-  nb:           { gate?: <operation reference>, url?: <URL prefix> },   // at least one
+  nb:           { gate?: <operation reference>, args?: <settings for the gate>, url?: <URL prefix> },   // a gate, a url or both
   description?: <string>,
   created:      <milliseconds since the epoch>
 }
@@ -170,10 +172,8 @@ record: {
 - **Bare references bind to the owner's namespace**: `with` and `nb.gate`, as
   an agent's caps and a callable's do. A gate must name an operation the
   owner can read when the rule is set.
-- **A gate's settings** are operation defaults, as for a callable's gate
-  ([CALLABLES.md](CALLABLES.md#standard-gates)): the owner stores an operation
-  whose defaults hold them and names that as the gate, by `a/<hash>` to keep
-  them fixed.
+- **A gate's settings** are the rule's `nb.args`
+  ([below](#a-gates-settings)).
 
 ### Abilities
 
@@ -208,22 +208,55 @@ without its `id`.
 ## Standard gates
 
 Covia ships the gates most rules need, so that a rule is a matter of settings
-and a common requirement cannot be broken by a missing operation. They are
-the callable gates ([CALLABLES.md](CALLABLES.md#standard-gates)) with one
-added, and they serve rules, callables and grants alike.
+and a common requirement cannot be broken by a missing operation. Each is an
+ordinary operation told [a gate's input](UCAN.md#the-gates-input), so any of
+them serves a rule, a callable or a grant.
 
 | Gate | Passes |
 |------|--------|
-| `anyone` | Every caller |
-| `callers` | A caller acting for a principal its `callers` lists |
-| `owner` | The owner of the resource present in person; a caller acting for a principal its `callers` lists; or, when `ask` is set, anyone whose exact call the owner has approved |
+| `v/ops/callable/gates/anyone` | Every caller |
+| `v/ops/callable/gates/callers` | A caller acting for a principal its `callers` lists |
+| `v/ops/rule/gates/owner` | A request the owner of the resource makes in person, through an access token of their own, or a caller acting for a principal its `callers` lists |
 
-The owner in person is a request whose `authority` and `origin` are the
-owner, which is what `Engine.inPersonDenial` asks today and includes the
-owner's own access tokens. The owner acting directly, with nothing narrowing
-the request, is bound by no rule and never reaches a gate
-([Decisions](#decisions)), so `owner` decides for the owner's tokens and for
-everyone else.
+The owner is the account of the resource being used, the gate input's `with`.
+The owner acting directly, with nothing narrowing the request, is bound by no
+rule and never reaches a gate ([Decisions](#decisions)), so `owner` decides
+for the owner's own access tokens and for everyone else. It takes two
+settings:
+
+- **`present`** says what counts as the owner in person. `"person"`, the
+  default, is a request whose `authority` is the owner and which the venue
+  tells is `inPerson`, as `Engine.inPersonDenial` decides it: that includes
+  the owner's own access tokens and the owner's call into a callable of
+  their own, and never an agent's call into one. `"direct"` is a request the
+  venue tells is `direct`, the owner acting directly as
+  `Engine.actsDirectlyAs` decides it. That is the request a rule does not
+  bind, so on a rule `"direct"` passes only the callers it lists; on a grant
+  or a callable it passes that owner too. The gate reads both from
+  [what the venue tells it](UCAN.md#the-gates-input), so it and the venue's
+  own checks cannot answer differently.
+- **`callers`** lists principals that pass as well, each with whatever acts
+  for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
+  say.
+
+A third, letting anyone through whose exact call the owner has approved, is
+[a design](#asking-the-owner).
+
+### A gate's settings
+
+A capability gives its gate settings as `nb.args`, an object:
+
+```
+{ with: "x/token", can: "admin/token",
+  nb: { gate: "v/ops/rule/gates/owner",
+        args: { present: "direct", callers: ["did:web:venue.example:u:ann:g:steward"] } } }
+```
+
+The gate receives them in its input beneath what the venue tells it, as an
+operation's defaults are, so a setting never stands in for `caller`, `with` or
+`request`. They are part of the rule, so only what may change the rule changes
+them. `args` means the same on a grant's gate. A callable's own gate takes its
+settings as operation defaults ([CALLABLES.md](CALLABLES.md#standard-gates)).
 
 ## Rules an account starts with
 
@@ -238,7 +271,7 @@ table is the starting point for that work, not its result.
 | Only the user in person exports or clones their account, or mints their identity token | `owner`, on each |
 | Only the user in person reads a secret back | `owner`, on `secret/extract` at `s/` |
 | Only a grant that names it loads a skill or a tool | A gate that passes a caller whose own caps name the act |
-| Only the user present, through no token, changes a rule | `callers` with none listed, on `rule/manage` at `x/rule`: only the owner acting directly, whom no rule binds, changes one |
+| Only the user present, through no token, changes a rule | `owner`, `present: "direct"` and no callers, on `rule/manage` at `x/rule`: only the owner acting directly, whom no rule binds, changes one |
 
 Which of these an owner may loosen, and whether any stays fixed for everyone,
 is an open question. Reading a secret back and exporting an account are the
@@ -266,7 +299,7 @@ Until then a gate that needs the owner refuses and says so.
 | [The gate's input](UCAN.md#the-gates-input): `with`, `can`, `destination` and `request`, for gates on grants and callables | Built |
 | The `rule` adapter, its record, abilities, operations and view | Built |
 | The check at the authorisation seam | Built |
-| The `owner` gate, and one home for the standard gates | Design |
+| The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | Rules an account starts with, replacing the fixed checks | Design |
 | Asking the owner | Design |
 

@@ -18,7 +18,8 @@ called it.
   and tool calls run in the frame that started them.
 - Every authority check (`Engine.authorityCovers`, `holdsAuthorityOf`) reads
   `authority` alone. `caller` grants and refuses nothing, and `origin` decides
-  only whether a user is present in person
+  only whether a user is present in person, together with the request's
+  route, which says whether anyone else acted in it on the way
   ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In person").
 - A configured Python function whose settings ask is told its frame's
   `authority` and `caller`, so one offered through a callable can keep each

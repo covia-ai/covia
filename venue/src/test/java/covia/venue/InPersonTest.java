@@ -255,4 +255,64 @@ class InPersonTest {
 			asked.cancel();
 		}
 	}
+
+	/** An agent's step the owner drives keeps the owner's origin, and a call
+	 * into the owner's callable has the owner's authority: it is still the
+	 * agent that called, not the owner present. */
+	@Test void anAgentCallingItsOwnersCallableIsNotTheOwnerInPerson() {
+		AString alice = Keyed.generate().did();
+		RequestContext own = RequestContext.of(alice);
+		RequestContext step = helperStep(alice, own);
+		callable(own, "answer", "v/ops/hitl/respond");
+		Job asked = ask(alice);
+		try {
+			Job answer = await(engine.jobs().invokeOperation("v/ops/callable/call", Maps.of(
+				Fields.CALLABLE, alice + "/x/callable/answer", Fields.INPUT, approval(asked)), step));
+			assertEquals(Status.FAILED, answer.getStatus(), "an agent's call is not its owner in person");
+			assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
+		} finally {
+			asked.cancel();
+		}
+	}
+
+	/** Nor is a call that passes through a second callable of the owner's on
+	 * the way, where the calling frame is the owner's own authority. */
+	@Test void aCallAnAgentStartedIsNotInPersonHoweverManyCallablesItPasses() {
+		AString alice = Keyed.generate().did();
+		RequestContext own = RequestContext.of(alice);
+		RequestContext step = helperStep(alice, own);
+		callable(own, "answer", "v/ops/hitl/respond");
+		callable(own, "relay", "v/ops/callable/call");
+		Job asked = ask(alice);
+		try {
+			ACell inner = Maps.of(Fields.CALLABLE, alice + "/x/callable/answer", Fields.INPUT, approval(asked));
+			Job answer = await(engine.jobs().invokeOperation("v/ops/callable/call", Maps.of(
+				Fields.CALLABLE, alice + "/x/callable/relay", Fields.INPUT, inner), step));
+			assertEquals(Status.FAILED, answer.getStatus(), "a second call does not make the agent its owner");
+			assertEquals(Status.INPUT_REQUIRED, asked.getStatus(), "the request stays open");
+
+			Job direct = await(engine.jobs().invokeOperation("v/ops/callable/call", Maps.of(
+				Fields.CALLABLE, alice + "/x/callable/relay", Fields.INPUT, inner), own));
+			assertEquals(Status.COMPLETE, direct.getStatus(), direct::getErrorMessage);
+			assertEquals(Status.COMPLETE, asked.getStatus(), "the owner in person answers through both");
+		} finally {
+			asked.cancel();
+		}
+	}
+
+	/** A step of {@code owner}'s new agent "helper", driven by {@code own}. */
+	private static RequestContext helperStep(AString owner, RequestContext own) {
+		Job made = await(engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED)), own));
+		assertEquals(Status.COMPLETE, made.getStatus(), made::getErrorMessage);
+		return engine.stepContext(own, Strings.create("helper"));
+	}
+
+	/** An unrestricted callable of {@code own}'s for {@code operation}, which anyone may call. */
+	private static void callable(RequestContext own, String name, String operation) {
+		Job made = await(engine.jobs().invokeOperation("v/ops/callable/create", Maps.of(Fields.NAME, name,
+			Fields.OPERATION, operation, Fields.CAPS, Caps.UNRESTRICTED,
+			Fields.GATE, "v/ops/callable/gates/anyone"), own));
+		assertEquals(Status.COMPLETE, made.getStatus(), made::getErrorMessage);
+	}
 }

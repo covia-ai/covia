@@ -67,12 +67,17 @@ For the division with capability enforcement and authentication, see
   them and what narrows them, but not the scope. Agents are unaffected, because their scope and controller are
   read again from their record ([UCAN.md](./UCAN.md) §5.4).
 - **In person.** An act that needs the user present passes only when the
-  principal whose authority applies is a user in its own account and that
+  principal whose authority applies is a user in its own account, that
   user is the request's `origin`, the principal it authenticated as where it
-  entered the venue ([AUTHORITY.md](AUTHORITY.md#the-fields))
-  (`Engine.inPersonDenial`). So an agent, the public principal, a callable's
-  call, a delegate under `admin/sudo`, a message a bot brings and work carried
-  on from what a job or an event kept are each refused. The acts: answering
+  entered the venue ([AUTHORITY.md](AUTHORITY.md#the-fields)), and the
+  request has been that user's all the way: every record of its route
+  vouches for them ([AUTHORITY.md](AUTHORITY.md#provenance))
+  (`Engine.inPersonDenial`). So an agent, the public principal, another
+  principal's call into a callable, a delegate under `admin/sudo`, a message
+  a bot brings and work carried on from what a job or an event kept are each
+  refused, and so is a call an agent or another principal's callable made
+  into a callable of the user's, through however many callables: a user's
+  call into a callable of their own is still that user. The acts: answering
   approval requests, `secret:extract`, `user:export` and `user:clone` from one's own account, minting one's own
   identity token (`auth:identity-token`), making, rotating or reading the
   bearer of an access token one issues ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)),

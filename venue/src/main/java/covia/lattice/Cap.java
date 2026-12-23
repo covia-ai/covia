@@ -18,8 +18,9 @@ import convex.lattice.cursor.Cursors;
  *
  * <p>It knows what a capability is and nothing else. {@code with} names a
  * resource, {@code can} an ability, and {@code nb} holds caveats Covia
- * enforces: {@code gate}, an operation that must succeed for the use, and
- * {@code url}, a prefix the use's destination must fall under. How a bare
+ * enforces: {@code gate}, an operation that must succeed for the use, with
+ * {@code args}, settings it is given, and {@code url}, a prefix the use's
+ * destination must fall under. How a bare
  * {@code with} or gate is named in a namespace is {@link CapabilityChecker}'s
  * concern: this component compares a capability with a resource in the form
  * both are already in.</p>
@@ -32,6 +33,9 @@ public final class Cap extends ALatticeComponent<AMap<AString, ACell>>
 
 	/** Caveat naming an operation that must succeed for the use. */
 	public static final AString GATE = Strings.intern("gate");
+
+	/** Settings given to the gate with each use, as its operation's defaults are. */
+	public static final AString ARGS = Strings.intern("args");
 
 	/** Caveat naming a URL prefix the use's destination must fall under. */
 	public static final AString URL = Strings.intern("url");
@@ -52,7 +56,10 @@ public final class Cap extends ALatticeComponent<AMap<AString, ACell>>
 	public static final String CAVEAT_NOT_STRING = "A capability's caveat must be a non-empty string: ";
 
 	/** Why a capability is malformed: it carries a caveat Covia does not enforce; the caveat follows. */
-	public static final String UNKNOWN_CAVEAT = "Unknown caveat (only gate and url are enforced): ";
+	public static final String UNKNOWN_CAVEAT = "Unknown caveat (only gate, with its args, and url are enforced): ";
+
+	/** Why a capability is malformed: its gate's settings are not an object, or it names no gate to give them to. */
+	public static final String ARGS_INVALID = "A capability's args must be an object of settings for its gate";
 
 	/** A capability over {@code cursor}, for a domain component that holds one. */
 	public Cap(AForkableCursor<AMap<AString, ACell>> cursor) {
@@ -109,6 +116,11 @@ public final class Cap extends ALatticeComponent<AMap<AString, ACell>>
 		return RT.ensureString(nb().get(GATE));
 	}
 
+	/** The settings its gate is given with each use, or null when it has none. */
+	public AMap<AString, ACell> args() {
+		return RT.ensureMap(nb().get(ARGS));
+	}
+
 	/** The URL prefix a use's destination must fall under, or null when it has no url caveat. */
 	public AString url() {
 		return RT.ensureString(nb().get(URL));
@@ -132,6 +144,10 @@ public final class Cap extends ALatticeComponent<AMap<AString, ACell>>
 		AMap<AString, ACell> nb = RT.castMap(m.get(Capability.NB));
 		if (nb == null) return NB_NOT_AN_OBJECT;
 		for (var entry : nb.entrySet()) {
+			if (ARGS.equals(entry.getKey())) {
+				if (RT.ensureMap(entry.getValue()) == null || !nb.containsKey(GATE)) return ARGS_INVALID;
+				continue;
+			}
 			AString value = RT.ensureString(entry.getValue());
 			if (value == null || value.count() == 0) return CAVEAT_NOT_STRING + entry.getKey();
 			if (!GATE.equals(entry.getKey()) && !URL.equals(entry.getKey())) return UNKNOWN_CAVEAT + entry.getKey();

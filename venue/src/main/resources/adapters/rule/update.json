@@ -11,7 +11,7 @@
 				"name": { "type": "string", "description": "The rule's name" },
 				"with": { "type": "string", "description": "The resource the rule is on" },
 				"can": { "type": "string", "description": "The ability the rule covers" },
-				"nb": { "type": "object", "description": "What a use must satisfy, at least one of gate and url" },
+				"nb": { "type": "object", "description": "What a use must satisfy: a gate, with args as its settings, a url, or both" },
 				"description": { "type": "string", "description": "What the rule is for" }
 			},
 			"required": ["name"]

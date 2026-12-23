@@ -154,6 +154,23 @@ public final class Provenance {
 	}
 
 	/**
+	 * Whether every record of {@code route} vouches for {@code principal}: the
+	 * request started as that principal and each handover since was to that
+	 * principal again, such as a call into a callable of its own. A route any
+	 * record of which names another principal, such as an agent the request
+	 * was handed to on the way, is not, and neither is one with no records,
+	 * with steps folded out, or that cannot be read.
+	 */
+	public static boolean namesOnly(AVector<ACell> route, AString principal) {
+		if (route == null || route.count() == 0 || principal == null) return false;
+		for (ACell step : route) {
+			AMap<AString, ACell> record = RT.ensureMap(step);
+			if (record == null || !principal.equals(record.get(Fields.PRINCIPAL))) return false;
+		}
+		return true;
+	}
+
+	/**
 	 * Whether {@code record} is a direct start ({@link RequestContext#directRecord}),
 	 * which names no adapter. A route stored before in-process requests were
 	 * marked direct shows one as the sign-in it was written as then, with no

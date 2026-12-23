@@ -1,6 +1,7 @@
 package covia.lattice;
 
 import convex.core.data.ACell;
+import convex.core.data.AMap;
 import convex.core.data.AString;
 
 /**
@@ -41,9 +42,10 @@ public interface CapabilityGate {
 	 * Evaluates a gate operation against the use being authorised.
 	 *
 	 * @param gateOp the gate operation reference from the capability's {@code nb.gate}
+	 * @param args   the settings the capability gives its gate ({@code nb.args}), or null
 	 * @param use    the use the gate rules on
 	 * @return {@code null} when the gate passes; otherwise a denial detail
 	 *         suitable for inclusion in the capability-denied message
 	 */
-	String evaluate(AString gateOp, Use use);
+	String evaluate(AString gateOp, AMap<AString, ACell> args, Use use);
 }
