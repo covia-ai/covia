@@ -1,6 +1,8 @@
 package covia.venue;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.CompletableFuture;
@@ -80,6 +82,13 @@ class FlushWaitTest {
 	private static Job recorded() {
 		return venue.jobs().invokeOperation(Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, "test:never")),
 			Maps.empty(), venue.venueContext());
+	}
+
+	/** Refused on every Java version, so any test that flushes this way finds it. */
+	@Test void aFlushInsideTheEnginesMonitorIsRefused() {
+		AssertionError refused;
+		synchronized (venue) { refused = assertThrows(AssertionError.class, venue::flush); }
+		assertEquals(Engine.FLUSH_IN_MONITOR, refused.getMessage());
 	}
 
 	@Test void whenARemoteVenueAcceptsAJob() throws Exception {

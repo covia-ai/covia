@@ -83,7 +83,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
-- A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue or received a webhook.
+- A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
 - A Mistral model with reasoning on can be used: its reply is read, and its thinking goes back to it unchanged (#826).
 - The DEBUG log no longer shows the thinking sent back to a model provider (#826).

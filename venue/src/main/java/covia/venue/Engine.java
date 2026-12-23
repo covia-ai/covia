@@ -933,6 +933,9 @@ public class Engine {
 	// Persistence — see venue/docs/PERSISTENCE.md
 	// ========================================================================
 
+	/** What a flush says of a caller that holds the engine's monitor. */
+	static final String FLUSH_IN_MONITOR = "Flush called while holding the engine's monitor";
+
 	/**
 	 * Publishes the complete hosted root and invokes the host store's physical
 	 * durability barrier.
@@ -950,9 +953,17 @@ public class Engine {
 	 * <p>Never call it inside {@code synchronized}. It waits for the host's
 	 * lock, and on Java 21 to 23 a virtual thread that waits while it holds a
 	 * monitor keeps its carrier thread. A few of those leave the thread that has
-	 * the lock nothing to run on, and the venue stops for good.</p>
+	 * the lock nothing to run on, and the venue stops for good. With Java
+	 * assertions on, as in tests, a caller that holds the engine's own monitor
+	 * is refused.</p>
 	 */
 	public void flush() {
+		assert !Thread.holdsLock(this) : FLUSH_IN_MONITOR;
+		flushNow();
+	}
+
+	/** The flush itself, for the engine's own start, close and adapter registration, which hold its monitor. */
+	private void flushNow() {
 		try {
 			publishApplicationRoot();
 			flushStore();
@@ -1064,7 +1075,7 @@ public class Engine {
 
 		if (flush && venueState != null) {
 			try {
-				flush();
+				flushNow();
 			} catch (RuntimeException e) {
 				recordCloseFailure(startupFailure, "Final persistence flush failed during close", e);
 			}
@@ -4200,7 +4211,7 @@ public class Engine {
 	private void resumeCoreUserDeletions() {
 		AMap<AString, ACell> pending = venueState.pendingUserDeletions("_venue");
 		for (AString did : pending.keySet()) finishCoreUserDeletion(did, null);
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -4220,12 +4231,12 @@ public class Engine {
 					adapter.deleteUserState(did, draft.adapterState(name));
 				}
 			});
-			flush();
+			flushNow();
 			if (!venueState.pendingUserDeletions(name).containsKey(did)) continue;
 			adapter.onUserDeleted(did, null);
 			venueState.finishUserDeletion(name, did, tombstone);
 		}
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
