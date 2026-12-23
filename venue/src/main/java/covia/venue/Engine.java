@@ -5608,8 +5608,13 @@ public class Engine {
 	 * §3.3, "Capability gates"), in AUTHORITY.md's terms: the principal whose
 	 * {@code authority} applies, the {@code caller} that called into it and the
 	 * {@code origin} it authenticated as, each when there is one; its
-	 * {@code entry}, how it started ({@link Provenance#entry}); and
-	 * {@code narrowed}, true, when an access token or a callable narrows it.
+	 * {@code entry}, how it started ({@link Provenance#entry});
+	 * {@code narrowed}, true, when an access token or a callable narrows it;
+	 * {@code inPerson}, true, when its authority is a user present in person
+	 * ({@link #inPersonDenial}); and {@code direct}, true, when that user acts
+	 * directly ({@link #actsDirectlyAs}). A gate takes those two from here and
+	 * never works them out from the principals, which do not say who acted on
+	 * the way.
 	 *
 	 * <p>The owner of the resource being acted on is also told which of its own
 	 * tokens and callable those are, by path, as {@code tokens} and
@@ -5628,6 +5633,8 @@ public class Engine {
 		if (ctx.getOrigin() != null) facts = facts.assoc(Fields.ORIGIN, ctx.getOrigin());
 		AString entry = Provenance.entry(ctx.getRoute());
 		if (entry != null) facts = facts.assoc(Fields.ENTRY, entry);
+		if (inPersonDenial(ctx) == null) facts = facts.assoc(Fields.IN_PERSON, CVMBool.TRUE);
+		if (actsDirectlyAs(ctx, ctx.getAuthorityDID())) facts = facts.assoc(Fields.DIRECT, CVMBool.TRUE);
 
 		AVector<ACell> tokens = ctx.getTokens();
 		AMap<AString, ACell> callable = ctx.getCallable();
@@ -5655,18 +5662,22 @@ public class Engine {
 	/**
 	 * Why {@code ctx} is not the user in person, or null when it is: the
 	 * principal whose authority applies is a user acting in its own account,
-	 * and that user is the request's origin
-	 * ({@link RequestContext#getOrigin()}). So an agent, the public
-	 * principal, a callable's call, a delegate under {@code admin/sudo} and
-	 * work resumed from what a job or event kept are each refused. An act that
-	 * needs the user present, such as answering their approval requests, asks
-	 * this beside its authority check.
+	 * that user is the request's origin
+	 * ({@link RequestContext#getOrigin()}), and the request has been that
+	 * user's all the way here, every record of its route vouching for them
+	 * ({@link Provenance#namesOnly}). So an agent, the public principal,
+	 * another principal's call into a callable, a call an agent or another
+	 * principal's callable made on the way, a delegate under
+	 * {@code admin/sudo} and work resumed from what a job or event kept are
+	 * each refused. An act that needs the user present, such as answering
+	 * their approval requests, asks this beside its authority check.
 	 */
 	public String inPersonDenial(RequestContext ctx) {
 		AString authority = (ctx == null) ? null : ctx.getAuthorityDID();
 		if (authority == null || isPublicPrincipal(authority)) return NOT_IN_PERSON;
 		if (!authority.equals(ctx.getUserDID())) return NOT_IN_PERSON;
 		if (!authority.equals(ctx.getOrigin())) return NOT_IN_PERSON;
+		if (!Provenance.namesOnly(ctx.getRoute(), authority)) return NOT_IN_PERSON;
 		return null;
 	}
 

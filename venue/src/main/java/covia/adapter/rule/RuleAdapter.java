@@ -64,7 +64,7 @@ public class RuleAdapter extends AAdapter {
 	static final AString PRESENT = Strings.intern("present");
 	/** {@link #PRESENT}: the owner, as the request first authenticated; the gate's default. */
 	static final AString PERSON = Strings.intern("person");
-	/** {@link #PRESENT}: the owner, through no access token or callable. */
+	/** {@link #PRESENT}: the owner acting directly, through no access token or callable and under no caps. */
 	static final AString DIRECT = Strings.intern("direct");
 
 	/** The key of the adapter's state the rules are under. */
@@ -230,10 +230,12 @@ public class RuleAdapter extends AAdapter {
 	 * The owner gate (RULES.md, Standard gates): passes the owner of the
 	 * resource being used when present in person, and a caller acting for a
 	 * principal its {@code callers} lists ({@link Engine#actsFor}). The owner is
-	 * the account of the gate input's {@code with}, and is present when the
-	 * request's {@code authority} and {@code origin} are both that account;
-	 * with {@code present: "direct"}, only when nothing narrows the request.
-	 * Everything it reads is what the venue tells a gate.
+	 * the account of the gate input's {@code with}, and is present when it is
+	 * the request's {@code authority} and the venue tells the request is
+	 * {@code inPerson}; with {@code present: "direct"}, when it tells it is
+	 * {@code direct}. Everything it reads is what the venue tells a gate
+	 * ({@link Engine#requestFacts}), so it and the venue's own checks answer
+	 * alike.
 	 */
 	private ACell ownerGate(ACell input) {
 		AString holder = Engine.ownerOf(RT.ensureString(RT.getIn(input, Capability.WITH)));
@@ -243,8 +245,8 @@ public class RuleAdapter extends AAdapter {
 		if (present != null && !PERSON.equals(present) && !DIRECT.equals(present)) throw new InvalidInputException(PRESENT_INVALID);
 		boolean direct = DIRECT.equals(present);
 		ACell request = RT.getIn(input, Fields.REQUEST);
-		if (owner.equals(RT.getIn(request, Fields.AUTHORITY)) && owner.equals(RT.getIn(request, Fields.ORIGIN))
-				&& !(direct && RT.getIn(request, Fields.NARROWED) != null)) return CVMBool.TRUE;
+		if (owner.equals(RT.getIn(request, Fields.AUTHORITY))
+				&& CVMBool.TRUE.equals(RT.getIn(request, direct ? Fields.DIRECT : Fields.IN_PERSON))) return CVMBool.TRUE;
 		AString caller = RT.ensureString(RT.getIn(input, Fields.CALLER));
 		AVector<ACell> callers = RT.ensureVector(RT.getIn(input, Fields.CALLERS));
 		if (caller != null && callers != null) {

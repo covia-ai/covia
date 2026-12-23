@@ -28,6 +28,7 @@ import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
 import covia.lattice.Cap;
+import covia.lattice.Caps;
 import covia.lattice.CapabilityChecker;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -260,6 +261,48 @@ class RuleAdapterTest {
 			"with present: direct, the owner's own access token is not the owner");
 		complete(run(DELETE, path("w/a"), agent));
 		refill.run();
+		complete(run(DELETE, path("w/a"), inPerson));
+	}
+
+	/** An agent's call into its owner's callable has the owner's authority and
+	 * origin, and is still not the owner in person, through one callable or two. */
+	@Test void theOwnerGateDoesNotTakeAnAgentsCallForItsOwner(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext inPerson = RequestContext.of(owner);
+		rule(owner, "mine", "w/", Capability.CRUD_DELETE, gate("v/ops/rule/gates/owner"));
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG, Maps.of(
+			Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED)), inPerson));
+		RequestContext step = engine.stepContext(inPerson, Strings.create("helper"));
+		for (String[] made : new String[][] {{"remove", DELETE}, {"relay", "v/ops/callable/call"}}) {
+			complete(run("v/ops/callable/create", Maps.of(Fields.NAME, made[0], Fields.OPERATION, made[1],
+				Fields.CAPS, Caps.UNRESTRICTED, Fields.GATE, "v/ops/callable/gates/anyone"), inPerson));
+		}
+		ACell remove = Maps.of(Fields.CALLABLE, owner + "/x/callable/remove", Fields.INPUT, path("w/a"));
+		ACell relayed = Maps.of(Fields.CALLABLE, owner + "/x/callable/relay", Fields.INPUT, remove);
+		String notTheOwner = RuleAdapter.NOT_THE_OWNER.formatted(owner);
+
+		write(owner, "w/a");
+		assertTrue(refused(DELETE, path("w/a"), step).contains(notTheOwner));
+		assertTrue(refused("v/ops/callable/call", remove, step).contains(notTheOwner),
+			"the agent called, whoever's authority the callable has");
+		assertTrue(refused("v/ops/callable/call", relayed, step).contains(notTheOwner),
+			"and a second callable on the way changes nothing");
+		complete(run("v/ops/callable/call", relayed, inPerson));
+	}
+
+	/** With present: direct the gate passes whom rules do not bind, and nobody
+	 * else: the owner under caps is bound by the rule and refused by its gate. */
+	@Test void theOwnerGatesDirectIsTheOwnerRulesDoNotBind(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		String gate = "v/ops/rule/gates/owner";
+		rule(owner, "mine", "w/", Capability.CRUD_DELETE, Maps.of(Cap.GATE, gate, Cap.ARGS, Maps.of("present", "direct")));
+		RequestContext inPerson = RequestContext.of(owner);
+		RequestContext capped = inPerson.withCaps(Vectors.of(Capability.create(Strings.create(""), Capability.TOP)));
+		String notDirect = RuleAdapter.NOT_DIRECT.formatted(owner);
+
+		write(owner, "w/a");
+		assertFalse(engine.actsDirectlyAs(capped, owner));
+		assertTrue(refused(DELETE, path("w/a"), capped).contains(notDirect));
 		complete(run(DELETE, path("w/a"), inPerson));
 	}
 

@@ -30,6 +30,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user in person; view at `x/rule`; `venue/docs/RULES.md`).
 - Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
+- A gate is told `request.inPerson` and `request.direct`: whether the request's authority is a user present in person, and whether that user acts directly.
 - A capability gate, on a grant or a callable, is also told the resource and ability being checked (`with`, `can`), where a value would be sent (`destination`), and the request making the use (`request`): whose authority applies, who called into it, whom it authenticated as, how it entered, and which of the resource owner's access tokens or callable it came through (`venue/docs/UCAN.md`).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
 - Sessions carry their own settings, applying in that session in place of the agent's: `agent:updateSession` changes them (`set` some, `remove` others) and `sessionConfig` on `agent_request` / `agent_chat` sets them when a session is created, both with the authority `agent:update` needs. The first is `accepts`, who may talk to the agent in that session and add to it, over A2A `contextId` too.
@@ -78,6 +79,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- An act that needs the user in person refuses a call into the user's callable that an agent or another principal's callable made, through however many callables.
 - The skills index and `skills:list` name a skillset's member by its key, the name `skill_load` looks up; a different `name` in its metadata was shown before, and could not be loaded (#806).
 - A model is told a tool parameter's limits, default and other keywords its provider's tool format has no place for: they are added to the parameter's description (#799).
 - An agent whose config names neither a model operation nor a `systemPrompt` runs on the venue's `defaultLlmOperation`, not always the built-in one.

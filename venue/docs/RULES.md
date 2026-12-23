@@ -78,9 +78,10 @@ nothing subtracts" stays true of grants.
    its limits, and so are a callable's call whoever makes it, work a schedule
    fires even when the owner scheduled it, the owner's agents, and anything
    else acting for the owner. A message a channel binding brings is never
-   the user in person (`Engine.channelContext`), so it is bound as well. An owner can therefore always read, change and
-   remove a rule, and none locks them out. Rules a venue places over the
-   users it hosts would bind an owner too; they are an open question.
+   the user in person (`Engine.channelContext`), so it is bound as well. An
+   owner can therefore always read, change and remove a rule, and none locks
+   them out. Rules a venue places over the users it hosts would bind an owner
+   too; they are an open question.
 4. **Every rule that applies must be satisfied.** Nothing picks the most
    specific, so adding a rule never loosens anything and the order of rules
    means nothing.
@@ -224,12 +225,16 @@ for the owner's own access tokens and for everyone else. It takes two
 settings:
 
 - **`present`** says what counts as the owner in person. `"person"`, the
-  default, is a request whose `authority` and `origin` are the owner, which
-  is what `Engine.inPersonDenial` asks and includes the owner's own access
-  tokens. `"direct"` is the same with nothing narrowing it, so through no
-  access token or callable. On a rule the owner acting directly is never
-  asked, so there `"direct"` passes only the callers it lists; on a grant or
-  a callable it passes that owner too.
+  default, is a request whose `authority` is the owner and which the venue
+  tells is `inPerson`, as `Engine.inPersonDenial` decides it: that includes
+  the owner's own access tokens and the owner's call into a callable of
+  their own, and never an agent's call into one. `"direct"` is a request the
+  venue tells is `direct`, the owner acting directly as
+  `Engine.actsDirectlyAs` decides it. That is the request a rule does not
+  bind, so on a rule `"direct"` passes only the callers it lists; on a grant
+  or a callable it passes that owner too. The gate reads both from
+  [what the venue tells it](UCAN.md#the-gates-input), so it and the venue's
+  own checks cannot answer differently.
 - **`callers`** lists principals that pass as well, each with whatever acts
   for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
   say.

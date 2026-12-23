@@ -110,6 +110,10 @@ class GateInputTest {
 		assertEquals(user, request.get(Fields.ORIGIN));
 		assertEquals(RequestContext.ROUTE_DIRECT, request.get(Fields.ENTRY));
 		assertFalse(request.containsKey(Fields.NARROWED), "nothing narrows a user's own request");
+		assertEquals(CVMBool.TRUE, request.get(Fields.IN_PERSON), "the user is present in person");
+		assertFalse(request.containsKey(Fields.DIRECT), "under caps, the user does not act directly");
+		assertEquals(CVMBool.TRUE, engine.requestFacts(RequestContext.of(user), null).get(Fields.DIRECT),
+			"with nothing narrowing or carrying the request, the user does");
 	}
 
 	@Test void aGateIsGivenItsCapabilitysSettingsBeneathWhatTheVenueTells(TestInfo info) {
@@ -165,6 +169,8 @@ class GateInputTest {
 		assertEquals(Fields.TOKEN, request.get(Fields.ENTRY), "the request entered through an access token");
 		assertEquals(CVMBool.TRUE, request.get(Fields.NARROWED));
 		assertEquals(Vectors.of(Strings.create(owner + "/x/token/tidy")), request.get(Fields.TOKENS));
+		assertEquals(CVMBool.TRUE, request.get(Fields.IN_PERSON), "a request through a user's token is that user in person");
+		assertFalse(request.containsKey(Fields.DIRECT), "and through a token is not direct");
 		assertFalse(request.containsKey(Fields.CALLER), "nothing called into this request's authority");
 		assertFalse(request.containsKey(Fields.CALLABLE));
 	}
@@ -212,6 +218,8 @@ class GateInputTest {
 		assertEquals(RequestContext.ROUTE_DIRECT, request.get(Fields.ENTRY));
 		assertEquals(CVMBool.TRUE, request.get(Fields.NARROWED));
 		assertEquals(Strings.create(alice + "/x/callable/tidy"), request.get(Fields.CALLABLE));
+		assertFalse(request.containsKey(Fields.IN_PERSON), "another principal's call is not the issuer in person");
+		assertFalse(request.containsKey(Fields.DIRECT));
 	}
 
 	@Test void aCallablesGateIsToldTheCallerNarrowedButNotItsTokensNames(TestInfo info) {

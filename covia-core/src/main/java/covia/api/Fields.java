@@ -331,7 +331,8 @@ public class Fields {
 	public static final StringShort OWNER = Strings.intern("owner");
 	/** In a gate's input: the request making the use the gate rules on, as
 	 *  {@link #AUTHORITY}, {@link #CALLER}, {@link #ORIGIN}, {@link #ENTRY},
-	 *  {@link #NARROWED}, {@link #TOKENS} and {@link #CALLABLE} (UCAN.md §3.3). */
+	 *  {@link #IN_PERSON}, {@link #DIRECT}, {@link #NARROWED}, {@link #TOKENS}
+	 *  and {@link #CALLABLE} (UCAN.md §3.3). */
 	public static final StringShort REQUEST = Strings.intern("request");
 	/** Of a request: the principal it authenticated as where it entered the
 	 *  venue; absent from work the venue starts itself (AUTHORITY.md). */
@@ -340,6 +341,12 @@ public class Fields {
 	 *  process, else the name of the adapter that wrote its first route record,
 	 *  such as {@code "auth"} or {@code "token"} (AUTHORITY.md, Provenance). */
 	public static final StringShort ENTRY = Strings.intern("entry");
+	/** Of a request: true when its authority is a user present in person
+	 *  (VENUE_AUTHORITY.md, "In person"). */
+	public static final StringShort IN_PERSON = Strings.intern("inPerson");
+	/** Of a request: true when its authority is a user acting directly, in
+	 *  person with nothing narrowing or carrying the request (RULES.md). */
+	public static final StringShort DIRECT = Strings.intern("direct");
 	/** Of a request: true when an access token or a callable narrows it. */
 	public static final StringShort NARROWED = Strings.intern("narrowed");
 	/** In a gate's input: where the use sends a value, when it sends one. */
