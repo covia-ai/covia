@@ -186,7 +186,11 @@ public final class Skills {
 	 * when known (null for error rows).
 	 */
 	public record SkillIndexEntry(String name, String description, AString path, String error,
-			convex.core.data.Hash id) {}
+			convex.core.data.Hash id) {
+		private SkillIndexEntry named(String name) {
+			return new SkillIndexEntry(name, description, path, error, id);
+		}
+	}
 
 	// ========== Enumeration (the index) ==========
 
@@ -259,7 +263,8 @@ public final class Skills {
 							null));
 						continue;
 					}
-					addEntry(out, seen, hidden, describe(engine, ctx, path, member, path));
+					// The key is the name a load looks up, whatever the metadata's own says.
+					addEntry(out, seen, hidden, describe(engine, ctx, path, member, path).named(key));
 				}
 			} catch (RuntimeException e) {
 				out.add(new SkillIndexEntry(null, null, source, rootMessage(e), null));

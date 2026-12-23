@@ -74,6 +74,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- The skills index and `skills:list` name a skillset's member by its key, the name `skill_load` looks up; a different `name` in its metadata was shown before, and could not be loaded (#806).
 - A model is told a tool parameter's limits, default and other keywords its provider's tool format has no place for: they are added to the parameter's description (#799).
 - An agent whose config names neither a model operation nor a `systemPrompt` runs on the venue's `defaultLlmOperation`, not always the built-in one.
 - An agent that another agent creates runs on its creator's model when its config names none, and follows it when it changes.

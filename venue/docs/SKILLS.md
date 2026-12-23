@@ -70,7 +70,7 @@ Everything above the facet is standard asset metadata, unchanged:
 
 | Field | Role |
 |-------|------|
-| `name` | Standard asset field. In a directory source the **key is canonical** and an inner `name` is ignored for identity. |
+| `name` | Standard asset field. In a directory source the **key is canonical**: the index shows it, a load by name looks it up, and an inner `name` is ignored for identity. |
 | `description` | Standard asset field, required for skills: one line for the index — what the skill does and when to load it. Never the documentation. |
 | `content` | The standard content descriptor (`contentType`, `fileName`, `inline`, `ref`, `sha256`) describing where the body lives — exactly as for any other asset. Existing `dlfs` pointers remain a compatibility alias for `ref`. |
 
