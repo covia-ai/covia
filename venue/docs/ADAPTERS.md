@@ -106,7 +106,8 @@ the gate that lets the owner through) and asks for the ability with
 `Engine.requireAuthority` like any other, so the owner can see the rule and
 hand the act over ([RULES.md](RULES.md#rules-an-account-starts-with)). Test
 that an unrestricted agent of the owner's is refused to start with, and passes
-once the owner lists it on the rule.
+once the owner lists it on the rule. A starting rule's name is the adapter's
+alone, and the rule binds while the adapter is installed, running or not.
 
 `engine.venueContext()` is the operator's authority. Act under it only on what
 the operator declared: venue configuration, or a record created under

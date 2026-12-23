@@ -1,6 +1,6 @@
 {
 	"name": "Token Create",
-	"description": "Creates an access token in your namespace: a scoped bearer that acts with your own authority narrowed by its caps, read at the time of each action, and is accepted only at the access points named in access, each entry read by that access point (mcp: {tools} for the venue's MCP endpoint). Returns the bearer once, in this result (wait for the result: the job record keeps it hidden). Token administration: needs admin/token/<access point> on x/token/<name> for every access point named, and for a token you issue as a user, you in person (a request through it is you in person). For a token accepted at MCP alone, v/ops/mcp/create-token needs only mcp/token.",
+	"description": "Creates an access token in your namespace: a scoped bearer that acts with your own authority narrowed by its caps, read at the time of each action, and is accepted only at the access points named in access, each entry read by that access point (mcp: {tools} for the venue's MCP endpoint). Returns the bearer once, in this result (wait for the result: the job record keeps it hidden). Token administration: needs admin/token/<access point> on x/token/<name> for every access point named, and for a token that acts as you, token/bearer on it, which limited caps hold only by name, and your rule token-bearers, which starts as you in person alone (a request through such a token is you in person). Name one of your agents as issuer for a token that acts as that agent instead. For a token accepted at MCP alone, v/ops/mcp/create-token needs only mcp/token.",
 	"dateCreated": "2026-11-12T00:00:00Z",
 	"operation": {
 		"adapter": "token:create",
@@ -45,6 +45,7 @@
 						{ "type": "string", "enum": ["unrestricted"] }
 					]
 				},
+				"issuer": { "type": "string", "description": "The principal the token acts as, by DID: you when left out, or one of your agents, so that the token is that agent, bounded by the agent's own caps as well as the token's, and is never you in person. Prefer an agent's token to one of your own for anything you hand to another program. An agent names itself; naming any other agent needs you acting directly, or a caller your rules let change them." },
 				"expires": { "type": "integer", "description": "When the token stops working, in milliseconds since the epoch. Left out, it lasts until revoked." }
 			},
 			"required": ["name", "access"]
