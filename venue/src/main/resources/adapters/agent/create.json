@@ -139,7 +139,7 @@
 				},
 				"controller": {
 					"type": "string",
-					"description": "DID of the principal whose authority the agent acts with, narrowed by its caps for its tool calls, and whose authority configuring the agent needs. Defaults to the creator: you, or for an agent, itself. You may name yourself, one of your agents, or an identity you sign in as."
+					"description": "DID of the principal whose authority the agent acts with, narrowed by its caps for its tool calls, and whose authority configuring the agent needs. Defaults to the creator: you, or for an agent, itself. You may name yourself, one of your agents, or an identity you sign in as. Naming an agent other than the one making the request needs you acting directly, or a caller your rules let change them, since the new agent passes every rule that lists its controller."
 				}
 			},
 			"required": [

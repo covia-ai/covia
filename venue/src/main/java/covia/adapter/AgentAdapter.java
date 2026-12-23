@@ -467,7 +467,10 @@ public class AgentAdapter extends AAdapter {
 
 	/**
 	 * The {@code controller} an input names, which the request must hold the
-	 * authority of ({@link Engine#holdsAuthorityOf}), or null when it names none.
+	 * authority of ({@link Engine#holdsAuthorityOf}), or null when it names
+	 * none. An agent acts for its controller wherever a rule lists that
+	 * controller, so naming an agent the request is not itself needs what
+	 * making any other way to act as it does ({@link Engine#standInDenial}).
 	 */
 	private AString namedController(RequestContext ctx, ACell input) {
 		ACell named = RT.getIn(input, Fields.CONTROLLER);
@@ -479,6 +482,8 @@ public class AgentAdapter extends AAdapter {
 		if (!engine.holdsAuthorityOf(ctx, controller)) {
 			throw new AuthException(Engine.CONTROLLER_NOT_HELD.formatted(controller));
 		}
+		String denial = engine.standInDenial(ctx, controller);
+		if (denial != null) throw new AuthException(denial);
 		return controller;
 	}
 

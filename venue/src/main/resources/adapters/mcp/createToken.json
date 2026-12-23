@@ -30,7 +30,7 @@
 						{ "type": "string", "enum": ["unrestricted"] }
 					]
 				},
-				"issuer": { "type": "string", "description": "The principal the token acts as, by DID: you when left out, or one of your agents, so that the token is that agent, bounded by the agent's own caps as well as the token's, and is never you in person. Prefer an agent's token to one of your own for anything you hand to another program." },
+				"issuer": { "type": "string", "description": "The principal the token acts as, by DID: you when left out, or one of your agents, so that the token is that agent, bounded by the agent's own caps as well as the token's, and is never you in person. Prefer an agent's token to one of your own for anything you hand to another program. An agent names itself; naming any other agent needs you acting directly, or a caller your rules let change them." },
 				"expires": { "type": "integer", "description": "When the token stops working, in milliseconds since the epoch. Left out, it lasts until revoked." }
 			},
 			"required": ["name", "tools"]

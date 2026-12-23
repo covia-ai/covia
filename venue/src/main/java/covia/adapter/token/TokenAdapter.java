@@ -351,17 +351,23 @@ public class TokenAdapter extends AAdapter {
 	}
 
 	/**
-	 * Refuses handing out the bearer of token {@code name}, which user
+	 * Refuses handing out the bearer of token {@code name}, which
 	 * {@code issuer} issued in {@code owner}'s account, by making, rotating or
-	 * reading it, to a request that does not hold {@code token/bearer} on it
-	 * or that the account's rules refuse ({@link #startingRules}). The ability
-	 * is no part of token administration, so a request whose caps are a list
-	 * holds it only when they name it. An agent's token is never in person,
-	 * so its bearer needs only the authority to manage it.
+	 * reading it. A user's goes to a request that holds {@code token/bearer}
+	 * on it and that the account's rules let through ({@link #startingRules});
+	 * the ability is no part of token administration, so a request whose caps
+	 * are a list holds it only when they name it. An agent's is never the
+	 * user in person, but it is that agent wherever a rule lists it, so it
+	 * goes to that agent itself and otherwise only where the account's rules
+	 * could be changed ({@link Engine#standInDenial}).
 	 */
 	private void requireMayHold(RequestContext ctx, AString owner, AString name, AString issuer) {
-		if (Engine.agentIdIn(owner, issuer) != null) return;
-		engine.requireAuthority(ctx, resource(name), Abilities.TOKEN_BEARER);
+		if (Engine.agentIdIn(owner, issuer) == null) {
+			engine.requireAuthority(ctx, resource(name), Abilities.TOKEN_BEARER);
+			return;
+		}
+		String denial = engine.standInDenial(ctx, issuer);
+		if (denial != null) throw new AuthException(denial);
 	}
 
 	/** Refuses caps beyond what {@code ctx} may do itself ({@link Engine#capsDenial}); null is unrestricted. */

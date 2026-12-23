@@ -29,7 +29,11 @@ there, so it serves only to exercise the rules with a second access point.
   token is then that agent. It is bounded by the agent's own caps as well as
   its own, is deleted with the agent, is never the user in person, and passes
   a rule that lists the agent ([RULES.md](RULES.md)). That is the token to
-  hand to another program, in preference to one that acts as the user.
+  hand to another program, in preference to one that acts as the user. Its
+  bearer goes to that agent itself, and otherwise only to a request that may
+  change the account's rules, which to start with is the user acting
+  directly: no other agent or token of the account, of any caps, makes,
+  rotates or reads back a token that is an agent it is not.
 - **Authority.** A request through a token may do what the token's caps allow
   within the issuer's authority, both read at each point of action
   (`Engine.tokenContext`). The caps are fixed on the token, while the issuer's
@@ -110,8 +114,10 @@ refuses a delegate acting as the user under `admin/sudo`, a callable's call
 and work the venue carries on. The user hands it over by listing a principal
 on that rule: an agent with all of the user's authority, once listed, makes
 a token that names the user as its `issuer`. Nothing else does, whatever it
-holds. An agent's token is never in person, so whatever manages it may
-receive its bearer.
+holds. An agent's token is never in person, but it is that agent wherever a
+rule lists it, so its bearer goes to the agent itself or to a request that
+may change the account's rules
+([RULES.md](RULES.md#rules-an-account-starts-with)).
 
 ### What revocation cannot take back
 

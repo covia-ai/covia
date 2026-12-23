@@ -388,6 +388,57 @@ class RuleAdapterTest {
 		complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), inPerson));
 	}
 
+	/** Listing an agent on a rule lists that agent alone: nothing else in the
+	 * account, of any caps, takes its place by making a token that is it or an
+	 * agent it controls, until the owner says so. */
+	@Test void listingAnAgentListsNothingThatCouldMakeAWayToActAsIt(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext inPerson = RequestContext.of(owner);
+		ACell unrestricted = Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED);
+		for (String id : new String[] {"trusted", "steward"}) {
+			complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id, Fields.CONFIG, unrestricted), inPerson));
+		}
+		AString trustedDID = Principals.agentDID(owner, Strings.create("trusted"));
+		AString stewardDID = Principals.agentDID(owner, Strings.create("steward"));
+		RequestContext trusted = engine.context(owner, trustedDID), steward = engine.context(owner, stewardDID);
+		RequestContext ownToken = viaToken(owner, "full", Caps.UNRESTRICTED);
+		ACell listsTrusted = Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
+			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(trustedDID)));
+		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, listsTrusted), inPerson));
+		write(owner, "w/keep");
+		rule(owner, "keep", "w/keep", Capability.CRUD_DELETE, listsTrusted);
+
+		String notDirect = RuleAdapter.NOT_DIRECT.formatted(owner);
+		String notItsOwn = Engine.NOT_ITS_OWN.formatted(trustedDID, trustedDID);
+		AMap<AString, ACell> asTrusted = Maps.of(Fields.NAME, "as-trusted", Fields.ISSUER, trustedDID,
+			"access", Maps.of("mcp", Maps.of("tools", Vectors.of(DELETE, "v/ops/rule/delete"))), Fields.CAPS, Caps.UNRESTRICTED);
+		ACell rotate = Maps.of(Fields.NAME, "as-trusted", Fields.ROTATE, true);
+		complete(run("v/ops/token/create", asTrusted, inPerson));
+		int n = 0;
+		for (RequestContext other : new RequestContext[] {steward, ownToken}) {
+			assertTrue(refused(DELETE, path("w/keep"), other).contains(notDirect));
+			assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), other));
+			assertEquals(notItsOwn, refused("v/ops/token/update", rotate, other), "nor takes a bearer the agent's token has");
+			assertEquals(notItsOwn, refused("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy" + (n++),
+				Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), other));
+			assertEquals(notItsOwn, refused("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "steward", Fields.CONTROLLER, trustedDID), other));
+		}
+
+		// The agent makes and rotates what is itself, and what it was listed for is still its to do
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("own")), trusted));
+		ACell rotated = complete(run("v/ops/token/update", rotate, trusted));
+		RequestContext through = engine.requestContext(owner, engine.tokens().lookup(RT.getIn(rotated, Fields.TOKEN).toString()));
+		assertEquals(trustedDID, through.getAuthorityDID());
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), trusted));
+
+		// Whoever may change the rules could list itself, so it may make such a way too
+		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
+			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(trustedDID, stewardDID)))), inPerson));
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("handed")), steward));
+		assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), ownToken));
+		complete(run(DELETE, path("w/keep"), through));
+	}
+
 	/** An adapter that declares a starting rule another adapter declares already. */
 	static final class Rival extends AAdapter {
 		@Override public String getName() { return "rule-rival"; }

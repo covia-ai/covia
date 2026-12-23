@@ -258,7 +258,8 @@ settings:
   own checks cannot answer differently.
 - **`callers`** lists principals that pass as well, each with whatever acts
   for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
-  say.
+  say. Nothing else in the account makes itself one of them
+  ([Listing an agent](#rules-an-account-starts-with)).
 
 A third, letting anyone through whose exact call the owner has approved, is
 [a design](#asking-the-owner).
@@ -364,11 +365,28 @@ grant that covers the act.
 | `token-bearers` | `token/bearer` at `x/token` | Only the owner in person, which a request through one of their own access tokens is | Built |
 
 A starting rule's name belongs to one adapter: a second adapter that declares
-it is refused at registration. Starting rules and an account's own bind while
-their adapter is installed, running or not, so stopping an adapter lifts no
-guard another relies on. While the `rule` adapter is stopped no rule can be
-changed and its gates cannot run, so a rule that names one refuses all but
-the owner acting directly ([decision 12](#decisions)).
+it is refused at registration. A starting rule binds from its adapter's
+registration until the adapter is removed from the venue, whether the
+adapter is running, stopped, failed or refused its configuration, so
+stopping an adapter lifts no guard another relies on. An account's own rules
+bind while they are stored, read from the venue's state and not through the
+`rule` adapter, so they bind whatever state that adapter is in. While it is
+not running no rule can be changed and its gates cannot run, so a rule that
+names one refuses all but the owner acting directly
+([decision 12](#decisions)).
+
+**Listing an agent lists that agent alone.** A rule that lists an agent lets
+through whatever acts as it: a request through an access token that is the
+agent, and an agent it controls. Making such a way to act as an agent is
+therefore as much as changing the rules that list it, and asks the same
+(`Engine.standInDenial`): the agent itself may, and otherwise only a request
+that may change the account's rules, which to start with is the owner acting
+directly. So an unrestricted agent or access token of the same account does
+not become a listed agent by making a token with that `issuer`, by rotating
+or reading back a token the agent has, or by naming it as an agent's
+`controller`. Whoever may configure a listed agent still chooses what it is
+asked to do: an owner who lists an agent for something that matters keeps
+its configuration to themselves with a rule on the agent.
 
 **Handing over the owner's identity.** A token that acts as the owner is the
 owner in person wherever it is presented, so `token-bearers` is the rule
@@ -378,7 +396,8 @@ owner unless they name it. Listing an agent there is the owner's
 choice to make and is not the recommended one. The alternative is a token
 that acts as an agent of the owner's ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
 `issuer`): it is bounded by that agent's caps, is never the owner in person,
-and passes exactly the rules that list the agent.
+and passes exactly the rules that list the agent. Only that agent, or a
+request that may change the account's rules, makes one (above).
 
 The fixed checks still in code, each to become a starting rule with the same
 effect as today:

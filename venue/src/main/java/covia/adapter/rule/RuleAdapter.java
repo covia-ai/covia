@@ -137,8 +137,12 @@ public class RuleAdapter extends AAdapter {
 	 * ({@link Engine#rulesOf}).
 	 */
 	public AMap<AString, ACell> stored(AString owner) {
-		// Registered but never installed, it holds none
-		return (engine == null) ? Maps.empty() : records().list(owner);
+		return records().list(owner);
+	}
+
+	/** As {@link #stored(AString)}, read from the rule adapter's {@code state} itself, whatever state the adapter is in. */
+	public static AMap<AString, ACell> stored(AdapterState state, AString owner) {
+		return records(state).list(owner);
 	}
 
 	/** The name of the rule on changing an account's rules, which every account starts with. */
