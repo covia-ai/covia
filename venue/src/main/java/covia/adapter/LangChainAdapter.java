@@ -575,6 +575,8 @@ public class LangChainAdapter extends AAdapter {
 				pending.complete(result);
 			} catch (Throwable t) {
 				pending.completeExceptionally(t);
+			} finally {
+				http.close();
 			}
 		});
 		pending.whenComplete((r, e) -> {
@@ -1008,9 +1010,9 @@ public class LangChainAdapter extends AAdapter {
 	 */
 	public static java.util.List<String> ollamaModelCapabilities(Engine engine, RequestContext ctx, String baseUrl,
 			boolean operatorUrl, String model) {
-		try {
+		try (ModelHttpClientBuilder http = new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null).withReadTimeout()) {
 			OllamaModelCard card = OllamaModels.builder()
-				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null).withReadTimeout())
+				.httpClientBuilder(http)
 				.baseUrl(baseUrl)
 				.timeout(Duration.ofSeconds(2))
 				.maxRetries(0)
