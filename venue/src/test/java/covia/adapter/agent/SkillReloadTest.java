@@ -159,9 +159,11 @@ public class SkillReloadTest {
 			assertTrue(text.contains(ALREADY), text);
 		}
 
-		ACell entry() {
+		ACell entry() { return RT.getIn(frame(), Fields.LOADS, ALPHA); }
+
+		ACell frame() {
 			return RT.getIn(engine.getVenueState().users().user(owner.getUserDID()).agent(AGENT)
-				.session((Blob) session).getRecord(), Fields.FRAMES, 0, Fields.LOADS, ALPHA);
+				.session((Blob) session).getRecord(), Fields.FRAMES, 0);
 		}
 	}
 
@@ -303,7 +305,7 @@ public class SkillReloadTest {
 
 	private void aCompactionKeepsOnlyTheLoadsItIsToldTo(String runtime, boolean cached, TestInfo info) {
 		Conversation c = new Conversation(info, runtime + cached, runtime, Maps.of(
-			"modelProfile", Maps.of("cachePrefix", cached), Fields.LOADS, Maps.of("w/pinned", Maps.of("budget", 500))));
+			"modelProfile", Maps.of("options", Maps.of("cachePrefix", cached)), Fields.LOADS, Maps.of("w/pinned", Maps.of("budget", 500))));
 		c.write("w/pinned", "PINNED-NOTE");
 		c.write("w/note", "A-NOTE");
 		c.write(ALPHA, Maps.of("description", "Alpha skill", "content", Maps.of("inline", FIRST),
@@ -312,6 +314,8 @@ public class SkillReloadTest {
 		c.say(LOAD);
 		c.say("call skill_load {\"name\":\"beta\"}");
 		c.say("call context_load {\"path\":\"w/note\"}");
+
+		assertEquals(cached, RT.getIn(c.frame(), GoalTreeContext.K_RENDERED_CONTEXT) != null, "the cache setting applies");
 
 		ACell result = c.compact(keepLoads("w/skills/beta", "w/pinned", "w/never-loaded"));
 		assertEquals(Vectors.of(Strings.create("w/note"), Strings.create(ALPHA)), RT.getIn(result, "droppedLoads"),
