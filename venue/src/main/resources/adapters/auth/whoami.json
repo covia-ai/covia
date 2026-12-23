@@ -26,6 +26,10 @@
         "origin": {
           "type": "string",
           "description": "The DID the request authenticated as where it entered the venue, when it is not the caller: a delegate acting as the caller under admin/sudo, or who called a callable"
+        },
+        "calledThrough": {
+          "type": "array",
+          "description": "The callables' calls the request came through, outermost first: each callable's path and who called it. Absent when it came through none. Within a call, caller is the callable's issuer, not whoever called"
         }
       }
     }

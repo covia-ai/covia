@@ -163,7 +163,9 @@ A record of work is kept in its caller's account, a job in that account's
 beside its caller: the account is the caller's, and the caller's DID names it,
 as an agent's `<ownerDID>:g:<id>` does, so a reader can find the record. This
 is COG-8's `caller`; a record names no `owner`, and none names the request's
-`origin`: the audit log does, where
+`origin`. A job within a callable's call also names each call it came through
+and who made it, as `calledThrough` ([CALLABLES.md](CALLABLES.md#who-called)),
+since its caller is the issuer. The audit log names the `origin`, where
 it is not the `authority`, and so does the route an agent's turn or an
 approval request keeps, whose first record is where the request started
 ([Provenance](#provenance)).

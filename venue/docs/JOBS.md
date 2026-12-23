@@ -353,6 +353,11 @@ observed id does not reveal the next.
   `admin/sudo` delegate left before `admin/sudo` acted as the user names the
   delegate, though it is kept in the user's account. A scoped context needs
   explicit Job authority even for work it created.
+- **`calledThrough`** lists the callables' calls the job was made within,
+  outermost first, each `{callable, caller}`: the callable's path and who
+  called it. The job's own `caller` is then the callable's issuer, so this is
+  what tells such a call from the issuer's own
+  ([CALLABLES.md](CALLABLES.md#who-called)). Absent on every other job.
 - **`op`** is the reference that was invoked, verbatim: `v/ops/json/merge`,
   `o/my-tool`, a DID URL, or a bare hash when the caller pinned a definition
   explicitly (#499). Only an inline definition has no reference, in which
@@ -383,7 +388,7 @@ observed id does not reveal the next.
 ### What an adapter adds
 
 A record may hold more than the fields COG-8 defines and the venue's own that
-the sections here describe (`adapter`, `parent`, `schedule`, `progress`, `history`): an
+the sections here describe (`calledThrough`, `adapter`, `parent`, `schedule`, `progress`, `history`): an
 adapter adds what the callers of its operations are told.
 What it keeps only for itself goes in the job's entry
 ([The venue's job entries](#the-venues-job-entries)). The bundled adapters and
@@ -993,7 +998,7 @@ and `grid_job_result` find, and that outlasts a restart. A call that is
 already recorded is its own job and needs none.
 
 - The mirror looks like the call. Its record copies `op`, `input` (secrets
-  hidden), `name`, `adapter`, `caller`, `parent` and `created`, and is kept
+  hidden), `name`, `adapter`, `caller`, `calledThrough`, `parent` and `created`, and is kept
   in the call's account. Which transient call it stands for is the venue's
   to know, in the mirror's entry
   ([The venue's job entries](#the-venues-job-entries)): the record does not

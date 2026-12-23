@@ -458,6 +458,8 @@ public class Fields {
 	public static final StringShort CALLABLE = Strings.intern("callable");
 	/** On a callable: the operation that decides who may call it, beyond those holding {@code callable/call}. */
 	public static final StringShort GATE = Strings.intern("gate");
+	/** On work done within a callable's call: each call it came through, outermost first, as {@code {callable, caller}}. */
+	public static final StringShort CALLED_THROUGH = Strings.intern("calledThrough");
 	/** On the callers gate: the principals and namespaces it admits. */
 	public static final StringShort CALLERS = Strings.intern("callers");
 

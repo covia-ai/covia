@@ -168,6 +168,29 @@ public class AuditLogTest {
 		assertFalse(events.get(1).containsKey(Audit.K_ORIGIN), "the user in person needs no second name");
 	}
 
+	/** A callable's call acts as its issuer, so its events name the callable and who called it. */
+	@Test
+	public void aCallThroughACallableNamesWhoCalled() {
+		String venue = "audit-callable.example";
+		Audit audit = new Audit(true, venue);
+		Engine engine = TestEngine.ENGINE;
+		AString alice = UCAN.toDIDKey(AKeyPair.generate().getAccountKey()), bob = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		Job made = engine.jobs().invokeOperation("v/ops/callable/create", Maps.of(Fields.NAME, "open",
+			Fields.OPERATION, "v/ops/secret/set", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED), RequestContext.of(alice));
+		made.awaitResult(10_000);
+		RequestContext call = engine.callContext(RequestContext.of(bob),
+			((covia.adapter.callable.CallableAdapter) engine.getAdapter("callable")).callables()
+				.callable(alice, Strings.create("open")).reference());
+
+		audit.event(Audit.SECRET_WRITE, call, Audit.K_NAME, "KEY");
+		audit.event(Audit.SECRET_WRITE, RequestContext.of(alice), Audit.K_NAME, "KEY");
+		List<Map<String, String>> events = events(Audit.LOGGER, venue);
+		assertEquals(alice.toString(), events.get(0).get(Audit.K_DID));
+		assertEquals(Vectors.of(Maps.of(Fields.CALLABLE, alice + "/x/callable/open", Fields.CALLER, bob)),
+			convex.core.util.JSON.parse(events.get(0).get(Audit.K_CALLED_THROUGH)));
+		assertFalse(events.get(1).containsKey(Audit.K_CALLED_THROUGH), "the issuer's own request came through none");
+	}
+
 	@Test
 	public void offByDefaultButEveryRequestGetsAnId() throws Exception {
 		String venue = "audit-off.example";
