@@ -131,6 +131,11 @@ Index<Blob, ACell> userJobs = user.jobs().getAll();
 Adapter-owned state uses `AdapterState`; see
 [`docs/ADAPTERS.md`](docs/ADAPTERS.md#private-state-and-user-managed-storage).
 
+Never wait inside `synchronized` for a lock another thread holds, as
+`engine.flush()` does: on Java 21 to 23 a virtual thread doing so keeps its
+carrier thread, and a few of them stop the venue. Flush after the block, or use
+a `ReentrantLock`.
+
 ### Testing
 
 - A test of components working together, or a long-running or

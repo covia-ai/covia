@@ -59,9 +59,9 @@ final class TestSupport {
     final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
     final int failures;
     FlakyAgents(int failures) { this.failures = failures; }
-    @Override public covia.grid.Job deliverSession(ACell input, RequestContext ctx) {
+    @Override public SessionAdmission admitToSession(ACell input, RequestContext ctx) {
       if (calls.incrementAndGet() <= failures) throw new covia.exception.UnavailableException(FAILURE);
-      return super.deliverSession(input, ctx);
+      return super.admitToSession(input, ctx);
     }
     @Override public java.util.concurrent.CompletableFuture<ACell> wakeAgent(AString owner, AString agent) {
       return java.util.concurrent.CompletableFuture.completedFuture(null);

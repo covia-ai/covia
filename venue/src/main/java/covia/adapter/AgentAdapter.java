@@ -625,14 +625,36 @@ public class AgentAdapter extends AAdapter {
 	 * @throws JobFailedException when the agent refused the message
 	 */
 	public Job deliverSession(ACell input, RequestContext ctx) {
+		return finishDelivery(admitToSession(input, ctx));
+	}
+
+	/**
+	 * A message committed to an agent's session, still to be flushed.
+	 *
+	 * @param job the chat Job, or null when the participant had taken the message already
+	 */
+	public record SessionAdmission(Job job, AString ownerDID, AString agentId) { }
+
+	/**
+	 * The first half of {@link #deliverSession}, for a caller that commits under
+	 * a lock of its own: the transaction alone. {@link #finishDelivery} follows
+	 * once the lock is released, since it waits for a flush ({@link Engine#flush}).
+	 *
+	 * @throws JobFailedException when the agent refused the message
+	 */
+	public SessionAdmission admitToSession(ACell input, RequestContext ctx) {
 		Delivery delivery = new Delivery(java.util.Objects.requireNonNull(ctx.getSessionDelivery()));
 		Job job = engine.jobs().callOperation("v/ops/agent/chat", input, ctx.withSessionDelivery(delivery));
 		if (!delivery.taken && !delivery.duplicate) throw new JobFailedException(job);
-		engine.flush();
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID, Abilities.AGENT_MESSAGE, false);
-		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null) wakeAgent(target.ownerDID(), target.agentId());
-		return delivery.taken ? job : null;
+		return new SessionAdmission(delivery.taken ? job : null, target.ownerDID(), target.agentId());
+	}
+
+	/** The second half of {@link #deliverSession}: flushes, then wakes the agent. Returns the chat Job, or null for a duplicate. */
+	public Job finishDelivery(SessionAdmission admission) {
+		engine.flush();
+		if (engine.getAgent(admission.ownerDID(), admission.agentId()) != null) wakeAgent(admission.ownerDID(), admission.agentId());
+		return admission.job();
 	}
 
 	/**

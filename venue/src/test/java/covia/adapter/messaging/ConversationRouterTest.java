@@ -264,7 +264,7 @@ class ConversationRouterTest {
 			assertNotNull(delivery.get(10,TimeUnit.SECONDS));
 			deletion.get(10,TimeUnit.SECONDS);
 			assertNull(state.read("deleting"));
-			assertThrows(IllegalStateException.class, () -> router.deliver("chat",Strings.create("late"),LISTED,(draft,sid,jid) -> true));
+			assertThrows(covia.exception.UnavailableException.class, () -> router.deliver("chat",Strings.create("late"),LISTED,(draft,sid,jid) -> true));
 			assertNull(state.read("deleting"));
 		} finally { release.countDown(); engine.close(); }
 	}

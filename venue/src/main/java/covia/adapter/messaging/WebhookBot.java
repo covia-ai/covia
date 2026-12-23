@@ -4,7 +4,6 @@ import java.util.Comparator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
-import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +47,8 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 	private final Managed managed;
 	private final covia.venue.AdapterState state;
 	private final WebhookInbox inbox;
+	/** The inbox as this binding writes to it: receipts cannot recreate state after stop/delete. */
+	private final WebhookInbox receipts;
 	private final ConversationRouter router;
 	private final RelayBinding<S> relay;
 	private final String binding;
@@ -74,6 +75,7 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 		String relayRoot = managed == Managed.CONFIG ? "config/" + spec.name() + "/relay/" + identity
 			: adapter.userStatePath(owner, "relay/" + spec.name() + "/" + identity);
 		inbox = new WebhookInbox(adapter.engine, state, inboxRoot);
+		receipts = inbox.guardedBy(this, () -> running && adapter.isActive());
 		router = new ConversationRouter(adapter.engine, spec, adapter.principalOf(spec, managed), new ConversationSessions(state, sessionsRoot + "/" + version,
 			this, () -> running && adapter.isActive()));
 		relay = spec.routesToRelay() ? new RelayBinding<>(this, adapter, relayRoot) : null;
@@ -173,15 +175,8 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 			relay.accept(id, event);
 			return;
 		}
-		AMap<AString, ACell> receipt;
-		// Engine precedes the binding monitor, matching adapter registration. Stop
-		// cannot return while an acceptance is still able to recreate deleted state.
-		synchronized (adapter.engine) {
-			synchronized (this) {
-				if (!running || !adapter.isActive()) throw new UnavailableException(AWebhookMessagingAdapter.UNAVAILABLE);
-				receipt = inbox.accept(id, event.assoc(VERSION, version));
-			}
-		}
+		AMap<AString, ACell> receipt = receipts.accept(id, event.assoc(VERSION, version));
+		if (receipt == null) throw new UnavailableException(AWebhookMessagingAdapter.UNAVAILABLE);
 		queue(receipt);
 	}
 	/**
@@ -192,21 +187,9 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 	public void unsupported(String id, AMap<AString, ACell> event) {
 		if (relay != null && running && adapter.isActive()) relay.accept(id, event.dissoc(MessagingSettings.key("text")));
 	}
-	private boolean claim(String id) {
-		synchronized (adapter.engine) {
-			synchronized (this) { return ready() && inbox.claim(id); }
-		}
-	}
-	private void complete(String id) {
-		synchronized (adapter.engine) {
-			synchronized (this) { if (running) inbox.complete(id); }
-		}
-	}
-	/** Receipt writes cannot recreate state after stop/delete; null once stopped. */
-	private AMap<AString, ACell> guarded(Supplier<AMap<AString, ACell>> write) {
-		synchronized (adapter.engine) {
-			synchronized (this) { return running && adapter.isActive() ? write.get() : null; }
-		}
+	/** Ends a pending or started receipt; null when it had ended already or the bot has stopped. */
+	private AMap<AString, ACell> fail(String id, String reason, String error) {
+		return receipts.fail(id, reason, error, adapter.engine.currentTimestamp().longValue());
 	}
 	private void recoverPending() {
 		try {
@@ -225,21 +208,21 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 		// Reconfiguration cannot execute old accepted work using a different handler
 		// or admission policy. Fail it once; the receipt stays visible for the operator.
 		if (!version.equals(event.get(VERSION))) {
-			if (guarded(() -> inbox.fail(id, RECONFIGURED, null, adapter.engine.currentTimestamp().longValue())) != null) lastError = RECONFIGURED;
+			if (fail(id, RECONFIGURED, null) != null) lastError = RECONFIGURED;
 			return;
 		}
 		// A message accepted without its verified channel (by an earlier version)
 		// cannot say who it comes from. Fail it once, as for a reconfiguration.
 		Channel channel = Channel.fromData(event.get(K_CHANNEL));
 		if (channel == null) {
-			if (guarded(() -> inbox.fail(id, UNVERIFIED, null, adapter.engine.currentTimestamp().longValue())) != null) lastError = UNVERIFIED;
+			if (fail(id, UNVERIFIED, null) != null) lastError = UNVERIFIED;
 			return;
 		}
 		String conversation = MessagingSettings.required(event, "conversation");
 		if (!queued.add(id)) return;
 		boolean localSession = spec.routesToAgent() && router.supportsSessionDelivery(channel);
 		router.enqueue(conversation, () -> {
-			if (!claim(id)) return;
+			if (!ready() || !receipts.claim(id)) return;
 			if (localSession) {
 				String refusal = router.deliveryRefusal(channel);
 				// The check gives only a reason, which may be the sender's or the
@@ -256,7 +239,7 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 			} else reply = router.operationReply(router.runOperation(spec.operation(), input, channel));
 			if (!running || !adapter.isActive()) return;
 			if (reply != null) adapter.sendReply(this, event, reply);
-			complete(id);
+			receipts.complete(id);
 		}).whenComplete((ignored, failure) -> {
 			queued.remove(id);
 			if (failure != null) {
@@ -266,7 +249,7 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 				if (AAdapter.isExpectedFailure(failure)) {
 					log.warn("{} bot '{}': {}: {}", adapter.getName(), spec.name(), PROCESSING_FAILED, cause);
 				}
-				try { if (localSession) guarded(() -> inbox.fail(id, PROCESSING_FAILED, cause, adapter.engine.currentTimestamp().longValue())); }
+				try { if (localSession) fail(id, PROCESSING_FAILED, cause); }
 				catch (RuntimeException writeFailure) { log.warn("Could not record processing failure: {}", writeFailure.toString()); }
 			}
 		});
@@ -321,13 +304,8 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 	/** One atomic handoff: input, session mapping and COMPLETE receipt commit together. */
 	private void deliverSession(String id, AMap<AString, ACell> event, Channel channel, String conversation) {
 		ACell message = agentMessage(event, channel);
-		covia.grid.Job job;
-		synchronized (adapter.engine) {
-			synchronized (this) {
-				if (!ready()) throw new UnavailableException(AWebhookMessagingAdapter.UNAVAILABLE);
-				job = router.deliver(conversation, message, channel, (draft, sid, jid) -> inbox.deliver(draft, id, sid, jid));
-			}
-		}
+		if (!ready()) throw new UnavailableException(AWebhookMessagingAdapter.UNAVAILABLE);
+		covia.grid.Job job = router.deliver(conversation, message, channel, (draft, sid, jid) -> inbox.deliver(draft, id, sid, jid));
 		ConversationRouter.onResponse(job, response -> {
 			String reply = ConversationRouter.responseText(response);
 			if (running && adapter.isActive() && reply != null) adapter.sendReply(this, event, reply);

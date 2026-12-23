@@ -143,9 +143,10 @@ background retry is started and already committed input is not rolled back.
 `ConversationRouter.onResponse` observes replies
 on the shared virtual executor, handles failed Jobs and skips duplicate deliveries.
 Adapter writes use `AdapterState.inVenue(draft)`, preserving the original account
-generation even across deletion and recreation. The router holds the binding
-lifecycle lock through admission, so stopped/deleted
-bindings cannot recreate private session mappings after cleanup.
+generation even across deletion and recreation. The router holds the engine's
+monitor and the binding lifecycle lock through admission, so stopped/deleted
+bindings cannot recreate private session mappings after cleanup, and releases
+both before the flush. Call `deliver` without holding either.
 
 Telegram, Slack and WhatsApp use this contract for local agent receipts. Discord
 uses the same admission/reply separation and atomic session mapping, but its Gateway
@@ -1089,6 +1090,12 @@ access tokens, signing secrets or credential-bearing HTTP headers.
    flush must not proceed to effects.
 4. After processing and any required reply, `complete(id)` flushes COMPLETE.
    Duplicate callbacks must not resubmit the Job or send another reply.
+
+A binding whose state is deleted when it stops writes through
+`inbox.guardedBy(lock, open)`: `open` is asked holding `lock`, and once it says
+no, nothing is written, `accept` and `fail` return null and `claim` returns
+false. Take no lock of your own around these calls: each waits for a flush,
+which must not happen inside `synchronized` (`Engine.flush`).
 
 Local agent intake also claims before preprocessing, then uses `deliver` to
 complete the receipt in the same venue transaction as session input, mapping
