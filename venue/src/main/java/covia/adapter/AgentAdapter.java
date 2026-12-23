@@ -166,6 +166,8 @@ public class AgentAdapter extends AAdapter {
 		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
+	/** Why {@code agent:compactSession} refuses a {@code keepLoads}; what it was given goes in. */
+	public static final String COMPACT_KEEP_LOADS_INVALID = "keepLoads must be an array of load keys, each a string; got %s";
 	/** Why a task failed after a cycle that neither resolved it nor left anything to resume it. */
 	public static final String TASK_YIELDED_IDLE = "The agent ended its turn with no reply, without completing, "
 		+ "failing or parking the task, and nothing it waits on (a person's answer, a running call or a wake time) "
@@ -253,6 +255,8 @@ public class AgentAdapter extends AAdapter {
 	private static final AString K_COUNT            = Strings.intern("count");
 	private static final AString K_TURN_COUNT       = Strings.intern("turnCount");
 	private static final AString K_KEEP             = Strings.intern("keep");
+	private static final AString K_KEEP_LOADS       = Strings.intern("keepLoads");
+	private static final AString K_DROPPED_LOADS    = Strings.intern("droppedLoads");
 	private static final AString K_KEPT_EXCHANGES   = Strings.intern("keptExchanges");
 	private static final AString K_MAX_TURNS        = Strings.intern("maxTurns");
 	private static final AString K_MAX_CHARS        = Strings.intern("maxChars");
@@ -3736,6 +3740,7 @@ public class AgentAdapter extends AAdapter {
 			job.fail(COMPACT_KEEP_INVALID.formatted("keep", configValueType(keepGiven)));
 			return;
 		}
+		java.util.Set<AString> keepLoads = keepLoads(RT.getIn(input, K_KEEP_LOADS));
 
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
@@ -3759,7 +3764,7 @@ public class AgentAdapter extends AAdapter {
 			if (frames.isEmpty()) return frames;
 			AMap<AString, ACell> root = RT.ensureMap(frames.get(0));
 			GoalTreeContext.Compaction compaction = GoalTreeContext.compact(
-				root, summary.toString(), provenance, keep);
+				root, summary.toString(), provenance, keep, keepLoads);
 			done.set(compaction);
 			total.set(GoalTreeContext.countTurns(compaction.frame()));
 			return compaction.applied() ? frames.assoc(0, compaction.frame()) : frames;
@@ -3776,13 +3781,34 @@ public class AgentAdapter extends AAdapter {
 		GoalTreeContext.Compaction compaction = done.get();
 		long replaced = (compaction != null) ? compaction.replaced() : 0;
 		long kept = (compaction != null) ? compaction.kept() : 0;
-		job.setStatus(Status.STARTED);
-		job.completeWith(identify(target, Maps.of(
+		AMap<AString, ACell> result = Maps.of(
 			Fields.SESSION_ID, sid,
 			Strings.intern("compacted"), CVMBool.create(replaced > 0),
 			Strings.intern("archivedTurns"), CVMLong.create(replaced),
 			K_KEPT_EXCHANGES, CVMLong.create(kept),
-			K_TURN_COUNT, CVMLong.create(total.get()))));
+			K_TURN_COUNT, CVMLong.create(total.get()));
+		if (keepLoads != null) {
+			result = result.assoc(K_DROPPED_LOADS, (compaction != null) ? compaction.dropped() : Vectors.empty());
+		}
+		job.setStatus(Status.STARTED);
+		job.completeWith(identify(target, result));
+	}
+
+	/** The load keys a compaction's {@code keepLoads} names, or null when it was not given and every load stays. */
+	private static java.util.Set<AString> keepLoads(ACell given) {
+		if (given == null) return null;
+		if (!(given instanceof AVector<?> keys)) {
+			throw new InvalidInputException(COMPACT_KEEP_LOADS_INVALID.formatted(configValueType(given)));
+		}
+		java.util.Set<AString> keep = new java.util.HashSet<>();
+		for (ACell key : keys) {
+			if (!(key instanceof AString loadKey)) {
+				throw new InvalidInputException(COMPACT_KEEP_LOADS_INVALID.formatted(
+					"an array holding a " + configValueType(key)));
+			}
+			keep.add(loadKey);
+		}
+		return keep;
 	}
 
 	/** Explicit owner-side provider-prefix rebuild for one idle session. The

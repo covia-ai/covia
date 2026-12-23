@@ -24,6 +24,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
 - `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).
+- `agent:compactSession` takes `keepLoads`, the keys of the agent's own loads (skills, data, tools) to keep: the others are dropped with the compacted conversation and listed in `droppedLoads`. Without it every load stays, as before.
 - A job started by a scheduled event names it in `schedule`, the event's `id` (#701).
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).

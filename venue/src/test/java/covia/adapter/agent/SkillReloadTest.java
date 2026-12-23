@@ -36,6 +36,8 @@ import covia.venue.TestEngine;
 /**
  * A model is sent a skill once: a {@code skill_load} appends it only when the model
  * does not have it as it now reads, however it came to be loaded (SKILLS.md §5.3).
+ * A compaction that drops loads takes them from the model (AGENT_CONTEXT.md §5.6),
+ * so loading one again sends it whole.
  *
  * <p>Each test counts the copies in what the stand-in model was last sent.</p>
  */
@@ -127,10 +129,16 @@ public class SkillReloadTest {
 			session = RT.getIn(run("v/ops/agent/chat", input), Fields.SESSION_ID);
 		}
 
-		void compact() {
-			run("v/ops/agent/compact-session", Maps.of(Fields.AGENT_ID, AGENT, Fields.SESSION_ID, session,
-				"summary", "The skill was loaded.", "keep", 0));
+		void compact() { compact(Maps.empty()); }
+
+		/** Compacts the whole conversation, with {@code extra} inputs, and gives the result. */
+		ACell compact(AMap<AString, ACell> extra) {
+			AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, AGENT, Fields.SESSION_ID, session,
+				"summary", "The skill was loaded.", "keep", 0);
+			return run("v/ops/agent/compact-session", input.merge(extra));
 		}
+
+		AVector<ACell> last() { return sent().get(sent().size() - 1); }
 
 		List<AVector<ACell>> sent() { return MODEL.sent.get(owner.getUserDID()); }
 
@@ -151,9 +159,11 @@ public class SkillReloadTest {
 			assertTrue(text.contains(ALREADY), text);
 		}
 
-		ACell entry() {
+		ACell entry() { return RT.getIn(frame(), Fields.LOADS, ALPHA); }
+
+		ACell frame() {
 			return RT.getIn(engine.getVenueState().users().user(owner.getUserDID()).agent(AGENT)
-				.session((Blob) session).getRecord(), Fields.FRAMES, 0, Fields.LOADS, ALPHA);
+				.session((Blob) session).getRecord(), Fields.FRAMES, 0);
 		}
 	}
 
@@ -275,6 +285,89 @@ public class SkillReloadTest {
 		c.write("w/skills/beta", Maps.of("description", "Alpha skill", "content", Maps.of("inline", FIRST)));
 		c.say(LOAD);
 		c.say("call skill_load {\"name\":\"beta\"}");
+		c.assertCopies(1, 0);
+	}
+
+	private static AMap<AString, ACell> keepLoads(String... keys) {
+		AVector<ACell> kept = Vectors.empty();
+		for (String key : keys) kept = kept.conj(Strings.create(key));
+		return Maps.of("keepLoads", kept);
+	}
+
+	@Test
+	public void aCompactionKeepsOnlyTheLoadsItIsToldTo(TestInfo info) {
+		for (String runtime : RUNTIMES) {
+			for (boolean cached : new boolean[] {true, false}) {
+				aCompactionKeepsOnlyTheLoadsItIsToldTo(runtime, cached, info);
+			}
+		}
+	}
+
+	private void aCompactionKeepsOnlyTheLoadsItIsToldTo(String runtime, boolean cached, TestInfo info) {
+		Conversation c = new Conversation(info, runtime + cached, runtime, Maps.of(
+			"modelProfile", Maps.of("options", Maps.of("cachePrefix", cached)), Fields.LOADS, Maps.of("w/pinned", Maps.of("budget", 500))));
+		c.write("w/pinned", "PINNED-NOTE");
+		c.write("w/note", "A-NOTE");
+		c.write(ALPHA, Maps.of("description", "Alpha skill", "content", Maps.of("inline", FIRST),
+			"skill", Maps.of("tools", Vectors.of(Strings.create("v/ops/covia/read")))));
+		c.write("w/skills/beta", Maps.of("description", "Beta skill", "content", Maps.of("inline", "BETA-TEXT")));
+		c.say(LOAD);
+		c.say("call skill_load {\"name\":\"beta\"}");
+		c.say("call context_load {\"path\":\"w/note\"}");
+
+		assertEquals(cached, RT.getIn(c.frame(), GoalTreeContext.K_RENDERED_CONTEXT) != null, "the cache setting applies");
+
+		ACell result = c.compact(keepLoads("w/skills/beta", "w/pinned", "w/never-loaded"));
+		assertEquals(Vectors.of(Strings.create("w/note"), Strings.create(ALPHA)), RT.getIn(result, "droppedLoads"),
+			"by key, as the held clock gives all the loads one time");
+		c.say("call covia_read {\"path\":\"w/note\"}");
+		c.assertCopies(0, 0);
+		assertEquals(1, copies(c.last(), "BETA-TEXT"), () -> "the skill kept, in " + c.last());
+		assertEquals(1, copies(c.last(), "PINNED-NOTE"), () -> "the pinned data, in " + c.last());
+		assertEquals(0, copies(c.last(), "A-NOTE"), () -> "neither the data nor the dropped skill's tool, in " + c.last());
+
+		c.say(LOAD);
+		c.assertCopies(1, 0);
+		assertEquals(0, copies(c.last(), ALREADY), "a dropped skill is not loaded already");
+		c.say("call covia_read {\"path\":\"w/note\"}");
+		assertEquals(1, copies(c.last(), "A-NOTE"), () -> "the skill's tool is back, in " + c.last());
+
+		assertEquals(Vectors.of(Strings.create(ALPHA), Strings.create("w/skills/beta")),
+			RT.getIn(c.compact(keepLoads()), "droppedLoads"), "an empty list keeps none");
+		c.say("hello");
+		c.assertCopies(0, 0);
+		assertEquals(0, copies(c.last(), "BETA-TEXT"));
+		assertEquals(1, copies(c.last(), "PINNED-NOTE"), "the config's load stays");
+	}
+
+	@Test
+	public void aCompactionDropsNoLoadUnlessItIsToldTo(TestInfo info) {
+		Conversation c = new Conversation(info, "llmagent", Maps.empty());
+		c.say(LOAD);
+		ACell before = c.entry();
+		ACell nothing = c.compact(keepLoads().assoc(Strings.create("keep"), CVMLong.create(5)));
+		assertEquals(CVMBool.FALSE, RT.getIn(nothing, "compacted"));
+		assertEquals(Vectors.empty(), RT.getIn(nothing, "droppedLoads"), "nothing was compacted");
+		assertEquals(before, c.entry());
+
+		for (ACell invalid : new ACell[] { Strings.create(ALPHA), Vectors.of(CVMLong.ONE) }) {
+			assertThrows(Exception.class, () -> c.compact(Maps.of("keepLoads", invalid)));
+		}
+		assertEquals(before, c.entry(), "a refused compaction changes nothing");
+
+		assertNull(RT.getIn(c.compact(Maps.empty()), "droppedLoads"));
+		c.say("hello");
+		c.assertCopies(1, 0);
+	}
+
+	/** Data given when the session was created is pinned as the config's is. */
+	@Test
+	public void aCompactionKeepsWhatTheSessionWasCreatedWith(TestInfo info) {
+		Conversation c = new Conversation(info, "goaltree", Maps.empty());
+		c.session = RT.getIn(c.run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, AGENT, Fields.MESSAGE, "hello",
+			Fields.LOADS, Maps.of(ALPHA, Maps.of("skill", CVMBool.TRUE)))), Fields.SESSION_ID);
+		assertEquals(Vectors.empty(), RT.getIn(c.compact(keepLoads()), "droppedLoads"));
+		c.say("hello again");
 		c.assertCopies(1, 0);
 	}
 
