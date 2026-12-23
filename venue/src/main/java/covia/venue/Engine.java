@@ -4671,11 +4671,28 @@ public class Engine {
 	 * considered. False when {@code resource} is not an agent record here.
 	 */
 	private boolean acceptsAdmit(RequestContext ctx, AString resource) {
-		if (ctx == null || ctx.getAuthorityDID() == null || resource == null) return false;
+		if (ctx == null || ctx.getAuthorityDID() == null) return false;
+		Accepts accepts = acceptsAt(resource);
+		return accepts != null && sessionCaller(ctx).admittedBy(accepts.policy());
+	}
+
+	/** The admission policy in force somewhere: an agent's {@code accepts}, or a session's own; null for none stated. */
+	private record Accepts(ACell policy) {}
+
+	/**
+	 * The admission policy for talking at {@code resource}, an agent record
+	 * {@code <owner>/g/<id>} or one of its sessions, whose own
+	 * {@code accepts}, when it has one, stands for the agent's. Null when
+	 * {@code resource} is neither here. Admission ({@link #acceptsAdmit}) and
+	 * the rule an {@code "owner"} policy is ({@link #admissionRule}) both read
+	 * it, so they never disagree on which policy governs a resource.
+	 */
+	private Accepts acceptsAt(AString resource) {
+		if (resource == null) return null;
 		AString owner = ownerOf(resource);
-		if (owner == null) return false;
+		if (owner == null) return null;
 		String rest = resource.toString().substring(owner.toString().length());
-		if (!rest.startsWith("/g/")) return false;
+		if (!rest.startsWith("/g/")) return null;
 		String agentId = rest.substring(3);
 		String sessionHex = null;
 		int slash = agentId.indexOf('/');
@@ -4684,21 +4701,37 @@ public class Engine {
 			// own accepts, when it has one, stands for the agent's.
 			String tail = agentId.substring(slash);
 			agentId = agentId.substring(0, slash);
-			if (!tail.startsWith(SESSIONS_SEGMENT)) return false;
+			if (!tail.startsWith(SESSIONS_SEGMENT)) return null;
 			sessionHex = tail.substring(SESSIONS_SEGMENT.length());
-			if (sessionHex.isEmpty() || sessionHex.indexOf('/') >= 0) return false;
+			if (sessionHex.isEmpty() || sessionHex.indexOf('/') >= 0) return null;
 		}
-		if (agentId.isEmpty()) return false;
+		if (agentId.isEmpty()) return null;
 		User user = venueState.users().user(owner);
 		Agent agent = (user != null) ? user.agent(agentId) : null;
-		if (agent == null) return false;
-		ACell policy = Admission.policy(agent.getConfig());
+		if (agent == null) return null;
+		AMap<AString, ACell> own = null;
 		if (sessionHex != null) {
 			Blob sid = covia.grid.HexId.parse(Strings.create(sessionHex));
-			AMap<AString, ACell> own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
-			if (own != null && own.containsKey(Fields.ACCEPTS)) policy = own.get(Fields.ACCEPTS);
+			own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
 		}
-		return sessionCaller(ctx).admittedBy(policy);
+		return new Accepts(Admission.policy(agent.getConfig(), own));
+	}
+
+	/**
+	 * The rule an {@code accepts} of {@link Admission#OWNER} is on talking at
+	 * {@code named} (RULES.md, "An agent's accepts"): the owner gate, with
+	 * nothing listed, on that agent or session for {@code ability}. Null
+	 * for any other policy, resource or ability. The policy is the owner's
+	 * own statement in the agent's config, so the rules check
+	 * ({@link #ruleDenial}) asks it beside the rules the owner has stored,
+	 * and it binds whoever they bind: the owner's agents and whoever holds a
+	 * grant included.
+	 */
+	private ACell admissionRule(AString named, AString ability) {
+		if (!isTalkAbility(ability)) return null;
+		Accepts accepts = acceptsAt(named);
+		if (accepts == null || !Admission.OWNER.equals(accepts.policy())) return null;
+		return Capability.create(named, ability).assoc(Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE));
 	}
 
 	/** The path segment under an agent record that names one of its sessions. */
@@ -5852,11 +5885,12 @@ public class Engine {
 	 */
 	public String ruleDenial(RequestContext ctx, AString resource, AString ability, AString destination) {
 		if (ctx == null || resource == null || ability == null) return null;
-		if (!(getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter)) return null;
 		AString named = ruleResource(resource, ctx.getUserDID());
 		AString owner = ownerOf(named);
 		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
-		AVector<ACell> rules = adapter.rules(owner);
+		AVector<ACell> rules = (getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter) ? adapter.rules(owner) : Vectors.empty();
+		ACell admission = admissionRule(named, ability);
+		if (admission != null) rules = rules.conj(admission);
 		if (rules.isEmpty()) return null;
 		CapabilityGate gate = ctx.gatesPending() ? (gateOp, args, use) -> null
 			: ctx.isGateEvaluation() ? null
@@ -5896,6 +5930,19 @@ public class Engine {
 		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
 			&& inPersonDenial(ctx) == null && !ctx.isNarrowed() && ctx.getCaps() == null
 			&& Provenance.isUncarried(ctx.getRoute());
+	}
+
+	/**
+	 * Whether {@code ctx} may set, change or lift a rule of {@code owner}'s:
+	 * it is that owner present in person ({@link #inPersonDenial}), carried
+	 * by no access token. So no agent, delegate or token of the owner's lifts
+	 * what binds it, and the owner always can (RULES.md). The stored rules
+	 * ask this, and so does a change that would lift what an agent's config
+	 * states as a rule ({@link Admission#opens}).
+	 */
+	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
+			&& inPersonDenial(ctx) == null && ctx.getTokens().isEmpty();
 	}
 
 	/**

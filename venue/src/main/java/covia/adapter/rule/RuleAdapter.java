@@ -44,6 +44,9 @@ public class RuleAdapter extends AAdapter {
 	/** The adapter's name. */
 	public static final String NAME = "rule";
 
+	/** The owner gate (RULES.md, Standard gates), as a rule or capability names it. */
+	public static final AString OWNER_GATE = Strings.intern("v/ops/rule/gates/owner");
+
 	public static final String NAME_INVALID = "name is required and must match [a-z0-9-]{1,64}";
 	public static final String RULE_NOT_FOUND = "No rule named %s";
 	public static final String RULE_EXISTS = "A rule named %s already exists: update or delete it";
@@ -215,13 +218,14 @@ public class RuleAdapter extends AAdapter {
 	/**
 	 * Requires that {@code ctx} may set the rule {@code name}: it holds
 	 * {@code rule/manage} on it and is the rules' owner present in person,
-	 * carried by no access token, so that nothing a rule binds can lift it.
-	 * The owner acting directly is bound by none of their rules
-	 * ({@link Engine#actsDirectlyAs}), so can always read and remove one.
+	 * carried by no access token ({@link Engine#mayChangeRulesOf}), so that
+	 * nothing a rule binds can lift it. The owner acting directly is bound by
+	 * none of their rules ({@link Engine#actsDirectlyAs}), so can always read
+	 * and remove one.
 	 */
 	private void requireManage(RequestContext ctx, AString name) {
 		engine.requireAuthority(ctx, resource(name), Abilities.RULE_MANAGE);
-		if (engine.inPersonDenial(ctx) != null || !ctx.getTokens().isEmpty()) throw new AuthException(NOT_PRESENT);
+		if (!engine.mayChangeRulesOf(ctx, owner(ctx))) throw new AuthException(NOT_PRESENT);
 	}
 
 	// ========== Standard gates ==========

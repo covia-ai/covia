@@ -1,6 +1,6 @@
 {
 	"name": "Update Agent Session",
-	"description": "Changes one session's own settings, which apply in that session in place of the agent's config. set gives settings that each replace the session's value; remove names settings to clear, so the agent's applies again; settings named in neither are kept. accepts says who may talk to the agent in this session and add to it, in the grammar of the agent's config.accepts (\"owner\", \"venue\", \"anyone\" or an array of principal DIDs); without it, the agent's accepts admits callers and only the session's parties may add to it. Needs what changing the agent's config needs: agent/write on the agent and its controller's authority.",
+	"description": "Changes one session's own settings, which apply in that session in place of the agent's config. set gives settings that each replace the session's value; remove names settings to clear, so the agent's applies again; settings named in neither are kept. accepts says who may talk to the agent in this session and add to it, in the grammar of the agent's config.accepts (\"owner\" for the agent's owner alone, \"venue\", \"anyone\" or an array of principal DIDs); without it, the agent's accepts admits callers and only the session's parties may add to it. Needs what changing the agent's config needs: agent/write on the agent and its controller's authority.",
 	"dateCreated": "2026-12-17T00:00:00Z",
 	"operation": {
 		"adapter": "agent:updateSession",

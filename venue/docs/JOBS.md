@@ -166,6 +166,9 @@ use a separate read if authorized. A2A methods that return a full Task need to b
 able to read it in addition to their action right. Task-specific agent cancellation
 and continuation also check `job/manage` and `job/message` respectively; agent
 administration and an adapter's internal execution remain separate operations.
+A message to a Job an agent serves is a message to that agent, so it must
+also satisfy the rules on `agent/message` for the agent
+([RULES.md](RULES.md#an-agents-accepts)).
 
 ### Remote authority and host binding
 

@@ -262,7 +262,7 @@ class InPersonTest {
 	@Test void anAgentCallingItsOwnersCallableIsNotTheOwnerInPerson() {
 		AString alice = Keyed.generate().did();
 		RequestContext own = RequestContext.of(alice);
-		RequestContext step = helperStep(alice, own);
+		RequestContext step = helperStep(own);
 		callable(own, "answer", "v/ops/hitl/respond");
 		Job asked = ask(alice);
 		try {
@@ -280,7 +280,7 @@ class InPersonTest {
 	@Test void aCallAnAgentStartedIsNotInPersonHoweverManyCallablesItPasses() {
 		AString alice = Keyed.generate().did();
 		RequestContext own = RequestContext.of(alice);
-		RequestContext step = helperStep(alice, own);
+		RequestContext step = helperStep(own);
 		callable(own, "answer", "v/ops/hitl/respond");
 		callable(own, "relay", "v/ops/callable/call");
 		Job asked = ask(alice);
@@ -300,8 +300,8 @@ class InPersonTest {
 		}
 	}
 
-	/** A step of {@code owner}'s new agent "helper", driven by {@code own}. */
-	private static RequestContext helperStep(AString owner, RequestContext own) {
+	/** A step of a new agent "helper" of {@code own}'s user, driven by {@code own}. */
+	private static RequestContext helperStep(RequestContext own) {
 		Job made = await(engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper",
 			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED)), own));
 		assertEquals(Status.COMPLETE, made.getStatus(), made::getErrorMessage);

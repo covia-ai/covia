@@ -509,17 +509,32 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * What a session is created with, given only when it is created: the root
 	 * frame's declared loads and the session's own settings
 	 * ({@link Session#SETTINGS}), either of which may be null. Settings come
-	 * with {@code authorise}, which refuses, by throwing, a caller without
-	 * authority over the agent's controller as the record holds it when the
-	 * session is created.
+	 * with {@code authorise}, which refuses, by throwing, a caller that may
+	 * not give them, judged on the record as it stands when the session is
+	 * created ({@link SettingsCheck}).
 	 */
-	public record Mint(AMap<AString, ACell> loads, AMap<AString, ACell> settings,
-			java.util.function.Consumer<AString> authorise) {
+	public record Mint(AMap<AString, ACell> loads, AMap<AString, ACell> settings, SettingsCheck authorise) {
 		/** Nothing to create a session with. */
 		public static final Mint NONE = new Mint(null, null, null);
 
 		/** Whether there is anything here, which only a new session can take. */
 		public boolean given() { return loads != null || settings != null; }
+	}
+
+	/**
+	 * Refuses, by throwing, a change of a session's own settings its caller
+	 * may not make. It is asked inside the change, on the record as it then
+	 * stands, so neither a change of controller nor one of who may talk is
+	 * bypassed.
+	 */
+	@FunctionalInterface
+	public interface SettingsCheck {
+		/**
+		 * @param controller the agent's controller
+		 * @param before     the admission policy in force in the session ({@link Admission#policy(AMap, AMap)}); for a new session, the agent's
+		 * @param after      the policy in force there once the settings are as given
+		 */
+		void check(AString controller, ACell before, ACell after);
 	}
 
 	/**
@@ -563,14 +578,15 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * holds it then, so a change of controller is never bypassed. The check
 	 * comes first, so a caller it refuses learns nothing of the session.
 	 *
-	 * @param check refuses, by throwing, a caller without authority over the agent's controller
+	 * @param check refuses, by throwing, a caller that may not make the change
 	 * @return the session's settings after the change, empty when it has none; null when the agent or session does not exist
 	 */
-	public AMap<AString, ACell> updateSessionSettings(Blob sid, java.util.function.Consumer<AString> check,
-			SettingsChange change) {
+	public AMap<AString, ACell> updateSessionSettings(Blob sid, SettingsCheck check, SettingsChange change) {
 		return Records.ifPresent(this, () -> transact(draft -> {
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return null;
-			check.accept(draft.getController());
+			AMap<AString, ACell> own = Session.config(draft.sessions().get(sid));
+			check.check(draft.getController(), Admission.policy(draft.getConfig(), own),
+				Admission.policy(draft.getConfig(), change.applyTo(own)));
 			if (draft.sessions().get(sid) == null) return null;
 			return draft.session(sid).updateConfig(change);
 		}), null);
@@ -592,7 +608,10 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 			if (raw != null && given.given()) return SessionIntake.MINT_ON_EXISTING;
 			if (raw == null) {
 				if (!create) return SessionIntake.MISSING;
-				if (given.settings() != null) given.authorise().accept(draft.getController());
+				if (given.settings() != null) {
+					given.authorise().check(draft.getController(), Admission.policy(draft.getConfig()),
+						Admission.policy(draft.getConfig(), given.settings()));
+				}
 				sessions.create(sid, caller, given.loads(), given.settings());
 				raw = sessions.get(sid);
 			}

@@ -141,6 +141,10 @@ same bound holds for `"anyone"` and for every gate, checked before the gate
 runs, since what a gate admits on is its own. The venue's public principal has
 no caps, so nothing narrows what `"anyone"` admits it to.
 
+An `accepts` of `"owner"` admits nobody and is also a rule: only the owner in
+person talks to that agent, whatever else would let a request in
+([RULES.md](RULES.md#an-agents-accepts)).
+
 ## State within one interaction
 
 State that lives only within one interaction, such as a live dictation, belongs

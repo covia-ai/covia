@@ -1827,6 +1827,8 @@ public class JobManager {
 		if (data == null) throw jobNotFound(jobID);
 		Job job = liveJob(jobID);
 		if (job == null) throw notLive(jobID, data);
+		AAdapter adapter = resolveJobAdapter(job);
+		if (adapter != null) adapter.requireMayMessage(job, ctx);
 		deliverMessage(job, message, ctx.getAuthorityDID());
 	}
 

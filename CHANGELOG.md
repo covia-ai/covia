@@ -52,6 +52,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Changed
 
 - An agent's `llmTimeoutMs` counts how long the model has been silent, not the whole call, and defaults to 5 minutes instead of 2. A model operation called without an agent has no time limit (#651).
+- **Breaking:** an agent's or session's `accepts: "owner"` means the owner alone: the owner's other agents, callables and holders of a grant are refused, where before it was the same as stating none. Only the owner present in person replaces or clears it, on the agent, in a session or on a fork. An agent that states no `accepts` is unchanged (`venue/docs/RULES.md`).
+- `job:message` to an agent's job asks the rules on `agent/message` for that agent, as a message to the agent does.
 - **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
 - Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).

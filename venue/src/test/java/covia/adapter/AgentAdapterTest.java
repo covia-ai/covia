@@ -393,6 +393,129 @@ public class AgentAdapterTest {
 	}
 
 	/**
+	 * An accepts of "owner" closes an agent, or one session, to all but its
+	 * owner: the owner's other agents are refused there, and where a session
+	 * says otherwise the session's own accepts governs it.
+	 */
+	@Test
+	public void testOwnerAcceptsIsTheOwnerAloneInAnAgentOrASession() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "only-me", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "any-of-mine", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "only-me-helper",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("only-me-helper")));
+		String notTheOwner = covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID);
+
+		Blob mine = sessionStartedBy(alice, closed);
+		assertEquals(Status.COMPLETE, inSession("request", alice, closed, mine).getStatus(), "the owner talks to it as before");
+		assertEquals(Status.COMPLETE, inSession("message", alice, closed, mine).getStatus());
+		Job asked = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, closed, Fields.INPUT, Maps.of("ask", "new")), helper);
+		assertThrows(covia.exception.JobFailedException.class, () -> asked.awaitResult(5000));
+		assertTrue(asked.getErrorMessage().contains(notTheOwner), asked::getErrorMessage);
+		assertEquals(Status.FAILED, inSession("message", helper, closed, mine).getStatus(), "nor in a session of the owner's");
+
+		// A session's own accepts governs that session, wider or narrower.
+		assertEquals(Status.COMPLETE, updateSession(alice, closed, mine,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(ALICE_DID)))).getStatus());
+		assertEquals(Status.COMPLETE, inSession("request", helper, closed, mine).getStatus(),
+			"the owner opened this session to what acts for them");
+		Blob shared = sessionStartedBy(helper, open);
+		assertEquals(Status.COMPLETE, inSession("request", helper, open, shared).getStatus());
+		assertEquals(Status.COMPLETE, updateSession(alice, open, shared,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus());
+		Job shut = inSession("request", helper, open, shared);
+		assertEquals(Status.FAILED, shut.getStatus(), "the owner closed this session to all but themselves");
+		assertTrue(shut.getErrorMessage().contains(notTheOwner), shut::getErrorMessage);
+		assertEquals(Status.COMPLETE, inSession("request", alice, open, shared).getStatus());
+		assertNotNull(sessionStartedBy(helper, open), "the agent's other sessions are as they were");
+	}
+
+	/**
+	 * An accepts of "owner" is a rule, and nothing a rule binds lifts it: an
+	 * agent that may reconfigure a closed agent may not open it, by an
+	 * update, a session's settings or a fork, and a message to one of its
+	 * jobs asks the same rule. The owner in person opens it.
+	 */
+	@Test
+	public void testOnlyTheOwnerOpensWhatOwnerAcceptsClosed() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "closed-to-open", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "open-with-closed-session", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "would-open",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("would-open")));
+		String onlyOwner = Admission.ONLY_OWNER_OPENS.formatted(ALICE_DID);
+		ACell mine = Vectors.of(ALICE_DID);
+
+		// The agent's own accepts: replaced, or cleared
+		for (ACell accepts : new ACell[] {mine, Admission.ANYONE, null}) {
+			Job opened = update(helper, closed, Maps.of(Fields.ACCEPTS, accepts));
+			assertEquals(Status.FAILED, opened.getStatus(), "accepts " + accepts);
+			assertEquals(onlyOwner, opened.getErrorMessage());
+		}
+		assertEquals(Status.COMPLETE, update(helper, closed, Maps.of("acceptTasks", true)).getStatus(),
+			"it may still reconfigure the agent otherwise");
+		assertEquals(Status.COMPLETE, update(helper, closed, Maps.of(Fields.ACCEPTS, Admission.OWNER)).getStatus());
+
+		// A session's own accepts, wider than the closed agent's or cleared from a closed session
+		Blob session = sessionStartedBy(alice, closed);
+		Job widened = updateSession(helper, closed, session, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, mine)));
+		assertEquals(Status.FAILED, widened.getStatus());
+		assertEquals(onlyOwner, widened.getErrorMessage());
+		Blob shut = sessionStartedBy(alice, open);
+		assertEquals(Status.COMPLETE, updateSession(helper, open, shut,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus(), "closing is no opening");
+		Job cleared = updateSession(helper, open, shut, Maps.of(Fields.REMOVE, Vectors.of(Fields.ACCEPTS)));
+		assertEquals(Status.FAILED, cleared.getStatus());
+		assertEquals(onlyOwner, cleared.getErrorMessage());
+
+		// A fork that says otherwise; one that says nothing stays closed
+		Job forked = engine.jobs().invokeOperation("v/ops/agent/fork", Maps.of("sourceId", "closed-to-open",
+			Fields.AGENT_ID, "closed-fork-opened", Fields.CONFIG, Maps.of(Fields.ACCEPTS, mine)), helper);
+		assertEquals(onlyOwner, assertThrows(JobFailedException.class, () -> forked.awaitResult(5000)).getMessage());
+		ACell copy = engine.jobs().invokeOperation("v/ops/agent/fork", Maps.of("sourceId", "closed-to-open",
+			Fields.AGENT_ID, "closed-fork"), helper).awaitResult(5000);
+		assertEquals(Status.FAILED, engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
+			Fields.AGENT_ID, RT.getIn(copy, Fields.ADDRESS), Fields.INPUT, Maps.of("ask", "copy")), helper).getStatus(),
+			"the copy is as closed as its source");
+
+		// The owner in person opens it
+		assertEquals(Status.COMPLETE, update(alice, closed, Maps.of(Fields.ACCEPTS, mine)).getStatus());
+		assertNotNull(sessionStartedBy(helper, closed));
+	}
+
+	/** A message to a job of a closed agent is a message to that agent. */
+	@Test
+	public void testAJobMessageAsksTheRulesOnTalkingToItsAgent() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "closed-waiting", Fields.CONFIG,
+			Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true, Fields.ACCEPTS, Admission.OWNER)), alice).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "would-message",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("would-message")));
+		Job waiting = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, "closed-waiting", Fields.INPUT, Maps.of("task", "wait")), alice);
+		try {
+			AMap<AString, ACell> message = Maps.of(Fields.MESSAGE, Strings.create("let me in"));
+			var refused = assertThrows(covia.exception.RuleRefusedException.class,
+				() -> engine.jobs().deliverMessage(waiting.getID(), message, helper));
+			assertTrue(refused.getMessage().contains(covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID)), refused::getMessage);
+			assertDoesNotThrow(() -> engine.jobs().deliverMessage(waiting.getID(), message, alice));
+		} finally {
+			waiting.cancel();
+		}
+	}
+
+	/** {@code caller}'s agent:update of {@code address} with {@code config}; the Job, finished. */
+	private Job update(RequestContext caller, AString address, AMap<AString, ACell> config) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, address, Fields.CONFIG, config), caller);
+		try { job.awaitResult(5000); } catch (JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	/**
 	 * A session's own accepts stands for the agent's in that session: whoever
 	 * it admits may talk to the agent there and add to it, even a caller the
 	 * agent does not admit, and nowhere else. Only who may change the agent's
