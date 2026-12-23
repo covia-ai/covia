@@ -348,6 +348,8 @@ class RelayTest {
 		take(peer.requests);
 		peer.breakOff();
 		assertEquals(Ending.LOST, ending(running));
+		// The send may fail before the relay learns that the link has ended, which starts the time
+		changes.await("the end", () -> relay.process(VENUE) == null);
 		CompletableFuture<RelayAnswer> waiting = call();
 		serverClock.advance(settings.reconnectMillis());
 		assertEquals(Ending.NOT_REACHED, ending(waiting));
