@@ -61,6 +61,12 @@ user's agent therefore requires a matching capability, whichever form names it;
 metadata cannot redirect or authorise the access. Results keep the local
 `agentId` for compatibility and include the canonical `address`.
 
+`agent:create`, `agent:from-skills` and `agent:fork` refuse a new id that has
+anything but the letters `a-z` and `A-Z`, digits, `.`, `-` and `_`: with any
+other character the agent's DID is invalid or reads back as another id, and the
+agent could never be granted anything. An agent that already has such an id
+stays reachable by it; fork it to a valid id to have one that can be granted to.
+
 ---
 
 ## 2. Data Structure
@@ -830,6 +836,11 @@ An operation reference becomes a tool definition from the operation's
 metadata (name, description, parameters); a harness tool name becomes the
 runtime's own definition.
 
+The built-in model operations give a provider each parameter's type,
+description, string enum, items and nested properties. Its limits, `default`
+and other keywords go in its description as JSON, after `Constraints:`, because
+some providers refuse a request that holds a keyword they do not support.
+
 #### Harness tools
 
 A harness tool is run by the agent runtime itself rather than dispatched as
@@ -1042,7 +1053,7 @@ functions.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `agentId` | yes | Identifier for the agent slot in the caller's `g/` namespace |
+| `agentId` | yes | Identifier for the agent slot in the caller's `g/` namespace: letters `a-z` and `A-Z`, digits, `.`, `-` and `_` |
 | `config` | no | Framework-level config (typically just `{operation: "..."}`) |
 | `state` | no | Initial state (typically `{config: {systemPrompt, caps, tools, ...}}`) |
 

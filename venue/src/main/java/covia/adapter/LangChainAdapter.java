@@ -2477,6 +2477,48 @@ public class LangChainAdapter extends AAdapter {
 
 	// ========== JSON Schema conversion ==========
 
+	/** Keywords the typed schema elements have no place for, in the order a description gives them. */
+	private static final List<AString> CONSTRAINTS = List.of(
+		Strings.intern("const"), Strings.intern("default"), Strings.intern("minimum"), Strings.intern("maximum"),
+		Strings.intern("exclusiveMinimum"), Strings.intern("exclusiveMaximum"), Strings.intern("multipleOf"),
+		Strings.intern("minLength"), Strings.intern("maxLength"), Strings.intern("pattern"), Strings.intern("format"),
+		Strings.intern("minItems"), Strings.intern("maxItems"), Strings.intern("uniqueItems"),
+		Strings.intern("minProperties"), Strings.intern("maxProperties"), Strings.intern("examples"));
+
+	/** Comes before the keywords, as JSON, that a description carries. */
+	static final String CONSTRAINED = "Constraints: ";
+
+	private static final AString K_ADDITIONAL_PROPERTIES = Strings.intern("additionalProperties");
+
+	/**
+	 * What a model is told of {@code schema} in words: its description, then as
+	 * JSON the keywords that the typed schema elements cannot hold. They go in
+	 * the description, which every provider takes, since some refuse a whole
+	 * request for a keyword they do not support.
+	 *
+	 * @return the description, or null when there is nothing to say
+	 */
+	private static String described(AMap<AString, ACell> schema) {
+		AString description = RT.ensureString(schema.get(K_DESCRIPTION));
+		AMap<AString, ACell> constraints = Maps.empty();
+		if (schema.get(K_ENUM) instanceof AVector<?> values && !allStrings(values)) constraints = constraints.assoc(K_ENUM, values);
+		for (AString keyword : CONSTRAINTS) {
+			if (schema.containsKey(keyword)) constraints = constraints.assoc(keyword, schema.get(keyword));
+		}
+		// The schema of a map's values. Whether other properties are allowed at all needs no telling.
+		if (schema.get(K_ADDITIONAL_PROPERTIES) instanceof AMap<?, ?> values && !values.isEmpty()) {
+			constraints = constraints.assoc(K_ADDITIONAL_PROPERTIES, values);
+		}
+		if (constraints.isEmpty()) return (description == null) ? null : description.toString();
+		String told = CONSTRAINED + JSON.toString(constraints);
+		return (description == null || description.isEmpty()) ? told : description + " " + told;
+	}
+
+	private static boolean allStrings(AVector<?> values) {
+		for (ACell value : values) if (!(value instanceof AString)) return false;
+		return true;
+	}
+
 	/**
 	 * Converts a Convex map representing a JSON Schema object to a JsonObjectSchema.
 	 */
@@ -2508,8 +2550,8 @@ public class LangChainAdapter extends AAdapter {
 			if (!reqList.isEmpty()) builder.required(reqList);
 		}
 
-		AString desc = RT.ensureString(schema.get(K_DESCRIPTION));
-		if (desc != null) builder.description(desc.toString());
+		String description = described(schema);
+		if (description != null) builder.description(description);
 
 		return builder.build();
 	}
@@ -2519,13 +2561,13 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * <p>Supports: string, number, integer, boolean, array (with items), object (nested),
 	 * enum (string type with {@code enum} array), and unchanged union or
-	 * unconstrained schemas through the upstream raw schema representation.</p>
+	 * unconstrained schemas through the upstream raw schema representation.
+	 * Limits, defaults and other keywords the typed elements cannot hold are
+	 * told in the description ({@link #described}).</p>
 	 */
 	@SuppressWarnings("unchecked")
 	static JsonSchemaElement toSchemaElement(AMap<AString, ACell> prop) {
 		AString type = RT.ensureString(prop.get(K_TYPE));
-		AString desc = RT.ensureString(prop.get(K_DESCRIPTION));
-		String descStr = (desc != null) ? desc.toString() : null;
 
 		// Keep unions and unconstrained values in their declared form. In
 		// particular, MCP token caps accept an array or "unrestricted", never
@@ -2534,6 +2576,7 @@ public class LangChainAdapter extends AAdapter {
 		if (type == null || prop.containsKey(K_ONE_OF) || prop.containsKey(K_ANY_OF)) {
 			return JsonRawSchema.from(JSON.toString(prop));
 		}
+		String descStr = described(prop);
 
 		// Check for enum values — applies to string type
 		ACell enumCell = prop.get(K_ENUM);
