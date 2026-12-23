@@ -1115,6 +1115,42 @@ public class LangChainAdapterTest {
 		assertInstanceOf(JsonStringSchema.class, el);
 	}
 
+	@Test
+	public void testSchemaElementTellsLimitsInTheDescription() {
+		JsonStringSchema summary = assertInstanceOf(JsonStringSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "string", "description", "A summary", "maxLength", 500, "minLength", 1)));
+		assertTrue(summary.description().startsWith("A summary "), summary.description());
+		assertEquals(Maps.of("minLength", 1, "maxLength", 500), constraints(summary.description()));
+
+		JsonIntegerSchema limit = assertInstanceOf(JsonIntegerSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "integer", "default", 20)));
+		assertEquals(Maps.of("default", 20), constraints(limit.description()));
+
+		JsonEnumSchema level = assertInstanceOf(JsonEnumSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "string", "enum", Vectors.of("low", "high"), "default", "low")));
+		assertEquals(Maps.of("default", "low"), constraints(level.description()), "the typed element holds the enum");
+
+		JsonIntegerSchema version = assertInstanceOf(JsonIntegerSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "integer", "enum", Vectors.of(1, 2))));
+		assertEquals(Maps.of("enum", Vectors.of(1, 2)), constraints(version.description()));
+
+		JsonArraySchema tags = assertInstanceOf(JsonArraySchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "array", "maxItems", 3, "items", Maps.of("type", "string", "pattern", "[a-z]+"))));
+		assertEquals(Maps.of("maxItems", 3), constraints(tags.description()));
+		assertEquals(Maps.of("pattern", "[a-z]+"), constraints(((JsonStringSchema) tags.items()).description()));
+
+		JsonObjectSchema counts = assertInstanceOf(JsonObjectSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "object", "additionalProperties", Maps.of("type", "integer"))));
+		assertEquals(Maps.of("additionalProperties", Maps.of("type", "integer")), constraints(counts.description()));
+		assertNull(((JsonObjectSchema) LangChainAdapter.toSchemaElement(
+			schemaMap("type", "object", "additionalProperties", CVMBool.FALSE))).description());
+	}
+
+	/** The keywords a description tells of, read back. */
+	private static ACell constraints(String description) {
+		return JSON.parse(description.substring(description.indexOf(LangChainAdapter.CONSTRAINED) + LangChainAdapter.CONSTRAINED.length()));
+	}
+
 	// --- Enum ---
 
 	@Test

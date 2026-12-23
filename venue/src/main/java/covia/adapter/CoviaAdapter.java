@@ -161,6 +161,9 @@ public class CoviaAdapter extends AAdapter {
 	/** Default max memory size (bytes) for covia:read responses. ~1 MB. */
 	private static final long DEFAULT_MAX_SIZE = 1_000_000;
 
+	/** Default {@code maxSize} of each value {@code covia:list} returns for {@code fields}: one call may return many. */
+	static final long DEFAULT_FIELD_MAX_SIZE = 1_000;
+
 	/**
 	 * Namespaces a direct path may change. An agent's {@code n}, a session's
 	 * {@code c} and a job's {@code temp} are changed only through {@code n/},
@@ -237,7 +240,7 @@ public class CoviaAdapter extends AAdapter {
 				case "delete" -> CompletableFuture.completedFuture(handleDelete(ctx, input));
 				case "append" -> CompletableFuture.completedFuture(handleAppend(ctx, input));
 				case "slice" -> CompletableFuture.completedFuture(handleSlice(ctx, input));
-				case "list" -> CompletableFuture.completedFuture(handleList(ctx, input));
+				case "list" -> CompletableFuture.completedFuture(handleList(ctx, input, DEFAULT_FIELD_MAX_SIZE));
 				case "inspect" -> CompletableFuture.completedFuture(handleInspect(ctx, input));
 				case "aggregate" -> CompletableFuture.completedFuture(handleAggregate(ctx, input));
 				default -> CompletableFuture.failedFuture(
@@ -385,8 +388,12 @@ public class CoviaAdapter extends AAdapter {
 	 * *summarised* view. Default {@value #DEFAULT_MAX_SIZE} bytes.
 	 */
 	private static long resolveMaxSize(ACell input) {
+		return resolveMaxSize(input, DEFAULT_MAX_SIZE);
+	}
+
+	private static long resolveMaxSize(ACell input, long defaultSize) {
 		ACell maxSizeCell = RT.getIn(input, K_MAX_SIZE);
-		return (maxSizeCell instanceof CVMLong l) ? Math.max(0, l.longValue()) : DEFAULT_MAX_SIZE;
+		return (maxSizeCell instanceof CVMLong l) ? Math.max(0, l.longValue()) : defaultSize;
 	}
 
 	/**
@@ -416,9 +423,11 @@ public class CoviaAdapter extends AAdapter {
 	 * Returns a read result, applying the maxSize guard if necessary.
 	 */
 	private static ACell sizeGuardedResult(ACell value, ACell input) {
-		if (value == null) return result(null);
+		return sizeGuardedResult(value, resolveMaxSize(input));
+	}
 
-		long maxSize = resolveMaxSize(input);
+	private static ACell sizeGuardedResult(ACell value, long maxSize) {
+		if (value == null) return result(null);
 
 		// CVM storage size (recursive) — the true byte footprint of the exact
 		// value, not the container's own encoding (which refs large children
@@ -926,14 +935,22 @@ public class CoviaAdapter extends AAdapter {
 	 * <p>For maps with many keys, pagination is supported via {@code limit} (default
 	 * 1000) and {@code offset}. When keys are truncated, {@code offset} is included
 	 * in the response so the caller knows where to continue.</p>
+	 *
+	 * <p>Each value {@code fields} adds may be as large as a read's unless the
+	 * input's {@code maxSize} says otherwise.</p>
 	 */
 	public ACell handleList(RequestContext ctx, ACell input) {
+		return handleList(ctx, input, DEFAULT_MAX_SIZE);
+	}
+
+	/** As {@link #handleList(RequestContext, ACell)}, with another default {@code maxSize} for each value. */
+	private ACell handleList(RequestContext ctx, ACell input, long defaultMaxSize) {
 		ACell value = readInputValue(ctx, input);
 
 		ACell desc = describeValue(value, input);
 		ACell fieldsCell = RT.getIn(input, K_FIELDS);
 		if (fieldsCell == null || value == null) return desc;
-		return projectFields((AMap<AString, ACell>) desc, value, fieldsCell, input);
+		return projectFields((AMap<AString, ACell>) desc, value, fieldsCell, input, resolveMaxSize(input, defaultMaxSize));
 	}
 
 	/**
@@ -955,7 +972,7 @@ public class CoviaAdapter extends AAdapter {
 	 */
 	@SuppressWarnings("unchecked")
 	private static ACell projectFields(AMap<AString, ACell> desc, ACell value,
-			ACell fieldsCell, ACell input) {
+			ACell fieldsCell, ACell input, long maxSize) {
 		if (!(value instanceof AMap)) {
 			throw new InvalidInputException(
 				"fields projection requires a keyed node (map/Index) at the path; found: "
@@ -975,7 +992,7 @@ public class CoviaAdapter extends AAdapter {
 			ACell child = entry.getValue();
 			AMap<AString, ACell> proj = Maps.empty();
 			for (AString field : fields) {
-				proj = proj.assoc(field, projectField(child, field, input));
+				proj = proj.assoc(field, projectField(child, field, maxSize));
 			}
 			values = values.assoc(groupKey(entry.getKey()), proj);
 		}
@@ -983,7 +1000,7 @@ public class CoviaAdapter extends AAdapter {
 	}
 
 	/** One projected field = a read at the child's subpath, single-read semantics. */
-	private static ACell projectField(ACell child, AString field, ACell input) {
+	private static ACell projectField(ACell child, AString field, long maxSize) {
 		Path fieldPath = CoviaPath.parse(field.toString());
 		ACell fv = ValuePath.get(child, fieldPath);
 		if (fv == null) {
@@ -992,7 +1009,7 @@ public class CoviaAdapter extends AAdapter {
 			boolean present = fieldPath.isEmpty() || ValuePath.contains(child, fieldPath);
 			return result(null, present);
 		}
-		return sizeGuardedResult(fv, input);
+		return sizeGuardedResult(fv, maxSize);
 	}
 
 	/**

@@ -34,6 +34,7 @@ import covia.adapter.agent.ConversationRenderer;
 import covia.adapter.agent.GoalTreeContext;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.JobFailedException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -2567,6 +2568,35 @@ public class AgentAdapterTest {
 			forkConfig.get(Strings.create("model")));
 		assertEquals(Strings.create("original"),
 			RT.getIn(fork.getState(), Strings.create("memory")));
+	}
+
+	@Test
+	public void testANewAgentsIdMustSuitItsDID() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "Id.source_1-a"), alice).awaitResult(5000);
+		for (String id : List.of("my worker", "a\"b", "50%", "a<b", "a|b", "a\nb", "a?b", "a#b", "a%41", "na\u00efve")) {
+			Job create = engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id), alice);
+			assertTrue(assertThrows(JobFailedException.class, () -> create.awaitResult(5000))
+				.getMessage().contains(AgentAdapter.BAD_NEW_ID), id);
+			Job fork = engine.jobs().invokeOperation("v/ops/agent/fork",
+				Maps.of("sourceId", "Id.source_1-a", Fields.AGENT_ID, id), alice);
+			assertTrue(assertThrows(JobFailedException.class, () -> fork.awaitResult(5000))
+				.getMessage().contains(AgentAdapter.BAD_NEW_ID), id);
+		}
+
+		// One made before the rule is still found, updated, forked to a valid id and deleted
+		User user = engine.getVenueState().users().user(ALICE_DID);
+		assertNotNull(user.agents().create(Strings.create("my worker"),
+			Maps.of(Fields.OPERATION, "v/test/ops/echo"), null, null, null));
+		assertEquals(Strings.create("my worker"), RT.getIn(engine.jobs().invokeOperation("v/ops/agent/info",
+			Maps.of(Fields.AGENT_ID, "my worker"), alice).awaitResult(5000), Fields.AGENT_ID));
+		engine.jobs().invokeOperation("v/ops/agent/trigger", Maps.of(Fields.AGENT_ID, "my worker"), alice).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/agent/fork",
+			Maps.of("sourceId", "my worker", Fields.AGENT_ID, "my-worker"), alice).awaitResult(5000);
+		assertNotNull(engine.getAgent(ALICE_DID, Strings.create("my-worker")));
+		engine.jobs().invokeOperation("v/ops/agent/delete",
+			Maps.of(Fields.AGENT_ID, "my worker", "remove", CVMBool.TRUE), alice).awaitResult(5000);
+		assertNull(engine.getAgent(ALICE_DID, Strings.create("my worker")));
 	}
 
 	@Test

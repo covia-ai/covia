@@ -615,6 +615,29 @@ public class CoviaAdapterTest {
 	}
 
 	@Test
+	public void testListLeavesOutLargeFieldValues() {
+		AString large = Strings.create("x".repeat(5_000));
+		engine.jobs().invokeOperation("v/ops/covia/write",
+			Maps.of(Fields.PATH, "w/sizes", Fields.VALUE, Maps.of(
+				"a", Maps.of("status", "ok", "log", large))), ALICE).awaitResult(5000);
+		AMap<AString, ACell> input = Maps.of(Fields.PATH, "w/sizes", "fields", Vectors.of("status", "log"));
+
+		ACell listed = engine.jobs().invokeOperation("v/ops/covia/list", input, ALICE).awaitResult(5000);
+		assertEquals(Strings.create("ok"), RT.getIn(listed, "values", "a", "status", "value"));
+		assertNull(RT.getIn(listed, "values", "a", "log", "value"));
+		assertEquals(CVMBool.TRUE, RT.getIn(listed, "values", "a", "log", "truncated"));
+		assertTrue(((CVMLong) RT.getIn(listed, "values", "a", "log", "valueBytes")).longValue() >= 5_000);
+
+		ACell raised = engine.jobs().invokeOperation("v/ops/covia/list",
+			input.assoc(Strings.create("maxSize"), CVMLong.create(10_000)), ALICE).awaitResult(5000);
+		assertEquals(large, RT.getIn(raised, "values", "a", "log", "value"));
+
+		// The values API reads as much as a read does
+		assertEquals(large, RT.getIn(((CoviaAdapter) engine.getAdapter("covia")).handleList(ALICE, input),
+			"values", "a", "log", "value"));
+	}
+
+	@Test
 	public void testListNeedsAPath() {
 		Job job = engine.jobs().invokeOperation("v/ops/covia/list", Maps.empty(), ALICE);
 		assertThrows(covia.exception.JobFailedException.class, () -> job.awaitResult(5000));

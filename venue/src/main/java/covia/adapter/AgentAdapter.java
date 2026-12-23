@@ -1059,6 +1059,21 @@ public class AgentAdapter extends AAdapter {
 
 	// ========== Operation handlers ==========
 
+	/** Refusal of an id for a new agent; the id follows. */
+	public static final String BAD_NEW_ID = "A new agent's id may have only the letters a-z and A-Z, digits, '.', '-' and '_', "
+		+ "so that its DID is valid. Choose another id, not: ";
+
+	private static final java.util.regex.Pattern NEW_ID = java.util.regex.Pattern.compile("[A-Za-z0-9._-]+");
+
+	/**
+	 * Requires the id of an agent about to be made to be one that its DID can
+	 * carry as written (AGENT_LOOP.md, "Agent references"). Agents that already
+	 * have another id stay reachable by it, so only making one checks this.
+	 */
+	private static void requireNewId(AString agentId) {
+		if (!NEW_ID.matcher(agentId.toString()).matches()) throw new InvalidInputException(BAD_NEW_ID + agentId);
+	}
+
 	private void handleCreate(Job job, ACell input, RequestContext ctx) {
 		if (RT.getIn(input, Fields.OVERWRITE) != null) {
 			job.fail("agent:create no longer supports overwrite; delete the existing agent "
@@ -1075,6 +1090,7 @@ public class AgentAdapter extends AAdapter {
 				+ "; update it, or delete it with remove=true before creating it again");
 			return;
 		}
+		requireNewId(agentId);
 		AString controller = newController(ctx, input);
 
 		AMap<AString, ACell> supplied = RT.ensureMap(input);
@@ -1789,6 +1805,7 @@ public class AgentAdapter extends AAdapter {
 				+ "; delete it with remove=true before forking into this name");
 			return;
 		}
+		requireNewId(agentId);
 
 		Agent target = targetUser.agents().createFork(agentId, forkConfig, sourceState, sourceTimeline,
 			newController(ctx, input));
