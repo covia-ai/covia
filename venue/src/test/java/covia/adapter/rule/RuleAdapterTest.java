@@ -18,9 +18,12 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AAdapter;
+import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.exception.CoviaException;
+import covia.exception.RuleRefusedException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -112,8 +115,13 @@ class RuleAdapterTest {
 
 	/** A request through a new access token of {@code owner}'s with {@code caps}. */
 	private static RequestContext viaToken(AString owner, String name, ACell caps) {
+		return viaToken(owner, name, Vectors.of(DELETE, READ, "v/ops/rule/list", "v/ops/rule/delete"), caps);
+	}
+
+	/** As {@link #viaToken(AString, String, ACell)}, for a token that offers {@code tools}. */
+	private static RequestContext viaToken(AString owner, String name, ACell tools, ACell caps) {
 		ACell made = complete(run("v/ops/token/create", Maps.of(Fields.NAME, name,
-			"access", Maps.of("mcp", Maps.of("tools", Vectors.of(DELETE, "v/ops/rule/list", "v/ops/rule/delete"))),
+			"access", Maps.of("mcp", Maps.of("tools", tools)),
 			Fields.CAPS, caps), RequestContext.of(owner)));
 		return engine.requestContext(owner, engine.tokens().lookup(RT.getIn(made, Fields.TOKEN).toString()));
 	}
@@ -291,5 +299,136 @@ class RuleAdapterTest {
 		assertEquals(RuleAdapter.RULE_EXISTS.formatted("once"), refused("v/ops/rule/create",
 			Maps.of(Fields.NAME, "once", Capability.WITH, "w/a", Capability.CAN, Capability.CRUD_DELETE, Capability.NB, nb), ctx));
 		assertEquals(RuleAdapter.RULE_NOT_FOUND.formatted("none"), refused("v/ops/rule/delete", Maps.of(Fields.NAME, "none"), ctx));
+	}
+
+	@Test void anAssetIsOneResourceHoweverItIsNamed(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext ctx = RequestContext.of(owner);
+		AString id = RT.ensureString(RT.getIn(complete(run("v/ops/asset/store",
+			Maps.of(Fields.METADATA, Maps.of(Fields.NAME, "kept")), ctx)), Fields.ID));
+		String hash = id.toString().substring(id.toString().lastIndexOf('/') + 1);
+		assertEquals(Strings.create(owner + "/a/" + hash), id);
+		String[] names = {hash, "a/" + hash, id.toString()};
+		for (String name : names) complete(run(READ, path(name), ctx));
+
+		ACell made = rule(owner, "kept", hash, Abilities.ASSET_READ, gate(DENY));
+		assertEquals(Strings.create("a/" + hash), RT.getIn(made, Capability.WITH), "a rule is kept under the asset's one name");
+		String refusal = refusal(owner, "a/" + hash, Abilities.ASSET_READ);
+		for (String name : names) {
+			assertTrue(refused("v/ops/asset/get", Maps.of(Fields.REF, name), ctx).contains(refusal), name);
+			assertTrue(refused(READ, path(name), ctx).contains(refusal), name);
+		}
+	}
+
+	@Test void noOtherAbilityLiftsARuleOnReadingAnAsset(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext ctx = RequestContext.of(owner);
+		AString id = RT.ensureString(RT.getIn(complete(run("v/ops/asset/store",
+			Maps.of(Fields.METADATA, Maps.of(Fields.NAME, "kept")), ctx)), Fields.ID));
+		String asset = id.toString().substring(owner.toString().length() + 1);
+		RequestContext reader = viaToken(owner, "reader", Vectors.of(
+			Capability.create(Strings.create(""), Abilities.INVOKE),
+			Capability.create(Strings.create("a/"), Capability.CRUD_READ)));
+		complete(run(READ, path(asset), reader));
+
+		rule(owner, "kept", asset, Abilities.ASSET_READ, gate(DENY));
+		String refusal = refusal(owner, asset, Abilities.ASSET_READ);
+		assertTrue(refused(READ, path(asset), ctx).contains(refusal), "crud/read stands in for a missing grant, never past a rule");
+		assertTrue(refused(READ, path(asset), reader).contains(refusal), "a read that crud/read admits is a read of the asset all the same");
+	}
+
+	@Test void aRuleOnJobsBindsWhatAnAccessTokenAskedAnAgent(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext inPerson = RequestContext.of(owner);
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "worker",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true)), inPerson));
+		RequestContext asker = viaToken(owner, "asker", Vectors.of("v/ops/agent/request"), Vectors.of(
+			Capability.create(Strings.create("v/"), Abilities.INVOKE),
+			Capability.create(Strings.create("g/"), Abilities.AGENT_REQUEST)));
+		Job ask = run("v/ops/agent/request", Maps.of(Fields.AGENT_ID, "worker", Fields.INPUT, Maps.of("task", "wait")), asker);
+		try {
+			TestEngine.awaitJob(ask, j -> j.getData().containsKey(Fields.ADDRESS), 10000, () -> "the agent never took it");
+			assertNotNull(engine.jobs().getJobData(ask.getID(), asker), "a token reads what it asked");
+
+			rule(owner, "jobs-read", "j/", Abilities.JOB_READ, gate(DENY));
+			rule(owner, "jobs-manage", "j/", Abilities.JOB_MANAGE, gate(DENY));
+			assertThrows(AuthException.class, () -> engine.jobs().getJobData(ask.getID(), inPerson));
+			assertThrows(AuthException.class, () -> engine.jobs().getJobData(ask.getID(), asker));
+			assertThrows(AuthException.class, () -> engine.jobs().cancelJob(ask.getID(), asker));
+			assertFalse(ask.isFinished(), () -> "a refused call changes nothing: " + ask.getData());
+
+			complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "jobs-manage"), inPerson));
+			engine.jobs().cancelJob(ask.getID(), asker);
+			assertEquals(Status.CANCELLED, ask.getStatus());
+		} finally {
+			ask.cancel();
+		}
+	}
+
+	@Test void whatAnAgentHoldsIsNamedBeneathItsPlaceInItsOwnersAccount(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		AString helper = Strings.create("helper");
+		AString agent = Principals.agentDID(owner, helper);
+		RequestContext inPerson = RequestContext.of(owner);
+		RequestContext self = RequestContext.ofAgent(owner, helper);
+		AString notes = Strings.create("g/helper/n/today");
+		AString keys = Strings.create(agent + "/x/crypto/keys");
+		assertEquals(Strings.create(owner + "/g/helper/x/crypto/keys"), Engine.ruleResource(keys, owner));
+		assertTrue(engine.authorityCovers(inPerson, notes, Capability.CRUD_WRITE));
+		assertNull(engine.ruleDenial(self, keys, Capability.CRUD_WRITE, null));
+
+		ACell made = rule(owner, "notes", agent + "/n", Capability.CRUD_WRITE, gate(DENY));
+		assertEquals(Strings.create("g/helper/n"), RT.getIn(made, Capability.WITH), "a rule named by the agent's DID is kept by its place");
+		assertFalse(engine.authorityCovers(inPerson, notes, Capability.CRUD_WRITE));
+		assertNull(engine.ruleDenial(self, keys, Capability.CRUD_WRITE, null));
+
+		rule(owner, "agents", "g/", Capability.CRUD_WRITE, gate(DENY));
+		assertTrue(engine.ruleDenial(self, keys, Capability.CRUD_WRITE, null).startsWith(refusal(owner, "g/", Capability.CRUD_WRITE)),
+			"a rule on an agent covers what it holds under its own DID");
+	}
+
+	@Test void aRuleBindsALoadThatNeedsANamedGrant(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		complete(run(WRITE, Maps.of(Fields.PATH, "w/private/arbitrary",
+			Fields.VALUE, Maps.of(Fields.DESCRIPTION, "Unadvertised instructions")), RequestContext.of(owner)));
+		AString skill = Strings.create("w/private/arbitrary");
+		AString tool = Strings.create("o/mine");
+		RequestContext granted = RequestContext.of(owner).withCaps(Vectors.of(
+			(ACell) Capability.create(skill, Abilities.SKILL_LOAD),
+			(ACell) Capability.create(skill, Capability.CRUD_READ),
+			(ACell) Capability.create(skill, Abilities.ASSET_READ),
+			(ACell) Capability.create(tool, Abilities.TOOL_LOAD)));
+		Skills.SkillSources sources = Skills.SkillSources.ofSkillsets(Vectors.of(Strings.create("w/skills")));
+		ACell load = Maps.of("ref", skill);
+		assertDoesNotThrow(() -> Skills.load(engine, granted, sources, load, Maps.empty()));
+		assertDoesNotThrow(() -> engine.requireExplicitAuthority(granted, tool, Abilities.TOOL_LOAD));
+
+		rule(owner, "skill", "w/private/arbitrary", Abilities.SKILL_LOAD, gate(DENY));
+		rule(owner, "tool", "o/mine", Abilities.TOOL_LOAD, gate(DENY));
+		assertTrue(assertThrows(RuleRefusedException.class, () -> Skills.load(engine, granted, sources, load, Maps.empty()))
+			.getMessage().startsWith(refusal(owner, "w/private/arbitrary", Abilities.SKILL_LOAD)));
+		assertTrue(assertThrows(RuleRefusedException.class, () -> engine.requireExplicitAuthority(granted, tool, Abilities.TOOL_LOAD))
+			.getMessage().startsWith(refusal(owner, "o/mine", Abilities.TOOL_LOAD)));
+	}
+
+	@Test void noRuleCoversTheRulesThemselves(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext ctx = RequestContext.of(owner);
+		ACell url = Maps.of(Cap.URL, "https://api.example.com/");
+
+		assertEquals(RuleAdapter.COVERS_RULES.formatted(Abilities.RULE_MANAGE), refused("v/ops/rule/create",
+			Maps.of(Fields.NAME, "all", Capability.CAN, "*", Capability.NB, url), ctx));
+		assertEquals(RuleAdapter.COVERS_RULES.formatted(Capability.CRUD_READ), refused("v/ops/rule/create",
+			Maps.of(Fields.NAME, "reads", Capability.WITH, "x/", Capability.CAN, Capability.CRUD_READ, Capability.NB, url), ctx));
+		assertEquals(RuleAdapter.COVERS_RULES.formatted(Abilities.RULE_MANAGE), refused("v/ops/rule/create",
+			Maps.of(Fields.NAME, "one", Capability.WITH, "x/rule/one", Capability.CAN, Abilities.RULE_MANAGE, Capability.NB, url), ctx));
+		assertEquals(RuleAdapter.WITH_NOT_IN_ACCOUNT.formatted("v/ops/covia/read"), refused("v/ops/rule/create",
+			Maps.of(Fields.NAME, "venue", Capability.WITH, "v/ops/covia/read", Capability.CAN, Abilities.INVOKE, Capability.NB, url), ctx));
+
+		rule(owner, "work", "w/", Strings.create("*"), url);
+		assertEquals(RuleAdapter.COVERS_RULES.formatted(Abilities.RULE_MANAGE), refused("v/ops/rule/update",
+			Maps.of(Fields.NAME, "work", Capability.WITH, ""), ctx), "nor does a change make one cover them");
+		assertEquals(CVMLong.ONE, RT.getIn(complete(run("v/ops/rule/list", Maps.empty(), ctx)), Fields.TOTAL));
+		complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "work"), ctx));
 	}
 }

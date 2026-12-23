@@ -1,5 +1,6 @@
 package covia.adapter.rule;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 
@@ -52,6 +53,8 @@ public class RuleAdapter extends AAdapter {
 	public static final String WITH_NOT_OWN = "with must name a resource of your own: %s is another principal's";
 	public static final String DESCRIPTION_INVALID = "description must be a string";
 	/** Refusal of a request that is not the rules' owner present in person, or that an access token carries. */
+	public static final String WITH_NOT_IN_ACCOUNT = "with must name a resource in your account: %s is in none";
+	public static final String COVERS_RULES = "A rule cannot cover the rules themselves (%s on x/rule): name a resource or an ability that leaves them out";
 	public static final String NOT_PRESENT = "Rules are set only by the user present in person, through no access token";
 
 	/** The key of the adapter's state the rules are under. */
@@ -59,6 +62,9 @@ public class RuleAdapter extends AAdapter {
 
 	/** The resource a namespace's rules are under, {@code x/rule}; one rule is {@link #resource}. */
 	public static final AString RULES_RESOURCE = Strings.intern("x/rule");
+
+	/** What reading and setting the rules take: no rule may cover either (RULES.md, open question 4). */
+	private static final List<AString> OWN_ABILITIES = List.of(Abilities.RULE_MANAGE, Capability.CRUD_READ);
 
 	/** What a rule's record takes from an operation's input as it is given. */
 	private static final AString[] CAPABILITY = {Capability.WITH, Capability.CAN, Capability.NB};
@@ -237,12 +243,23 @@ public class RuleAdapter extends AAdapter {
 		if (!rule.conditional()) throw new InvalidInputException(CAVEAT_REQUIRED);
 		AMap<AString, ACell> stored = record;
 		AString with = engine.expandPath(rule.with());
-		if (with != null) {
+		AString named = null;                                   // absolute; null for every resource of the account
+		if (with != null && with.count() > 0) {
 			AString holder = Engine.ownerOf(with);
 			if (holder != null && !owner.equals(Principals.isAgentDID(holder) ? Principals.userOf(holder) : holder)) {
 				throw new InvalidInputException(WITH_NOT_OWN.formatted(holder));
 			}
+			named = Engine.ruleResource(with, owner);
+			if (Engine.ownerOf(named) == null) throw new InvalidInputException(WITH_NOT_IN_ACCOUNT.formatted(with));
+			// Kept under the one name the venue checks a use of it by, as a path in the account
+			String account = owner + "/";
+			if (named.toString().startsWith(account)) with = Strings.create(named.toString().substring(account.length()));
 			stored = stored.assoc(Capability.WITH, with);
+		}
+		Cap kept = Cap.of(stored.assoc(Capability.WITH, named));
+		AString rules = Engine.ruleResource(RULES_RESOURCE, owner);
+		for (AString ability : OWN_ABILITIES) {
+			if (kept.touches(rules, ability)) throw new InvalidInputException(COVERS_RULES.formatted(ability));
 		}
 		if (rule.gate() != null) {
 			AString gate = engine.expandPath(rule.gate());

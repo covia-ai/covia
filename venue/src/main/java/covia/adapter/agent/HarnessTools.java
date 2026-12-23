@@ -375,7 +375,7 @@ final class HarnessTools {
 					return Strings.create("Error: operations must contain only operation paths");
 				}
 				if (!operationPresent(scope, operation)) {
-					scope.context.requireExplicitCapability(operation, Abilities.TOOL_LOAD);
+					scope.engine.requireExplicitAuthority(scope.context, operation, Abilities.TOOL_LOAD);
 				}
 			}
 		} catch (RuntimeException e) {

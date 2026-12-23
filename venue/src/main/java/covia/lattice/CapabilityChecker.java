@@ -2,6 +2,7 @@ package covia.lattice;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -416,23 +417,25 @@ public class CapabilityChecker {
 	 * rule. A rule never authorises: it is asked only of a use that grants and
 	 * narrowing already allow. One that cannot be evaluated refuses.
 	 *
-	 * @param rules    the owner's rules, each {@code {with, can, nb}}; a bare
-	 *                 {@code with} or gate is in the owner's namespace
-	 * @param resource the resource the use is on
-	 * @param use      the use, as a gate is told of it: its resource and
-	 *                 ability are set here
-	 * @param gate     runs a rule's gate, or null when none can run now
+	 * @param rules     the owner's rules, each {@code {with, can, nb}}; a bare
+	 *                  {@code with} or gate is in the owner's namespace
+	 * @param resource  the resource the use is on
+	 * @param abilities the use's ability, then any other whose rules bind it
+	 *                  because it does the same to this resource
+	 * @param use       the use, as a gate is told of it: its resource and
+	 *                  ability are set here
+	 * @param gate      runs a rule's gate, or null when none can run now
 	 */
-	public static String ruleDenial(AVector<ACell> rules, AString resource, AString ability, AString ownerDID,
+	public static String ruleDenial(AVector<ACell> rules, AString resource, List<AString> abilities, AString ownerDID,
 			CapabilityGate.Use use, CapabilityGate gate) {
-		if (rules == null || rules.isEmpty() || resource == null || ability == null) return null;
+		if (rules == null || rules.isEmpty() || resource == null || abilities.isEmpty()) return null;
 		AString resourceStr = Strings.create(canonicalResource(resource.toString(), ownerDID));
 		CapabilityGate.Use checked = new CapabilityGate.Use(use.operation(), use.input(), use.caller(),
-			resourceStr, ability, use.destination());
+			resourceStr, abilities.get(0), use.destination());
 		AVector<ACell> named = namedIn(rules, ownerDID);
 		for (long i = 0; i < named.count(); i++) {
 			Cap rule = Cap.of(RT.ensureMap(named.get(i)));
-			if (!rule.touches(resourceStr, ability)) continue;
+			if (abilities.stream().noneMatch(ability -> rule.touches(resourceStr, ability))) continue;
 			String invalid = rule.invalid();
 			String detail = (invalid != null) ? RULE_MALFORMED + invalid : caveatDenial(rule, ownerDID, gate, checked);
 			if (detail != null) {

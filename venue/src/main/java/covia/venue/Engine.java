@@ -73,6 +73,7 @@ import covia.adapter.MCPAdapter;
 import covia.adapter.callable.Callable;
 import covia.adapter.callable.CallableAdapter;
 import covia.adapter.rule.RuleAdapter;
+import covia.exception.RuleRefusedException;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
 import covia.adapter.token.TokenAdapter;
@@ -5077,16 +5078,24 @@ public class Engine {
 	}
 
 	/**
-	 * {@code check} with {@code asset/read}, else with {@code crud/read}: either
-	 * ability over a hash is enough to read the asset's metadata. Reports the
-	 * refusal of the expected ability.
+	 * {@code check} with {@code asset/read}, else with {@code crud/read}: a
+	 * grant of either ability over a hash is enough to read the asset's
+	 * metadata. Reports the lack of the expected ability.
+	 *
+	 * <p>The second ability stands in for a missing grant only: a rule's
+	 * refusal is final, and each check asks the rules on both abilities
+	 * ({@link #ruleAbilities}).</p>
 	 */
 	private static <T> T assetRead(java.util.function.Function<AString, T> check) {
 		try {
 			return check.apply(Abilities.ASSET_READ);
+		} catch (RuleRefusedException refused) {
+			throw refused;
 		} catch (covia.exception.AuthException denied) {
 			try {
 				return check.apply(Capability.CRUD_READ);
+			} catch (RuleRefusedException refused) {
+				throw refused;
 			} catch (covia.exception.AuthException alsoDenied) {
 				throw denied;
 			}
@@ -5833,17 +5842,61 @@ public class Engine {
 	public String ruleDenial(RequestContext ctx, AString resource, AString ability, AString destination) {
 		if (ctx == null || resource == null || ability == null) return null;
 		if (!(getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter)) return null;
-		AString named = ctx.inNamespace(resource);
-		AString holder = ownerOf(named);
-		if (holder == null) return null;
-		AString owner = covia.grid.Principals.isAgentDID(holder) ? covia.grid.Principals.userOf(holder) : holder;
+		AString named = ruleResource(resource, ctx.getUserDID());
+		AString owner = ownerOf(named);
+		if (owner == null) return null;
 		AVector<ACell> rules = adapter.rules(owner);
 		if (rules.isEmpty()) return null;
 		CapabilityGate gate = ctx.gatesPending() ? (gateOp, use) -> null
 			: ctx.isGateEvaluation() ? null
 			: (gateOp, use) -> jobs().evaluateRuleGate(gateOp, use, ctx, owner);
-		return CapabilityChecker.ruleDenial(rules, named, ability, owner, new CapabilityGate.Use(ctx.getOp(),
-			ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
+		return CapabilityChecker.ruleDenial(rules, named, ruleAbilities(named, owner, ability), owner,
+			new CapabilityGate.Use(ctx.getOp(), ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
+	}
+
+	/**
+	 * The abilities whose rules a use of {@code ability} on {@code named}
+	 * must satisfy: its own and, where it reads in {@code owner}'s assets, the
+	 * other ability that reads them. An asset's metadata is read with
+	 * {@code asset/read} or {@code crud/read}, so a rule on either binds both.
+	 */
+	private static List<AString> ruleAbilities(AString named, AString owner, AString ability) {
+		AString assets = Strings.create(owner + "/" + Namespace.A);
+		if (!Capability.resourceCovers(named, assets) && !Capability.resourceCovers(assets, named)) return List.of(ability);
+		if (Capability.abilityCovers(ability, Capability.CRUD_READ)) return List.of(ability, Abilities.ASSET_READ);
+		if (Capability.abilityCovers(ability, Abilities.ASSET_READ)) return List.of(ability, Capability.CRUD_READ);
+		return List.of(ability);
+	}
+
+	/**
+	 * {@code resource} as rules name it (RULES.md, Naming a resource): one name
+	 * for each thing, in its account. An asset is {@code <owner>/a/<hash>}
+	 * however it was referred to, a bare hash included. What an agent holds
+	 * under its own DID lies beneath its place in its owner's account,
+	 * {@code <owner>/g/<agentId>/…}, so a rule on the account or on the agent
+	 * covers it. Anything else is its path in {@code namespace} or under the
+	 * DID it names.
+	 *
+	 * @param namespace the account a bare {@code resource} is in
+	 * @return the resource, or as given when it is in no account, as the
+	 *         venue's {@code v/} view and a scheme reference are
+	 */
+	public static AString ruleResource(AString resource, AString namespace) {
+		if (resource == null) return null;
+		AString holder = ownerOf(resource);
+		if (holder == null) holder = namespace;
+		if (holder == null) return resource;
+		AString account = covia.grid.Principals.isAgentDID(holder) ? covia.grid.Principals.userOf(holder) : holder;
+		Hash asset = AssetAdapter.parseAssetId(resource);
+		if (asset != null && account.equals(holder)) {
+			return Strings.create(account + "/" + Namespace.A + "/" + asset.toHexString());
+		}
+		String bare = CapabilityChecker.canonicalResource(resource.toString(), null);
+		if (bare.equals("v") || bare.startsWith("v/") || CapabilityChecker.isScheme(bare)) return resource;
+		String named = CapabilityChecker.canonicalResource(resource.toString(), holder);
+		if (account.equals(holder)) return named.equals(resource.toString()) ? resource : Strings.create(named);
+		return Strings.create(account + "/" + Namespace.G + "/" + covia.grid.Principals.agentIdOf(holder)
+			+ named.substring(holder.toString().length()));
 	}
 
 	/**
@@ -5851,10 +5904,25 @@ public class Engine {
 	 * {@link #requireAuthority} and {@link #requireLocalAccess} ask this
 	 * themselves; an adapter that admits a use some other way, as a callable's
 	 * gate does, asks it once the use is admitted.
+	 *
+	 * @throws RuleRefusedException when a rule refuses it
 	 */
 	public void requireRules(RequestContext ctx, AString resource, AString ability, AString destination) {
 		String refused = ruleDenial(ctx, resource, ability, destination);
-		if (refused != null) throw RequestContext.denied(ctx, refused, resource, ability);
+		if (refused != null) {
+			throw new RuleRefusedException(refused, ruleResource(resource, ctx.getUserDID()), ability, ctx.getAuthorityDID());
+		}
+	}
+
+	/**
+	 * Requires a grant that names {@code ability} on {@code resource}, even
+	 * from a request whose scope is unrestricted
+	 * ({@link RequestContext#requireExplicitCapability}), and that the use
+	 * satisfies the rules on the resource.
+	 */
+	public void requireExplicitAuthority(RequestContext ctx, AString resource, AString ability) {
+		ctx.requireExplicitCapability(resource, ability);
+		requireRules(ctx, resource, ability, null);
 	}
 
 	// ========== Callables (CALLABLES.md) ==========
