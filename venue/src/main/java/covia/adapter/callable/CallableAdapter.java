@@ -274,7 +274,9 @@ public class CallableAdapter extends AAdapter {
 	 * out stays as it is, and {@code gate: null} removes its gate. It needs a
 	 * request acting with its issuer's authority that covers its caps as they
 	 * are and as they become, so no request widens it beyond what it may do
-	 * itself.
+	 * itself. A call acts as the callable's issuer wherever a rule lists it,
+	 * so an agent's callable is changed by that agent, or where the account's
+	 * rules could be changed ({@link Engine#standInDenial}).
 	 */
 	Callable update(RequestContext ctx, ACell input) {
 		AString owner = owner(ctx);
@@ -286,6 +288,9 @@ public class CallableAdapter extends AAdapter {
 		if (!engine.actsWithAuthorityOf(ctx, callable.issuer()) || engine.capsDenial(ctx, callable.caps().scope()) != null) {
 			throw new AuthException(CALLABLE_NOT_COVERED.formatted(name));
 		}
+		// Its calls act as its issuer, so changing what they do is a way to act as it
+		String denial = engine.standInDenial(ctx, callable.issuer());
+		if (denial != null) throw new AuthException(denial);
 		AString operation = reference(input, Fields.OPERATION);
 		if (operation != null) requireResolves(ctx, operation);
 		boolean regated = (input instanceof AMap<?, ?> given) && given.containsKey(Fields.GATE);

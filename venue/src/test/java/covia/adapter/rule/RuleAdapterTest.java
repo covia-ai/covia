@@ -23,6 +23,7 @@ import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
 import covia.exception.RuleRefusedException;
 import covia.grid.Job;
@@ -385,6 +386,85 @@ class RuleAdapterTest {
 		complete(run("v/ops/rule/delete", rules, inPerson));
 		assertTrue(refused("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), steward).contains(notDirect));
 		complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), inPerson));
+	}
+
+	/** Listing an agent on a rule lists that agent alone: nothing else in the
+	 * account, of any caps, takes its place by making a token that is it or an
+	 * agent it controls, until the owner says so. */
+	@Test void listingAnAgentListsNothingThatCouldMakeAWayToActAsIt(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext inPerson = RequestContext.of(owner);
+		ACell unrestricted = Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED);
+		for (String id : new String[] {"trusted", "steward"}) {
+			complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id, Fields.CONFIG, unrestricted), inPerson));
+		}
+		AString trustedDID = Principals.agentDID(owner, Strings.create("trusted"));
+		AString stewardDID = Principals.agentDID(owner, Strings.create("steward"));
+		RequestContext trusted = engine.context(owner, trustedDID), steward = engine.context(owner, stewardDID);
+		RequestContext ownToken = viaToken(owner, "full", Caps.UNRESTRICTED);
+		ACell listsTrusted = Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
+			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(trustedDID)));
+		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, listsTrusted), inPerson));
+		write(owner, "w/keep");
+		rule(owner, "keep", "w/keep", Capability.CRUD_DELETE, listsTrusted);
+
+		String notDirect = RuleAdapter.NOT_DIRECT.formatted(owner);
+		String notItsOwn = Engine.NOT_ITS_OWN.formatted(trustedDID, trustedDID);
+		AMap<AString, ACell> asTrusted = Maps.of(Fields.NAME, "as-trusted", Fields.ISSUER, trustedDID,
+			"access", Maps.of("mcp", Maps.of("tools", Vectors.of(DELETE, "v/ops/rule/delete"))), Fields.CAPS, Caps.UNRESTRICTED);
+		ACell rotate = Maps.of(Fields.NAME, "as-trusted", Fields.ROTATE, true);
+		complete(run("v/ops/token/create", asTrusted, inPerson));
+		ACell reads = Maps.of(Fields.NAME, "reader", Fields.OPERATION, READ, Fields.CAPS, Caps.UNRESTRICTED);
+		ACell deletes = Maps.of(Fields.NAME, "reader", Fields.OPERATION, DELETE);
+		complete(run("v/ops/callable/create", reads, trusted));
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("narrow")).assoc(Fields.CAPS, Vectors.empty()), trusted));
+		ACell widen = Maps.of(Fields.NAME, "narrow", Fields.CAPS, Caps.UNRESTRICTED);
+		int n = 0;
+		for (RequestContext other : new RequestContext[] {steward, ownToken}) {
+			assertTrue(refused(DELETE, path("w/keep"), other).contains(notDirect));
+			assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), other));
+			assertEquals(notItsOwn, refused("v/ops/token/update", rotate, other), "nor takes a bearer the agent's token has");
+			assertEquals(notItsOwn, refused("v/ops/token/update", widen, other), "nor widens a token of the agent's that it may hold");
+			assertEquals(notItsOwn, refused("v/ops/callable/update", deletes, other), "nor changes what the agent's callable does");
+			assertEquals(notItsOwn, refused("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy" + (n++),
+				Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), other));
+			assertEquals(notItsOwn, refused("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "steward", Fields.CONTROLLER, trustedDID), other));
+		}
+
+		// The agent makes and rotates what is itself, and what it was listed for is still its to do
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("own")), trusted));
+		ACell rotated = complete(run("v/ops/token/update", rotate, trusted));
+		RequestContext through = engine.requestContext(owner, engine.tokens().lookup(RT.getIn(rotated, Fields.TOKEN).toString()));
+		assertEquals(trustedDID, through.getAuthorityDID());
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), trusted));
+		complete(run("v/ops/token/update", widen, trusted));
+		complete(run("v/ops/callable/update", Maps.of(Fields.NAME, "reader", Fields.DESCRIPTION, "Reads for me"), trusted));
+
+		// Whoever may change the rules could list itself, so it may make such a way too
+		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
+			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(trustedDID, stewardDID)))), inPerson));
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("handed")), steward));
+		assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), ownToken));
+		complete(run(DELETE, path("w/keep"), through));
+	}
+
+	/** An adapter that declares a starting rule another adapter declares already. */
+	static final class Rival extends AAdapter {
+		@Override public String getName() { return "rule-rival"; }
+		@Override public String getDescription() { return "Declares a starting rule that is taken"; }
+		@Override public AMap<AString, ACell> startingRules() {
+			return Maps.of(RuleAdapter.RULES_RULE, Maps.of(Capability.WITH, "w/", Capability.CAN, Capability.CRUD_DELETE, Capability.NB, gate(DENY)));
+		}
+		@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+			return CompletableFuture.completedFuture(input);
+		}
+	}
+
+	@Test void aStartingRulesNameBelongsToOneAdapter() {
+		ConfigurationException refused = assertThrows(ConfigurationException.class, () -> engine.registerAdapter(new Rival()));
+		assertEquals(Engine.STARTING_RULE_TAKEN.formatted("rule-rival", RuleAdapter.RULES_RULE, RuleAdapter.NAME), refused.getMessage());
+		assertNull(engine.getAdapter("rule-rival"));
+		assertEquals(Abilities.RULE_MANAGE, RT.getIn(engine.startingRules(), RuleAdapter.RULES_RULE, Capability.CAN));
 	}
 
 	@Test void onlyItsOwnerPresentInPersonSetsARule(TestInfo info) {

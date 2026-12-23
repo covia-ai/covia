@@ -227,6 +227,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `mcp/token` | - | Create, update or delete an access token accepted at MCP alone, through the MCP token operations (`<owner>/x/token/<name>`) |
 | `admin/token` | Every `admin/token/…` | Work on access tokens directly, whatever access points they carry (`<owner>/x/token/<name>`) |
 | `admin/token/<access point>` | - | Work directly on access tokens that carry that access point, such as `admin/token/mcp`; a token carrying several needs each leaf, and fetching a kept bearer also needs the token's source authority |
+| `token/bearer` | - | Receive the bearer of an access token a user issued, which acts as that user in person: making it, rotating it or reading it back (`<owner>/x/token/<name>`). Needed beside the ability that administers the token, and guarded by the starting rule `token-bearers` ([RULES.md](./RULES.md#rules-an-account-starts-with)) |
 | `callable/call` | - | Call a callable without passing its gate (`<owner>/x/callable/<name>`; [CALLABLES.md](./CALLABLES.md)) |
 | `callable/manage` | - | Create, change or delete a callable (`<owner>/x/callable/<name>`); changing one also needs its source authority |
 | `rule/manage` | - | Create, change or delete a rule (`<owner>/x/rule/<name>`; [RULES.md](./RULES.md)). Every account starts with a rule on it that lets only its owner acting directly through |
@@ -1013,7 +1014,7 @@ record is an entry no grant of theirs covers.
 | Memory operations | Read/write the configured workspace path with CRUD, including the parent check when creating it |
 | Vault and archive operations | Underlying file/DLFS read, write and delete checks; no separate `vault` or `archive` ability |
 | Held keys and phrases | `key/*` leaves on `<holder>/x/crypto/keys/<key>` or `<holder>/x/crypto/mnemonics/<id>`; listing needs `crud/read` on both collections ([HELD_KEYS.md](HELD_KEYS.md)) |
-| Token management | `admin/token/<access point>` or `mcp/token` on `<owner>/x/token/<name>`; listing uses `crud/read`, source authority and retained-bearer restrictions remain separate ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)) |
+| Token management | `admin/token/<access point>` or `mcp/token` on `<owner>/x/token/<name>`; listing uses `crud/read`, source authority and retained-bearer restrictions remain separate, and a user's own bearer needs `token/bearer` and the rule `token-bearers` ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)) |
 | Callable management / admission | `callable/manage` / `callable/call` on `<owner>/x/callable/<name>`; listing uses `crud/read`, a successful gate can also admit, and changing a callable needs source authority ([CALLABLES.md](CALLABLES.md)) |
 | Venue, users, MCP management, P2P and outbound bypass | The exact resource/ability pairs and additional restrictions in [ADMIN.md](ADMIN.md); ordinary signed-in ownership does not grant venue authority |
 
