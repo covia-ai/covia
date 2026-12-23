@@ -372,8 +372,9 @@ Use the node's `did:key` to match entries. `connected` reports a live
 authenticated route (`reach` is `inbound` or `outbound`). Without one,
 `reach` is `relay` if the node declares a point of presence, otherwise
 `none`. The separate boolean `relay` says the node offers to forward
-Convex point messages for others. Joining as a discovery hub leaves
-forwarding off by default. Neither field guarantees delivery.
+Convex point messages for others. Joining enables forwarding by default.
+Set `adapters.p2p.relay` to `false` to opt out. Neither field guarantees
+delivery.
 
 Two outbound-only nodes connected to a willing relay can exchange encrypted
 point messages even without an advertised return path. The sender's success
@@ -385,9 +386,9 @@ exposes no message operation. Point messages are separate from the
 a direct connection between the two nodes.
 
 A name or `alsoKnownAs` is a claim by the signer. Discovery alone
-establishes neither a Covia venue nor a
-hosted agent, and grants no access. Keep privately saved links separate
-from bootstrap peers, which the venue actively dials. An explicit
+establishes neither a Covia venue nor a hosted agent, and grants no
+access. Keep privately saved links separate from bootstrap peers, which
+the venue actively dials. An explicit
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and lasts
 only until the node stops.
 

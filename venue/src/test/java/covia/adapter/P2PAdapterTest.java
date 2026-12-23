@@ -23,8 +23,6 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
-import convex.core.store.MemoryStore;
-import convex.node.NodeConfig;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
 import covia.api.Abilities;
@@ -145,6 +143,10 @@ public class P2PAdapterTest {
 			"peers", Vectors.of(Maps.of("did",
 				UCAN.toDIDKey(AKeyPair.generate().getAccountKey()), "address", "tcp://peer.example:18888"))), true);
 		assertTrue(on.join());
+		assertTrue(on.relay());
+		assertFalse(P2PAdapter.parse(Maps.of("join", true, "relay", false), true).relay());
+		assertEquals(P2PAdapter.NOT_BOOLEAN.formatted("relay"), assertThrows(ConfigurationException.class,
+			() -> P2PAdapter.parse(Maps.of("relay", "yes"), false)).getMessage());
 		assertTrue(on.listens());
 		assertEquals(0, on.node().getPort());
 		assertEquals(20, on.pollMs());
@@ -191,10 +193,13 @@ public class P2PAdapterTest {
 			long jobs = engine.jobs().getJobs(venue).count();
 			assertEquals(CVMBool.FALSE, RT.getIn(peers(engine), P2PAdapter.K_JOINED));
 
+			engine.configureAdapter("p2p", Maps.of("relay", true, "port", 0));
+			assertNull(engine.findAdapter(P2PAdapter.class).node(), "only join opts into the network");
 			engine.configureAdapter("p2p", Maps.of("join", true, "pollMs", 60_000));
 			ACell joined = peers(engine);
 			assertEquals(jobs, engine.jobs().getJobs(venue).count(), "p2p/peers is read-only");
 			assertEquals(CVMBool.TRUE, RT.getIn(joined, P2PAdapter.K_JOINED));
+			assertEquals(CVMBool.TRUE, RT.getIn(joined, P2PAdapter.K_SELF, P2PAdapter.K_RELAY));
 			assertEquals(UCAN.toDIDKey(engine.getAccountKey()), RT.getIn(joined, P2PAdapter.K_SELF, Fields.DID));
 			assertEquals(0, RT.ensureVector(RT.getIn(joined, P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS)).count(),
 				"without a port the node only dials out");
@@ -277,7 +282,7 @@ public class P2PAdapterTest {
 	@Test
 	@IntegrationTest
 	public void discoverThroughHubWithoutDirectRoute() throws Exception {
-		Engine hub = joined("Hub", true);
+		Engine hub = joined("Hub", listeningOn(0).assoc(P2PAdapter.K_RELAY, CVMBool.FALSE));
 		Engine first = null;
 		Engine second = null;
 		try {
@@ -308,28 +313,27 @@ public class P2PAdapterTest {
 		}
 	}
 
-	/** A willing hub can forward a private point message between two outbound-only venues. */
+	/** A joined venue relays by default. The recipient confirms delivery and the hub runs no job. */
 	@Test
 	@IntegrationTest
 	public void privateMessageThroughRelay() throws Exception {
-		var key = AKeyPair.generate();
-		var store = new MemoryStore();
-		var relay = P2PNode.create(store, NodeConfig.localNetwork(), key, P2PLattice.ROOT)
-			.serveAllInbound().relayMessages();
+		Engine hub = joined("Hub", true);
 		Engine sender = null;
 		Engine recipient = null;
-		try (store; var host = relay.getNodeServer().getHost(); relay) {
-			relay.launch();
-			AString hubDid = UCAN.toDIDKey(key.getAccountKey());
-			ACell hub = Maps.of("did", hubDid, "address", "localhost:" + relay.getPort());
+		try {
+			var relay = hub.findAdapter(P2PAdapter.class).node();
+			AString hubDid = UCAN.toDIDKey(hub.getAccountKey());
+			ACell address = RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS, 0);
+			ACell target = Maps.of("did", hubDid, "address", address);
 			sender = joined("Sender", false);
 			recipient = joined("Recipient", false);
 			for (Engine venue : java.util.List.of(sender, recipient)) {
-				venue.jobs().invokeInternal(CONNECT, hub, venue.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+				venue.jobs().invokeInternal(CONNECT, target, venue.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
 				relay.whenInboundConnectionUpgraded(venue.getAccountKey()).get(WAIT_MS, TimeUnit.MILLISECONDS);
 				assertEquals(CVMBool.TRUE, entry(venue, hubDid).get(P2PAdapter.K_RELAY));
 			}
 
+			long jobs = hub.jobs().getJobs(hub.venueContext()).count();
 			var received = new CompletableFuture<P2PNode.ReceivedMessage>();
 			recipient.findAdapter(P2PAdapter.class).node().setMessageHandler(received::complete);
 			var source = sender.findAdapter(P2PAdapter.class).node();
@@ -341,9 +345,13 @@ public class P2PAdapterTest {
 			assertTrue(message.encrypted());
 			assertEquals(body, message.value());
 			assertFalse(connected(sender, UCAN.toDIDKey(recipient.getAccountKey())));
+			assertEquals(jobs, hub.jobs().getJobs(hub.venueContext()).count());
+			hub.configureAdapter("p2p", Maps.of("join", true, "relay", false));
+			assertEquals(CVMBool.FALSE, RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_RELAY));
 		} finally {
 			if (recipient != null) recipient.close();
 			if (sender != null) sender.close();
+			hub.close();
 		}
 	}
 

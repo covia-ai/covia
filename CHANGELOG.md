@@ -63,6 +63,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** an agent's or session's `accepts: "owner"` means the owner alone: the owner's other agents, callables and holders of a grant are refused, where before it was the same as stating none. Only the owner in person, their own access tokens included, replaces or clears it, on the agent, in a session or on a fork. An agent that states no `accepts` is unchanged (`venue/docs/RULES.md`).
 - `job:message` to an agent's job asks the rules on `agent/message` for that agent, as a message to the agent does.
 - **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
+- Venues with `adapters.p2p.join: true` now forward signed Convex point messages by default. Set `adapters.p2p.relay: false` to opt out.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
 - Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).
 - `scheduler:schedule` refuses an operation that does not resolve, and a tracked fire that cannot start leaves a failed job saying why (#639).
