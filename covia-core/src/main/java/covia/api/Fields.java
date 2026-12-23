@@ -203,6 +203,7 @@ public class Fields {
 
 	// Agent related
 	public static final StringShort AGENT_ID = Strings.intern("agentId");
+	public static final StringShort AGENTS = Strings.intern("agents");
 	/** Derived counts of jobs awaiting input or authorisation. */
 	public static final StringShort AWAITING = Strings.intern("awaiting");
 	public static final StringShort AUTH = Strings.intern("auth");

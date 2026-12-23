@@ -9,7 +9,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `grid` | Invoke operations locally or across venues | `run`, `invoke`; compatibility queries `jobStatus`, `jobResult` (prefer `job`) |
 | `job` | Universal Job inspection and control, local or remote; Grid Job reads remain compatibility entry points | `status`, `result`, `cancel`, `pause`, `resume`, `message` |
 | `remoteagent` | Covia agent proxy on a local or remote venue; selected by `g/<id>/agent.adapter`, used through `agent:chat` / `agent:request` | internal transport |
-| `p2p` | The venue's Convex P2P node (`convex-p2p`), off unless `adapters.p2p.join`; peer list plus in-process change events, venue-owned (`CONFIG.md#p2p-network-adaptersp2p`) | `peers`, `connect` |
+| `p2p` | The venue's [Convex P2P node](CONFIG.md#p2p-network-adaptersp2p), off unless `adapters.p2p.join`. Peer list, change events and [experimental private agent requests](adapters/P2P.md) | `peers`, `connect`, `send` |
 | `tailscale` | The Tailscale daemon on the venue's host, read through its LocalAPI socket; venue-owned (`adapters/TAILSCALE.md`) | `status`, `peers`, `whois` |
 | `convex` | Convex blockchain, CAD3 conversion, and secret-backed Ed25519 keys | `query`, `transact`, `generate-key`, `sign`, `decode-cad3`, `encode-cad3` |
 | `crypto` | Local cryptography in Convex formats; secret-backed and held keys, JWTs and BIP39 phrases (see `CONFIG.md#cryptography-crypto`) | `hash`, `generate-key`, `public-key`, `sign`, `verify`, `encrypt`, `decrypt`, `generate-mnemonic`, `validate-mnemonic`, `derive-key`, `jwt-sign`, `jwt-verify`, `jwt-decode`, `add-key`, `remove-key`, `list-keys` |

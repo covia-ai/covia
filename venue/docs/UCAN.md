@@ -251,6 +251,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |
 | `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`) |
 | `p2p/manage` | - | Connect the venue's P2P node (`<venue>/p2p`) |
+| `p2p/send` | - | Ask a remotely offered agent as the venue node (`<venue>/p2p`). The destination checks admission independently. |
 | `tailscale/read` | - | Read the venue host's Tailscale daemon (`<venue>/tailscale`) |
 | `grant/<ability>` | Narrower grants within that ability | Issue a grant at a granting surface; distinct from exercising the ability (COG-17) |
 

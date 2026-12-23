@@ -3754,6 +3754,13 @@ no venue state is replicated.
   established authenticated routes, including on outbound-only nodes.
   It opens no additional port. The bootstrap list does not restrict whose
   messages the node may forward.
+- `agents` — optional public list of up to 16 distinct local agent addresses
+  such as `["did:web:venue.example/g/Desk"]`. Defaults to empty, including
+  on a relay. Joining publishes these exact addresses in a signed identity
+  that other nodes can copy and retain. An agent needs `acceptTasks: true`
+  and an explicit `accepts` policy to answer a private request. See
+  [P2P agent requests](adapters/P2P.md#private-agent-requests) for access
+  checks, limits, withdrawal and the experimental `v/ops/p2p/send` operation.
 - `peers` — bootstrap nodes dialled at start, each `{did, address}` with a
   node `did:key` and a P2P listener at `host:port` or `tcp://host:port`
   (port 1–65535). Use a known Convex P2P node, which can be a participating

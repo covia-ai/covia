@@ -65,7 +65,7 @@ import covia.venue.RequestContext;
  * the infrastructure regions ({@code :p2p}, {@code :id}), so no venue state
  * is replicated. A joined node forwards signed Convex point messages over
  * existing routes unless {@code adapters.p2p.relay} is false. Forwarding
- * installs no message handler and starts no venue jobs.</p>
+ * starts no venue jobs. Serving an agent requires a separate opt-in.</p>
  *
  * <ul>
  *   <li>{@code p2p/peers} — the venue's own entry and every node it knows,
@@ -74,6 +74,8 @@ import covia.venue.RequestContext;
  *       {@code p2p/manage} on {@code <venue DID>/p2p}. Convex keeps redialling
  *       it until the node stops; durable bootstrap peers belong in
  *       {@code adapters.p2p.peers}.</li>
+ *   <li>{@code p2p/send} — ask an explicitly advertised agent as the venue
+ *       node. Requires {@code p2p/send} on {@code <venue DID>/p2p}.</li>
  * </ul>
  *
  * <p>Two kinds of state are kept apart. What nodes publish, their signed
@@ -147,7 +149,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private static final Keyword ID_DID = Keyword.intern("did");
 
-	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_RELAY, K_PEERS, K_POLL_MS,
+	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_RELAY, K_PEERS, K_POLL_MS, Fields.AGENTS,
 		NodeConfig.PORT, NodeConfig.URL, NodeConfig.ALLOW_PRIVATE_URL);
 	/** {@link #SETTINGS} in name order, for {@link NearestNames}. */
 	private static final List<String> SETTING_NAMES = SETTINGS.stream().map(AString::toString).sorted().toList();
@@ -169,24 +171,28 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	record Peer(AccountKey key, String host, int port) {}
 
 	/** Network participation, forwarding policy, listener and bootstrap settings. */
-	record Settings(boolean join, boolean relay, boolean listens, NodeConfig node, List<Peer> peers, long pollMs) {}
+	record Settings(boolean join, boolean relay, boolean listens, NodeConfig node, List<Peer> peers, long pollMs,
+			AVector<AString> agents) {}
 
 	/** One launched node and the peer list last reported for it. */
 	private static final class Running {
 		final P2PNode node;
+		final P2PAgents agents;
 		final long pollMs;
 		volatile boolean closed;
 		Thread watcher;
 		Map<String, AMap<AString, ACell>> reported = Map.of();
 
-		Running(P2PNode node, long pollMs) {
+		Running(P2PNode node, long pollMs, P2PAgents agents) {
 			this.node = node;
+			this.agents = agents;
 			this.pollMs = pollMs;
 		}
 	}
 
 	private volatile Settings settings = parse(null, false);
 	private volatile Running running;
+	private long lastIdentity;
 	/** Between {@link #start()} and {@link #stop()}: the node runs while the settings join. Guarded by this. */
 	private boolean started;
 	private final List<Consumer<PeerEvent>> listeners = new CopyOnWriteArrayList<>();
@@ -207,6 +213,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	protected void installAssets() {
 		installAsset("p2p/peers", "/adapters/p2p/peers.json");
 		installAsset("p2p/connect", "/adapters/p2p/connect.json");
+		installAsset("p2p/send", "/adapters/p2p/send.json");
 	}
 
 	/**
@@ -274,6 +281,11 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 				case "connect":
 					engine.requireVenueAuthority(ctx, RESOURCE, Abilities.P2P_MANAGE);
 					return connect(input);
+				case "send":
+					engine.requireVenueAuthority(ctx, RESOURCE, Abilities.P2P_SEND);
+					Running r = running;
+					if (r == null) throw new UnsupportedException(NOT_JOINED);
+					return r.agents.send(input);
 				default:
 					throw new UnsupportedException("Unknown p2p operation: " + sub);
 			}
@@ -332,23 +344,27 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	 */
 	private void launch(Settings s) {
 		P2PNode node = P2PNode.create(new MemoryStore(), s.node(), engine.getKeyPair(), P2PLattice.ROOT);
+		P2PAgents agents = new P2PAgents(engine, node, s.agents());
 		try {
 			if (s.listens()) node.serveAllInbound();
 			if (s.relay()) node.relayMessages();
 			node.launch();
-			publishIdentity(node);
+			publishIdentity(node, agents);
 		} catch (IOException e) {
+			agents.close();
 			closeQuietly(node);
 			throw new UnavailableException(LAUNCH_FAILED.formatted(e.getMessage()), e);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
+			agents.close();
 			closeQuietly(node);
 			throw new IllegalStateException("Interrupted launching the P2P node", e);
 		} catch (RuntimeException e) {
+			agents.close();
 			closeQuietly(node);
 			throw e;
 		}
-		Running r = new Running(node, s.pollMs());
+		Running r = new Running(node, s.pollMs(), agents);
 		running = r;
 		for (Peer peer : s.peers()) {
 			dial(node, peer).exceptionally(e -> {
@@ -361,11 +377,14 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	/** Publishes the venue's name and declared DID under its own key, so peers can show them. */
-	private void publishIdentity(P2PNode node) {
+	private void publishIdentity(P2PNode node, P2PAgents agents) {
 		AccountKey self = engine.getAccountKey();
 		AString declared = engine.getDIDString();
 		AHashMap<Keyword, ACell> metadata = declared.equals(UCAN.toDIDKey(self)) ? null : Maps.of(ID_DID, declared);
-		long timestamp = engine.currentTimestamp().longValue();
+		metadata = agents.publish(metadata);
+		// A configuration change can replace the whole advertisement within one clock tick.
+		long timestamp = Math.max(engine.currentTimestamp().longValue(), lastIdentity + 1);
+		lastIdentity = timestamp;
 		P2PUser user = node.p2p();
 		user.setIdentity(P2PLattice.createIdentity(engine.config().getName(), Vectors.of(self), metadata, timestamp));
 		user.sync();
@@ -382,6 +401,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private void shut(Running r) {
 		r.closed = true;
+		r.agents.close();
 		if (r.watcher != null && r.watcher != Thread.currentThread()) r.watcher.interrupt();
 		closeQuietly(r.node);
 		report(r, Map.of(), true);
@@ -521,14 +541,24 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			CVMLong updated = RT.ensureLong(RT.getIn(info, Keywords.TIMESTAMP));
 			if (updated != null) entry = entry.assoc(K_UPDATED, updated);
 		}
-		ACell identity = signedValue(RT.getIn(root, P2PLattice.KEY_ID, key));
+		ACell identity = identity(root, key);
 		if (identity != null) {
+			var offer = P2PAgents.offer(info, identity);
+			if (offer != null) entry = entry.assoc(Fields.AGENTS, offer.addresses());
 			AString name = RT.ensureString(RT.getIn(identity, P2PLattice.ID_NAME));
 			if (name != null) entry = entry.assoc(Fields.NAME, name);
 			AString declared = RT.ensureString(RT.getIn(identity, P2PLattice.ID_METADATA, ID_DID));
 			if (declared != null && !declared.equals(did)) entry = entry.assoc(K_ALSO_KNOWN_AS, Vectors.of(declared));
 		}
 		return entry;
+	}
+
+	static P2PAgents.Offer offer(ACell root, AccountKey key) {
+		return P2PAgents.offer(nodeInfo(root, key), identity(root, key));
+	}
+
+	private static ACell identity(ACell root, AccountKey key) {
+		return signedValue(RT.getIn(root, P2PLattice.KEY_ID, key));
 	}
 
 	private static ACell signedValue(ACell slot) {
@@ -598,7 +628,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 				}
 			}
 		}
-		return new Settings(join, relay, listens, NodeConfig.create(node), List.copyOf(peers), pollMs);
+		return new Settings(join, relay, listens, NodeConfig.create(node), List.copyOf(peers), pollMs,
+			P2PAgents.parse(config.get(Fields.AGENTS)));
 	}
 
 	private static boolean bool(AMap<AString, ACell> config, AString key, boolean defaultValue) {

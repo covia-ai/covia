@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Opt-in P2P agent offers (`adapters.p2p.agents`) appear in `p2p/peers`. The experimental `p2p/send` operation asks one offered agent privately as the venue node, with a separate `p2p/send` grant.
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
 - Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.

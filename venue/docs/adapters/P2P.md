@@ -14,6 +14,7 @@ the snapshot and change events used by hosts such as
 | `updated` | The node record's publication timestamp. | Neither last contact nor an expiry. |
 | `name`, `alsoKnownAs` | Claims from an independent identity publication under that key. | A name may disappear or change without a new node record. An alias cannot authenticate a venue. |
 | `relay: true` | This node offers to forward point messages. | The offer can be stale. |
+| `agents` | The node signs an explicit list of agent addresses. | A claim by this key, with no independent agent identity, live route or grant implied. |
 | `reach: "relay"` | The node lists a point of presence and has no direct route here. | A declared relay may be unavailable. Conversely, two nodes can use a shared relay without declaring one. |
 
 The signed record itself stays inside the venue. A host relies on its local
@@ -51,38 +52,103 @@ with [a supported JDK](../../../BUILD.md). The tests dial only loopback.
 | `restartAndLoseOneSeed` | Two configured routes, stable key across restart, loss of one seed, restart with that seed down and an empty list after restarting without seeds. |
 | `discoverNonCoviaNodeAndObserveIdentityReplacement` | A plain Convex peer publishes through a hub. The observing venue uses only connect, snapshots and events to see an unnamed node, a late name and its withdrawal. |
 | `discoverThroughHubWithoutDirectRoute` | Two outbound-only venues discover each other through a hub with forwarding disabled. |
-| `privateMessageThroughRelay` | The hub reports both return routes. A private message reaches its destination without creating a hub job. Sending and receiving use the test-only node accessor. |
+| `askAdvertisedAgentThroughHub` | Public operations and change events only. A scoped agent asks an offered agent. Tests an unlisted target, an unregistered caller, denied admission, task output, revocation and withdrawal. |
+| `privateMessageThroughRelay` | The test-only node accessor inspects encrypted delivery and injects stale and duplicate requests, then invalid and late replies. The sender times out or shuts down without retrying. No hub job runs. |
 
-## Proposed next test
+## Private agent requests
 
-The following steps are proposals. The adapter has no service publication
-or remote request operation. No service binding or wire format is specified.
+This experimental path supports one new A2A text task and one terminal
+reply. It uses the Convex lattice for discovery and encrypted Convex point
+messages for both directions. The hub needs only a listener and forwarding
+enabled. It never invokes an operation for a forwarded packet. There is no
+HTTP fallback, remote tool catalogue, streaming, continuation or remote
+cancellation.
 
-1. **Convex** supplies validated node and identity views and transport.
-   Check that a route without a record, an advertised region and a successful
-   exchange remain distinguishable. Test retention limits and rejection of
-   stale publications after withdrawal.
-2. **Covia service discovery** verifies an opt-in publication binding a
-   venue, a node key and one offered agent or operation. Include a plain node,
-   a namesake, an unlisted agent, an expired offer and an older copy replayed
-   after withdrawal. Only the current verified offer should enable a request.
-3. **Covia request handling** carries one request through the hub. Reuse
-   destination authentication, caller grants, agent admission and job
-   handling. Check the expected responder and request identifier before
-   accepting a reply. Refuse a missing grant before starting the target
-   operation. Drop the route before sending, then after acceptance. Report
-   the latter outcome as unknown and never automatically resubmit it.
-4. **Tau** drives the scenario through public Covia operations alone.
-   Keep unverified nodes visible as peers and private links local. Show an
-   action only for a verified service, and let the destination decide access.
+### Offer and admission
 
-For a first experiment with a separately trusted hub, the existing
-[request relay](../RELAY.md) already carries correlated requests to an
-outbound-only venue. Its MCP handler authenticates the caller. See
-[RelayedMcpTest](../../src/test/java/covia/venue/relay/RelayedMcpTest.java)
-for link admission and tool restrictions, and
-[RemoteAgentAdapterTest](../../src/test/java/covia/adapter/RemoteAgentAdapterTest.java)
-for private agent access over HTTP with an explicit caller credential. The relay
-operator can read the traffic. Carrying the request privately over Convex
-point messages would instead need request correlation, limits, deadlines
-and destination dispatch. A first-hop send alone cannot confirm execution.
+1. On the serving venue set `adapters.p2p.join` to `true`, configure a
+   reachable peer and set `adapters.p2p.agents` to an array such as
+   `["did:web:venue.example/g/Desk"]`. Use at most 16 distinct full
+   addresses, each at most 512 UTF-8 bytes, with canonical owner DIDs
+   and [agent IDs](../AGENT_LOOP.md#agent-references) valid for new agents.
+   The list is public and independent of agent lifecycle. Omission or
+   `[]` offers nothing. No other agents, private links, grants, or user
+   records are published. Configuring an offer does not create an agent.
+2. Create the local agent with `acceptTasks: true`. Set its `accepts` to
+   the sending node's key DID in an array, for example
+   `{"accepts":["did:key:…"]}`. Use the **node** DID even if the other
+   venue declares a web DID. Provision that key at the serving venue
+   with `v/ops/user/create` and `{"did":"did:key:…"}` unless already
+   registered or `users.autoCreate` is enabled. The destination checks
+   the exact offer, current agent, explicit admission, account policy
+   and ordinary `agent/request` authority on every new request. Owner-only
+   and omitted admission refuse the request. `"anyone"` admits every
+   node the venue accepts as a user. Use a named list for private access.
+3. On the sending venue read `v/ops/p2p/peers` with `p2p/read` on
+   `<local venue DID>/p2p`. The optional `agents` array is shown only
+   alongside a node advertisement and a well-formed offer signed under
+   the same key. The node vouches for the address. Independent proof of
+   ownership of the venue, agent or alias is outside this experiment.
+   Pin the destination key independently when it matters. A matching
+   display name or agent address on another key is insufficient.
+4. Grant the local sending agent permission to invoke `v/ops/p2p/send`
+   and `p2p/send` on `<local venue DID>/p2p`. This lets it speak as the
+   venue node to **any** offered address. The receiver authenticates
+   the node and records its key DID as the caller. It learns no
+   authenticated individual user or agent identity behind that node.
+   The receiving agent runs with its own capabilities. No caller
+   credentials or delegated capabilities travel in the request.
+
+### Calling the operation
+
+Call `v/ops/p2p/send` (tool `p2p_send`) with the destination node's
+`did`, one complete `agentId` from its `agents` list, and a nonempty
+`text` string. A successful result has this shape, with illustrative
+keys and output.
+
+```json
+{
+  "did": "did:key:…",
+  "agentId": "did:web:venue.example/g/Desk",
+  "messageId": "97b39dc5-6139-4174-bb59-ca6f28e6e669",
+  "taskId": "019b4ef0645e00009374d0f326ea4072",
+  "output": {"answer": "Ready"}
+}
+```
+
+The sender matches the reply's authenticated key, address and generated
+message ID. The destination uses the same initial task submission and
+message history as per-agent A2A SendMessage. The task ID is its job ID
+in hex and `output` is the agent's task result. Relays see routing
+metadata. The endpoint venues can store requests and results as ordinary
+jobs.
+
+- Invalid input, a disabled node, missing local authority, an absent
+  offer, a full local queue or no accepting first hop prevents a send.
+- A refusal from the destination fails authorization. Removing a caller
+  from `accepts` takes effect without changing the offer. A failed
+  task returns a generic failure, without its exception details.
+- Each side waits up to 15 seconds. Missing or invalid replies, lost
+  routes, overload or a shutdown may leave the result unknown. A task
+  may already be running or complete. There is no automatic retry.
+  Calling the operation again creates a new message and may repeat work.
+- Each launch allows 32 outstanding sends and 32 simultaneous inbound
+  handlers. The receiver retains up to 4,096 admitted sender-key and
+  message-ID pairs for six minutes and refuses overflow. A duplicate
+  cannot start a second task in that window. The launch identifier in
+  the offer changes on restart and reconfiguration, so the new handler
+  rejects a previous launch's request. These limits do not bound the
+  lifetime of jobs already started.
+- Text input is limited to 8,192 UTF-8 bytes. **Keep both request and
+  result short on Convex 0.8.20.** A private ciphertext crossing the
+  4 KiB blob boundary can fail to arrive, including framing and
+  encryption overhead. The input limit does not guarantee delivery.
+- Removing an address and republishing replaces the offer when the
+  newer signed identity reaches peers. Going offline leaves old copies
+  visible. There is no global expiry, reachability guarantee or durable
+  exactly-once delivery. Disabling forwarding affects transit only.
+
+The offer and message encodings are experimental implementation details.
+A future signed directory would need explicit sharing, verification,
+expiry and withdrawal rules. Private saved links can retain a trusted
+key locally without publishing it or dialling it as a bootstrap peer.

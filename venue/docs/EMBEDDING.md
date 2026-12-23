@@ -387,11 +387,17 @@ delivery.
 Two outbound-only nodes connected to a willing relay can exchange encrypted
 point messages even without an advertised return path. The sender's success
 means a first hop accepted the message. Only the recipient can confirm
-delivery. [P2PAdapterTest](../src/test/java/covia/adapter/P2PAdapterTest.java)
-exercises this through the underlying Convex nodes on loopback. The adapter
-exposes no message operation. Point messages are separate from the
+delivery. Point messages are separate from the
 [venue request relay](RELAY.md). Forwarding through a hub does not open
 a direct connection between the two nodes.
+
+An optional `agents` array lists addresses expressly offered by the node.
+Keep the node's `did` with each address. Treat an address as untrusted text
+and require a trusted destination key before sharing anything sensitive.
+Use [`v/ops/p2p/send`](adapters/P2P.md#private-agent-requests) with
+`{did, agentId, text}` to ask an offered agent. The operation requires
+`p2p/send` on `<venue DID>/p2p` and waits for one authenticated reply.
+Timeout leaves execution uncertain. Do not automatically retry.
 
 A name or `alsoKnownAs` is a claim by the signer. Discovery alone
 establishes neither a Covia venue nor a hosted agent, and grants no

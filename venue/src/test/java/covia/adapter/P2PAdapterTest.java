@@ -19,6 +19,7 @@ import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -51,6 +52,7 @@ public class P2PAdapterTest {
 
 	private static final AString PEERS = Strings.create("v/ops/p2p/peers");
 	private static final AString CONNECT = Strings.create("v/ops/p2p/connect");
+	private static final AString SEND = Strings.create("v/ops/p2p/send");
 	private static final long WAIT_MS = 10_000;
 
 	/** A venue that joins on loopback and polls fast, so changes show promptly; it listens only if asked. */
@@ -138,6 +140,10 @@ public class P2PAdapterTest {
 			.get(WAIT_MS, TimeUnit.MILLISECONDS));
 		assertInstanceOf(AuthException.class, connect.getCause());
 		assertTrue(connect.getCause().getMessage().contains(Abilities.P2P_MANAGE.toString()));
+		Throwable send = refused(engine, Maps.empty(), RequestContext.of(user));
+		assertInstanceOf(AuthException.class, send);
+		assertTrue(send.getMessage().contains(Abilities.P2P_SEND.toString()));
+		assertTrue(send.getMessage().contains(resource.toString()));
 	}
 
 	@Test
@@ -145,6 +151,12 @@ public class P2PAdapterTest {
 		P2PAdapter.Settings off = P2PAdapter.parse(null, true);
 		assertFalse(off.join());
 		assertFalse(off.listens(), "no port means no listener");
+		assertTrue(off.agents().isEmpty());
+		for (ACell bad : new ACell[] { Strings.create("Desk"), Vectors.of("Desk"), Vectors.of("did:web:venue/g/"),
+				Vectors.of("did:web:venue/g/Desk", "did:web:venue/g/Desk"), Vectors.of("did:web:venue/g/Desk?x") }) {
+			assertEquals(P2PAgents.BAD_AGENTS, assertThrows(ConfigurationException.class,
+				() -> P2PAdapter.parse(Maps.of(Fields.AGENTS, bad), true)).getMessage());
+		}
 		assertEquals(-1, off.node().getPort());
 
 		P2PAdapter.Settings on = P2PAdapter.parse(Maps.of("join", true, "port", 0,
@@ -293,6 +305,95 @@ public class P2PAdapterTest {
 		}
 	}
 
+	private static AString create(Engine venue, String id, ACell config) {
+		ACell created = venue.jobs().invokeOperation("v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, id, Fields.CONFIG, config), venue.venueContext()).awaitResult(WAIT_MS);
+		return RT.ensureString(RT.getIn(created, Fields.ADDRESS));
+	}
+
+	private static void admit(Engine venue, ACell accepts) {
+		venue.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "Desk",
+			Fields.CONFIG, Maps.of(Fields.ACCEPTS, accepts)), venue.venueContext()).awaitResult(WAIT_MS);
+	}
+
+	private static Throwable refused(Engine sender, ACell input, RequestContext ctx) {
+		return assertThrows(ExecutionException.class,
+			() -> sender.jobs().invokeInternal(SEND, input, ctx).get(20, TimeUnit.SECONDS)).getCause();
+	}
+
+	/** Both leaves dial only the hub. No access to Convex nodes or message handlers. */
+	@Test
+	@IntegrationTest
+	public void askAdvertisedAgentThroughHub() throws Exception {
+		Engine hub = joined("Hub", true);
+		Engine sender = joined("Sender", Maps.empty());
+		Engine receiver = joined("Receiver", Maps.empty());
+		try {
+			AMap<AString, ACell> settings = Maps.of("join", true, "pollMs", 50, "peers", Vectors.of(seed(hub)));
+			AString from = UCAN.toDIDKey(sender.getAccountKey());
+			AString to = UCAN.toDIDKey(receiver.getAccountKey());
+			var config = Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true);
+			AString address = create(receiver, "Desk", config);
+			AString privateAgent = create(receiver, "Private", config);
+			var offered = Vectors.of(address);
+			create(sender, "Asker", Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", Fields.CAPS, Vectors.of(
+				Maps.of("with", sender.getDIDString() + "/p2p", "can", "p2p/send"),
+				Maps.of("with", SEND, "can", "invoke"))));
+			RequestContext asker = sender.context(sender.getDIDString(), Strings.create(sender.getDIDString() + ":g:Asker"));
+			create(sender, "Reader", Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", Fields.CAPS, Vectors.of(
+				Maps.of("with", sender.getDIDString() + "/p2p", "can", "p2p/read"),
+				Maps.of("with", SEND, "can", "invoke"))));
+			RequestContext reader = sender.context(sender.getDIDString(), Strings.create(sender.getDIDString() + ":g:Reader"));
+			TestSignal changed = new TestSignal();
+			try (var sub = sender.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+				receiver.configureAdapter("p2p", settings.assoc(Fields.AGENTS, offered));
+				sender.configureAdapter("p2p", settings);
+				changed.await("the receiver's signed offer", () -> offered.equals(RT.getIn(entry(sender, to), Fields.AGENTS)));
+			}
+			assertFalse(connected(sender, to));
+			assertFalse(connected(receiver, from));
+			long hubJobs = hub.jobs().getJobs(hub.venueContext()).count();
+			var input = Maps.of(Fields.DID, to, Fields.AGENT_ID, address, Fields.TEXT, "hello");
+			assertInstanceOf(InvalidInputException.class, refused(sender, input.assoc(Fields.TEXT, Strings.empty()), asker));
+			assertInstanceOf(InvalidInputException.class, refused(sender, input.assoc(Fields.DID, from), asker));
+			assertEquals(P2PAgents.NOT_OFFERED, refused(sender, input.assoc(Fields.AGENT_ID, privateAgent), asker).getMessage());
+			admit(receiver, Vectors.of(from));
+			assertEquals(P2PAgents.REFUSED, refused(sender, input, asker).getMessage(), "no user account");
+			admit(receiver, Vectors.empty());
+			receiver.jobs().invokeOperation("v/ops/user/create", Maps.of(Fields.DID, from), receiver.venueContext()).awaitResult(WAIT_MS);
+			assertEquals(P2PAgents.REFUSED, refused(sender, input, asker).getMessage());
+			admit(receiver, Vectors.of(from));
+			assertInstanceOf(AuthException.class, refused(sender, input, reader), "read and invoke do not allow sending");
+			ACell answer = sender.jobs().invokeInternal(SEND, input, asker).get(20, TimeUnit.SECONDS);
+			assertEquals(to, RT.getIn(answer, Fields.DID));
+			assertEquals(address, RT.getIn(answer, Fields.AGENT_ID));
+			Blob id = Blob.fromHex(RT.getIn(answer, Fields.TASK_ID).toString());
+			assertEquals(from, receiver.jobs().getJob(id, receiver.context(from)).getCaller());
+			ACell completed = RT.getIn(answer, Fields.OUTPUT, "completed");
+			assertNotNull(completed, () -> answer.toString());
+			assertEquals(RT.getIn(answer, Fields.MESSAGE_ID), RT.getIn(completed, Fields.MESSAGE_ID));
+			assertEquals(Strings.create("hello"), RT.getIn(completed, "parts", 0, Fields.TEXT));
+			long jobs = receiver.jobs().getJobs(receiver.context(from)).count();
+			assertTrue(jobs > 0);
+			admit(receiver, Vectors.empty());
+			assertEquals(P2PAgents.REFUSED, refused(sender, input, asker).getMessage());
+			assertEquals(jobs, receiver.jobs().getJobs(receiver.context(from)).count());
+			assertEquals(hubJobs, hub.jobs().getJobs(hub.venueContext()).count());
+			try (var sub = sender.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+				receiver.configureAdapter("p2p", settings);
+				changed.await("withdrawal of the offer", () -> {
+					var current = entry(sender, to);
+					return current != null && current.get(Fields.AGENTS) == null;
+				});
+			}
+			assertEquals(P2PAgents.NOT_OFFERED, refused(sender, input, asker).getMessage());
+		} finally {
+			receiver.close();
+			sender.close();
+			hub.close();
+		}
+	}
+
 	/** Only host settings and the venue key survive. One lost seed leaves the other route usable. */
 	@Test
 	@IntegrationTest
@@ -395,8 +496,10 @@ public class P2PAdapterTest {
 			var target = seed(hub);
 			AString hubDid = RT.ensureString(target.get(Fields.DID));
 			AMap<AString, ACell> viaHub = Maps.of("join", true, "peers", Vectors.of(target));
+			second = joined("Second", Maps.empty());
+			AString desk = create(second, "Desk", Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true));
+			second.configureAdapter("p2p", viaHub.assoc(Fields.AGENTS, Vectors.of(desk)));
 			first = joined("First", viaHub);
-			second = joined("Second", viaHub);
 			Engine observer = first;
 			AString other = UCAN.toDIDKey(second.getAccountKey());
 			TestSignal changed = new TestSignal();
@@ -409,8 +512,9 @@ public class P2PAdapterTest {
 				assertEquals(CVMBool.FALSE, discovered.get(P2PAdapter.K_CONNECTED));
 				assertEquals(P2PAdapter.NONE, discovered.get(P2PAdapter.K_REACH));
 				assertEquals(Vectors.empty(), discovered.get(P2PAdapter.K_TRANSPORTS));
-				assertFalse(observer.findAdapter(P2PAdapter.class).node()
-					.sendPrivateMessage(second.getAccountKey(), Strings.create("no relay")));
+				assertEquals(Vectors.of(desk), discovered.get(Fields.AGENTS));
+				assertEquals(P2PAgents.NO_ROUTE, refused(observer, Maps.of(Fields.DID, other, Fields.AGENT_ID, desk,
+					Fields.TEXT, "no relay"), observer.venueContext()).getMessage());
 			}
 		} finally {
 			if (second != null) second.close();
@@ -429,8 +533,10 @@ public class P2PAdapterTest {
 		try {
 			var target = seed(hub);
 			AString hubDid = RT.ensureString(target.get(Fields.DID));
-			sender = joined("Sender", false);
-			recipient = joined("Recipient", false);
+			sender = joined("Sender", Maps.empty());
+			recipient = joined("Recipient", Maps.empty());
+			AString local = offerDesk(sender, recipient);
+			AString remote = offerDesk(recipient, sender);
 			TestSignal changed = new TestSignal();
 			try (var sub = hub.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
 				for (Engine venue : java.util.List.of(sender, recipient)) {
@@ -453,6 +559,8 @@ public class P2PAdapterTest {
 			assertTrue(message.encrypted());
 			assertEquals(body, message.value());
 			assertFalse(connected(sender, UCAN.toDIDKey(recipient.getAccountKey())));
+			checkReplays(sender, recipient, local);
+			checkUnconfirmedCall(sender, recipient, hub, remote);
 			assertEquals(jobs, hub.jobs().getJobs(hub.venueContext()).count());
 			hub.configureAdapter("p2p", Maps.of("join", true, "relay", false));
 			assertEquals(CVMBool.FALSE, RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_RELAY));
@@ -461,6 +569,77 @@ public class P2PAdapterTest {
 			if (sender != null) sender.close();
 			hub.close();
 		}
+	}
+
+	private static AString offerDesk(Engine venue, Engine peer) {
+		AString from = UCAN.toDIDKey(peer.getAccountKey());
+		venue.jobs().invokeOperation("v/ops/user/create", Maps.of(Fields.DID, from), venue.venueContext()).awaitResult(WAIT_MS);
+		AString desk = create(venue, "Desk", Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete",
+			"acceptTasks", true, Fields.ACCEPTS, Vectors.of(from)));
+		venue.configureAdapter("p2p", Maps.of("join", true, "pollMs", 50, Fields.AGENTS, Vectors.of(desk)));
+		return desk;
+	}
+
+	/** An independent sender can sign a new Convex envelope around the same application request. */
+	private static void checkReplays(Engine venue, Engine peer, AString address) throws Exception {
+		var node = peer.findAdapter(P2PAdapter.class).node();
+		BlockingQueue<P2PNode.ReceivedMessage> inbox = new LinkedBlockingQueue<>();
+		node.setMessageHandler(inbox::add);
+		var key = venue.getAccountKey();
+		AString did = UCAN.toDIDKey(key);
+		TestSignal changed = new TestSignal();
+		try (var sub = peer.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+			changed.await("offer", () -> RT.getIn(entry(peer, did), Fields.AGENTS) != null);
+		}
+		var generation = P2PAdapter.offer(node.getCursor().get(), key).generation();
+		var request = Maps.of(Fields.TYPE, P2PAgents.ASK, Fields.MESSAGE_ID, java.util.UUID.randomUUID().toString(),
+			Fields.AGENT_ID, address, Fields.TEXT, "once", P2PAgents.GENERATION, generation);
+		AString unlisted = create(venue, "Unlisted", Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete",
+			"acceptTasks", true, Fields.ACCEPTS, Vectors.of(UCAN.toDIDKey(peer.getAccountKey()))));
+		assertTrue(node.sendPrivateMessage(key, request.assoc(Fields.AGENT_ID, unlisted)));
+		assertEquals(P2PAgents.DENIED, RT.getIn(inbox.poll(WAIT_MS, TimeUnit.MILLISECONDS).value(), Fields.STATUS));
+		assertTrue(node.sendPrivateMessage(key, request.assoc(P2PAgents.GENERATION, Strings.create(java.util.UUID.randomUUID().toString()))));
+		assertEquals(P2PAgents.DENIED, RT.getIn(inbox.poll(WAIT_MS, TimeUnit.MILLISECONDS).value(), Fields.STATUS));
+		assertTrue(node.sendPrivateMessage(key, request));
+		assertEquals(P2PAgents.DONE, RT.getIn(inbox.poll(WAIT_MS, TimeUnit.MILLISECONDS).value(), Fields.STATUS));
+		var caller = venue.context(UCAN.toDIDKey(peer.getAccountKey()));
+		long jobs = venue.jobs().getJobs(caller).count();
+		assertTrue(node.sendPrivateMessage(key, request));
+		assertEquals(P2PAgents.UNKNOWN, RT.getIn(inbox.poll(WAIT_MS, TimeUnit.MILLISECONDS).value(), Fields.STATUS));
+		assertEquals(jobs, venue.jobs().getJobs(caller).count());
+	}
+
+	/** The first hop succeeds but no valid reply arrives. Neither timeout nor closing retries a request. */
+	private static void checkUnconfirmedCall(Engine venue, Engine peer, Engine hub, AString address) throws Exception {
+		var node = peer.findAdapter(P2PAdapter.class).node();
+		BlockingQueue<P2PNode.ReceivedMessage> inbox = new LinkedBlockingQueue<>();
+		node.setMessageHandler(inbox::add);
+		AString did = UCAN.toDIDKey(peer.getAccountKey());
+		TestSignal changed = new TestSignal();
+		try (var sub = venue.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+			changed.await("offer", () -> RT.getIn(entry(venue, did), Fields.AGENTS) != null);
+		}
+		var input = Maps.of(Fields.DID, did, Fields.AGENT_ID, address, Fields.TEXT, "one attempt");
+		var call = venue.jobs().invokeInternal(SEND, input, venue.venueContext());
+		var request = inbox.poll(WAIT_MS, TimeUnit.MILLISECONDS);
+		assertTrue(request.encrypted());
+		var reply = Maps.of(Fields.TYPE, P2PAgents.REPLY, Fields.AGENT_ID, address,
+			Fields.MESSAGE_ID, RT.getIn(request.value(), Fields.MESSAGE_ID), Fields.STATUS, P2PAgents.DONE,
+			Fields.TASK_ID, "1".repeat(32), Fields.OUTPUT, "untrusted");
+		var key = venue.getAccountKey();
+		assertTrue(hub.findAdapter(P2PAdapter.class).node().sendPrivateMessage(key, reply));
+		assertTrue(node.sendMessage(key, reply));
+		assertTrue(node.sendPrivateMessage(key, reply.assoc(Fields.AGENT_ID, Strings.create(address + "2"))));
+		assertTrue(node.sendPrivateMessage(key, reply.assoc(Fields.TASK_ID, Strings.create("bad"))));
+		var timeout = assertThrows(ExecutionException.class, () -> call.get(20, TimeUnit.SECONDS));
+		assertEquals(P2PAgents.UNCERTAIN, timeout.getCause().getMessage());
+		assertTrue(inbox.isEmpty());
+		var next = venue.jobs().invokeInternal(SEND, input, venue.venueContext());
+		assertNotNull(inbox.poll(WAIT_MS, TimeUnit.MILLISECONDS));
+		assertTrue(node.sendPrivateMessage(key, reply), "late answer to the first request");
+		venue.disableAdapter("p2p");
+		var closed = assertThrows(ExecutionException.class, () -> next.get(WAIT_MS, TimeUnit.MILLISECONDS));
+		assertEquals(P2PAgents.UNCERTAIN, closed.getCause().getMessage());
 	}
 
 	/** A listens; B only dials out, as a venue behind NAT does, so A reaches B over B's own connection. */
