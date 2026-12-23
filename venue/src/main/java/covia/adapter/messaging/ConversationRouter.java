@@ -162,14 +162,17 @@ public final class ConversationRouter {
 	 * {@link JobFailedException} when the agent refused it, after one retry on a
 	 * new session when the conversation's saved session has gone. */
 	public Job deliver(String conversation, ACell message, Channel channel, RequestContext.SessionDelivery delivery) {
+		AgentAdapter adapter = (AgentAdapter) engine.getAdapter("agent");
 		// Registration/deletion also takes Engine before the binding lock. Keep
 		// stop/delete from racing the transaction's publication of private state.
+		AgentAdapter.SessionAdmission admission;
 		synchronized (engine) {
-			return sessions.mutate(() -> deliverLocked(conversation, message, channel, delivery));
+			admission = sessions.mutate(() -> admitLocked(adapter, conversation, message, channel, delivery));
 		}
+		return adapter.finishDelivery(admission);
 	}
 
-	private Job deliverLocked(String conversation, ACell message, Channel channel, RequestContext.SessionDelivery delivery) {
+	private AgentAdapter.SessionAdmission admitLocked(AgentAdapter adapter, String conversation, ACell message, Channel channel, RequestContext.SessionDelivery delivery) {
 		Blob sid = sessions.get(conversation);
 		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, agentAddress(), Fields.MESSAGE, message);
 		if (sid != null) input = input.assoc(Fields.SESSION_ID, sid);
@@ -178,12 +181,11 @@ public final class ConversationRouter {
 			if (applied) sessions.put(draft, conversation, session);
 			return applied;
 		});
-		AgentAdapter adapter = (AgentAdapter) engine.getAdapter("agent");
 		try {
-			return adapter.deliverSession(input, ctx);
+			return adapter.admitToSession(input, ctx);
 		} catch (JobFailedException refused) {
 			if (sid == null || !isUnknownSession(refused)) throw refused;
-			return adapter.deliverSession(input.dissoc(Fields.SESSION_ID), ctx);
+			return adapter.admitToSession(input.dissoc(Fields.SESSION_ID), ctx);
 		}
 	}
 

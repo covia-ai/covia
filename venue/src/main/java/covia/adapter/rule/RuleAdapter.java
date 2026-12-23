@@ -140,6 +140,11 @@ public class RuleAdapter extends AAdapter {
 		return records().list(owner);
 	}
 
+	/** As {@link #stored(AString)}, read from the rule adapter's {@code state} itself, whatever state the adapter is in. */
+	public static AMap<AString, ACell> stored(AdapterState state, AString owner) {
+		return records(state).list(owner);
+	}
+
 	/** The name of the rule on changing an account's rules, which every account starts with. */
 	public static final AString RULES_RULE = Strings.intern("rules");
 
@@ -154,8 +159,8 @@ public class RuleAdapter extends AAdapter {
 			Capability.WITH, RULES_RESOURCE,
 			Capability.CAN, Abilities.RULE_MANAGE,
 			Capability.NB, Maps.of(Cap.GATE, OWNER_GATE, Cap.ARGS, Maps.of(PRESENT, DIRECT)),
-			Fields.DESCRIPTION, Strings.create("Only the account's owner, acting directly, changes its rules. "
-				+ "List a principal in callers to let it change them too.")));
+			Fields.DESCRIPTION, Strings.create("Guards changes to this account's rules. It starts as the owner alone, "
+				+ "acting directly; a principal listed in callers may change them too.")));
 	}
 
 	/** Every rule that binds {@code owner}'s account, by name: its own, and the starting rules it has not changed, each marked {@code starting}. */
@@ -243,11 +248,6 @@ public class RuleAdapter extends AAdapter {
 		return view(name, changed);
 	}
 
-	/**
-	 * Removes a rule: uses of its resource need satisfy it no longer.
-	 *
-	 * @return its name
-	 */
 	/** Refuses a change that would move the rule {@code starting}, which every account starts with, to another resource or ability. */
 	private static void requireSameGuard(AString name, AMap<AString, ACell> starting, ACell input) {
 		for (AString field : GUARD) {
@@ -256,6 +256,11 @@ public class RuleAdapter extends AAdapter {
 		}
 	}
 
+	/**
+	 * Removes a rule: uses of its resource need satisfy it no longer.
+	 *
+	 * @return its name
+	 */
 	private AString delete(RequestContext ctx, AString name) {
 		AString owner = owner(ctx);
 		requireManage(ctx, name);

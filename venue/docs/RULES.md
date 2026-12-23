@@ -258,7 +258,8 @@ settings:
   own checks cannot answer differently.
 - **`callers`** lists principals that pass as well, each with whatever acts
   for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
-  say.
+  say. Nothing else in the account makes itself one of them
+  ([Listing an agent](#rules-an-account-starts-with)).
 
 A third, letting anyone through whose exact call the owner has approved, is
 [a design](#asking-the-owner).
@@ -361,6 +362,48 @@ grant that covers the act.
 | Rule | On | Lets through to start with | State |
 |------|----|----------------------------|-------|
 | `rules` | `rule/manage` at `x/rule` | Only the owner acting directly, whom no rule binds | Built |
+| `token-bearers` | `token/bearer` at `x/token` | Only the owner in person, which a request through one of their own access tokens is | Built |
+
+A starting rule's name belongs to one adapter: a second adapter that declares
+it is refused at registration. A starting rule binds from its adapter's
+registration until the adapter is removed from the venue, whether the
+adapter is running, stopped, failed or refused its configuration, so
+stopping an adapter lifts no guard another relies on. An account's own rules
+bind while they are stored, read from the venue's state and not through the
+`rule` adapter, so they bind whatever state that adapter is in. While it is
+not running no rule can be changed and its gates cannot run, so a rule that
+names one refuses all but the owner acting directly
+([decision 12](#decisions)).
+
+**Listing an agent lists that agent alone.** A rule that lists an agent lets
+through whatever acts as it: a request through an access token that is the
+agent, a call of a callable it issued, and an agent it controls. Making or
+changing such a way to act as an agent is therefore as much as changing the
+rules that list it, and asks the same (`Engine.standInDenial`): the agent
+itself may, and otherwise only a request that may change the account's
+rules, which to start with is the owner acting directly. So an unrestricted
+agent or access token of the same account does not become a listed agent by
+making a token with that `issuer`, by changing, rotating or reading back a
+token the agent has, by changing a callable it issued, or by naming it as an
+agent's `controller`.
+
+Whoever may configure a listed agent still chooses what it is asked to do,
+and whoever may delete it and create another under its id has an agent of
+the same DID, so one the rule still lists. An owner who lists an agent for
+something that matters keeps all three to themselves with a rule on the
+agent, `g/<id>`, that covers `agent/write` (configuring and deleting it) and
+`agent/create`.
+
+**Handing over the owner's identity.** A token that acts as the owner is the
+owner in person wherever it is presented, so `token-bearers` is the rule
+that guards the owner's identity, and `token/bearer` is an ability of its
+own: a token or agent whose caps are a list makes no token that acts as the
+owner unless they name it. Listing an agent there is the owner's
+choice to make and is not the recommended one. The alternative is a token
+that acts as an agent of the owner's ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
+`issuer`): it is bounded by that agent's caps, is never the owner in person,
+and passes exactly the rules that list the agent. Only that agent, or a
+request that may change the account's rules, makes one (above).
 
 The fixed checks still in code, each to become a starting rule with the same
 effect as today:
@@ -368,7 +411,6 @@ effect as today:
 | Today, in code | As a rule |
 |----------------|-----------|
 | Only the user in person answers their approval requests | `owner`, on answering a request, which has no ability of its own yet |
-| Only the user in person makes, rotates or reads the bearer of their own access token | `owner`, on `admin/token` at `x/token` |
 | Only the user in person exports or clones their account, or mints their identity token | `owner`, on each |
 | Only the user in person reads a secret back | `owner`, on `secret/extract` at `s/` |
 | Only a grant that names it loads a skill or a tool | A gate that passes a caller whose own caps name the act |
@@ -397,15 +439,15 @@ Until then a gate that needs the owner refuses and says so.
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | An agent's or session's `accepts: "owner"` as a rule | Built |
-| Rules an account starts with, declared by adapters, and `rules` on changing rules | Built |
-| The other fixed checks as starting rules | Design |
+| Rules an account starts with, declared by adapters: `rules` on changing rules, `token-bearers` on a token that acts as its owner | Built |
+| The other fixed checks as starting rules: answering approvals, reading a secret back, exporting an account, the identity token | Design |
 | Asking the owner | Design |
 
 ## Open questions
 
-1. How an access token is named on a starting rule. A rule's `callers` lists
-   principals, and a token is not one until it can act as a principal its
-   issuer controls.
+1. Which other acts need an ability of their own, as `token/bearer` is, so
+   that limited caps hold them only by name, as each remaining fixed check
+   becomes a starting rule.
 2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
    user it hosts.
 3. How a waiting call carries on after an approval.

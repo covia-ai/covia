@@ -31,6 +31,13 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user in person; view at `x/rule`; `venue/docs/RULES.md`).
 - Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
+- `token:create` and `mcp:create-token` take `issuer`, the principal the token acts as: a user names one of their agents, and the token is that agent, bounded by its caps and never the user in person (`venue/docs/ACCESS_TOKENS.md`).
+- **Breaking:** receiving the bearer of a token that acts as a user (making it, rotating it or reading it back) needs the new ability `token/bearer` beside `mcp/token` or `admin/token/<access point>`. A token or agent with a list of caps must name it; an unrestricted one holds it.
+- That ability is guarded by the starting rule `token-bearers` in place of a fixed check: the user hands it over by listing a principal on the rule.
+- A rule that lists an agent lists that agent alone. Only the agent itself, the owner acting directly, or a caller the owner's rules let change them makes, changes, rotates or reads back a token that acts as the agent.
+- **Breaking:** the same is needed to change a callable an agent created (`callable:update`), and to name an agent other than the caller as an agent's `controller` (`agent:create`, `update`, `fork`).
+- **Breaking:** changing a token that acts as a user (`token:update`, `mcp:update-token`) must satisfy the user's rule `token-bearers`, as receiving its bearer does: an agent, a delegate under `admin/sudo` or carried-on work no longer changes one until the user lists it.
+- Rules bind whatever state the `rule` adapter is in: stopping it, or its failing to start, lifts neither an account's rules nor the ones it starts with.
 - Every account starts with rules on what only its owner may do, shown by `rule:list` and at `x/rule` with `starting: true`. The first is `rules`, on changing rules: its owner hands that over by listing a principal in the rule's `callers` (`venue/docs/RULES.md`).
 - A gate is told `request.inPerson` and `request.direct`: whether the request's authority is a user present in person, and whether that user acts directly.
 - A capability gate, on a grant or a callable, is also told the resource and ability being checked (`with`, `can`), where a value would be sent (`destination`), and the request making the use (`request`): whose authority applies, who called into it, whom it authenticated as, how it entered, and which of the resource owner's access tokens or callable it came through (`venue/docs/UCAN.md`).
@@ -85,7 +92,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
-- A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue or received a webhook.
+- A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
 - A Mistral model with reasoning on can be used: its reply is read, and its thinking goes back to it unchanged (#826).
 - The DEBUG log no longer shows the thinking sent back to a model provider (#826).

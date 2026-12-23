@@ -933,6 +933,9 @@ public class Engine {
 	// Persistence — see venue/docs/PERSISTENCE.md
 	// ========================================================================
 
+	/** What a flush says of a caller that holds the engine's monitor. */
+	static final String FLUSH_IN_MONITOR = "Flush called while holding the engine's monitor";
+
 	/**
 	 * Publishes the complete hosted root and invokes the host store's physical
 	 * durability barrier.
@@ -950,9 +953,17 @@ public class Engine {
 	 * <p>Never call it inside {@code synchronized}. It waits for the host's
 	 * lock, and on Java 21 to 23 a virtual thread that waits while it holds a
 	 * monitor keeps its carrier thread. A few of those leave the thread that has
-	 * the lock nothing to run on, and the venue stops for good.</p>
+	 * the lock nothing to run on, and the venue stops for good. With Java
+	 * assertions on, as in tests, a caller that holds the engine's own monitor
+	 * is refused.</p>
 	 */
 	public void flush() {
+		assert !Thread.holdsLock(this) : FLUSH_IN_MONITOR;
+		flushNow();
+	}
+
+	/** The flush itself, for the engine's own start, close and adapter registration, which hold its monitor. */
+	private void flushNow() {
 		try {
 			publishApplicationRoot();
 			flushStore();
@@ -1064,7 +1075,7 @@ public class Engine {
 
 		if (flush && venueState != null) {
 			try {
-				flush();
+				flushNow();
 			} catch (RuntimeException e) {
 				recordCloseFailure(startupFailure, "Final persistence flush failed during close", e);
 			}
@@ -1498,6 +1509,8 @@ public class Engine {
 	 */
 	public synchronized void registerAdapter(AAdapter adapter) {
 		if (venueState == null) throw new IllegalStateException(ADAPTER_BEFORE_PREPARE);
+		String clash = startingRuleClash(adapter);
+		if (clash != null) throw new ConfigurationException(clash);
 		// Adapters collected at start-up were migrated in the venue's start-up transaction.
 		if (!migratedAtStart.remove(adapter)) migrateAdapterState(adapter);
 		String name = adapter.getName();
@@ -1520,6 +1533,7 @@ public class Engine {
 		if (notInstalled != null && isStarted() && !disabled) throw notInstalled;
 		if (disabled || refused != null || notInstalled != null) {
 			park(adapter, previous);
+			declareRules(name, adapter);
 			if (refused != null) unconfiguredAdapters.add(name);
 			RuntimeException failure = (refused != null) ? refused : notInstalled;
 			if (failure != null && !disabled) adapterFailures.put(name, failure);
@@ -1530,6 +1544,7 @@ public class Engine {
 			return;
 		}
 		activate(adapter, previous, true);
+		declareRules(name, adapter);
 		unconfiguredAdapters.remove(name);
 	}
 
@@ -2174,6 +2189,7 @@ public class Engine {
 			removed = disabledAdapters.remove(name);
 		}
 		if (removed == null) return null;
+		declareRules(name, null);
 		installedAdapters.remove(removed);
 		runtimeAdapterConfig.remove(name);
 		adapterFailures.remove(name);
@@ -4200,7 +4216,7 @@ public class Engine {
 	private void resumeCoreUserDeletions() {
 		AMap<AString, ACell> pending = venueState.pendingUserDeletions("_venue");
 		for (AString did : pending.keySet()) finishCoreUserDeletion(did, null);
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -4220,12 +4236,12 @@ public class Engine {
 					adapter.deleteUserState(did, draft.adapterState(name));
 				}
 			});
-			flush();
+			flushNow();
 			if (!venueState.pendingUserDeletions(name).containsKey(did)) continue;
 			adapter.onUserDeleted(did, null);
 			venueState.finishUserDeletion(name, did, tombstone);
 		}
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -5951,34 +5967,95 @@ public class Engine {
 			&& authorityCovers(ctx, Strings.create(owner + "/" + RuleAdapter.RULES_RESOURCE), Abilities.RULE_MANAGE);
 	}
 
-	/** The rules every account starts with, as the adapters loaded at {@code version} of the registry declare them. */
-	private record StartingRules(long version, AMap<AString, ACell> rules) {}
-
-	private volatile StartingRules startingRules;
+	/** Refusal to make another way to act as an agent; the agent's DID follows, twice. */
+	public static final String NOT_ITS_OWN = "Only %s itself, its owner acting directly, or a caller its owner's rules let "
+		+ "change them, makes another way to act as %s";
 
 	/**
-	 * The rules every account starts with, by name: those each loaded adapter
-	 * declares on what it guards ({@link AAdapter#startingRules}). An account
-	 * holding a rule of one's name is bound by its own instead
-	 * ({@link #rulesOf}).
+	 * Why {@code ctx} may not make another way to act as {@code principal},
+	 * such as an access token that is it, an agent it controls or a change to
+	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
+	 * then let through too, so making such a way for an agent the request is
+	 * not itself is as much as changing its account's rules and asks the same
+	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal
+	 * a listed one (RULES.md). A user is listed by no rule that its agents and
+	 * tokens do not pass already, so this refuses none for one; what guards a
+	 * user's own bearer is its adapter's.
+	 */
+	public String standInDenial(RequestContext ctx, AString principal) {
+		if (principal == null || !covia.grid.Principals.isAgentDID(principal)) return null;
+		if (ctx != null && principal.equals(actingPrincipal(ctx))) return null;
+		if (mayChangeRulesOf(ctx, accountOf(principal))) return null;
+		return NOT_ITS_OWN.formatted(principal, principal);
+	}
+
+	/**
+	 * The starting rules each registered adapter declares, by the adapter's
+	 * name, from its registration until it is removed: stopping or restarting
+	 * an adapter changes nothing here. Written under the engine monitor.
+	 */
+	private final ConcurrentHashMap<String, AMap<AString, ACell>> declaredRules = new ConcurrentHashMap<>();
+
+	/** Every adapter's starting rules as one map, replaced whole when {@link #declaredRules} changes. */
+	private volatile AMap<AString, ACell> startingRules = Maps.empty();
+
+	/**
+	 * The rules every account starts with, by name: those each registered
+	 * adapter declares on what it guards ({@link AAdapter#startingRules}),
+	 * whether it is running or not, so that stopping one adapter lifts no
+	 * guard another relies on. An account holding a rule of one's name is
+	 * bound by its own instead ({@link #rulesOf}).
 	 */
 	public AMap<AString, ACell> startingRules() {
-		long version = adapterRegistryVersion.get();
-		StartingRules known = startingRules;
-		if (known != null && known.version() == version) return known.rules();
-		AMap<AString, ACell> declared = Maps.empty();
-		for (AAdapter adapter : adapters.values()) declared = declared.merge(adapter.startingRules());
-		startingRules = new StartingRules(version, declared);
-		return declared;
+		return startingRules;
+	}
+
+	/** Records the starting rules of {@code adapter}, now registered, or forgets those of a removed one. Caller holds the engine monitor. */
+	private void declareRules(String name, AAdapter adapter) {
+		AMap<AString, ACell> rules = (adapter == null) ? null : adapter.startingRules();
+		if (rules == null || rules.isEmpty()) declaredRules.remove(name);
+		else declaredRules.put(name, rules);
+		AMap<AString, ACell> all = Maps.empty();
+		for (AMap<AString, ACell> declared : declaredRules.values()) all = all.merge(declared);
+		startingRules = all;
+	}
+
+	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
+	private volatile AdapterState ruleState;
+
+	private AdapterState ruleState() {
+		AdapterState state = ruleState;
+		if (state == null) ruleState = state = adapterState(RuleAdapter.NAME);
+		return state;
+	}
+
+	/** Refusal to register an adapter whose starting rule another adapter declares already; the adapter, the rule and the other adapter follow. */
+	public static final String STARTING_RULE_TAKEN = "Adapter %s declares the starting rule %s, which adapter %s declares already";
+
+	/** Why {@code adapter} cannot be registered beside the others for the starting rules it declares, or null when it can. */
+	private String startingRuleClash(AAdapter adapter) {
+		AMap<AString, ACell> declared = adapter.startingRules();
+		for (var other : declaredRules.entrySet()) {
+			if (other.getKey().equals(adapter.getName())) continue;
+			for (var entry : other.getValue().entrySet()) {
+				if (declared.containsKey(entry.getKey())) {
+					return STARTING_RULE_TAKEN.formatted(adapter.getName(), entry.getKey(), other.getKey());
+				}
+			}
+		}
+		return null;
 	}
 
 	/**
 	 * The rules that bind uses of {@code owner}'s resources: those every
 	 * account starts with ({@link #startingRules}), each as the owner has
-	 * changed it ({@link #asStarted}), and those the owner has added.
+	 * changed it ({@link #asStarted}), and those the owner has added. A stored
+	 * rule binds while it is stored, whatever state the rule adapter is in:
+	 * stopped, it changes none and its own gates cannot run, so a rule that
+	 * names one refuses all but the owner acting directly.
 	 */
 	public AVector<ACell> rulesOf(AString owner) {
-		AMap<AString, ACell> stored = (getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter) ? adapter.stored(owner) : Maps.empty();
+		AMap<AString, ACell> stored = RuleAdapter.stored(ruleState(), owner);
 		AMap<AString, ACell> starting = startingRules();
 		AVector<ACell> rules = Vectors.empty();
 		for (var entry : starting.entrySet()) {

@@ -1505,8 +1505,10 @@ public abstract class AAdapter {
      * description. It binds every account from the start, and an owner
      * changes what it lets through by changing the rule of that name. An
      * act that only its owner may do by default is guarded this way, never
-     * by a check of its own, so that the owner can hand it over. Default:
-     * none.
+     * by a check of its own, so that the owner can hand it over. The venue
+     * reads it when the adapter is registered, before it is installed, and
+     * holds what it read until the adapter is removed, so it must not depend
+     * on the adapter's state. Default: none.
      */
     public AMap<AString, ACell> startingRules() {
     	return Maps.empty();

@@ -380,7 +380,11 @@ chose it:
 Its controller is the acting principal of the request that created it, so an
 agent made by another agent runs within that agent, never its owner's whole
 authority, and only a request holding its controller's whole authority makes
-one through a token or within a callable's call.
+one through a token or within a callable's call. A request that names
+another principal as the controller must hold that principal's whole
+authority; when it names an agent it is not itself, it must also be allowed
+to change the account's rules, since an agent passes every rule that lists
+its controller ([RULES.md](RULES.md#rules-an-account-starts-with)).
 
 ## Cases
 

@@ -8,6 +8,7 @@ import java.util.function.Function;
 import java.util.function.BooleanSupplier;
 
 import convex.core.data.Blob;
+import covia.exception.UnavailableException;
 import covia.venue.AdapterState;
 import covia.venue.Ids;
 
@@ -74,17 +75,17 @@ public final class ConversationSessions {
 		}
 	}
 
-	/** Hold the binding lifecycle lock until a transaction has published. */
+	/** Hold the binding lifecycle lock until a transaction has published, but not while it is flushed. */
 	<T> T mutate(java.util.function.Supplier<T> work) {
 		synchronized (mutationLock) {
-			if (!writable.getAsBoolean()) throw new IllegalStateException(BINDING_STOPPED);
+			if (!writable.getAsBoolean()) throw new UnavailableException(BINDING_STOPPED);
 			return work.get();
 		}
 	}
 
 	/** Writes the mapping in the same transaction as agent intake and its receipt. */
 	public void put(covia.venue.VenueState draft, String conversation, Blob session) {
-		if (!writable.getAsBoolean()) throw new IllegalStateException(BINDING_STOPPED);
+		if (!writable.getAsBoolean()) throw new UnavailableException(BINDING_STOPPED);
 		workspace.inVenue(draft).write(path(conversation), Objects.requireNonNull(session));
 	}
 

@@ -122,8 +122,12 @@ from the owner.
 - **Changing a callable** needs a request acting with its issuer's authority
   whose own authority covers the callable's caps as they are and as they
   become, as changing an access token does
-  ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)). Deleting one only narrows, so it
-  needs neither.
+  ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)). A call acts as the callable's
+  issuer wherever a rule lists it, so a callable an agent issued is changed
+  by that agent itself, or by a request that may change the account's rules
+  ([RULES.md](RULES.md#rules-an-account-starts-with)): no other agent or
+  token of the account, of any caps, changes what it does. Deleting one only
+  narrows, so it needs none of these.
 - **`callable`** in a call is a reference in the forms an agent reference
   takes in `agent:request`: a bare name for one of the caller's own,
   `x/callable/<name>`, or `<ownerDID>/x/callable/<name>`. **`input`** is the

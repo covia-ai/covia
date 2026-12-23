@@ -14,7 +14,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -593,19 +592,13 @@ final class BotRunner implements MessagingBot<BotSpec> {
 			respondAgent(id, m, messageText(m), true);
 		} catch (RuntimeException failure) {
 			String detail = concise(failure);
-			AMap<AString, ACell> rejected = guarded(() -> inbox.fail(id, DELIVERY_FAILED, detail, adapter.engine.currentTimestamp().longValue()));
+			AMap<AString, ACell> rejected = inbox.guardedBy(this, () -> !stopped && adapter.isActive())
+				.fail(id, DELIVERY_FAILED, detail, adapter.engine.currentTimestamp().longValue());
 			if (rejected == null) throw failure; // Already admitted: report an uncertain outcome, not "not delivered".
 			failed.incrementAndGet();
 			error = "Update " + id + " was not delivered: " + detail;
 			log.warn("Telegram bot '{}': {}", spec.name(), error);
 			if (admitted(update)) sendQuietly(chatOf(update), UNDELIVERED.formatted(detail), update.message());
-		}
-	}
-
-	/** Receipt writes stop with the runner. */
-	private AMap<AString, ACell> guarded(Supplier<AMap<AString, ACell>> write) {
-		synchronized (adapter.engine) {
-			synchronized (this) { return (stopped || !adapter.isActive()) ? null : write.get(); }
 		}
 	}
 
