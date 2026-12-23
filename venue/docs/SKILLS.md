@@ -70,7 +70,7 @@ Everything above the facet is standard asset metadata, unchanged:
 
 | Field | Role |
 |-------|------|
-| `name` | Standard asset field. In a directory source the **key is canonical** and an inner `name` is ignored for identity. |
+| `name` | Standard asset field. In a directory source the **key is canonical**: the index shows it, a load by name looks it up, and an inner `name` is ignored for identity. |
 | `description` | Standard asset field, required for skills: one line for the index — what the skill does and when to load it. Never the documentation. |
 | `content` | The standard content descriptor (`contentType`, `fileName`, `inline`, `ref`, `sha256`) describing where the body lives — exactly as for any other asset. Existing `dlfs` pointers remain a compatibility alias for `ref`. |
 
@@ -200,7 +200,7 @@ A skill is an asset, and indexing one needs only `crud/read` over its path. An `
 
 **Assets and directories are never mixed at one level.** `v/skills` holds skillsets; `v/skills/root` holds the skills an agent starts with. This is what lets a level be walked without guessing what its entries are.
 
-Resolution order is **skills before skillsets**, each in declaration order. Name collisions are first-wins, so an explicitly named skill always beats a same-named member of a skillset.
+Resolution order is **skills before skillsets**, each in declaration order. Name collisions are first-wins, so an explicitly named skill always beats a same-named member of a skillset. Two skills with one name are allowed, and whoever sets the agent up is warned (**Diagnostics** below).
 
 A non-empty declaration of either kind activates both halves of the feature: the initial index snapshot (§4.3) and the `skill_load` tool (§5). A malformed declaration (not a vector, non-string entry) throws at transition time — a configuration error to fix, not to mask.
 
@@ -215,6 +215,7 @@ A non-empty declaration of either kind activates both halves of the feature: the
   skillset missing: w/imaginary
   skillset empty: w/skills
   no access capability: did:some-other-user/s/FOO
+  skill name shared, first one used: research (w/skills/research, v/skills/work/research)
   ```
 
   Each line states a fact and nothing more. No guidance: that would cost context on every create for a reader that mostly does not need it. What these words mean, and what to do about them, lives in the **`agents`** skill — the one an agent creating an agent already has loaded — with `skills` there for a deeper dive into discovery and authoring, and `capabilities` for what an access capability is. The vocabulary is the link.
@@ -224,6 +225,10 @@ A non-empty declaration of either kind activates both halves of the feature: the
   `skillset empty` is not a fault. `w/skills` ships in every standard template precisely so an agent has somewhere to author personal skills, and it is empty until one does — so the caller's own `w/skills` reads as empty rather than missing even when it does not exist yet. Any other absent path is missing.
 
   The denial check is the creator's own access. An ordinary user is null-scope and unrestricted over their own namespace, so it fires for a capability-scoped creator; a clean result is never a guarantee that the agent — which runs under its own `config.caps` — will be able to read it.
+
+  `skill name shared` lists each name that different skills have, with their paths in resolution order. It is not a fault: a user's own `w/skills/<name>` taking the place of a venue skill is a normal way to customise one. Loading by name uses the first path. It covers the configured sources and those that `config.loads` adds, as they are at that moment: a skill written later, or revealed by a skill the agent loads later, is not reported. The same content at two addresses is one skill, and is not listed.
+
+`agent:update` and `agent:updateSession` give the same warnings for the config they leave.
 
 ### 4.2 Hierarchical skill contribution
 

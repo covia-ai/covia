@@ -1401,7 +1401,26 @@ public class AgentAdapter extends AAdapter {
 		if (!report.denied().isEmpty()) {
 			out = out.conj(Strings.create("no access capability: " + refs(report.denied())));
 		}
+		AString shared = sharedSkillNamesWarning(ctx, config, sources);
+		if (shared != null) out = out.conj(shared);
 		return out;
+	}
+
+	/** Warning for skills the agent starts with that share a name (#806); each name follows, with its paths. */
+	static final String SHARED_SKILL_NAMES = "skill name shared, first one used: ";
+
+	/** {@link #SHARED_SKILL_NAMES} for the configured sources and those that pinned loads add, or null when no name is shared. */
+	private AString sharedSkillNamesWarning(RequestContext ctx, AMap<AString, ACell> config, Skills.SkillSources sources) {
+		try {
+			Skills.SkillSources all = Skills.effectiveSources(engine, ctx, sources, RT.ensureMap(config.get(Fields.LOADS)));
+			java.util.List<String> names = new java.util.ArrayList<>();
+			for (Skills.SharedName shared : Skills.sharedNames(engine, ctx, all)) {
+				names.add(shared.name() + " (" + refs(Vectors.create(shared.paths())) + ")");
+			}
+			return names.isEmpty() ? null : Strings.create(SHARED_SKILL_NAMES + String.join(", ", names));
+		} catch (RuntimeException e) {
+			return null; // malformed loads are refused by the config check, or flagged when the agent runs
+		}
 	}
 
 	/** Comma-separated refs for a one-line advisory. */

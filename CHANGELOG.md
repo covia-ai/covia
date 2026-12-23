@@ -41,6 +41,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
 - `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
 - Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
+- `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
 
 ### Changed
 
@@ -73,6 +74,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- The skills index and `skills:list` name a skillset's member by its key, the name `skill_load` looks up; a different `name` in its metadata was shown before, and could not be loaded (#806).
 - A model is told a tool parameter's limits, default and other keywords its provider's tool format has no place for: they are added to the parameter's description (#799).
 - An agent whose config names neither a model operation nor a `systemPrompt` runs on the venue's `defaultLlmOperation`, not always the built-in one.
 - An agent that another agent creates runs on its creator's model when its config names none, and follows it when it changes.
