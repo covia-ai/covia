@@ -5827,9 +5827,9 @@ public class Engine {
 	/**
 	 * Why a rule on {@code resource} refuses this use, or null when the use
 	 * satisfies every rule that applies. The rules are those the resource's
-	 * owner has placed on its account's resources, asked of every request
-	 * alike, the owner's own included, once its grants and what narrows it
-	 * allow the use: a rule never authorises.
+	 * owner has placed on its account's resources, asked of every request but
+	 * the owner's own direct one ({@link #actsDirectlyAs}), once its grants
+	 * and what narrows it allow the use: a rule never authorises.
 	 *
 	 * <p>A rule's gate is told the use and the request
 	 * ({@link #requestFacts}) and runs with the owner's authority. Within a
@@ -5844,7 +5844,7 @@ public class Engine {
 		if (!(getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter)) return null;
 		AString named = ruleResource(resource, ctx.getUserDID());
 		AString owner = ownerOf(named);
-		if (owner == null) return null;
+		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
 		AVector<ACell> rules = adapter.rules(owner);
 		if (rules.isEmpty()) return null;
 		CapabilityGate gate = ctx.gatesPending() ? (gateOp, use) -> null
@@ -5869,7 +5869,19 @@ public class Engine {
 	}
 
 	/**
-	 * {@code resource} as rules name it (RULES.md, Naming a resource): one name
+	 * Whether {@code ctx} is {@code owner} acting directly as themselves: in
+	 * person ({@link #inPersonDenial}), through no access token, and with
+	 * nothing narrowing their authority. Such a request is not bound by the
+	 * rules its owner has set (RULES.md); one that comes through the owner's
+	 * own access token, or under caps, is.
+	 */
+	public boolean actsDirectlyAs(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
+			&& inPersonDenial(ctx) == null && ctx.getTokens().isEmpty() && ctx.getCaps() == null;
+	}
+
+	/**
+	 * {@code resource} as rules name it (RULES.md, "one name for rules"): one name
 	 * for each thing, in its account. An asset is {@code <owner>/a/<hash>}
 	 * however it was referred to, a bare hash included. What an agent holds
 	 * under its own DID lies beneath its place in its owner's account,
@@ -6117,7 +6129,8 @@ public class Engine {
 	 *
 	 * <p>Grants are additive: nothing subtracts. A use they cover must also
 	 * satisfy the rules its resource's owner has placed on it
-	 * ({@link #ruleDenial}), which bind every request alike and grant nothing.</p>
+	 * ({@link #ruleDenial}), which bind every request but that owner's own
+	 * direct one and grant nothing.</p>
 	 */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability) {
 		return authorityCovers(ctx, resource, ability, null);

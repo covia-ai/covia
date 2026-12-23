@@ -106,7 +106,7 @@ The layers below compose; a permission at one layer does not supply another.
 | Domain ability / CRUD | The particular action on its actual resource | Granting rights, or exemption from identity-bound restrictions |
 | `grant/<ability>` | Venue-signed issuance over a resource (§4.1) | Exercising the granted ability; held-key signing has its own authority |
 | `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise. A requirement on the resource itself is a rule |
-| Rules ([RULES.md](RULES.md)) | Requirements the owner of a resource places on every use of it, whatever grant let the request in | Authority: a rule is asked only of a use that grants and narrowing already allow |
+| Rules ([RULES.md](RULES.md)) | Requirements the owner of a resource places on every use of it but their own direct use, whatever grant let the request in | Authority: a rule is asked only of a use that grants and narrowing already allow |
 | `accepts` / callable gate | Admission to ask an agent or enter a callable | Transfer of the asker's authority to the agent, or permission to inspect/manage it |
 | Skills, tool declarations and model facets | What is offered to a model, and how its context/inference is assembled | Resource grants or a sandbox for the configured harness |
 
