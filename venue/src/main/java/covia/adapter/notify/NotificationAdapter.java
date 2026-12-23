@@ -27,6 +27,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AAdapter;
+import covia.adapter.callable.CallableAdapter;
 import covia.api.Abilities;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
@@ -71,7 +72,7 @@ public final class NotificationAdapter extends AAdapter {
 	private static final AString FEED = Strings.intern("x/notify/feed");
 	private static final AString INBOX = Strings.intern("x/notify/inbox");
 	private static final AString CLIENT = Strings.intern("x/notify/client");
-	private static final Set<AString> EVENT_FIELDS = Set.of(NAME, TYPE, DESCRIPTION, KEY, DATA, OCCURRED, ACTOR);
+	private static final Set<AString> EVENT_FIELDS = Set.of(NAME, TYPE, DESCRIPTION, KEY, DATA, OCCURRED, ACTOR, CALLED_THROUGH);
 	private static final int MAX_PAGE = 100;
 	private static final int MAX_BYTES = 65536;
 	private static final String DENIED = "No access to this notification source or target";
@@ -173,7 +174,7 @@ public final class NotificationAdapter extends AAdapter {
 		if (fields.get(ACTOR) != null) identity(fields.get(ACTOR), BAD_EVENT);
 		if (fields.get(OCCURRED) != null && !(fields.get(OCCURRED) instanceof CVMLong))
 			throw new InvalidInputException(BAD_EVENT);
-		if (Cells.storageSize(fields.dissoc(ACTOR)) > MAX_BYTES) throw new InvalidInputException("Notification exceeds 64 KiB");
+		if (Cells.storageSize(fields.dissoc(ACTOR).dissoc(CALLED_THROUGH)) > MAX_BYTES) throw new InvalidInputException("Notification exceeds 64 KiB");
 		return fields.assoc(SOURCE, source);
 	}
 
@@ -368,7 +369,7 @@ public final class NotificationAdapter extends AAdapter {
 			// A private account feed for local use. No caller-selected identity or direct delivery.
 			if (!ctx.getUserDID().equals(ctx.getAuthorityDID()) || in.containsKey(ACTOR)) throw new AuthException(DENIED);
 			AMap<AString, ACell> src = ownFeed(ctx);
-			Blob result = write(ctx, store -> append(store, src, fields(in), Vectors.empty(), replaces(in)));
+			Blob result = write(ctx, store -> append(store, src, fields(ctx, in), Vectors.empty(), replaces(in)));
 			return Maps.of(ID, hex(result), SOURCE, src);
 		}
 		if ("send".equals(op)) return send(ctx, in);
@@ -446,7 +447,7 @@ public final class NotificationAdapter extends AAdapter {
 		AVector<ACell> to = Vectors.of(Maps.of(PRINCIPAL, owner));
 		long limit = owner.equals(src.get(PRINCIPAL)) ? Long.MAX_VALUE : maxUnread;
 		Blob result = write(ctx, store -> {
-			Blob id = append(store, src, fields(in), to, replaces(in));
+			Blob id = append(store, src, fields(ctx, in), to, replaces(in));
 			if (store.unread(to.get(0), src) > limit) throw new InvalidStateException(TOO_MANY_UNREAD.formatted(limit));
 			return id;
 		});
@@ -467,8 +468,17 @@ public final class NotificationAdapter extends AAdapter {
 		return src;
 	}
 
-	/** An event's fields as given, without the request to replace another. */
-	private static AMap<AString, ACell> fields(AMap<AString, ACell> in) { return in.dissoc(REPLACE); }
+	/**
+	 * An event's fields as given, without the request to replace another, and
+	 * naming the callables' calls {@code ctx} came through, since its source is
+	 * then the callable's issuer. No caller may say that itself.
+	 */
+	private static AMap<AString, ACell> fields(RequestContext ctx, AMap<AString, ACell> in) {
+		if (in.containsKey(CALLED_THROUGH)) throw new InvalidInputException(BAD_EVENT);
+		AVector<ACell> calledThrough = CallableAdapter.calledThrough(ctx);
+		AMap<AString, ACell> fields = in.dissoc(REPLACE);
+		return (calledThrough == null) ? fields : fields.assoc(CALLED_THROUGH, calledThrough);
+	}
 
 	private static boolean replaces(AMap<AString, ACell> in) {
 		if (!CVMBool.TRUE.equals(in.get(REPLACE))) return false;

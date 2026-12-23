@@ -354,7 +354,9 @@ Per venue (`logging`, both default `false`):
   `secret.extract`, names and outcomes only), held keys put into, removed
   from or used from a keyring (`keyring.add`, `keyring.remove`,
   `keyring.use`, by holder and public key), and venue administration
-  (`venue.gc`, `venue.restart`, `venue.admin`). Events carry DIDs, the client
+  (`venue.gc`, `venue.restart`, `venue.admin`). An event made through a
+  callable names it and who called it in `calledThrough`
+  ([CALLABLES.md](CALLABLES.md#who-called)). Events carry DIDs, the client
   address, names, outcomes and refusal reasons — never a token, secret value,
   email or content — so they can be kept longer than operational logs.
 - `access` — one line per HTTP request on the logger `ACCESS`: method, path

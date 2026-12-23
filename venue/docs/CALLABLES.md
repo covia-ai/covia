@@ -246,7 +246,8 @@ the owner's, within the callable's caps:
 
 - jobs it records and events it schedules are the issuer's, recording the
   issuer as their caller, kept in the owner's account, so the invoker does
-  not reach them; an event fires in the call's frame as it stands then, so
+  not reach them. Each job says it came through the callable and who called
+  ([Who called](#who-called)). An event fires in the call's frame as it stands then, so
   the caps must cover `invoke` on the operation the event runs;
 - a human it asks (`hitl:request`) is asked by the issuer, through the
   owner's `h/`, and the request records the call's route, which says who
@@ -259,6 +260,34 @@ the owner's, within the callable's caps:
   tool call starts with the agent's ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.2). A call within a call adds a
   record of its own, after the outer callable's. Work the call leaves running
   and rebuilds from its kept authority alone is not the call, and has none.
+
+### Who called
+
+What a call does carries its issuer's name, so wherever the venue names who
+did something, it also says which callables' calls that came through and who
+made each. `calledThrough` lists them, outermost first:
+
+```
+calledThrough: [{ callable: "<ownerDID>/x/callable/relay",  caller: "<ownerDID>:g:helper" },
+                { callable: "<ownerDID>/x/callable/answer", caller: "<ownerDID>" }]
+```
+
+It is on:
+
+- the record of every job run within the call ([JOBS.md](JOBS.md#record-fields-caller-op-adapter-parent-and-schedule));
+- a notification sent from it, whose source is the issuer ([AGENT_NOTIFICATIONS.md](AGENT_NOTIFICATIONS.md));
+- the audit log's line for anything it does, as JSON;
+- the answer of `auth:whoami` asked within it.
+
+It is read from the request's route ([AUTHORITY.md](AUTHORITY.md#provenance)),
+which a human asked and an agent asked are told as text, and names the caller
+as the route does: the principal that held the request before the call, so an
+agent calling its owner's callable is named, not its owner. Every principal is
+named in full. Where a long route
+folded its middle steps, `{elided: <count>, caller}` stands for them. A
+scheduled event's fire starts a route of its own, so its job names only the
+call that scheduled it. `calledThrough` is absent from what came through no
+callable, no caller can set it, and it grants and refuses nothing.
 
 ## What a call never holds
 
@@ -378,5 +407,3 @@ The token's caps let it reach the guestbook's gate and no other callable's.
 
 - **Calls across venues.** Calling a callable another venue hosts, through
   `grid:run`.
-- **A provider's record of calls.** Whether calls are recorded where the
-  provider can see who called, beyond what a gate records for itself.

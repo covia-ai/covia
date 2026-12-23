@@ -5,7 +5,12 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.spi.LoggingEventBuilder;
 
+import convex.core.data.ACell;
 import convex.core.data.AString;
+import convex.core.data.AVector;
+import convex.core.util.JSON;
+import covia.adapter.callable.CallableAdapter;
+import covia.api.Fields;
 
 /**
  * The venue's security audit trail (covia#538): one INFO line per
@@ -61,6 +66,8 @@ public final class Audit {
 	public static final String K_DID = "did";
 	/** The principal a request authenticated as, where it is not {@link #K_DID}: a delegate under admin/sudo. */
 	public static final String K_ORIGIN = "origin";
+	/** The callables' calls a request came through, as {@code callable} and {@code caller} of each, outermost first. */
+	public static final String K_CALLED_THROUGH = Fields.CALLED_THROUGH.toString();
 	public static final String K_IDENTITY = "identity";
 	public static final String K_IP = "ip";
 	public static final String K_REASON = "reason";
@@ -103,19 +110,25 @@ public final class Audit {
 	/**
 	 * Record one event of request {@code ctx}: the principal it acts as
 	 * ({@link #K_DID}) and, where that is not the request's origin, the origin
-	 * ({@link #K_ORIGIN}), so a delegate acting as a user stays visible. {@code keyValues} as for {@link #event(String, Object...)}.
+	 * ({@link #K_ORIGIN}), so a delegate acting as a user stays visible, and
+	 * the callables' calls it came through and who made each
+	 * ({@link #K_CALLED_THROUGH}), as JSON, so a call never reads as its
+	 * callable's issuer acting alone. {@code keyValues} as for {@link #event(String, Object...)}.
 	 */
 	public void event(String event, RequestContext ctx, Object... keyValues) {
 		if (!enabled) return;
 		AString did = (ctx == null) ? null : ctx.getAuthorityDID();
 		AString origin = (ctx == null) ? null : ctx.getOrigin();
 		if (origin != null && origin.equals(did)) origin = null;
-		Object[] all = new Object[keyValues.length + 4];
+		AVector<ACell> calledThrough = CallableAdapter.calledThrough(ctx);
+		Object[] all = new Object[keyValues.length + 6];
 		all[0] = K_DID;
 		all[1] = did;
 		all[2] = K_ORIGIN;
 		all[3] = origin;
-		System.arraycopy(keyValues, 0, all, 4, keyValues.length);
+		all[4] = K_CALLED_THROUGH;
+		all[5] = (calledThrough == null) ? null : JSON.print(calledThrough);
+		System.arraycopy(keyValues, 0, all, 6, keyValues.length);
 		event(event, all);
 	}
 

@@ -54,6 +54,7 @@ list stay in history, even if the room prunes post 42.
 | `type` | Stable machine-readable event kind for filtering, e.g. `job.completed`. |
 | `name`, `description?` | Short human-readable title and optional longer plain text. A client can display the notification without interpreting the payload. |
 | `actor?` | Verified principal whose action caused the event, distinct from the publishing adapter. |
+| `calledThrough?` | The callables' calls the publication came through and who made each, set by the venue ([CALLABLES.md](CALLABLES.md#who-called)). The source is then the callable's issuer. |
 | `occurredAt?` | Source event time in Unix milliseconds when it differs from publication time. Late events still arrive at the end. |
 | `withdrawnAt?` | When the publisher took it back, in Unix milliseconds. Set by the venue on the record beside the event, which itself never changes. |
 | `data?` | Any persistable Convex value, within the 64 KiB event limit. Use a reference for large objects. The event type defines its interpretation. |

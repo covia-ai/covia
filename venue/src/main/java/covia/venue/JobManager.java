@@ -32,6 +32,7 @@ import convex.core.util.Utils;
 import convex.core.data.prim.CVMBool;
 import convex.core.json.schema.JsonSchema;
 import covia.adapter.AAdapter;
+import covia.adapter.callable.CallableAdapter;
 import covia.api.Fields;
 import covia.api.Abilities;
 import covia.exception.AuthException;
@@ -606,6 +607,9 @@ public class JobManager {
 			parentID, memoryOnly, resultOriented,
 			(invocation == Invocation.RUN || invocation == Invocation.CALL_RUN) && ctx.getJob() == null && ctx.getJobId() == null,
 			adapter);
+		// Its caller is the callable's issuer within a call, so it says who called too
+		AVector<ACell> calledThrough = CallableAdapter.calledThrough(ctx);
+		if (calledThrough != null) admission.status = admission.status.assoc(Fields.CALLED_THROUGH, calledThrough);
 		// A recorded job keeps the state it runs in from admission until it finishes
 		admission.state = jobState(ctx);
 		return new Prepared(admission, adapter, ctx, meta, input, invocation.lookup);
@@ -1415,7 +1419,7 @@ public class JobManager {
 	/** What a mirror copies from its call when it is made. */
 	private static final AString[] MIRRORED_FIELDS = {
 		Fields.OP, Fields.INPUT, Fields.NAME, Fields.ADAPTER,
-		Fields.CALLER, Fields.PARENT, Fields.CREATED };
+		Fields.CALLER, Fields.CALLED_THROUGH, Fields.PARENT, Fields.CREATED };
 
 	/** What a mirror copies from its call when the call ends. */
 	private static final AString[] OUTCOME_FIELDS = { Fields.OUTPUT, Fields.ERROR, Fields.ERROR_CODE, Fields.INFO };
@@ -1424,7 +1428,7 @@ public class JobManager {
 	 * A recorded job for a call that has none, so a caller who stops waiting
 	 * can be pointed at a job to look up, one that outlasts a restart. The
 	 * mirror looks like the call: its operation, input (secrets hidden), name,
-	 * adapter, caller, parent and creation time, kept in the call's account. Which call it
+	 * adapter, caller, the calls it came through, parent and creation time, kept in the call's account. Which call it
 	 * stands for is the venue's own: its entry names the call
 	 * ({@link JobIndex#MIRROR_OF}), not its record. It stays STARTED until the call ends, then takes
 	 * the call's status, output and error; cancelling it cancels the call.
