@@ -4,13 +4,11 @@ import convex.core.data.ACell;
 import convex.core.data.AString;
 
 /**
- * Evaluates a capability gate (#216): a grant may carry {@code nb: {gate:
- * "v/ops/…"}} — a reference to an operation that decides, per invocation,
- * whether the capability applies. The gate op receives {@code {operation,
- * input, caller, owner?}} describing the invocation being authorised:
- * {@code caller} is the principal that acted, and {@code owner} the namespace
- * it acted in, present when that differs. The capability is valid iff the gate
- * op succeeds. Arbitrary policy logic without a policy
+ * Evaluates a capability gate (#216): a capability may carry {@code nb: {gate:
+ * "v/ops/…"}} — a reference to an operation that decides, per use, whether the
+ * capability applies. The gate op is told the use being authorised and the
+ * request making it (UCAN.md §3.3, "Capability gates"), and the capability is
+ * valid iff the gate op succeeds. Arbitrary policy logic without a policy
  * language: a gate can be a three-line checker, an orchestration, or a
  * lattice lookup — always an auditable, content-addressed operation.
  *
@@ -24,16 +22,28 @@ import convex.core.data.AString;
 public interface CapabilityGate {
 
 	/**
-	 * Evaluates a gate operation against the invocation being authorised.
+	 * What a gate rules on: one use of a capability by one invocation.
 	 *
-	 * @param gateOp   the gate operation reference from the grant's {@code nb.gate}
-	 * @param opRef    the operation reference being invoked, as the caller
-	 *                 supplied it (may be null for metadata-direct dispatch)
-	 * @param input    the invocation input the gate rules on
-	 * @param caller   the principal that acted, whether its grant or a proof it
-	 *                 presented is being checked
+	 * @param operation   the operation reference being invoked, as the caller
+	 *                    supplied it (may be null for metadata-direct dispatch)
+	 * @param input       the invocation input
+	 * @param caller      the principal that acted, whether its grant or a proof
+	 *                    it presented is being checked
+	 * @param resource    the resource the check is on, in the form the check
+	 *                    compares; null when the check names none
+	 * @param ability     the ability the check is for; null when it names none
+	 * @param destination where the use sends a value, or null when it sends none
+	 */
+	record Use(AString operation, ACell input, AString caller, AString resource, AString ability,
+			AString destination) {}
+
+	/**
+	 * Evaluates a gate operation against the use being authorised.
+	 *
+	 * @param gateOp the gate operation reference from the capability's {@code nb.gate}
+	 * @param use    the use the gate rules on
 	 * @return {@code null} when the gate passes; otherwise a denial detail
 	 *         suitable for inclusion in the capability-denied message
 	 */
-	String evaluate(AString gateOp, AString opRef, ACell input, AString caller);
+	String evaluate(AString gateOp, Use use);
 }

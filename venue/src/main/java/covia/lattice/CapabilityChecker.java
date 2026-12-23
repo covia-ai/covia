@@ -81,8 +81,8 @@ public class CapabilityChecker {
 	 * caveats reject that path. Paths are alternatives, so another structurally
 	 * valid path may still authorise. A missing evaluator rejects gated paths.
 	 * Repeated references to the same gate are evaluated once per authorisation
-	 * decision because the operation, input and caller are identical throughout
-	 * that decision.</p>
+	 * decision because the use ({@link CapabilityGate.Use}) is identical
+	 * throughout that decision.</p>
 	 */
 	public static boolean proofsCover(AVector<ACell> proofs, AString caller, RootAuthorityPolicy rootPolicy,
 			AString resource, AString ability, long now, AString opRef,
@@ -105,7 +105,7 @@ public class CapabilityChecker {
 		// signatures and treats resources as opaque, so the relying party
 		// normalises its view of the verified claims before the authority check.
 		Predicate<AVector<ACell>> caveats = new ProofCaveatEvaluator(
-			opRef, invocationInput, caller, gate, destination);
+			new CapabilityGate.Use(opRef, invocationInput, caller, resource, ability, destination), gate);
 		return UCANValidator.isAuthorised(normaliseProofs(proofs), caller, resource,
 			ability, rootPolicy, now, caveats);
 	}
@@ -125,20 +125,13 @@ public class CapabilityChecker {
 
 	/** Stateful per-decision predicate passed to convex-core's proof walker. */
 	private static final class ProofCaveatEvaluator implements Predicate<AVector<ACell>> {
-		private final AString opRef;
-		private final ACell input;
-		private final AString caller;
+		private final CapabilityGate.Use use;
 		private final CapabilityGate gate;
-		private final AString destination;
 		private final Map<AString, Boolean> gateResults = new HashMap<>();
 
-		private ProofCaveatEvaluator(AString opRef, ACell input, AString caller,
-				CapabilityGate gate, AString destination) {
-			this.opRef = opRef;
-			this.input = input;
-			this.caller = caller;
+		private ProofCaveatEvaluator(CapabilityGate.Use use, CapabilityGate gate) {
+			this.use = use;
 			this.gate = gate;
-			this.destination = destination;
 		}
 
 		@Override
@@ -149,7 +142,7 @@ public class CapabilityChecker {
 				AMap<AString, ACell> map = RT.castMap(path.get(i));
 				if (map == null) return false;
 				Cap cap = Cap.of(map);
-				if (!cap.valid() || cap.urlDenial(destination) != null) return false;
+				if (!cap.valid() || cap.urlDenial(use.destination()) != null) return false;
 				AString gateOp = cap.gate();
 				if (gateOp != null) {
 					// normaliseProofs binds a bare gate to its link's issuer; one still
@@ -164,7 +157,7 @@ public class CapabilityChecker {
 				Boolean allowed = gateResults.get(gateOp);
 				if (allowed == null && !gateResults.containsKey(gateOp)) {
 					try {
-						allowed = (gate.evaluate(gateOp, opRef, input, caller) == null);
+						allowed = (gate.evaluate(gateOp, use) == null);
 					} catch (Throwable t) {
 						allowed = false;
 					}
@@ -369,7 +362,8 @@ public class CapabilityChecker {
 				AString gateOp = bindGate(cap.gate(), ownerDID);
 				detail = (gate == null)
 					? "gate " + gateOp + " cannot be evaluated in this context"
-					: gate.evaluate(gateOp, opRef, invocationInput, callerDID);
+					: gate.evaluate(gateOp, new CapabilityGate.Use(opRef, invocationInput, callerDID,
+						resourceStr, abilityStr, destination));
 			}
 			if (detail == null) return null;                    // every caveat holds — authorised
 			if (denials == null) denials = new StringBuilder();

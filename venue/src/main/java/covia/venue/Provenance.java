@@ -129,6 +129,19 @@ public final class Provenance {
 	}
 
 	/**
+	 * How a request with {@code route} started: {@link RequestContext#ROUTE_DIRECT}
+	 * for a direct start, else the name of the adapter that wrote its first
+	 * record, such as {@code auth} or {@code token}; null for no route, or one
+	 * whose first record names neither.
+	 */
+	public static AString entry(AVector<ACell> route) {
+		if (route == null || route.count() == 0) return null;
+		AMap<AString, ACell> first = RT.ensureMap(route.get(0));
+		if (first == null) return null;
+		return isDirect(first) ? RequestContext.ROUTE_DIRECT : RT.ensureString(first.get(Fields.VIA));
+	}
+
+	/**
 	 * Whether {@code record} is a direct start ({@link RequestContext#directRecord}),
 	 * which names no adapter. A route stored before in-process requests were
 	 * marked direct shows one as the sign-in it was written as then, with no

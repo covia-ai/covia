@@ -105,7 +105,7 @@ The layers below compose; a permission at one layer does not supply another.
 | `invoke` | Generic lookup and execution of an operation reference | Resource permission, or an execution gate on directly bound tools and framework calls |
 | Domain ability / CRUD | The particular action on its actual resource | Granting rights, or exemption from identity-bound restrictions |
 | `grant/<ability>` | Venue-signed issuance over a resource (§4.1) | Exercising the granted ability; held-key signing has its own authority |
-| `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise |
+| `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise. A requirement on the resource itself is a rule ([RULES.md](RULES.md), design) |
 | `accepts` / callable gate | Admission to ask an agent or enter a callable | Transfer of the asker's authority to the agent, or permission to inspect/manage it |
 | Skills, tool declarations and model facets | What is offered to a model, and how its context/inference is assembled | Resource grants or a sandbox for the configured harness |
 
@@ -322,14 +322,62 @@ decides, per invocation, whether the capability applies.
   nb: { gate: "v/ops/glassbox/pay-gate" } }
 ```
 
-The gate op is invoked with `{operation, input, caller}` describing the
-invocation being authorised; the capability applies **iff the gate op
-succeeds**. Arbitrary policy — a three-line checker, an orchestration, a
-lattice lookup against per-caller limits — without a policy language: the
+The gate op is invoked with the use being authorised and the request making
+it ([the gate's input](#the-gates-input)); the capability applies **iff the
+gate op succeeds**. Arbitrary policy — a three-line checker, an orchestration,
+a lattice lookup against per-caller limits — without a policy language: the
 gate is an ordinary auditable, content-addressed operation. Test gates ship
 in the test adapter: `v/test/ops/allowgate`, `v/test/ops/denygate`, and
 `v/test/ops/amountgate` (passes iff `input.amount <= 2000` — the canonical
 argument-conditional example).
+
+##### The gate's input
+
+One shape for every gate, wherever it sits: on a grant, on a callable
+([CALLABLES.md](CALLABLES.md#the-gates-input)) or on a rule
+([RULES.md](RULES.md)). It is Covia's form of the question a Convex trust
+monitor is asked: may this subject do this action to this object?
+
+```
+{
+  operation:    <the operation being invoked, as its caller named it>,
+  input:        <its input>,
+  caller:       <DID of the principal that acted>,
+  with:         <the resource the check is on, in full form>,
+  can:          <the ability the check is for>,
+  destination?: <where the use sends a value, when it sends one>,
+  request: {
+    authority:  <DID of the principal whose authority applies>,
+    caller?:    <DID that called into that authority: a callable's caller, a delegate under admin/sudo>,
+    origin?:    <DID the request authenticated as where it entered the venue>,
+    entry?:     "direct" | "auth" | "token" | <another adapter's name>,
+    narrowed?:  true,
+    tokens?:    [ "<ownerDID>/x/token/<name>", ... ],
+    callable?:  "<ownerDID>/x/callable/<name>"
+  }
+}
+```
+
+- **`with` and `can`** name the right being checked, so a gate rules on the
+  act and not only on the name of the operation that asked. An operation that
+  checks several rights asks the gate once for each.
+- **`request`** is the request in [AUTHORITY.md](AUTHORITY.md)'s terms.
+  `authority`, `caller` and `origin` are its three principals, each present
+  when the request has one. `entry` says how it started: `direct` for trusted
+  code in process, else the adapter that wrote its first route record, such as
+  `auth` for a door that authenticated its principal or `token` for an access
+  token ([AUTHORITY.md, Provenance](AUTHORITY.md#provenance)); work the venue
+  starts itself has none.
+- **`narrowed`** is true when an access token or a callable narrows the
+  request. `tokens` and `callable` then name the ones that belong to the
+  owner of the resource being checked, by path. Another principal's are
+  counted by `narrowed` alone, so a gate never learns the names of tokens
+  that are not its resource's owner's.
+- **A user present in person** is a `request` whose `authority` and `origin`
+  are the same user. A gate that must tell that user from one of their access
+  tokens also requires that `narrowed` is absent.
+- **The venue fills every field.** Nothing in it comes from the request's
+  content, so a gate may rely on it.
 
 When a gate is an orchestration that relies on step output schemas, set
 `operation.strict: true` on the orchestration. Strict orchestration resolves
@@ -368,8 +416,8 @@ Semantics (see `CapabilityChecker.allows` and `JobManager.evaluateGate`):
   carries execution context but creates no durable Job record.
 - **Delegation paths**: every gate from root through leaf must pass. Distinct
   proof paths are alternatives; the first fully accepted path authorises.
-  A repeated gate reference is evaluated once for the immutable
-  `{operation, input, caller}` decision. Path collection is provided by
+  A repeated gate reference is evaluated once for one decision, whose
+  use is the same throughout. Path collection is provided by
   Convex-Dev/convex#643.
 
 #### Destinations (`nb.url`)
@@ -1058,9 +1106,9 @@ another namespace, from a relationship it holds: running its own agent
 principal that made the call (COG-8), and is kept in that caller's account,
 an agent's being its owner's; a record the venue keeps in an account leaves
 out a caller that is that account (`covia.grid.Attribution`). Jobs,
-scheduled events and HITL requests all do. A gate's input is
-`{operation, input, caller}` on both the held grant and the proof path: it
-rules on who acted, not where.
+scheduled events and HITL requests all do. A gate's input has the same shape
+on a held grant and on a proof path (§3.3): its `caller` is who acted, and its
+`request` says whose authority applies and how the request came in.
 
 What a principal may do *now* is decided in one place, `Engine.context`.
 `context(principal)` is a principal in its own namespace: the public principal

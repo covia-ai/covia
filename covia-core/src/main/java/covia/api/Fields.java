@@ -329,6 +329,21 @@ public class Fields {
 	 *  differs from {@link #CALLER}. Ownership and access control key on it.
 	 *  Read and written with {@link covia.grid.Attribution}. */
 	public static final StringShort OWNER = Strings.intern("owner");
+	/** In a gate's input: the request making the use the gate rules on, as
+	 *  {@link #AUTHORITY}, {@link #CALLER}, {@link #ORIGIN}, {@link #ENTRY},
+	 *  {@link #NARROWED}, {@link #TOKENS} and {@link #CALLABLE} (UCAN.md §3.3). */
+	public static final StringShort REQUEST = Strings.intern("request");
+	/** Of a request: the principal it authenticated as where it entered the
+	 *  venue; absent from work the venue starts itself (AUTHORITY.md). */
+	public static final StringShort ORIGIN = Strings.intern("origin");
+	/** Of a request: how it started. {@code "direct"} for trusted code in
+	 *  process, else the name of the adapter that wrote its first route record,
+	 *  such as {@code "auth"} or {@code "token"} (AUTHORITY.md, Provenance). */
+	public static final StringShort ENTRY = Strings.intern("entry");
+	/** Of a request: true when an access token or a callable narrows it. */
+	public static final StringShort NARROWED = Strings.intern("narrowed");
+	/** In a gate's input: where the use sends a value, when it sends one. */
+	public static final StringShort DESTINATION = Strings.intern("destination");
 	/** A lifecycle control was accepted; does not assert remote cessation. */
 	public static final StringShort ACCEPTED = Strings.intern("accepted");
 	/** On an agent: the principal whose authority its harness runs under, and
