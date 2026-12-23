@@ -153,12 +153,12 @@ public class StreamedChatModelTest {
 	private static final AVector<ACell> HELLO = Vectors.of(Maps.of("role", "user", "content", "hello"));
 
 	private static StreamedChatModel anthropic(Provider provider) {
-		return LangChainAdapter.buildAnthropicModel("key", provider.url("/v1/"), "claude", Duration.ofSeconds(5),
+		return ProviderModels.anthropic("key", provider.url("/v1/"), "claude", Duration.ofSeconds(5),
 			LangChainAdapter.extractTuning(JSON.parse("{\"maxTokens\":100}")));
 	}
 
 	private static StreamedChatModel openAi(Provider provider) {
-		return LangChainAdapter.buildOpenAiModel("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
+		return ProviderModels.openAi("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
 			LangChainAdapter.ModelTuning.NONE);
 	}
 
@@ -241,7 +241,7 @@ public class StreamedChatModelTest {
 	}
 
 	private static StreamedChatModel ollama(Provider provider) {
-		return LangChainAdapter.buildOllamaModel(provider.url(""), "q", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
+		return ProviderModels.ollama(provider.url(""), "q", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
 	}
 
 	/** An endpoint that knows no streaming answers with the whole document, which is read as it is, without asking again. */
@@ -262,15 +262,11 @@ public class StreamedChatModelTest {
 	void streamOptionsAreLeftOutWhereTheProviderHasNone() throws Exception {
 		try (Provider provider = new Provider(p -> p.events(data(gpt("{\"content\":\"ok\"}", "\"stop\""), "[DONE]")))) {
 			String said = "why does \"stream_options\":{\"a\":1} fail?";
-			for (boolean strip : List.of(false, true)) {
-				ModelHttpClientBuilder http = new ModelHttpClientBuilder(r -> {});
-				if (strip) http.withoutStreamOptions();
-				dev.langchain4j.model.openai.OpenAiStreamingChatModel streaming =
-					dev.langchain4j.model.openai.OpenAiStreamingChatModel.builder().httpClientBuilder(http)
-						.apiKey("key").baseUrl(provider.url("/v1")).modelName("m").build();
-				new StreamedChatModel(streaming, null, http::newCall).chat(said);
+			for (String name : List.of("openai", "mistral")) {
+				ProviderModels.model(name, "key", provider.url("/v1"), "m", Duration.ofSeconds(5),
+					LangChainAdapter.ModelTuning.NONE, null).chat(said);
 				ACell sent = JSON.parse(provider.requests.getLast());
-				assertEquals(strip, RT.getIn(sent, "stream_options") == null, sent.toString());
+				assertEquals(name.equals("mistral"), RT.getIn(sent, "stream_options") == null, sent.toString());
 				assertEquals("true", String.valueOf(RT.getIn(sent, "stream")));
 				assertEquals(said, RT.getIn(sent, "messages", 0L, "content").toString());
 			}
@@ -294,7 +290,7 @@ public class StreamedChatModelTest {
 				}
 			})) {
 				asked = provider.requests;
-				StreamedChatModel chat = LangChainAdapter.buildOpenAiModel("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
+				StreamedChatModel chat = ProviderModels.openAi("key", provider.url("/v1"), "gpt", Duration.ofSeconds(5),
 					LangChainAdapter.extractTuning(JSON.parse("{\"temperature\":0.5,\"providerOptions\":{\"seed\":7}}")));
 				if (param.equals("messages")) {
 					assertInstanceOf(ResponseException.class, failure("openai", "gpt", chat));

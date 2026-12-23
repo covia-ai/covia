@@ -320,6 +320,11 @@ public class LangChainAdapterTest {
 		assertTrue(id.toString().matches("[A-Za-z0-9_-]+"), id.toString());
 	}
 
+	/** A provider's response holding this message. */
+	private static ChatResponse reply(AiMessage message) {
+		return ChatResponse.builder().aiMessage(message).build();
+	}
+
 	@Test
 	public void testAnthropicToolReplyRoundTripsOptionalProviderState() {
 		AiMessage ai = AiMessage.builder()
@@ -332,7 +337,7 @@ public class LangChainAdapterTest {
 				AnthropicMapper.REDACTED_THINKING_KEY, List.of("opaque-redacted-state")))
 			.build();
 
-		ACell stored = LangChainAdapter.toAssistantMessage(ai, "anthropic", "claude-sonnet-5");
+		ACell stored = LangChainAdapter.toAssistantMessage(reply(ai), "anthropic", "claude-sonnet-5");
 		assertEquals("anthropic", RT.getIn(stored, "providerState", "provider").toString());
 		assertEquals("claude-sonnet-5", RT.getIn(stored, "providerState", "model").toString());
 		assertEquals("thinking", RT.getIn(stored, "providerState", "blocks", 0L, "type").toString());
@@ -365,7 +370,7 @@ public class LangChainAdapterTest {
 			.attributes(Map.of(AnthropicMapper.THINKING_SIGNATURE_KEY, "sig"))
 			.build();
 		ACell anthropic = LangChainAdapter.toAssistantMessage(
-			toolReply, "anthropic", "claude-sonnet-5");
+			reply(toolReply), "anthropic", "claude-sonnet-5");
 
 		AiMessage otherModel = assertInstanceOf(AiMessage.class,
 			LangChainAdapter.toChatMessages(Vectors.of(anthropic), Set.of(),
@@ -377,9 +382,9 @@ public class LangChainAdapterTest {
 		assertNull(otherProvider.thinking(), "state from a different provider must not be replayed");
 
 		assertNull(RT.getIn(LangChainAdapter.toAssistantMessage(
-			toolReply, "openai", "gpt-5.6-terra"), Fields.PROVIDER_STATE));
+			reply(toolReply), "openai", "gpt-5.6-terra"), Fields.PROVIDER_STATE));
 		assertNotNull(RT.getIn(LangChainAdapter.toAssistantMessage(
-			AiMessage.builder().text("done").thinking("finished").build(),
+			reply(AiMessage.builder().text("done").thinking("finished").build()),
 			"anthropic", "claude-sonnet-5"), Fields.PROVIDER_STATE),
 			"final-answer thinking belongs to subsequent turns' prefix");
 
@@ -401,11 +406,11 @@ public class LangChainAdapterTest {
 			if (turn != 1) builder.toolExecutionRequests(List.of(ToolExecutionRequest.builder()
 				.id("call_" + turn).name("search").arguments("{}").build()));
 			else builder.text("Final answer");
-			stored = stored.conj(LangChainAdapter.toAssistantMessage(builder.build(), "anthropic", "test"));
+			stored = stored.conj(LangChainAdapter.toAssistantMessage(reply(builder.build()), "anthropic", "test"));
 			if (turn == 1) stored = stored.conj(Maps.of("role", "user", "content", "Follow up"));
 		}
-		stored = stored.conj(LangChainAdapter.toAssistantMessage(AiMessage.builder()
-			.attributes(Map.of(AnthropicMapper.THINKING_SIGNATURE_KEY, "empty-final")).build(),
+		stored = stored.conj(LangChainAdapter.toAssistantMessage(reply(AiMessage.builder()
+			.attributes(Map.of(AnthropicMapper.THINKING_SIGNATURE_KEY, "empty-final")).build()),
 			"anthropic", "test"));
 		// Exercise the same cell encoding used by durable conversation records.
 		AVector<ACell> reloaded = RT.ensureVector(convex.core.cvm.CVMEncoder.INSTANCE.decodeMultiCell(
@@ -1096,8 +1101,8 @@ public class LangChainAdapterTest {
 			var messages = Vectors.of((ACell) Maps.of("role", "user", "content", "Create a scoped MCP token"));
 			for (String profile : new String[] {"xai", "anthropic"}) {
 				dev.langchain4j.model.chat.ChatModel model = profile.equals("anthropic")
-					? LangChainAdapter.buildAnthropicModel("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.extractTuning(Maps.of("maxTokens", 256)))
-					: LangChainAdapter.buildOpenAiModel("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
+					? ProviderModels.anthropic("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.extractTuning(Maps.of("maxTokens", 256)))
+					: ProviderModels.openAi("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
 				LangChainAdapter.callModel(profile, "test", model, messages, tools, null, java.util.Set.of());
 				ACell sentTool = RT.getIn(JSON.parse(body.get()), "tools", 0L);
 				ACell sentSchema = profile.equals("anthropic") ? RT.getIn(sentTool, "input_schema") : RT.getIn(sentTool, "function", "parameters");
@@ -1603,9 +1608,9 @@ public class LangChainAdapterTest {
 
 	@Test
 	public void testProviderCapabilityMap() {
-		assertTrue(LangChainAdapter.responseFormatOnModel("anthropic"));
+		assertTrue(LangChainAdapter.provider("anthropic").responseFormatOnModel());
 		for (String p : new String[] {"openai", "ollama", "gemini", "xai", "deepseek", "mistral", "openrouter"}) {
-			assertFalse(LangChainAdapter.responseFormatOnModel(p),
+			assertFalse(LangChainAdapter.provider(p).responseFormatOnModel(),
 				p + " keeps response_format on the request");
 		}
 	}
@@ -1642,7 +1647,7 @@ public class LangChainAdapterTest {
 					"description", Strings.create("read a value")));
 
 			// Format alone: LangChain4j's own output_config.format
-			var plain = LangChainAdapter.buildAnthropicModel("key", baseUrl, "claude-opus-5-5",
+			var plain = ProviderModels.anthropic("key", baseUrl, "claude-opus-5-5",
 				Duration.ofSeconds(5), LangChainAdapter.extractTuning(JSON.parse("{\"maxTokens\":1024}")),
 				LangChainAdapter.toResponseFormat(RF_SCHEMA));
 			ACell result = LangChainAdapter.callModel("anthropic", "claude-opus-5-5", plain,
@@ -1655,7 +1660,7 @@ public class LangChainAdapterTest {
 			assertNotNull(RT.getIn(sent, "tools"), "work tools still offered");
 
 			// Format with a caller's effort: one merged output_config
-			var withEffort = LangChainAdapter.buildAnthropicModel("key", baseUrl, "claude-opus-5-5",
+			var withEffort = ProviderModels.anthropic("key", baseUrl, "claude-opus-5-5",
 				Duration.ofSeconds(5), LangChainAdapter.extractTuning(JSON.parse(
 					"{\"maxTokens\":1024,\"providerOptions\":{\"output_config\":{\"effort\":\"high\"}}}")),
 				LangChainAdapter.toResponseFormat(RF_SCHEMA));
@@ -1669,7 +1674,7 @@ public class LangChainAdapterTest {
 			assertNotNull(RT.getIn(sent, "output_config", "format", "schema", "properties", "answer"));
 
 			// Plain JSON mode has no Anthropic form: dropped, not rejected
-			var json = LangChainAdapter.buildAnthropicModel("key", baseUrl, "claude-opus-5-5",
+			var json = ProviderModels.anthropic("key", baseUrl, "claude-opus-5-5",
 				Duration.ofSeconds(5), LangChainAdapter.extractTuning(JSON.parse("{\"maxTokens\":1024}")),
 				LangChainAdapter.toResponseFormat(Strings.create("json")));
 			LangChainAdapter.callModel("anthropic", "claude-opus-5-5", json,
@@ -1683,10 +1688,10 @@ public class LangChainAdapterTest {
 	@Test
 	public void testIsOpenAiReasoningModel() {
 		for (String m : new String[] {"gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.4-nano", "GPT-5.6-Terra"}) {
-			assertTrue(LangChainAdapter.isOpenAiReasoningModel(m), m + " is a gpt-5.x reasoning model");
+			assertTrue(OpenAiProvider.isReasoningModel(m), m + " is a gpt-5.x reasoning model");
 		}
 		for (String m : new String[] {"gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo", "o1", "o3-mini", null}) {
-			assertFalse(LangChainAdapter.isOpenAiReasoningModel(m), m + " is not gpt-5.x");
+			assertFalse(OpenAiProvider.isReasoningModel(m), m + " is not gpt-5.x");
 		}
 	}
 
@@ -1702,7 +1707,7 @@ public class LangChainAdapterTest {
 		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), engine.venueContext());
 		String resolved = RT.ensureString(RT.getIn(openai.meta(), Fields.OPERATION,
 			Fields.DEFAULT, AbstractLLMAdapter.K_MODEL)).toString();
-		assertTrue(LangChainAdapter.isOpenAiReasoningModel(resolved),
+		assertTrue(OpenAiProvider.isReasoningModel(resolved),
 			"openai's default model (" + resolved + ") must be recognised as a reasoning model, "
 			+ "since every catalogued openai model is gpt-5.x");
 	}
@@ -1713,41 +1718,41 @@ public class LangChainAdapterTest {
 	public void testTuningReachesProviderModels() {
 		LangChainAdapter.ModelTuning tuning = new LangChainAdapter.ModelTuning(2048, 0.0, 0.9, null, null);
 
-		var ollama = LangChainAdapter.buildOllamaModel("http://localhost:11434", "qwen",
+		var ollama = ProviderModels.ollama("http://localhost:11434", "qwen",
 			java.time.Duration.ofSeconds(5), tuning);
 		assertEquals(0.0, ollama.defaultRequestParameters().temperature());
 		assertEquals(0.9, ollama.defaultRequestParameters().topP());
 
-		var openai = LangChainAdapter.buildOpenAiModel("key", "https://api.openai.com/v1", "gpt-5.4-mini",
+		var openai = ProviderModels.openAi("key", "https://api.openai.com/v1", "gpt-5.4-mini",
 			java.time.Duration.ofSeconds(5), tuning);
 		assertEquals(0.0, openai.defaultRequestParameters().temperature());
 		assertEquals(0.9, openai.defaultRequestParameters().topP());
 		LangChainAdapter.ModelTuning nativeTuning = LangChainAdapter.extractTuning(JSON.parse(
 			"{\"providerOptions\":{\"reasoning_effort\":\"low\"}}"));
-		var nativeOpenAi = LangChainAdapter.buildOpenAiModel("key", "https://api.openai.com/v1",
+		var nativeOpenAi = ProviderModels.openAi("key", "https://api.openai.com/v1",
 			"gpt-5.4-mini", java.time.Duration.ofSeconds(5), nativeTuning);
 		var nativeParameters = (dev.langchain4j.model.openai.OpenAiChatRequestParameters)
 			nativeOpenAi.defaultRequestParameters();
 		assertEquals("low", nativeParameters.customParameters().get("reasoning_effort"));
 
-		var anthropic = LangChainAdapter.buildAnthropicModel("key", "https://api.anthropic.com/v1/",
+		var anthropic = ProviderModels.anthropic("key", "https://api.anthropic.com/v1/",
 			"claude-sonnet-5", java.time.Duration.ofSeconds(5), tuning);
 		assertEquals(0.0, anthropic.defaultRequestParameters().temperature());
 		assertEquals(0.9, anthropic.defaultRequestParameters().topP());
 		assertEquals(2048, anthropic.defaultRequestParameters().maxOutputTokens());
 
 		ConfigurationException missing = assertThrows(ConfigurationException.class,
-			() -> LangChainAdapter.buildAnthropicModel("key", "https://api.anthropic.com/v1/",
+			() -> ProviderModels.anthropic("key", "https://api.anthropic.com/v1/",
 				"claude-sonnet-5", java.time.Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE));
 		assertFalse(missing.getMessage().isBlank());
 
 		// Absent tuning leaves provider defaults alone (no crash, no forced values)
-		var plain = LangChainAdapter.buildOllamaModel("http://localhost:11434", "qwen",
+		var plain = ProviderModels.ollama("http://localhost:11434", "qwen",
 			java.time.Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
 		assertNull(plain.defaultRequestParameters().temperature());
 		assertNull(plain.defaultRequestParameters().topP());
 		assertThrows(UnsupportedException.class,
-			() -> LangChainAdapter.buildOllamaModel("http://localhost:11434", "qwen",
+			() -> ProviderModels.ollama("http://localhost:11434", "qwen",
 				java.time.Duration.ofSeconds(5), nativeTuning),
 			"an unsupported providerOptions map must fail rather than disappear silently");
 	}
@@ -1865,7 +1870,7 @@ public class LangChainAdapterTest {
 				  "output_config":{"effort":"low"}
 				}}
 				"""));
-			var model = LangChainAdapter.buildAnthropicModel("key",
+			var model = ProviderModels.anthropic("key",
 				"http://127.0.0.1:" + provider.getAddress().getPort() + "/v1/",
 				"claude-sonnet-5", Duration.ofSeconds(5), tuning);
 			AnthropicChatRequestParameters defaults = assertInstanceOf(AnthropicChatRequestParameters.class,
@@ -1882,7 +1887,7 @@ public class LangChainAdapterTest {
 			request.set(null);
 			LangChainAdapter.ModelTuning omitted = LangChainAdapter.extractTuning(
 				JSON.parse("{\"maxTokens\":8192,\"providerOptions\":{}}"));
-			var defaulted = LangChainAdapter.buildAnthropicModel("key",
+			var defaulted = ProviderModels.anthropic("key",
 				"http://127.0.0.1:" + provider.getAddress().getPort() + "/v1/",
 				"claude-sonnet-5", Duration.ofSeconds(5), omitted);
 			defaulted.chat(UserMessage.from("hello again"));
@@ -2288,7 +2293,7 @@ public class LangChainAdapterTest {
 		assertEquals("qwen2.5",
 			RT.getIn(ollama.meta(), Fields.OPERATION, Fields.DEFAULT, "model").toString(),
 			"Ollama default must be tool-capable qwen2.5 (#788)");
-		assertTrue(LangChainAdapter.providerNeedsApiKey("mistral") && LangChainAdapter.providerNeedsApiKey("openrouter"));
+		assertTrue(LangChainAdapter.provider("mistral").needsApiKey() && LangChainAdapter.provider("openrouter").needsApiKey());
 	}
 
 	@Test
@@ -2746,7 +2751,7 @@ public class LangChainAdapterTest {
 				.inputTokenCount(100).outputTokenCount(5)
 				.cacheReadInputTokens(80).cacheCreationInputTokens(20).build())
 			.build();
-		ACell msg = LangChainAdapter.toAssistantMessage(response);
+		ACell msg = LangChainAdapter.toAssistantMessage(response, "anthropic", "claude");
 		assertEquals(CVMLong.create(80), RT.getIn(msg, "tokens", "cacheRead"));
 		assertEquals(CVMLong.create(20), RT.getIn(msg, "tokens", "cacheWrite"));
 		// A provider that reports no cache counts reports none — never zeros.
@@ -2793,8 +2798,8 @@ public class LangChainAdapterTest {
 			assertNotNull(adapter.checkUrl(caller, Strings.create("http://127.0.0.1:1/")));
 			// The venue itself may have any url dialled
 			assertNull(adapter.checkUrl(engine.venueContext(), Strings.create("http://127.0.0.1:1/")));
-			assertEquals("https://api.anthropic.com/v1/", LangChainAdapter.defaultBaseUrl("anthropic"));
-			assertNull(LangChainAdapter.defaultBaseUrl("nope"));
+			assertEquals("https://api.anthropic.com/v1/", LangChainAdapter.provider("anthropic").baseUrl);
+			assertNull(LangChainAdapter.provider("nope"));
 		} finally {
 			engine.close();
 		}
@@ -2979,12 +2984,12 @@ public class LangChainAdapterTest {
 			// operation's default names that key, bound for the provider's own endpoint.
 			engine.getVenueState().users().ensure(callerDID).secrets().store("ANTHROPIC_API_KEY", "caller-key", encKey);
 			LangChainAdapter.ApiKey own = adapter.resolveApiKey(meta, Maps.empty(), caller,
-				LangChainAdapter.defaultBaseUrl("anthropic"));
+				LangChainAdapter.provider("anthropic").baseUrl);
 			assertEquals("caller-key", own.value());
 			assertFalse(own.operators(), "the caller's own key is the caller's");
 			// The key the operation names is a use too: a capped agent needs a grant for it.
 			assertThrows(covia.exception.AuthException.class, () -> adapter.resolveApiKey(meta, Maps.empty(), readOnly,
-				LangChainAdapter.defaultBaseUrl("anthropic")));
+				LangChainAdapter.provider("anthropic").baseUrl));
 			// The venue's key, used under a grant, is still the operator's.
 			LangChainAdapter.ApiKey venues = adapter.resolveApiKey(meta, Maps.of(apiKey, venueKey), granted, proxyUrl);
 			assertEquals("venue-key", venues.value());
