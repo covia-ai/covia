@@ -47,6 +47,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 - An agent's `llmTimeoutMs` counts how long the model has been silent, not the whole call, and defaults to 5 minutes instead of 2. A model operation called without an agent has no time limit (#651).
 - **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
+- Venues with `adapters.p2p.join: true` now forward signed Convex point messages by default. Set `adapters.p2p.relay: false` to opt out.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
 - Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).
 - `scheduler:schedule` refuses an operation that does not resolve, and a tracked fire that cannot start leaves a failed job saying why (#639).

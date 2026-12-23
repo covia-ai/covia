@@ -63,7 +63,9 @@ import covia.venue.RequestContext;
  * store, because a node keeps its root in its store's root slot and the
  * venue's own node server already holds the venue store's. It serves only
  * the infrastructure regions ({@code :p2p}, {@code :id}), so no venue state
- * is replicated.</p>
+ * is replicated. A joined node forwards signed Convex point messages over
+ * existing routes unless {@code adapters.p2p.relay} is false. Forwarding
+ * installs no message handler and starts no venue jobs.</p>
  *
  * <ul>
  *   <li>{@code p2p/peers} — the venue's own entry and every node it knows,
@@ -144,7 +146,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private static final Keyword ID_DID = Keyword.intern("did");
 
-	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_PEERS, K_POLL_MS,
+	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_RELAY, K_PEERS, K_POLL_MS,
 		NodeConfig.PORT, NodeConfig.URL, NodeConfig.ALLOW_PRIVATE_URL);
 	/** {@link #SETTINGS} in name order, for {@link NearestNames}. */
 	private static final List<String> SETTING_NAMES = SETTINGS.stream().map(AString::toString).sorted().toList();
@@ -165,8 +167,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	/** A node to connect to. */
 	record Peer(AccountKey key, String host, int port) {}
 
-	/** Effective settings: whether to join, the node's Convex configuration, bootstrap peers, poll interval. */
-	record Settings(boolean join, boolean listens, NodeConfig node, List<Peer> peers, long pollMs) {}
+	/** Network participation, forwarding policy, listener and bootstrap settings. */
+	record Settings(boolean join, boolean relay, boolean listens, NodeConfig node, List<Peer> peers, long pollMs) {}
 
 	/** One launched node and the peer list last reported for it. */
 	private static final class Running {
@@ -197,7 +199,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public String getDescription() {
 		return "The venue's node on the Convex P2P network: list the nodes it knows, with their DIDs, "
 			+ "names and whether they are connected, and connect it to a peer. Off unless the operator "
-			+ "joins the network. Venue-owned.";
+			+ "joins the network. Joined nodes relay signed point messages by default. Venue-owned.";
 	}
 
 	@Override
@@ -327,8 +329,9 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	 */
 	private void launch(Settings s) {
 		P2PNode node = P2PNode.create(new MemoryStore(), s.node(), engine.getKeyPair(), P2PLattice.ROOT);
-		if (s.listens()) node.serveAllInbound();
 		try {
+			if (s.listens()) node.serveAllInbound();
+			if (s.relay()) node.relayMessages();
 			node.launch();
 			publishIdentity(node);
 		} catch (IOException e) {
@@ -552,8 +555,9 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 				}
 			}
 		}
-		boolean join = bool(config, K_JOIN);
-		boolean allowPrivate = bool(config, NodeConfig.ALLOW_PRIVATE_URL);
+		boolean join = bool(config, K_JOIN, false);
+		boolean relay = bool(config, K_RELAY, true);
+		boolean allowPrivate = bool(config, NodeConfig.ALLOW_PRIVATE_URL, false);
 		AMap<AString, ACell> node = Maps.of(NodeConfig.PORT, CVMLong.create(-1),
 			NodeConfig.ALLOW_PRIVATE_URL, CVMBool.of(allowPrivate));
 		ACell rawPort = config.get(NodeConfig.PORT);
@@ -595,12 +599,12 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 				}
 			}
 		}
-		return new Settings(join, listens, NodeConfig.create(node), List.copyOf(peers), pollMs);
+		return new Settings(join, relay, listens, NodeConfig.create(node), List.copyOf(peers), pollMs);
 	}
 
-	private static boolean bool(AMap<AString, ACell> config, AString key) {
+	private static boolean bool(AMap<AString, ACell> config, AString key, boolean defaultValue) {
 		ACell value = config.get(key);
-		if (value == null) return false;
+		if (value == null) return defaultValue;
 		if (!(value instanceof CVMBool b)) throw new ConfigurationException(NOT_BOOLEAN.formatted(key));
 		return b.booleanValue();
 	}

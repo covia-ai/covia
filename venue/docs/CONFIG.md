@@ -3746,7 +3746,14 @@ DID as `alsoKnownAs` (a claim, not a verified identity). It keeps its own
 in-memory store and serves only the network's node and identity records, so
 no venue state is replicated.
 
-- `join` — run the node.
+- `join` — set to `true` to participate. Registering or enabling the adapter,
+  setting a port or configuring a relay alone leaves the node off.
+- `relay` — a joined node advertises itself as a relay and forwards signed
+  Convex point messages by default. Set `false` for discovery without forwarding.
+  This applies to existing `join: true` configurations too. Forwarding uses
+  established authenticated routes, including on outbound-only nodes.
+  It opens no additional port. The bootstrap list does not restrict whose
+  messages the node may forward.
 - `peers` — bootstrap nodes dialled at start, each `{did, address}` with a
   `did:key` and `host:port`. Convex keeps redialling them.
 - `port` — listen for inbound connections. Without it the node only dials
@@ -3759,6 +3766,16 @@ no venue state is replicated.
 - `pollMs` — the longest a connection change waits to raise an event
   (default 1000). Changes to what nodes publish raise one as soon as they
   replicate.
+
+Relaying consumes bandwidth. Convex 0.8.20 limits point messages to 256 KiB,
+eight hops and up to three next-hop relays. It tracks 4,096 recent message
+hashes and rate-limits incoming point messages to 64 per connection and
+1,024 per node per second. These are forwarding limits. They provide
+neither a bandwidth quota nor a bound on the separate identity registry.
+The relay keeps no message archive, starts no jobs and grants no access
+to venue operations. Routing metadata is visible to relays. Private messages
+encrypt the body for the destination node. The [venue request relay](RELAY.md)
+is configured separately.
 
 The node dials nodes it learns about from its peers, as Convex P2P does.
 `p2p/peers` (read-only) lists them with whether each is connected and how it
