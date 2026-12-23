@@ -105,7 +105,8 @@ The layers below compose; a permission at one layer does not supply another.
 | `invoke` | Generic lookup and execution of an operation reference | Resource permission, or an execution gate on directly bound tools and framework calls |
 | Domain ability / CRUD | The particular action on its actual resource | Granting rights, or exemption from identity-bound restrictions |
 | `grant/<ability>` | Venue-signed issuance over a resource (§4.1) | Exercising the granted ability; held-key signing has its own authority |
-| `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise. A requirement on the resource itself is a rule ([RULES.md](RULES.md), design) |
+| `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise. A requirement on the resource itself is a rule |
+| Rules ([RULES.md](RULES.md)) | Requirements the owner of a resource places on every use of it, whatever grant let the request in | Authority: a rule is asked only of a use that grants and narrowing already allow |
 | `accepts` / callable gate | Admission to ask an agent or enter a callable | Transfer of the asker's authority to the agent, or permission to inspect/manage it |
 | Skills, tool declarations and model facets | What is offered to a model, and how its context/inference is assembled | Resource grants or a sandbox for the configured harness |
 
@@ -228,6 +229,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/token/<access point>` | - | Work directly on access tokens that carry that access point, such as `admin/token/mcp`; a token carrying several needs each leaf, and fetching a kept bearer also needs the token's source authority |
 | `callable/call` | - | Call a callable without passing its gate (`<owner>/x/callable/<name>`; [CALLABLES.md](./CALLABLES.md)) |
 | `callable/manage` | - | Create, change or delete a callable (`<owner>/x/callable/<name>`); changing one also needs its source authority |
+| `rule/manage` | - | Create, change or delete a rule (`<owner>/x/rule/<name>`; [RULES.md](./RULES.md)), from the owner present in person and through no access token |
 | `websocket/manage` | - | Open or close a WebSocket the venue keeps (`<owner>/x/websocket/<name>`); `crud/read` on it lists it and reads its messages ([adapters/WEBSOCKET.md](adapters/WEBSOCKET.md)) |
 | `websocket/send` | - | Send on a WebSocket the venue keeps, with the sender's own `outbound/websocket` for its address |
 | `schedule/manage` | - | Cancel or trigger a scheduled event (`<owner>/x/schedule/<id>`); `crud/read` on it lists it ([GRID_SCHEDULER.md](GRID_SCHEDULER.md) §5) |
@@ -376,6 +378,10 @@ monitor is asked: may this subject do this action to this object?
 - **A user present in person** is a `request` whose `authority` and `origin`
   are the same user. A gate that must tell that user from one of their access
   tokens also requires that `narrowed` is absent.
+- **`caller` and `origin` are always given in full**, whoever owns the gate:
+  a provider's gate is told who called and whom the request first
+  authenticated as, through however many callables it came, as a Convex trust
+  monitor is told its subject.
 - **The venue fills every field.** Nothing in it comes from the request's
   content, so a gate may rely on it.
 
@@ -979,6 +985,7 @@ record is an entry no grant of theirs covers.
 | `asset:list` | `{ with: "", can: "asset/read" }` (unscoped in local caps) |
 | `asset:pin`, archive output stored as an asset, A2A import asset | `asset/store` on `a/`, plus source reads and any binding write |
 | Grid / REST generic operation invocation | `invoke` on the supplied operation reference (for example `v/ops/http/get`, `v/models/<provider>/<id>` or `o/<op>`), plus the action's resource checks |
+| Rule management | `rule/manage` on `<owner>/x/rule/<name>`, from the owner present in person and through no access token; listing uses `crud/read` on `x/rule` ([RULES.md](RULES.md)) |
 | `scheduler:list` / cancel / trigger | `crud/read` / `schedule/manage` on `<owner>/x/schedule/<id>`; scheduling gives no continuing control right, and the deferred invocation is checked when it fires ([GRID_SCHEDULER.md](GRID_SCHEDULER.md)) |
 | `preferences:preferences` | `crud/write` on `x/preferences/<path>` (the root when no path is supplied); read through its view with `crud/read` ([PREFERENCES.md](PREFERENCES.md)) |
 | Memory operations | Read/write the configured workspace path with CRUD, including the parent check when creating it |

@@ -1,4 +1,4 @@
-# Rules (design)
+# Rules
 
 A rule is a requirement a principal places on a resource of its own: whoever
 does `can` to `with` must satisfy it, whatever let the request in. A grant adds
@@ -6,8 +6,9 @@ authority and a token's or callable's caps narrow it; a rule does neither. It
 is Covia's form of a Convex trust monitor on the object, where `nb.gate` is one
 on a grant and a callable's gate is one on a function.
 
-This is a design. [What is built](#what-is-built) says which parts this build
-has.
+Rules themselves are built. The standard `owner` gate, the rules an account
+starts with and asking the owner are a design: [What is built](#what-is-built)
+says which parts this build has.
 
 ## Why
 
@@ -55,39 +56,61 @@ nothing subtracts" stays true of grants.
    two lists already allow. A mistake in a rule blocks something; it never
    exposes anything.
 2. **Checked at the authorisation seam, for every request.**
-   `Engine.authorityCovers` and its throwing forms ask the rules after
-   authority covers, so one check reaches the owner, an agent of any caps, an
-   access token of any caps, a callable's call, a delegate under `admin/sudo`,
+   `Engine.authorityCovers` and its throwing forms (`requireAuthority`,
+   `requireLocalAccess`) ask the rules (`Engine.ruleDenial`) after authority
+   covers, so one check reaches the owner, an agent of any caps, an access
+   token of any caps, a callable's call, a delegate under `admin/sudo`,
    another principal presenting a grant, and the venue acting in the owner's
-   namespace. No caller classifies itself.
-3. **Every covering rule applies.** Nothing picks the most specific, so adding
-   a rule never loosens anything and the order of rules means nothing.
-4. **A rule is a capability with at least one caveat.** It is parsed by `Cap`,
-   matched by `Caps` and its gate is run by `JobManager`, as a grant's is.
-   `with` and `can` match as they do in a grant: a path covers what is beneath
-   it and an ability covers its sub-abilities.
-5. **Kept in the `rule` adapter's state**, at `:adapters/rule`, as access
+   namespace. No caller classifies itself. An adapter that admits a use some
+   other way asks the rules itself once it has (`Engine.requireRules`), as a
+   call a callable's gate admits does.
+3. **Every rule that applies must be satisfied.** Nothing picks the most
+   specific, so adding a rule never loosens anything and the order of rules
+   means nothing.
+4. **A rule is a capability with at least one caveat.** It is parsed by `Cap`
+   and its caveats are checked as a grant's are, its gate run by `JobManager`.
+5. **A rule applies to every use that touches its resource** (`Cap.touches`):
+   a use of the resource itself, of anything beneath it, and of anything that
+   contains it, so that deleting a folder does not go around a rule on a file
+   in it. Abilities match the same way: the rule's covers the use's, or the
+   use's includes the rule's. A grant covers only downwards; a rule must also
+   reach upwards, because it protects and does not permit.
+6. **A rule is on a resource, not on the choice of operation.** Choosing what
+   to run (`invoke` on an operation reference) is not access to a namespace,
+   and no rule covers it: a rule covers what the operation then does.
+7. **Kept in the `rule` adapter's state**, at `:adapters/rule`, as access
    tokens and callables are kept in theirs. No path reaches it, so an agent
    that may write its owner's `o/` or `w/` cannot change a rule.
-6. **A rule covers its owner's resources**: paths in the owner's namespace,
-   its agents' included. The venue's rules cover the venue's resources. Rules
-   a venue sets over every user it hosts are an open question.
-7. **A rule's gate runs with the owner's authority**, as a callable's gate
-   runs with the callable's, so it can consult the owner's private records.
-   Its `caller` is the principal that acted.
-8. **A rule that cannot be evaluated refuses.** A gate that fails, cannot be
-   resolved or times out refuses with its reason. Within a gate's own
-   evaluation no rule's gate runs, so a resource whose rule has a gate is
-   refused there, as a gated grant is. A question asked before an
-   invocation's input exists (`Engine.authorityMayCover`) counts a rule's gate
-   as passing, as it does a grant's; the use itself runs it.
-9. **Changing a rule is an act rules cover.** It needs `rule/manage`, and an
-   account starts with the rule that only the user present in person, through
-   no access token or callable, may do it. A user who trusts an agent with
-   their rules changes that rule.
-10. **A rule may cover any ability, reading included.** A rule with only
+8. **A rule covers its owner's resources**: paths in the owner's account,
+   its agents' included, and a `with` that names another principal's is
+   refused. A rule with no `with` is on the whole account. Rules on the
+   venue's own `v/` namespace, and rules a venue sets over every user it
+   hosts, are open questions.
+9. **A rule's gate runs with the owner's authority**
+   (`JobManager.evaluateRuleGate`), as a callable's gate runs with the
+   callable's, so it can consult the owner's private records. Its `caller` is
+   the principal that acted. It is asked whether or not the use is part of an
+   invocation: a read made with no job has no `operation` or `input` to tell
+   it, and the rest of its input is the same.
+10. **A rule that cannot be evaluated refuses.** A gate that fails, cannot be
+    resolved or times out refuses with its reason, and so does a stored rule
+    that is malformed. Within a gate's own evaluation no rule's gate runs, so
+    a resource whose rule has a gate is refused there, as a gated grant is. A
+    question asked before an invocation's input exists
+    (`Engine.authorityMayCover`) counts a rule's gate as passing, as it does
+    a grant's; the use itself runs it.
+11. **Changing a rule needs its owner.** It needs `rule/manage` on the rule,
+    from the rules' owner present in person and through no access token, so
+    that nothing a rule binds can lift it. This is fixed in the adapter for
+    now. It is to become a rule an account starts with
+    ([below](#rules-an-account-starts-with)), which a user who trusts an
+    agent with their rules can change.
+12. **A rule may cover any ability, reading included.** A rule with only
     `nb.url` costs a comparison; one with a gate costs a gate evaluation for
-    each use it covers, which is its owner's choice.
+    each use it touches, which is its owner's choice. A use may be checked
+    more than once, so a gate must give the same answer each time.
+13. **An account with no rules is untouched.** No rule exists until its owner
+    makes one, so this changes nothing for an account that exists already.
 
 ## Data shapes
 
@@ -107,8 +130,10 @@ record: {
 ```
 
 - **The name** is `[a-z0-9-]{1,64}`, unique within the owner's namespace.
+- **`with`** may be left out, for a rule on the whole account.
 - **Bare references bind to the owner's namespace**: `with` and `nb.gate`, as
-  an agent's caps and a callable's do.
+  an agent's caps and a callable's do. A gate must name an operation the
+  owner can read when the rule is set.
 - **A gate's settings** are operation defaults, as for a callable's gate
   ([CALLABLES.md](CALLABLES.md#standard-gates)): the owner stores an operation
   whose defaults hold them and names that as the gate, by `a/<hash>` to keep
@@ -125,10 +150,19 @@ record: {
 
 | Operation | Input | Result | Needs |
 |-----------|-------|--------|-------|
-| `v/ops/rule/create` | `name`, `with`, `can`, `nb`, `description?` | the rule's view | `rule/manage` |
-| `v/ops/rule/update` | `name`, `with?`, `can?`, `nb?`, `description?` | the rule's view | `rule/manage` |
-| `v/ops/rule/delete` | `name` | `{name, deleted}` | `rule/manage` |
+| `v/ops/rule/create` | `name`, `with?`, `can`, `nb`, `description?` | the rule's view | `rule/manage`, the owner present |
+| `v/ops/rule/update` | `name`, `with?`, `can?`, `nb?`, `description?` | the rule's view | `rule/manage`, the owner present |
+| `v/ops/rule/delete` | `name` | `{name, deleted}` | `rule/manage`, the owner present |
 | `v/ops/rule/list` | none | `{rules, total}` | `crud/read` on `x/rule` |
+
+In `update`, what is left out stays as it is, and `nb` replaces the caveats
+whole. A use already running meets the changed rule at its next action.
+
+### A refusal
+
+A use a rule refuses fails as any capability denial does, naming the ability,
+the resource the rule is on and why its caveat refused
+(`CapabilityChecker.RULE_REFUSES`). It does not name the rule.
 
 ### The view
 
@@ -192,8 +226,8 @@ Until then a gate that needs the owner refuses and says so.
 | Part | State |
 |------|-------|
 | [The gate's input](UCAN.md#the-gates-input): `with`, `can`, `destination` and `request`, for gates on grants and callables | Built |
-| The `rule` adapter, its record, abilities, operations and view | Design |
-| The check at the authorisation seam | Design |
+| The `rule` adapter, its record, abilities, operations and view | Built |
+| The check at the authorisation seam | Built |
 | The `owner` gate, and one home for the standard gates | Design |
 | Rules an account starts with, replacing the fixed checks | Design |
 | Asking the owner | Design |
@@ -201,7 +235,8 @@ Until then a gate that needs the owner refuses and says so.
 ## Open questions
 
 1. Which fixed checks an owner may loosen, and whether any stays fixed.
-2. Rules a venue sets over every user it hosts.
+2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
+   user it hosts.
 3. How a waiting call carries on after an approval.
 4. A rule whose gate is broken blocks its resource for everyone, its owner
    included. The rule on changing rules must therefore use a gate the venue

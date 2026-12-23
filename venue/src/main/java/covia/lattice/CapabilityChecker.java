@@ -354,17 +354,11 @@ public class CapabilityChecker {
 		// Pass 2: covering grants WITH caveats — evaluated in declaration order,
 		// the first grant whose every caveat holds wins. Denial details
 		// accumulate so a refused caller sees why each applicable grant said no.
+		CapabilityGate.Use use = new CapabilityGate.Use(opRef, invocationInput, callerDID,
+			resourceStr, abilityStr, destination);
 		StringBuilder denials = null;
 		for (Cap cap : scope.conditionallyCovering(resourceStr, abilityStr)) {
-			String detail = cap.urlDenial(destination);
-			if (detail == null && cap.gate() != null) {
-				// A held grant is its owner's: a bare gate names the owner's operation.
-				AString gateOp = bindGate(cap.gate(), ownerDID);
-				detail = (gate == null)
-					? "gate " + gateOp + " cannot be evaluated in this context"
-					: gate.evaluate(gateOp, new CapabilityGate.Use(opRef, invocationInput, callerDID,
-						resourceStr, abilityStr, destination));
-			}
+			String detail = caveatDenial(cap, ownerDID, gate, use);
 			if (detail == null) return null;                    // every caveat holds — authorised
 			if (denials == null) denials = new StringBuilder();
 			else denials.append("; ");
@@ -394,6 +388,59 @@ public class CapabilityChecker {
 				+ "ask the operator to widen auth.public.caps — see UCAN.md §4.7");
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * Null when {@code use} satisfies every caveat of {@code cap}, a capability
+	 * of {@code ownerDID}'s; otherwise why not. A bare gate names the owner's
+	 * operation, and with no evaluator a gate cannot pass.
+	 */
+	private static String caveatDenial(Cap cap, AString ownerDID, CapabilityGate gate, CapabilityGate.Use use) {
+		String detail = cap.urlDenial(use.destination());
+		if (detail != null || cap.gate() == null) return detail;
+		AString gateOp = bindGate(cap.gate(), ownerDID);
+		return (gate == null) ? "gate " + gateOp + " cannot be evaluated in this context" : gate.evaluate(gateOp, use);
+	}
+
+	/** Refusal by a rule: the ability, the resource the rule is on, and why its caveats refuse the use. */
+	public static final String RULE_REFUSES = "Refused by a rule on %2$s for %1$s: %3$s";
+
+	/** Why a stored rule that cannot be read refuses every use it touches; why it is malformed follows. */
+	public static final String RULE_MALFORMED = "the rule is malformed: ";
+
+	/**
+	 * Why the rules {@code ownerDID} has placed on its resources refuse a use,
+	 * or null when it satisfies every rule that applies (RULES.md). A rule is
+	 * a capability with caveats and applies to each use that touches it
+	 * ({@link Cap#touches}); the use must satisfy every caveat of every such
+	 * rule. A rule never authorises: it is asked only of a use that grants and
+	 * narrowing already allow. One that cannot be evaluated refuses.
+	 *
+	 * @param rules    the owner's rules, each {@code {with, can, nb}}; a bare
+	 *                 {@code with} or gate is in the owner's namespace
+	 * @param resource the resource the use is on
+	 * @param use      the use, as a gate is told of it: its resource and
+	 *                 ability are set here
+	 * @param gate     runs a rule's gate, or null when none can run now
+	 */
+	public static String ruleDenial(AVector<ACell> rules, AString resource, AString ability, AString ownerDID,
+			CapabilityGate.Use use, CapabilityGate gate) {
+		if (rules == null || rules.isEmpty() || resource == null || ability == null) return null;
+		AString resourceStr = Strings.create(canonicalResource(resource.toString(), ownerDID));
+		CapabilityGate.Use checked = new CapabilityGate.Use(use.operation(), use.input(), use.caller(),
+			resourceStr, ability, use.destination());
+		AVector<ACell> named = namedIn(rules, ownerDID);
+		for (long i = 0; i < named.count(); i++) {
+			Cap rule = Cap.of(RT.ensureMap(named.get(i)));
+			if (!rule.touches(resourceStr, ability)) continue;
+			String invalid = rule.invalid();
+			String detail = (invalid != null) ? RULE_MALFORMED + invalid : caveatDenial(rule, ownerDID, gate, checked);
+			if (detail != null) {
+				AString with = rule.with();
+				return RULE_REFUSES.formatted(rule.can(), (with == null || with.count() == 0) ? ownerDID : with, detail);
+			}
+		}
+		return null;
 	}
 
 	/**

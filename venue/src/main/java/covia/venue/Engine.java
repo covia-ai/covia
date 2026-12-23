@@ -72,6 +72,7 @@ import covia.adapter.LangChainAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.callable.Callable;
 import covia.adapter.callable.CallableAdapter;
+import covia.adapter.rule.RuleAdapter;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
 import covia.adapter.token.TokenAdapter;
@@ -110,6 +111,7 @@ import covia.grid.auth.VenueAuth;
 import covia.grid.client.VenueHTTP;
 import covia.lattice.Cap;
 import covia.lattice.CapabilityChecker;
+import covia.lattice.CapabilityGate;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
 import covia.lattice.Namespace;
@@ -1231,6 +1233,7 @@ public class Engine {
 			new Orchestrator(),
 			new TokenAdapter(),
 			new CallableAdapter(),
+			new RuleAdapter(),
 			new MCPAdapter(),
 			new LangChainAdapter(),
 			new CoviaAdapter(),
@@ -4891,13 +4894,20 @@ public class Engine {
 	 *  (a secret into an outbound request): a grant's {@code nb.url} caveat must
 	 *  cover it. */
 	public AString requireLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
+		AString owner = grantedLocalAccess(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+		return owner;
+	}
+
+	/** {@link #requireLocalAccess} before the rules on the resource are asked. */
+	private AString grantedLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
 			requireStanding(ctx);
-			return requireLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
+			return grantedLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
 		}
 		if (ownedByCaller(ctx, resource) || (ctx != null && controlsAgentAt(ctx, resource))) {
-			requireAuthority(ctx, resource, ability, destination);   // own namespace → scope seam
+			requireGrants(ctx, resource, ability, destination);      // own namespace → scope seam
 			AString owner = ownerOf(resource);
 			return (owner != null) ? owner : (ctx != null) ? ctx.getUserDID() : null;
 		}
@@ -5803,6 +5813,50 @@ public class Engine {
 		}, RT.ensureString(token.get(Fields.OWNER)));
 	}
 
+	// ========== Rules (RULES.md) ==========
+
+	/**
+	 * Why a rule on {@code resource} refuses this use, or null when the use
+	 * satisfies every rule that applies. The rules are those the resource's
+	 * owner has placed on its account's resources, asked of every request
+	 * alike, the owner's own included, once its grants and what narrows it
+	 * allow the use: a rule never authorises.
+	 *
+	 * <p>A rule's gate is told the use and the request
+	 * ({@link #requestFacts}) and runs with the owner's authority. Within a
+	 * gate's own evaluation none can run, so a gated rule refuses there; a
+	 * question asked before the invocation's input exists
+	 * ({@link #authorityMayCover}) counts each as passing.</p>
+	 *
+	 * @param resource the resource the use is on, as {@code ctx} names it
+	 */
+	public String ruleDenial(RequestContext ctx, AString resource, AString ability, AString destination) {
+		if (ctx == null || resource == null || ability == null) return null;
+		if (!(getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter)) return null;
+		AString named = ctx.inNamespace(resource);
+		AString holder = ownerOf(named);
+		if (holder == null) return null;
+		AString owner = covia.grid.Principals.isAgentDID(holder) ? covia.grid.Principals.userOf(holder) : holder;
+		AVector<ACell> rules = adapter.rules(owner);
+		if (rules.isEmpty()) return null;
+		CapabilityGate gate = ctx.gatesPending() ? (gateOp, use) -> null
+			: ctx.isGateEvaluation() ? null
+			: (gateOp, use) -> jobs().evaluateRuleGate(gateOp, use, ctx, owner);
+		return CapabilityChecker.ruleDenial(rules, named, ability, owner, new CapabilityGate.Use(ctx.getOp(),
+			ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
+	}
+
+	/**
+	 * Refuses a use that a rule on its resource refuses ({@link #ruleDenial}).
+	 * {@link #requireAuthority} and {@link #requireLocalAccess} ask this
+	 * themselves; an adapter that admits a use some other way, as a callable's
+	 * gate does, asks it once the use is admitted.
+	 */
+	public void requireRules(RequestContext ctx, AString resource, AString ability, AString destination) {
+		String refused = ruleDenial(ctx, resource, ability, destination);
+		if (refused != null) throw RequestContext.denied(ctx, refused, resource, ability);
+	}
+
 	// ========== Callables (CALLABLES.md) ==========
 
 	/** The callable {@code reference} names, while it stands; otherwise null, as while the callable adapter is not running. */
@@ -5993,7 +6047,9 @@ public class Engine {
 	 * not. No caller need classify a resource before asking.</li>
 	 * </ul>
 	 *
-	 * <p>Grants are additive: nothing subtracts.</p>
+	 * <p>Grants are additive: nothing subtracts. A use they cover must also
+	 * satisfy the rules its resource's owner has placed on it
+	 * ({@link #ruleDenial}), which bind every request alike and grant nothing.</p>
 	 */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability) {
 		return authorityCovers(ctx, resource, ability, null);
@@ -6014,9 +6070,18 @@ public class Engine {
 	/** As above for a use that sends a value to {@code destination}: a grant's
 	 *  {@code nb.url} caveat must cover it. */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability, AString destination) {
+		return grantsCover(ctx, resource, ability, destination)
+			&& ruleDenial(ctx, resource, ability, destination) == null;
+	}
+
+	/**
+	 * What {@link #authorityCovers} asks before the rules on the resource: do
+	 * the request's grants, as what narrows it leaves them, cover the use?
+	 */
+	private boolean grantsCover(RequestContext ctx, AString resource, AString ability, AString destination) {
 		if (ctx == null) return false;
 		RequestContext frame = authorityFrame(ctx);
-		if (frame != ctx) return authorityCovers(frame, ctx.inNamespace(resource), ability, destination);
+		if (frame != ctx) return grantsCover(frame, ctx.inNamespace(resource), ability, destination);
 		if (isAnothers(ctx, resource)) return crossUserAllows(ctx, resource, ability, destination) && narrowingsCover(ctx, resource, ability, destination);
 		return scopeOrHeldCovers(ctx, resource, ability, destination);
 	}
@@ -6066,13 +6131,19 @@ public class Engine {
 
 	/** As above for a use that sends a value to {@code destination}. */
 	public void requireAuthority(RequestContext ctx, AString resource, AString ability, AString destination) {
+		requireGrants(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+	}
+
+	/** Throwing form of {@link #grantsCover}. */
+	private void requireGrants(RequestContext ctx, AString resource, AString ability, AString destination) {
 		requireStanding(ctx);
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
-			requireAuthority(frame, ctx.inNamespace(resource), ability, destination);
+			requireGrants(frame, ctx.inNamespace(resource), ability, destination);
 			return;
 		}
-		if (authorityCovers(ctx, resource, ability, destination)) return;
+		if (grantsCover(ctx, resource, ability, destination)) return;
 		if (ctx != null && isAnothers(ctx, resource)) throw anothersDenial(ctx, resource, ability);
 		throw scopeDenial(ctx, resource, ability, destination);
 	}

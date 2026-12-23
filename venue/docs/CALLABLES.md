@@ -305,7 +305,8 @@ it (decision 5). Nothing yet bounds how deep calls nest
 2. **Admit** the caller: its authority covers `callable/call` on the
    callable's resource, or its narrowing covers that and the gate, run with
    the callable's authority, succeeds. A gate's refusal is returned with its
-   reason.
+   reason. A rule its owner has placed on the callable binds the call either
+   way ([RULES.md](RULES.md)).
 3. **Enter** the issuer's frame: the issuer's authority narrowed by `caps`
    decides every check, the owner's namespace is where names
    resolve, and the invoker's authority is the frame's caller.
