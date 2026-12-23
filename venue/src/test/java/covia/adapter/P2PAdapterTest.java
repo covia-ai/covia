@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.net.ServerSocket;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -22,7 +23,10 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.core.store.MemoryStore;
+import convex.node.NodeConfig;
 import convex.p2p.P2PLattice;
+import convex.p2p.P2PNode;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -37,7 +41,7 @@ import covia.venue.TestEngine;
 import covia.venue.TestSignal;
 
 /**
- * The venue's P2P node (covia#587). Off by default on the shared engine; two
+ * The venue's P2P node (covia#587). Off by default on the shared engine;
  * joined venues on loopback for the network behaviour, since that is what is
  * under test.
  */
@@ -289,15 +293,57 @@ public class P2PAdapterTest {
 				changed.await("the hub route and the other venue's name", () -> connected(observer, hubDid)
 					&& Strings.create("Second").equals(RT.getIn(entry(observer, other), Fields.NAME)));
 				assertEquals(P2PAdapter.OUTBOUND, entry(observer, hubDid).get(P2PAdapter.K_REACH));
+				assertEquals(CVMBool.FALSE, RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_RELAY));
 				AMap<AString, ACell> discovered = entry(observer, other);
 				assertEquals(CVMBool.FALSE, discovered.get(P2PAdapter.K_CONNECTED));
 				assertEquals(P2PAdapter.NONE, discovered.get(P2PAdapter.K_REACH));
 				assertEquals(Vectors.empty(), discovered.get(P2PAdapter.K_TRANSPORTS));
+				assertFalse(observer.findAdapter(P2PAdapter.class).node()
+					.sendPrivateMessage(second.getAccountKey(), Strings.create("no relay")));
 			}
 		} finally {
 			if (second != null) second.close();
 			if (first != null) first.close();
 			hub.close();
+		}
+	}
+
+	/** A willing hub can forward a private point message between two outbound-only venues. */
+	@Test
+	@IntegrationTest
+	public void privateMessageThroughRelay() throws Exception {
+		var key = AKeyPair.generate();
+		var store = new MemoryStore();
+		var relay = P2PNode.create(store, NodeConfig.localNetwork(), key, P2PLattice.ROOT)
+			.serveAllInbound().relayMessages();
+		Engine sender = null;
+		Engine recipient = null;
+		try (store; var host = relay.getNodeServer().getHost(); relay) {
+			relay.launch();
+			AString hubDid = UCAN.toDIDKey(key.getAccountKey());
+			ACell hub = Maps.of("did", hubDid, "address", "localhost:" + relay.getPort());
+			sender = joined("Sender", false);
+			recipient = joined("Recipient", false);
+			for (Engine venue : java.util.List.of(sender, recipient)) {
+				venue.jobs().invokeInternal(CONNECT, hub, venue.venueContext()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+				relay.whenInboundConnectionUpgraded(venue.getAccountKey()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+				assertEquals(CVMBool.TRUE, entry(venue, hubDid).get(P2PAdapter.K_RELAY));
+			}
+
+			var received = new CompletableFuture<P2PNode.ReceivedMessage>();
+			recipient.findAdapter(P2PAdapter.class).node().setMessageHandler(received::complete);
+			var source = sender.findAdapter(P2PAdapter.class).node();
+			AString body = Strings.create("through the hub");
+			assertTrue(source.sendPrivateMessage(recipient.getAccountKey(), body));
+			var message = received.get(WAIT_MS, TimeUnit.MILLISECONDS);
+			assertEquals(sender.getAccountKey(), message.sender());
+			assertEquals(recipient.getAccountKey(), message.destination());
+			assertTrue(message.encrypted());
+			assertEquals(body, message.value());
+			assertFalse(connected(sender, UCAN.toDIDKey(recipient.getAccountKey())));
+		} finally {
+			if (recipient != null) recipient.close();
+			if (sender != null) sender.close();
 		}
 	}
 

@@ -370,9 +370,22 @@ each other's keys and names through a listening hub without a direct route.
 
 Use the node's `did:key` to match entries. `connected` reports a live
 authenticated route (`reach` is `inbound` or `outbound`). Without one,
-`relay` in `reach` means the node lists a relay, with no guarantee of
-delivery. Otherwise `reach` is `none`. A name or `alsoKnownAs` is a claim
-by the signer. Discovery alone establishes neither a Covia venue nor a
+`reach` is `relay` if the node declares a point of presence, otherwise
+`none`. The separate boolean `relay` says the node offers to forward
+Convex point messages for others. Joining as a discovery hub leaves
+forwarding off by default. Neither field guarantees delivery.
+
+Two outbound-only nodes connected to a willing relay can exchange encrypted
+point messages even without an advertised return path. The sender's success
+means a first hop accepted the message. Only the recipient can confirm
+delivery. [P2PAdapterTest](../src/test/java/covia/adapter/P2PAdapterTest.java)
+exercises this through the underlying Convex nodes on loopback. The adapter
+exposes no message operation. Point messages are separate from the
+[venue request relay](RELAY.md). Forwarding through a hub does not open
+a direct connection between the two nodes.
+
+A name or `alsoKnownAs` is a claim by the signer. Discovery alone
+establishes neither a Covia venue nor a
 hosted agent, and grants no access. Keep privately saved links separate
 from bootstrap peers, which the venue actively dials. An explicit
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and lasts
