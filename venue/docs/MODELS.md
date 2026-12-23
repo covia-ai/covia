@@ -448,7 +448,8 @@ before that, or holds an error, fails the call, and nothing of it is returned.
 
 The operation sets no limit on how long a reply may take. Its caller decides:
 cancelling the call closes the connection to the provider, before it has begun
-to answer or after. An agent gives up once the model has been silent for its
+to answer or after. A call that is over, however it ended, leaves no
+connection open. An agent gives up once the model has been silent for its
 `llmTimeoutMs` ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
 
 Apart from that, a call is sent to its provider once, whichever provider it is. One that fails
