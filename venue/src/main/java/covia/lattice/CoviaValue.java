@@ -9,6 +9,7 @@ import convex.core.data.Path;
 import convex.lattice.ALatticeComponent;
 import convex.lattice.ValueComponent;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.MissingValueException;
 import convex.lattice.cursor.PathCursor;
 
 /**
@@ -26,6 +27,15 @@ import convex.lattice.cursor.PathCursor;
  */
 public class CoviaValue<V extends ACell> extends ValueComponent<V> {
 
+	/** One optional read of a resolved component. A location can disappear after resolution. */
+	public static <T extends ACell> T read(ALatticeComponent<T> component) {
+		try {
+			return component.value();
+		} catch (MissingValueException absent) {
+			return null;
+		}
+	}
+
 	public CoviaValue(AForkableCursor<V> cursor) {
 		super(cursor);
 	}
@@ -35,10 +45,11 @@ public class CoviaValue<V extends ACell> extends ValueComponent<V> {
 	 * value, read-only, for a component whose data only its own operations
 	 * change; the component itself for none.
 	 */
-	public static ALatticeComponent<?> within(ALatticeComponent<?> component, AString[] segments, int start, int end) {
+	public static ALatticeComponent<?> within(ALatticeComponent<?> component, AForkableCursor<?> source,
+			AString[] segments, int start, int end) {
 		Objects.checkFromToIndex(start, end, segments.length);
 		if (start == end) return component;
-		return new CoviaValue<>(component.cursor().readOnly()).resolve(segments, start, end);
+		return new CoviaValue<>(source.readOnly()).resolve(segments, start, end);
 	}
 
 	@Override

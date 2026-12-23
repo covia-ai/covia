@@ -16,6 +16,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.lattice.cursor.DefaultCursor;
 import covia.lattice.AccessPolicy;
 import covia.lattice.CoviaValue;
 import convex.lattice.ALatticeComponent;
@@ -389,12 +390,12 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 
 	/** The agent's queue of tasks, bound to this agent (including when this agent is a draft). */
 	public Tasks tasks() {
-		return new Tasks(this.<Index<Blob, ACell>>inRecord(K_TASKS).withDefault(Index.none()));
+		return new Tasks(DefaultCursor.create(this.<Index<Blob, ACell>>inRecord(K_TASKS), Index.none()));
 	}
 
 	/** The agent's sessions, bound to this agent (including when this agent is a draft). */
 	public Sessions sessions() {
-		return new Sessions(getContext(), this.<Index<Blob, ACell>>inRecord(K_SESSIONS).withDefault(Index.none()), owner, agentId);
+		return new Sessions(getContext(), DefaultCursor.create(this.<Index<Blob, ACell>>inRecord(K_SESSIONS), Index.none()), owner, agentId);
 	}
 
 	/** A field of the agent's record: a change creates it, and is refused ({@link #MISSING}) for a missing agent. */
@@ -429,7 +430,7 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		if (K_N.equals(segment)) return workspace().resolve(segments, start + 1, end);
 		if (K_TASKS.equals(segment)) return tasks().resolve(segments, start + 1, end);
 		if (K_SESSIONS.equals(segment)) return sessions().resolve(segments, start + 1, end);
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/** A session ({@code sessions/<id>}), named by its id in hex, whether or not it exists. */

@@ -953,9 +953,8 @@ public class VenueServer {
 		// Unauthenticated requests use the venue's public DID (must match
 		// AuthMiddleware's ":public" suffix so WebDAV and REST share a drive).
 		String publicDID = engine.publicPrincipal().toString();
-		// Convex 0.8.13 removed the no-arg DLFSDriveManager (router) constructor;
-		// give the base an empty in-memory registry — every drive access is
-		// overridden below to delegate to the dlfs adapter, so the base store is unused.
+		// The adapter opens the live owner mount on demand. Keep the manager's
+		// anonymous registry empty so startup and reads never mint a DLFS key.
 		DLFSDriveManager webdavManager = new DLFSDriveManager(DLFSDrives.create()) {
 			private String resolveIdentity(String identity) {
 				return (identity != null) ? identity : publicDID;

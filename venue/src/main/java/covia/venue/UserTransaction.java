@@ -11,7 +11,8 @@ import covia.lattice.Workspace;
  * their workspace at the venue and their DLFS drives. Everything changed
  * through it commits together, or none of it does. Use it, and the drives and
  * workspace it gives, only inside the callback; its drives close when the
- * callback returns.
+ * callback returns. Resolve entries on these drives inside the callback.
+ * An entry taken from a live drive would edit that drive outside the transaction.
  */
 public interface UserTransaction {
 

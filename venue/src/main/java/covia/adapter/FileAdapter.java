@@ -24,6 +24,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.lattice.fs.DLPath;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidDefinitionException;
@@ -765,6 +766,10 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		try (Resolved resolved = resolveEntry(ctx, endpoint.rootName(), endpoint.path(),
 				Capability.CRUD_READ, true)) {
 			Path path = resolved.path();
+			if (path instanceof DLPath file) {
+				return new covia.venue.storage.ContentProvider.Resolved(
+					FileOperations.dlfsContent(file, ref), MimeUtils.guessByName(endpoint.path()));
+			}
 			if (!Files.isRegularFile(path)) {
 				throw new NotFoundException("No file at reference: " + ref, ref.toString());
 			}
@@ -1071,7 +1076,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		String pathArg = stringArg(input, FIELD_PATH);
 
 		try (Resolved r = resolveEntry(ctx, rootName, pathArg, Capability.CRUD_READ, false)) {
-			return DLFSAdapter.stat(r.path(), r.target().readOnly());
+			return FileOperations.stat(r.path(), r.target().readOnly());
 		}
 	}
 

@@ -82,7 +82,7 @@ public final class JobRecord extends ALatticeComponent<ACell>
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
 		if (start == end) return this;
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/** Who may use the job's record and its scratch ({@link #jobPolicy}); none outside any user. */

@@ -39,8 +39,8 @@ import convex.lattice.ALatticeComponent;
 import convex.lattice.IndexComponent;
 import convex.lattice.MapComponent;
 import convex.lattice.TransactionalComponent;
-import convex.lattice.OwnedMap;
-import convex.lattice.Timestamped;
+import convex.lattice.cursor.DefaultCursor;
+import convex.lattice.cursor.StampedCursor;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
 import covia.lattice.Covia;
@@ -48,6 +48,7 @@ import covia.lattice.CoviaPath;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.NotFoundException;
+import covia.venue.CoviaApplication.VenueRecords;
 import covia.venue.migration.MigrationStep;
 import covia.venue.migration.VenueMigrations;
 
@@ -109,19 +110,20 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	private final AccountKey ownerKey;
 	private final VenueContext context;
 	/** The venue value as one timestamped record: local edits stamp it, merges keep the newest. */
-	private final Timestamped<ACell> record;
+	private final StampedCursor<ACell> edits;
+	private final Persister persister;
 	/** Told when a mounted venue's copy publishes over another writer's version; null for any other copy. */
 	private final Consumer<Fork> forked;
 
 	public VenueContext getContext() { return context; }
 
 	@Override
-	public AForkableCursor<ACell> cursor() { return record.cursor(); }
+	public AForkableCursor<ACell> cursor() { return edits; }
 
 	/** Merges an incoming snapshot by whole-venue LWW: the newer {@code :timestamp} wins, and a tie keeps this copy. */
 	@Override
 	public ACell merge(ACell incoming) {
-		return record.merge(incoming);
+		return storage.updateAndGet(own -> Covia.VENUE.merge(own, incoming));
 	}
 
 	/**
@@ -183,7 +185,7 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 			return own;
 		});
 		try {
-			persist();
+			persist(persister);
 		} catch (IOException e) {
 			throw new StoreException(PERSIST_FAILED, e);
 		}
@@ -198,16 +200,18 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 
 	/**
 	 * Binds working storage of its own, persisted through {@code persister}
-	 * ({@link #persist()}), or with its parent when {@code persister} is null.
+	 * ({@link #persist(Persister)}), or with its parent when {@code persister} is null.
 	 * {@code forked} is given for a mounted venue's copy alone ({@link #sync()}).
 	 */
 	private VenueState(AForkableCursor<ACell> cursor, AccountKey ownerKey, VenueContext context,
 			Persister persister, Consumer<Fork> forked) {
-		super(cursor, persister);
+		super(cursor);
+		this.persister = persister;
 		this.ownerKey = ownerKey;
 		this.context = context;
 		this.forked = forked;
-		this.record = new Timestamped<>(cursor, Covia.VENUE, context::currentTimestamp, Covia::stampVenue);
+		// Covia keeps a later stored stamp when the clock moves backwards.
+		this.edits = StampedCursor.create(cursor, context::currentTimestamp, Covia::stampVenue);
 	}
 
 	/**
@@ -230,9 +234,9 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	 * saved it holds its cells softly. It owns its record: {@code forked} is told
 	 * when it publishes over another writer's version ({@link #sync()}).
 	 */
-	static VenueState draft(OwnedMap<ACell, ACell> venues, AccountKey ownerKey, VenueContext context,
+	static VenueState draft(VenueRecords venues, AccountKey ownerKey, VenueContext context,
 			Persister persister, Consumer<Fork> forked) {
-		return new VenueState(venues.draft(ownerKey, context::sign).storage(), ownerKey, context,
+		return new VenueState(venues.workingCopy(ownerKey, context::sign), ownerKey, context,
 			Objects.requireNonNull(persister, "persister"), Objects.requireNonNull(forked, "forked"));
 	}
 
@@ -258,9 +262,9 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	}
 
 	/** An unsigned copy of the venue's record that signs into it on sync. */
-	private static VenueState draft(OwnedMap<ACell, ACell> venues, AccountKey ownerKey,
+	private static VenueState draft(VenueRecords venues, AccountKey ownerKey,
 			Function<ACell, SignedData<ACell>> signer, VenueContext context) {
-		return new VenueState(venues.draft(ownerKey, signer).storage(), ownerKey, context);
+		return new VenueState(venues.workingCopy(ownerKey, signer), ownerKey, context);
 	}
 
 	/**
@@ -279,7 +283,7 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 		ACell root = Objects.requireNonNull(store, "store").getRootData();
 		if (!(root instanceof Index<?, ?> index)) return Set.of();
 
-		ACell value = CoviaApplication.venueRecords(Cursors.root((Index<Keyword, ACell>) index)).cursor().getOrDefault(null);
+		ACell value = CoviaApplication.venueRecords(Cursors.root((Index<Keyword, ACell>) index)).records();
 		if (!(value instanceof AMap<?, ?> venues) || venues.isEmpty()) return Set.of();
 
 		LinkedHashSet<AccountKey> keys = new LinkedHashSet<>();
@@ -346,13 +350,14 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	/** Level {@code key} of the venue record at {@code venue}, as {@link #level(Keyword)}. */
 	@SuppressWarnings("unchecked")
 	static <T extends ACell> AForkableCursor<T> level(AForkableCursor<ACell> venue, Keyword key) {
-		return (AForkableCursor<T>) new IndexComponent<Keyword, ACell>(
-			(AForkableCursor<Index<Keyword, ACell>>) (AForkableCursor<?>) venue).path(key);
+		return new IndexComponent<Keyword, ACell>((AForkableCursor<Index<Keyword, ACell>>) (AForkableCursor<?>) venue) {
+			AForkableCursor<T> selected() { return entry(key); }
+		}.selected();
 	}
 
 	/** A level that holds a collection: absent, it reads as {@code empty}, so a transaction on it starts from that. */
 	private <T extends ACell> AForkableCursor<T> collection(Keyword key, T empty) {
-		return this.<T>level(key).withDefault(empty);
+		return DefaultCursor.create(this.<T>level(key), empty);
 	}
 
 	/** A string-keyed level of the venue record; a put creates the level when absent. */

@@ -115,6 +115,7 @@ import covia.lattice.CapabilityChecker;
 import covia.lattice.CapabilityGate;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
+import covia.lattice.CoviaValue;
 import covia.lattice.Namespace;
 import covia.venue.api.CoviaAPI;
 import covia.venue.auth.VenueAuthenticator;
@@ -316,7 +317,7 @@ public class Engine {
 		this.webAssetPrefix = (webDID == null) ? null : webDID.append(ASSETS_SEGMENT);
 		this.webManagedUserPrefix = (webDID == null) ? null : webDID.append(MANAGED_USER_SEGMENT);
 		validateDeclaredIdentity();
-		this.lattice = application.cursor();
+		this.lattice = application.host().cursor();
 		this.jobManager = new JobManager(this);
 		this.gridScheduler = new Scheduler(this);
 		this.venueProofs = new covia.venue.auth.VenueProofs(this);
@@ -879,9 +880,9 @@ public class Engine {
 	 */
 	private void requireKeyMatchesStore() {
 		var venues = application.venues();
-		var vs = venues.cursor().getOrDefault(null);
+		var vs = venues.records();
 		if (vs == null || vs.isEmpty()) return;                                  // fresh store
-		if (venues.get(getAccountKey()) != null) return;                         // normal restart
+		if (vs.get(getAccountKey()) != null) return;                         // normal restart
 
 		StringBuilder sb = new StringBuilder();
 		for (long i = 0; i < vs.count(); i++) {
@@ -2711,7 +2712,7 @@ public class Engine {
 			// not absence and propagates rather than being masked as "not found" (#175).
 			return null;
 		}
-		return (target == null) ? null : target.cursor().getOrDefault(null);
+		return (target == null) ? null : CoviaValue.read(target);
 	}
 
 	/**
@@ -4410,12 +4411,7 @@ public class Engine {
 	 * <p>Hosts without a store retain heap-backed behaviour.</p>
 	 */
 	public convex.dlfs.DLFSDrives getDLFSDrives(AKeyPair ownerKey) {
-		// Authored over the shared region's cursor with this owner's key; the
-		// region the host delivers to holds no signer.
-		var region = convex.dlfs.DLFSRegion.connect(application.dlfs().cursor(),
-			application.hostStore(), ownerKey::signData,
-			application.venueContext()::currentTimestamp);
-		return region.drives(ownerKey.getAccountKey());
+		return application.drives(ownerKey);
 	}
 
 	/** Refusal of a user's transaction whose request context names no user. */

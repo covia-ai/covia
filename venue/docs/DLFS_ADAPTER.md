@@ -1,8 +1,8 @@
 # DLFS, File, and Vault Storage Surfaces
 
-This document describes the current storage architecture. The Java NIO DLFS
-provider is the persistence layer; WebDAV is the byte transport; Covia adapters
-are the governed operation surfaces used by agents.
+Convex DLFS components hold the filesystem in the venue lattice. The Java NIO
+provider exposes mounted drives to file operations and WebDAV. Covia adapters
+authorise the operations used by agents.
 
 ## Layers
 
@@ -18,6 +18,26 @@ are the governed operation surfaces used by agents.
 
 Authorization is intentionally outside `FileOperations`. Each adapter resolves
 and authorises a target before invoking the shared implementation.
+
+## Drive storage and editing
+
+The `:dlfs` region maps each DLFS account key to a signed map of drive names
+to directory nodes or deletion markers. A registry signature must match the
+owner key. The region that receives replicas has no signer. An authorised
+writer opens the same region with the owner's key, the venue clock and the
+host's persister. No stored data needs conversion.
+
+A mounted `DLFSDrive` presents a complete unsigned record through `value()`.
+Its owner and name come from the registry slot. Only `root()`, the directory,
+occupies that slot. Resolve a path on the drive being edited. An entry from
+a live drive stays live even inside a transaction. The application transaction
+opens one private registry per owner and signs each changed registry once
+when the callback succeeds. [Embedding](EMBEDDING.md#user-data) covers the
+transaction boundary.
+
+`dlfs:list`, `dlfs:tree` and `dlfs:read` use a fixed drive snapshot for
+the duration of the operation. Each DLFS `stat` takes attributes and metadata
+from one immutable entry. WebDAV and mutations keep their live NIO mounts.
 
 ## Common file contract
 
@@ -152,11 +172,16 @@ may otherwise be stored unencrypted at rest.
 ## Content references
 
 `DLFSAdapter` is also a `ContentProvider`, so canonical DLFS file references can
-be used wherever Covia resolves content. Reads are lazy `PathContent`; writes
-stream directly. This includes `GET /api/v1/content/<ref>`, `asset:content
-{ref}`, and every operation with a `contentRef` input. A caller-supplied
-`contentRef` in a cross-user write is resolved under the caller's authority,
-never the drive owner's authority. The historical `asset` input name remains
+be used with `GET /api/v1/content/<ref>`, `asset:content {ref}` and every
+operation with a `contentRef` input. Each lookup captures the file's immutable
+blob. Its size and any later streams refer to that version even if the path
+changes. Resolving the same reference again sees the new file. Streams
+traverse blob chunks on demand.
+
+Whole-file writers persist completed chunks through the host as the upload
+arrives and check create and replace permissions at the final install. A
+cross-user write resolves a caller-supplied `contentRef` under the caller's
+authority, never the drive owner's authority. The historical `asset` input name remains
 an alias for compatibility.
 
 DLFS is not a replacement for immutable content-addressed assets and should not

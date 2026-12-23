@@ -69,7 +69,7 @@ public final class Sessions extends IndexComponent<Blob, ACell>
 
 	/** The session under {@code id}, which need not exist. */
 	public Session session(Blob id) {
-		return new Session(context, path(id), owner, agentId, id);
+		return new Session(context, entry(id), owner, agentId, id);
 	}
 
 	/**

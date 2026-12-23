@@ -2809,7 +2809,7 @@ public class CoviaAdapterTest {
 
 		CoviaAdapter covia = (CoviaAdapter) engine.getAdapter("covia");
 		ALatticeComponent<?> target = covia.locate(ctx, Strings.create("c/draft"));
-		assertNull(target.cursor().getOrDefault(null));
+		assertFalse(target.exists());
 		var refused = assertThrows(InvalidInputException.class,
 			() -> Entry.of(target).write(CVMLong.ONE));
 		assertEquals(String.format(Workspace.NO_RECORD, "c"), refused.getMessage());
@@ -2837,7 +2837,7 @@ public class CoviaAdapterTest {
 		AString path = Strings.create(ALICE_DID + "/w/private");
 
 		CoviaAdapter covia = (CoviaAdapter) engine.getAdapter("covia");
-		assertEquals(Strings.create("alice only"), covia.locate(BOB, path).cursor().getOrDefault(null),
+		assertEquals(Strings.create("alice only"), covia.locate(BOB, path).value(),
 			"locating finds the place whoever asks");
 		assertThrows(AuthException.class, () -> covia.resolve(BOB, path).read(),
 			"a request's access asks the owner first");

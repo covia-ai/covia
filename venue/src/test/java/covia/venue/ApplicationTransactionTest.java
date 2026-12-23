@@ -22,10 +22,14 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import convex.core.crypto.AKeyPair;
+import convex.core.crypto.ASignature;
+import convex.core.data.AArrayBlob;
 import convex.core.data.ACell;
 import convex.core.data.AHashMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.AccountKey;
+import convex.core.data.Blob;
 import convex.core.data.Index;
 import convex.core.data.Keyword;
 import convex.core.data.Path;
@@ -33,6 +37,7 @@ import convex.core.data.SignedData;
 import convex.core.data.Strings;
 import convex.core.store.MemoryStore;
 import convex.dlfs.DLFSDrive;
+import convex.dlfs.DLFSDriveRecord;
 import convex.dlfs.DLFSDrives;
 import convex.dlfs.DLFSRegion;
 import convex.etch.EtchStore;
@@ -40,9 +45,7 @@ import convex.lattice.LatticeHost;
 import convex.lattice.Regions;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Root;
-import convex.lattice.fs.DLFSNode;
-import convex.lattice.fs.DLFileSystem;
-import convex.lattice.fs.DLPath;
+import convex.lattice.cursor.ReadOnlyCursorException;
 import covia.exception.ConfigurationException;
 import covia.lattice.Covia;
 import covia.lattice.CoviaPath;
@@ -128,7 +131,7 @@ class ApplicationTransactionTest {
 		DLFSRegion region = new Regions(new Root<>(root)).create(Covia.DLFS,
 			(AForkableCursor<AHashMap<ACell, SignedData<AHashMap<AString, AVector<ACell>>>>> c)
 				-> DLFSRegion.connect(c, null, null, clock));
-		return DLFSRegion.connect(region.cursor(), null, USER_KEY::signData, clock).drives(USER_KEY.getAccountKey());
+		return region.snapshot().drives(USER_KEY.getAccountKey());
 	}
 
 	/** A file's text in a root value, or null if the drive or file is absent. */
@@ -220,6 +223,76 @@ class ApplicationTransactionTest {
 		assertTrue(application.dlfs().get(USER_KEY.getAccountKey()).checkSignature(USER_KEY.getAccountKey()),
 			"the user's drives by the user's key");
 		assertNoOtherWriterReported();
+	}
+
+	@Test
+	void aRegistrySignsOnlyOnceAtCommitAndStoresDirectories() {
+		var owner = new AKeyPair() {
+			int signatures;
+			@Override public AccountKey getAccountKey() { return USER_KEY.getAccountKey(); }
+			@Override public Blob getSeed() { return USER_KEY.getSeed(); }
+			@Override public boolean equals(AKeyPair other) { return USER_KEY.equals(other); }
+			@Override public ASignature sign(AArrayBlob message) { return USER_KEY.sign(message); }
+			@Override public <R extends ACell> SignedData<R> signData(R value) {
+				signatures++;
+				return USER_KEY.signData(value);
+			}
+		};
+		application.execute(draft -> {
+			var drive = draft.drives(owner).createDrive(DRIVE);
+			write(drive, "a.txt", "one");
+			draft.drives(owner).drive(DRIVE).resolve("a.txt").setMetadata(USER);
+			write(draft.drives(owner).createDrive("second"), "b.txt", "two");
+			assertEquals(0, owner.signatures);
+		});
+		assertEquals(1, owner.signatures);
+		var signed = application.dlfs().get(owner.getAccountKey());
+		assertTrue(signed.checkSignature(owner.getAccountKey()));
+		var drives = application.dlfs().snapshot().drives(owner.getAccountKey());
+		var drive = drives.drive(DRIVE);
+		assertEquals(USER, drive.resolve("a.txt").metadata());
+		assertTrue(drives.drive("second").resolve("b.txt").exists());
+		assertEquals(drive.root(), signed.getValue().get(Strings.create(DRIVE)));
+		assertEquals(drive.root(), DLFSDriveRecord.root(drive.value()));
+		assertEquals(DRIVE, drive.name());
+		// Delivery under a different owner's slot must reject an otherwise valid envelope.
+		application.mergeAt(signed, Covia.DLFS, VENUE.getAccountKey());
+		assertNull(application.dlfs().get(VENUE.getAccountKey()));
+		application.execute(draft -> assertNotNull(draft.drives(owner).drive(DRIVE)));
+		assertThrows(ArithmeticException.class, () -> application.execute(draft -> {
+			draft.drives(owner).deleteDrive(DRIVE);
+			throw new ArithmeticException();
+		}));
+		assertEquals(1, owner.signatures, "neither a read nor rollback signs");
+	}
+
+	@Test
+	void snapshotForkCannotPublishButLiveForkCan() throws IOException {
+		var drives = application.engine(VENUE.getAccountKey()).getDLFSDrives(USER_KEY);
+		try (var live = drives.createDrive(DRIVE)) {
+			write(live, "note", "first");
+			var note = live.resolve("note");
+			var captured = note.snapshot();
+			var missing = live.resolve("later").snapshot();
+			try (var frozen = live.snapshot(); var work = frozen.fork()) {
+				tick();
+				write(work, "note", "scratch");
+				var edited = work.value();
+				assertThrows(ReadOnlyCursorException.class, work::sync);
+				assertEquals(edited, work.value());
+				assertEquals("first", file(host.cursor().get(), "/note"));
+				try (var publication = live.fork()) {
+					write(publication, "later", "new");
+					publication.resolve("note").delete();
+					publication.sync();
+				}
+				assertNull(note.entry());
+				assertTrue(live.resolve("later").exists());
+				assertNull(missing.entry());
+				assertEquals(captured.toNode(), frozen.resolve("note").toNode());
+				assertEquals("scratch", Files.readString(work.resolve("note").path()));
+			}
+		}
 	}
 
 	@Test
@@ -327,13 +400,10 @@ class ApplicationTransactionTest {
 		tick();
 		application.execute(draft -> {
 			try (DLFSDrive drive = draft.drives(USER_KEY).getOrCreateDrive(DRIVE)) {
-				DLFileSystem fs = drive.fileSystem();
-				DLPath at = fs.getPath("/a.txt");
-				fs.updateNode(at, DLFSNode.withMetadata(fs.getNode(at), Strings.create("meta"),
-					application.venueContext().currentTimestamp()));
-				Files.move(at, fs.getPath("/b.txt"));
+				drive.resolve("a.txt").setMetadata(Strings.create("meta"));
+				drive.move("a.txt", "b.txt");
 				write(drive, "/c.txt", "gone");
-				Files.delete(fs.getPath("/c.txt"));
+				drive.resolve("c.txt").delete();
 			} catch (IOException e) {
 				throw new UncheckedIOException(e);
 			}
@@ -345,8 +415,7 @@ class ApplicationTransactionTest {
 		assertEquals("first", file(root, "/b.txt"));
 		assertNull(file(root, "/c.txt"), "created and deleted");
 		try (DLFSDrive drive = drives(root).drive(DRIVE)) {
-			DLFileSystem fs = drive.fileSystem();
-			assertEquals(Strings.create("meta"), DLFSNode.getMetadata(fs.getNode(fs.getPath("/b.txt"))),
+			assertEquals(Strings.create("meta"), drive.resolve("b.txt").metadata(),
 				"the metadata moved with the file");
 		}
 		assertEquals(Strings.create("record"), value(root, RECORD));

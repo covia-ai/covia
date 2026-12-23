@@ -22,6 +22,7 @@ import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Index;
 import convex.core.data.Keyword;
 import convex.core.data.Maps;
@@ -32,6 +33,7 @@ import convex.core.util.JSON;
 import convex.core.data.AHashMap;
 import convex.core.data.SignedData;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.fs.DLFSCondition;
 import convex.lattice.fs.DLFSNode;
 import convex.lattice.fs.impl.DLFSLocal;
 import covia.exception.InvalidInputException;
@@ -636,7 +638,7 @@ public class DLFSAdapterTest {
 			var drive = writableDrive(dlfs, "publish");
 			Files.writeString(drive.getPath("/test.txt"), "host publication");
 			isolated.flush();
-			assertEquals(application.cursor().get(), application.host().store().getRootData());
+			assertEquals(application.value(), application.host().store().getRootData());
 		} finally { isolated.close(); }
 	}
 
@@ -716,7 +718,7 @@ public class DLFSAdapterTest {
 			time.advance(100);
 			Files.writeString(drive.getPath("/second"), "second");
 			assertEquals(before + 100, Files.getLastModifiedTime(drive.getPath("/second")).toMillis());
-			var owners = (AMap<ACell, ACell>) application.cursor().get().get(Covia.DLFS);
+			var owners = (AMap<ACell, ACell>) application.value().get(Covia.DLFS);
 			var entry = owners.entryAt(0);
 			var signed = (convex.core.data.SignedData<?>) entry.getValue();
 			assertEquals(entry.getKey(), signed.getAccountKey());
@@ -887,7 +889,7 @@ public class DLFSAdapterTest {
 
 			// The drive transaction signs the owner's drives as any write does
 			@SuppressWarnings("unchecked")
-			var owners = (AMap<ACell, ACell>) application.cursor().get().get(Covia.DLFS);
+			var owners = (AMap<ACell, ACell>) application.value().get(Covia.DLFS);
 			var signed = (SignedData<?>) owners.entryAt(0).getValue();
 			assertTrue(signed.checkSignature());
 		} finally { isolated.close(); }
@@ -1143,6 +1145,40 @@ public class DLFSAdapterTest {
 		assertFalse(engine.putContent(convex.core.data.Strings.create("w/not/dlfs"),
 			new java.io.ByteArrayInputStream(bytes), null,
 			covia.venue.RequestContext.of(ALICE_DID)));
+	}
+
+	@Test
+	public void streamedDraftPersistsBeforeCommitAndResolvedContentKeepsItsVersion() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		engine.getVenueState().users().ensure(ALICE_DID);
+		AString ref = Strings.create("dlfs/large/upload.bin");
+		byte[] chunk = new byte[4096];
+		java.util.concurrent.ThreadLocalRandom.current().nextBytes(chunk);
+		var hash = Blob.wrap(chunk).getHash();
+		assertNull(engine.application().host().store().refForHash(hash));
+		engine.transact(ctx, tx -> {
+			var upload = tx.drive("large").resolve("upload.bin");
+			try (var out = upload.newWriter(DLFSCondition.ABSENT)) {
+				for (int i = 0; i < 512; i++) out.write(chunk);
+				assertNotNull(engine.application().host().store().refForHash(hash),
+					"complete chunks have reached Etch while the file is still private");
+				assertNull(upload.entry());
+				out.write(42);
+				out.commit();
+			}
+			assertEquals(2_097_153, tx.existingDrive("large").resolve("upload.bin").size());
+			return null;
+		});
+		var previous = engine.resolveContent(ref, ctx).content();
+		assertTrue(engine.putContent(ref, new java.io.ByteArrayInputStream(new byte[] {7}), null, ctx));
+		assertEquals(1, engine.resolveContent(ref, ctx).content().getSize());
+		assertEquals(2_097_153, previous.getSize());
+		assertFalse(previous.getBlob().getRef(0).isDirect());
+		try (var in = previous.getInputStream()) {
+			for (int i = 0; i < 512; i++) assertArrayEquals(chunk, in.readNBytes(chunk.length));
+			assertEquals(42, in.read());
+			assertEquals(-1, in.read());
+		}
 	}
 
 	@Test

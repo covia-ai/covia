@@ -92,7 +92,7 @@ public final class Session extends ALatticeComponent<ACell>
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
 		return (start < end && K_C.equals(segments[start]))
-			? workspace().resolve(segments, start + 1, end) : CoviaValue.within(this, segments, start, end);
+			? workspace().resolve(segments, start + 1, end) : CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/** See {@link #resolve(AString[], int, int)}; none outside any user. */

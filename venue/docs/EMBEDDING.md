@@ -372,12 +372,13 @@ so the application decides who reaches them.
   commits together, or none of it does, and no save of the venue's state holds
   part of it. `tx.workspace()` is the user's workspace, `tx.drive(name)` the
   drive (created if absent) and `tx.existingDrive(name)` the drive or null.
-  Files are created, written, moved and deleted through the drive's file
-  system, and an entry's metadata through its nodes:
+  Resolve each entry on the transaction's drive. You can also use Java NIO
+  on the entry's `path()` or the drive's `fileSystem()`.
   ```java
   engine.transact(RequestContext.of(userDID), tx -> {
-      DLFileSystem files = tx.drive("documents").fileSystem();
-      Files.write(files.getPath("/letter.pdf"), bytes);
+      var letter = tx.drive("documents").resolve("letter.pdf");
+      letter.write(inputStream);
+      letter.setMetadata(metadata);
       tx.workspace().write(CoviaPath.parse("letter"), record);
       return null;
   });
@@ -397,6 +398,12 @@ so the application decides who reaches them.
   `engine.flush()` before acknowledging it elsewhere. `CoviaApplication.transact`
   is the same transaction over every mounted venue and any owner's drives
   ([PERSISTENCE.md](PERSISTENCE.md#50-the-venues-working-copy-forks-are-transactions)).
+- **Reading a stable version.** `drive.snapshot()` fixes a component and
+  its descendants at one point in time. `drive.resolve(path).entry()` returns
+  an immutable filesystem entry or null if absent. Use `toNode()` only to
+  export an existing entry as a native node. A fork of a fixed drive accepts
+  temporary edits. Its `sync()` throws `ReadOnlyCursorException` and keeps
+  the edits. To publish, fork a writable live drive and sync that fork.
 - **Secrets.** Use `user.secrets().store(name, value, keys)` and
   `decrypt(name, keys)`, with `keys = SecretStore.keys(engine.getKeyPair())`.
 - **Agent conversations.** Read a session frame through
@@ -437,6 +444,7 @@ identity token through an operation", and HELD_KEYS.md.
 
 | 0.12.x | Current |
 |--------|---------|
+| Convex 0.8.20 | Recompile modules against the Convex version in the root POM. For component reads use `value()` or a domain getter. Components bind their own entries with `entry(key)` and supply editing defaults with `DefaultCursor.create`. |
 | A subclass of `covia.venue.api.MCP` overriding `listTools()` or `toolCall(params)` | Override `tools(ctx)` and `callTool(call)`, which are asked about every call, single or in a batch ([MCP](#mcp)) |
 | `engine.jobs().deleteJob` on an unfinished job removing its record while its work ran on | The job is cancelled first, with the reason `JobManager.JOB_DELETED`, so its adapter's `cancelIn` and `stop` run before the record goes ([JOBS.md](JOBS.md#deletion)) |
 | `Job.resume()` restarting a job in `INPUT_REQUIRED` or `AUTH_REQUIRED` whose adapter answered `canResume` | Refused with `InvalidStateException`: resume is for a `PAUSED` job, and a job waiting for input or authorisation is carried on by a message (COG-8) |

@@ -30,6 +30,7 @@ import convex.core.lang.RT;
 import convex.lattice.NoSuchPathException;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
+import convex.lattice.cursor.DefaultCursor;
 import covia.api.Fields;
 import covia.adapter.agent.ContextLoader;
 import covia.exception.AuthException;
@@ -70,8 +71,8 @@ class ExtensionRouteTest {
 			this.owner = owner;
 			received = ctx;
 			if (projection) return Cursors.root(Vectors.of(owner, "projected"));
-			return adapterState(owner).cursor().withDefault(Maps.empty())
-				.path(Strings.create("accounts")).withDefault(Maps.empty()).path(owner);
+			return DefaultCursor.create(adapterState(owner).withDefault(Maps.empty()).cursor()
+				.path(Strings.create("accounts")), Maps.empty()).path(owner);
 		}
 		@Override public String latticeWriteDenial(AString owner, RequestContext ctx, Path path) {
 			return writable && !projection && (path.isEmpty() || !Strings.create("fixed").equals(path.get(0))) ? null : LATTICE_READ_ONLY;

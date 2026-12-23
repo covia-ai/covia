@@ -41,12 +41,14 @@ import convex.lattice.fs.DLFSNode;
 import convex.lattice.fs.DLFileSystem;
 import convex.lattice.fs.DLFileWriter;
 import convex.lattice.fs.DLPath;
+import convex.lattice.fs.impl.DLFSFileAttributes;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.exception.ConflictException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnsupportedException;
+import covia.grid.impl.BlobContent;
 import covia.utils.MimeUtils;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -74,6 +76,7 @@ final class FileOperations {
 		"Directory changed during traversal; one or more entries disappeared and were omitted,"
 		+ " so this result is not a complete snapshot.");
 
+	private static final String NO_DLFS_FILE = "No file at DLFS path: ";
 	private static final int MAX_DEPTH_CAP = 10;
 	private static final int MAX_ENTRIES_CAP = 5000;
 
@@ -550,7 +553,7 @@ final class FileOperations {
 			writer.commit();
 			return written;
 		} catch (ConditionFailedException e) {
-			if (fs.getNode(file) == null) throw new NoSuchFileException(target.toString());
+			if (fs.entry(file) == null) throw new NoSuchFileException(target.toString());
 			throw new FileAlreadyExistsException(target.toString());
 		}
 	}
@@ -625,9 +628,28 @@ final class FileOperations {
 		return Maps.of("deleted", CVMBool.TRUE, "existed", CVMBool.TRUE);
 	}
 
+	/** Capture just the file blob. Size, bytes and later streams all refer to this version. */
+	static BlobContent dlfsContent(DLPath path, AString ref) throws IOException {
+		var entry = path.getFileSystem().entry(path);
+		if (entry == null || entry.isDirectory()) {
+			throw new NotFoundException(NO_DLFS_FILE + ref, ref.toString());
+		}
+		return BlobContent.of(entry.data());
+	}
+
 	static ACell stat(Path target, Boolean readOnly) throws IOException {
-		if (!Files.exists(target)) return Maps.of("exists", CVMBool.FALSE);
-		BasicFileAttributes attrs = Files.readAttributes(target, BasicFileAttributes.class);
+		BasicFileAttributes attrs;
+		ACell metadata = null;
+		if (target instanceof DLPath file) {
+			// Size, times and metadata must describe the same file version.
+			var entry = file.getFileSystem().entry(file);
+			if (entry == null) return Maps.of("exists", CVMBool.FALSE);
+			attrs = DLFSFileAttributes.fromEntry(entry);
+			metadata = entry.metadata();
+		} else {
+			if (!Files.exists(target)) return Maps.of("exists", CVMBool.FALSE);
+			attrs = Files.readAttributes(target, BasicFileAttributes.class);
+		}
 		String type = attrs.isDirectory() ? "directory"
 			: attrs.isRegularFile() ? "file"
 			: attrs.isSymbolicLink() ? "symlink" : "other";
@@ -637,6 +659,7 @@ final class FileOperations {
 			"size", CVMLong.create(attrs.size()),
 			"modified", CVMLong.create(attrs.lastModifiedTime().toMillis())
 		);
+		if (metadata != null) out = out.assoc(Fields.METADATA, metadata);
 		if (readOnly != null) out = out.assoc(Strings.create("readOnly"), CVMBool.create(readOnly));
 		if (attrs.isRegularFile()) {
 			out = out.assoc(Strings.create("mime"),
