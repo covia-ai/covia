@@ -15,6 +15,7 @@ import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -24,6 +25,7 @@ import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import covia.lattice.CapabilityChecker;
+import covia.lattice.CapabilityGate;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.Utils;
@@ -257,8 +259,7 @@ public class JobManager {
 	private RequestContext invocationContext(RequestContext ctx, ACell input) {
 		return ctx.isGateEvaluation()
 			? ctx.withInvocation(input, null)
-			: ctx.withInvocation(input, (gateOp, opRef, gateInput, caller) ->
-				evaluateGate(gateOp, opRef, gateInput, caller, ctx));
+			: ctx.withInvocation(input, (gateOp, use) -> evaluateGate(gateOp, use, ctx));
 	}
 
 	/** HTTP submission: acknowledge a durable handle independently of adapter execution. */
@@ -934,11 +935,10 @@ public class JobManager {
 
 	/**
 	 * Evaluates a capability gate (#216): invokes the grant's {@code nb.gate}
-	 * operation with {@code {operation, input, caller}} describing the
-	 * invocation being authorised: {@code caller} is the principal whose
-	 * authority the check runs on. The capability applies iff the gate op
-	 * succeeds; any failure — the op fails, doesn't resolve, or times out —
-	 * denies with the reason (fail-closed, never fail-open).
+	 * operation with the use being authorised and the request making it
+	 * ({@link #gateInput}). The capability applies iff the gate op succeeds; any
+	 * failure — the op fails, doesn't resolve, or times out — denies with the
+	 * reason (fail-closed, never fail-open).
 	 *
 	 * <p>The gate runs under a constrained derivative of the caller's authority:
 	 * it may invoke the gate definition itself and use ordinary ungated grants,
@@ -951,11 +951,12 @@ public class JobManager {
 	 * ({@link CapabilityChecker#bindGate}). Naming a gate is consent to run it as
 	 * a gate check, so its definition is resolved without a read check: the
 	 * caller need not be able to read a private gate to be checked by it.</p>
+	 *
+	 * @param request the request whose invocation is being authorised
 	 */
-	String evaluateGate(AString gateOp, AString opRef, ACell input, AString caller,
-			RequestContext authorityCtx) {
-		return runGate(gateOp, gateInput(opRef, input, caller),
-			engine.authorityFrame(authorityCtx).forGateEvaluation(gateOp));
+	String evaluateGate(AString gateOp, CapabilityGate.Use use, RequestContext request) {
+		return runGate(gateOp, gateInput(use, request),
+			engine.authorityFrame(request).forGateEvaluation(gateOp));
 	}
 
 	/**
@@ -970,14 +971,24 @@ public class JobManager {
 	 */
 	public String evaluateCallableGate(AString gateOp, AString callable, ACell input, RequestContext invoker,
 			RequestContext call) {
-		return runGate(gateOp, gateInput(callable, input, invoker.getAuthorityDID()),
-			call.asGateEvaluation(gateOp));
+		CapabilityGate.Use use = new CapabilityGate.Use(callable, input, invoker.getAuthorityDID(),
+			callable, Abilities.CALLABLE_CALL, null);
+		return runGate(gateOp, gateInput(use, invoker), call.asGateEvaluation(gateOp));
 	}
 
-	/** A gate's input: the operation being authorised, its input and the principal that acted. */
-	private static AMap<AString, ACell> gateInput(AString operation, ACell input, AString caller) {
-		AMap<AString, ACell> gateInput = Maps.of(Fields.OPERATION, operation, Fields.INPUT, input);
-		return (caller == null) ? gateInput : gateInput.assoc(Fields.CALLER, caller);
+	/**
+	 * A gate's input (UCAN.md §3.3, "Capability gates"): the operation being
+	 * authorised, its input and the principal that acted, the resource and
+	 * ability the check is on, where the use sends a value when it sends one,
+	 * and the request making it ({@link Engine#requestFacts}).
+	 */
+	private AMap<AString, ACell> gateInput(CapabilityGate.Use use, RequestContext request) {
+		AMap<AString, ACell> gateInput = Maps.of(Fields.OPERATION, use.operation(), Fields.INPUT, use.input());
+		if (use.caller() != null) gateInput = gateInput.assoc(Fields.CALLER, use.caller());
+		if (use.resource() != null) gateInput = gateInput.assoc(Capability.WITH, use.resource());
+		if (use.ability() != null) gateInput = gateInput.assoc(Capability.CAN, use.ability());
+		if (use.destination() != null) gateInput = gateInput.assoc(Fields.DESTINATION, use.destination());
+		return gateInput.assoc(Fields.REQUEST, engine.requestFacts(request, use.resource()));
 	}
 
 	/** Runs gate {@code gateOp} on {@code gateInput} under {@code gateCtx}: null when it succeeds, else why not. */

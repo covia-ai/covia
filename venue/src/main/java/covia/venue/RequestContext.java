@@ -774,7 +774,7 @@ public class RequestContext {
 	}
 
 	/** A gate evaluator that runs no gate and counts each as passing ({@link #withGatesPending}). */
-	private static final CapabilityGate GATES_PENDING = (gateOp, opRef, input, caller) -> null;
+	private static final CapabilityGate GATES_PENDING = (gateOp, use) -> null;
 
 	/**
 	 * This context with every {@code nb.gate} caveat counted as passing, for a

@@ -5585,6 +5585,55 @@ public class Engine {
 		+ "principal acting for the user, and not work the venue carries on later";
 
 	/**
+	 * What a gate is told of the request making the use it rules on (UCAN.md
+	 * §3.3, "Capability gates"), in AUTHORITY.md's terms: the principal whose
+	 * {@code authority} applies, the {@code caller} that called into it and the
+	 * {@code origin} it authenticated as, each when there is one; its
+	 * {@code entry}, how it started ({@link Provenance#entry}); and
+	 * {@code narrowed}, true, when an access token or a callable narrows it.
+	 *
+	 * <p>The owner of the resource being acted on is also told which of its own
+	 * tokens and callable those are, by path, as {@code tokens} and
+	 * {@code callable}. Another principal's are counted by {@code narrowed}
+	 * alone, so a gate never learns the names of tokens that are not its
+	 * resource's owner's.</p>
+	 *
+	 * @param resource the resource the use is on; a bare path is in the
+	 *                 namespace the request acts in
+	 */
+	public AMap<AString, ACell> requestFacts(RequestContext ctx, AString resource) {
+		AMap<AString, ACell> facts = Maps.empty();
+		if (ctx == null) return facts;
+		if (ctx.getAuthorityDID() != null) facts = facts.assoc(Fields.AUTHORITY, ctx.getAuthorityDID());
+		if (ctx.getCaller() != null) facts = facts.assoc(Fields.CALLER, ctx.getCaller());
+		if (ctx.getOrigin() != null) facts = facts.assoc(Fields.ORIGIN, ctx.getOrigin());
+		AString entry = Provenance.entry(ctx.getRoute());
+		if (entry != null) facts = facts.assoc(Fields.ENTRY, entry);
+
+		AVector<ACell> tokens = ctx.getTokens();
+		AMap<AString, ACell> callable = ctx.getCallable();
+		if (tokens.isEmpty() && callable == null) return facts;
+		facts = facts.assoc(Fields.NARROWED, CVMBool.TRUE);
+		AString owner = ownerOf(resource);
+		if (owner == null) owner = ctx.getUserDID();
+		AVector<ACell> own = Vectors.empty();
+		for (ACell token : tokens) {
+			AString name = ownName(RT.ensureMap(token), owner);
+			if (name != null) own = own.conj(Strings.create(owner + "/" + TokenAdapter.resource(name)));
+		}
+		if (!own.isEmpty()) facts = facts.assoc(Fields.TOKENS, own);
+		AString called = ownName(callable, owner);
+		if (called != null) facts = facts.assoc(Fields.CALLABLE, CallableAdapter.resource(owner, called));
+		return facts;
+	}
+
+	/** The name of the token or callable {@code reference} names, when {@code owner} owns it; otherwise null. */
+	private static AString ownName(AMap<AString, ACell> reference, AString owner) {
+		if (reference == null || owner == null || !owner.equals(reference.get(Fields.OWNER))) return null;
+		return RT.ensureString(reference.get(Fields.NAME));
+	}
+
+	/**
 	 * Why {@code ctx} is not the user in person, or null when it is: the
 	 * principal whose authority applies is a user acting in its own account,
 	 * and that user is the request's origin

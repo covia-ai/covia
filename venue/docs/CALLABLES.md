@@ -180,15 +180,21 @@ read at `<did>/x/callable` under the usual cross-user delegation rules.
 {
   operation: "<ownerDID>/x/callable/<name>",  // the callable being called
   input:     <the call's input>,
-  caller:    <the invoker's DID>
+  caller:    <the invoker's DID>,
+  with:      "<ownerDID>/x/callable/<name>",
+  can:       "callable/call",
+  request:   <the invoker's request>
 }
 ```
 
-This is a capability gate's input. `operation` names the callable, so one gate
+This is a capability gate's input
+([UCAN.md](UCAN.md#the-gates-input)). `operation` names the callable, so one gate
 can serve several, and the callable's owner is in it. For a call made within
-another call, `caller` is the outer callable's issuer. The call is admitted only if the gate
-succeeds. A gate that fails, cannot be resolved or runs past a capability
-gate's time limit refuses the call, and its reason is returned.
+another call, `caller` is the outer callable's issuer. `request` describes the
+invoker's request: an invoker's own access tokens are not named to the
+provider's gate, only that the request is `narrowed`. The call is admitted
+only if the gate succeeds. A gate that fails, cannot be resolved or runs past
+a capability gate's time limit refuses the call, and its reason is returned.
 
 ### Standard gates
 

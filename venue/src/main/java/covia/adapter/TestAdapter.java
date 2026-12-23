@@ -1421,8 +1421,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 
     /**
      * The #216 canonical example as a capability gate: passes iff the gated
-     * invocation's input carries {@code amount <= 2000}. Gate input shape is
-     * {@code {operation, input, caller}} — the invocation's own input is under
+     * invocation's input carries {@code amount <= 2000}. In a gate's input
+     * (UCAN.md, "The gate's input") the invocation's own input is under
      * {@code input}. Fail-closed on a missing or non-numeric amount: a gate
      * that can't see what it rules on must deny.
      */
