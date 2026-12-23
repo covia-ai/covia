@@ -111,9 +111,7 @@ public class LangChainAdapter extends AAdapter {
 	private static final Map<String, ChatProvider> PROVIDERS = new LinkedHashMap<>();
 	static {
 		for (ChatProvider provider : List.of(new OllamaProvider(), new OpenAiProvider(), new AnthropicProvider(),
-				new OpenAiFormatProvider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/"),
-				new OpenAiFormatProvider("xai", "https://api.x.ai/v1"),
-				new OpenAiFormatProvider("deepseek", "https://api.deepseek.com/v1"),
+				new GeminiProvider(), new OpenAiFormatProvider("xai", "https://api.x.ai/v1"), new DeepSeekProvider(),
 				new MistralProvider(), new OpenRouterProvider())) {
 			PROVIDERS.put(provider.name, provider);
 		}

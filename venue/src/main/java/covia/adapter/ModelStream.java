@@ -29,7 +29,7 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
 final class ModelStream {
 
 	/** What a stream of OpenAI's format sends last. */
-	private static final String DONE = "[DONE]";
+	static final String DONE = "[DONE]";
 	/** The name of the event with which a provider reports a failure inside a stream. */
 	private static final String ERROR_EVENT = "error";
 	/** What the data of such an event holds where the format gives events no names, as OpenAI's doesn't. */

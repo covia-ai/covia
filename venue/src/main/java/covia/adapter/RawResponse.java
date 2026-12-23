@@ -1,5 +1,6 @@
 package covia.adapter;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import convex.core.data.ACell;
@@ -47,6 +48,31 @@ final class RawResponse {
 			return (body != null) ? body : openAiEvents(openAi.rawServerSentEvents());
 		}
 		return null;
+	}
+
+	/**
+	 * The assistant message of a response in OpenAI's format, with every member
+	 * the provider gave it: whole as one part, streamed as the pieces it came in.
+	 */
+	static List<AMap<AString, ACell>> messageParts(ChatResponse response) {
+		if (!(response.metadata() instanceof OpenAiChatResponseMetadata openAi)) return List.of();
+		ACell body = body(openAi.rawHttpResponse());
+		List<ServerSentEvent> events = openAi.rawServerSentEvents();
+		List<AMap<AString, ACell>> parts = new ArrayList<>();
+		if (body != null) {
+			addPart(parts, body, K_MESSAGE);
+		} else if (events != null) {
+			for (ServerSentEvent event : events) {
+				if (!ModelStream.DONE.equals(event.data())) addPart(parts, JSON.parse(event.data()), K_DELTA);
+			}
+		}
+		return parts;
+	}
+
+	private static void addPart(List<AMap<AString, ACell>> parts, ACell response, AString member) {
+		AVector<ACell> choices = RT.ensureVector(RT.getIn(response, K_CHOICES));
+		AMap<AString, ACell> part = (choices == null || choices.isEmpty()) ? null : RT.ensureMap(RT.getIn(choices.get(0), member));
+		if (part != null) parts.add(part);
 	}
 
 	private static ACell body(SuccessfulHttpResponse raw) {

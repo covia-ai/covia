@@ -53,7 +53,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 	private final Consumer<HttpRequest> guard;
 	/** The call the next request belongs to. */
 	private volatile ModelStream call = new ModelStream();
-	private boolean streamOptions = true;
+	private BodyEditor editor = null;
 	private boolean timesReads = false;
 	private volatile Long retryAfter;
 	/** The JDK client shows every response's headers to its cookie handler. This one keeps no cookies. */
@@ -84,9 +84,17 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 		this.guard = guard;
 	}
 
-	/** Leaves {@code stream_options} out of requests, for a provider whose API has no such field. */
-	ModelHttpClientBuilder withoutStreamOptions() {
-		streamOptions = false;
+	/** Changes the bodies of a provider's requests and responses, where langchain4j's form of them isn't the provider's. */
+	interface BodyEditor {
+		/** The request's body as the provider takes it. */
+		String request(String body);
+		/** A response's body, or the data of one event of a stream, as langchain4j reads it. */
+		String response(String body);
+	}
+
+	/** Passes every body through {@code editor}. */
+	ModelHttpClientBuilder editing(BodyEditor editor) {
+		this.editor = editor;
 		return this;
 	}
 
@@ -130,10 +138,10 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 			@Override public SuccessfulHttpResponse execute(HttpRequest request) {
 				// The provider answered the streamed request whole: this is that answer
 				SuccessfulHttpResponse whole = call.whole();
-				if (whole != null) return whole;
+				if (whole != null) return edited(whole);
 				require(request);
 				try {
-					return client.execute(request);
+					return edited(client.execute(edited(request)));
 				} catch (IllegalArgumentException e) {
 					throw unsendable();
 				}
@@ -141,7 +149,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 			@Override public CompletableFuture<SuccessfulHttpResponse> executeAsync(HttpRequest request) {
 				try {
 					require(request);
-					return client.executeAsync(request).exceptionallyCompose(e ->
+					return client.executeAsync(edited(request)).thenApply(ModelHttpClientBuilder.this::edited).exceptionallyCompose(e ->
 						CompletableFuture.failedFuture(isUnsendable(e) ? unsendable() : e));
 				} catch (IllegalArgumentException e) {
 					return CompletableFuture.failedFuture(unsendable());
@@ -153,7 +161,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 				require(request);
 				ModelStream stream = call;
 				try {
-					client.stream(streamOptions ? request : withoutStreamOptions(request), stream.counting(parser))
+					client.stream(edited(request), stream.counting(parser))
 						.subscribe(relay(listener, stream));
 				} catch (IllegalArgumentException e) {
 					throw unsendable();
@@ -162,16 +170,21 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 		};
 	}
 
-	/**
-	 * The member langchain4j adds to every streamed request in OpenAI's format.
-	 * Its quotes are bare only as a member: inside a message's text they are escaped.
-	 */
-	private static final java.util.regex.Pattern STREAM_OPTIONS =
-		java.util.regex.Pattern.compile(",\\s*\"stream_options\"\\s*:\\s*\\{[^{}]*\\}");
-
-	private static HttpRequest withoutStreamOptions(HttpRequest request) {
+	private HttpRequest edited(HttpRequest request) {
+		if (editor == null || request.body() == null) return request;
 		return HttpRequest.builder().method(request.method()).url(request.url()).headers(request.headers())
-			.body(STREAM_OPTIONS.matcher(request.body()).replaceFirst("")).build();
+			.body(editor.request(request.body())).build();
+	}
+
+	private SuccessfulHttpResponse edited(SuccessfulHttpResponse response) {
+		if (editor == null || response.body() == null) return response;
+		return SuccessfulHttpResponse.builder().statusCode(response.statusCode()).headers(response.headers())
+			.body(editor.response(response.body())).build();
+	}
+
+	private ServerSentEvent edited(ServerSentEvent event) {
+		if (editor == null || event.data() == null) return event;
+		return new ServerSentEvent(event.event(), editor.response(event.data()));
 	}
 
 	/** Hands what the transport publishes to the model's listener, and the stream's course to the call. */
@@ -196,7 +209,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder {
 					listener.onOpen(received.response());
 				} else if (event instanceof ServerSentEvent sse) {
 					stream.event(sse);
-					listener.onEvent(sse, stream.context());
+					listener.onEvent(edited(sse), stream.context());
 				}
 			}
 			@Override public void onError(Throwable e) {

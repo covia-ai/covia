@@ -262,15 +262,11 @@ public class StreamedChatModelTest {
 	void streamOptionsAreLeftOutWhereTheProviderHasNone() throws Exception {
 		try (Provider provider = new Provider(p -> p.events(data(gpt("{\"content\":\"ok\"}", "\"stop\""), "[DONE]")))) {
 			String said = "why does \"stream_options\":{\"a\":1} fail?";
-			for (boolean strip : List.of(false, true)) {
-				ModelHttpClientBuilder http = new ModelHttpClientBuilder(r -> {});
-				if (strip) http.withoutStreamOptions();
-				dev.langchain4j.model.openai.OpenAiStreamingChatModel streaming =
-					dev.langchain4j.model.openai.OpenAiStreamingChatModel.builder().httpClientBuilder(http)
-						.apiKey("key").baseUrl(provider.url("/v1")).modelName("m").build();
-				new StreamedChatModel(streaming, null, http::newCall).chat(said);
+			for (String name : List.of("openai", "mistral")) {
+				ProviderModels.model(name, "key", provider.url("/v1"), "m", Duration.ofSeconds(5),
+					LangChainAdapter.ModelTuning.NONE, null).chat(said);
 				ACell sent = JSON.parse(provider.requests.getLast());
-				assertEquals(strip, RT.getIn(sent, "stream_options") == null, sent.toString());
+				assertEquals(name.equals("mistral"), RT.getIn(sent, "stream_options") == null, sent.toString());
 				assertEquals("true", String.valueOf(RT.getIn(sent, "stream")));
 				assertEquals(said, RT.getIn(sent, "messages", 0L, "content").toString());
 			}

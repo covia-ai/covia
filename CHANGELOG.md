@@ -80,6 +80,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
+- A Mistral model with reasoning on can be used: its reply is read, and its thinking goes back to it unchanged (#826).
+- The DEBUG log no longer shows the thinking sent back to a model provider (#826).
 - An act that needs the user in person refuses a call into the user's callable that an agent or another principal's callable made, through however many callables.
 - The skills index and `skills:list` name a skillset's member by its key, the name `skill_load` looks up; a different `name` in its metadata was shown before, and could not be loaded (#806).
 - A model is told a tool parameter's limits, default and other keywords its provider's tool format has no place for: they are added to the parameter's description (#799).
