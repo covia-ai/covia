@@ -4335,7 +4335,8 @@ public class AgentAdapterTest {
 			requestJob.awaitResult(100);
 			fail("awaitResult should throw when the job cannot complete within the timeout");
 		} catch (covia.exception.JobPollingFailedException e) {
-			assertEquals(Status.STARTED, requestJob.getStatus(),
+			// Its status may still be PENDING: the agent takes it up in its own time
+			assertFalse(requestJob.isFinished(),
 				"timing out locally must not fail the long-running request");
 		}
 	}
@@ -5437,7 +5438,7 @@ public class AgentAdapterTest {
 
 	/**
 	 * agent:request via invokeInternal with short timeout against a helper that
-	 * never completes — returns a STARTED snapshot (not error) so the LLM can
+	 * never completes — returns an unfinished snapshot (not error) so the LLM can
 	 * poll via grid:jobResult.
 	 */
 	@Test
@@ -5458,8 +5459,8 @@ public class AgentAdapterTest {
 		assertNotNull(result, "Should return a snapshot on timeout, not error");
 		assertInstanceOf(Blob.class, RT.getIn(result, Fields.ID), "Snapshot should carry the task Job id for polling");
 		assertEquals(Strings.create("slow-helper"), RT.getIn(result, Fields.AGENT_ID));
-		assertEquals(Status.STARTED, RT.getIn(result, Fields.STATUS),
-			"Timed-out delegation should expose STARTED status for polling");
+		assertNotNull(RT.getIn(result, Fields.STATUS), "Snapshot should carry a status for polling");
+		assertFalse(Job.isFinished(RT.ensureMap(result)), "the helper has not answered, so its status is one to poll on");
 	}
 
 	/**
