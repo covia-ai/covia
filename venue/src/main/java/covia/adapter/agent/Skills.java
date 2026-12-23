@@ -93,6 +93,7 @@ public final class Skills {
 	private static final AString K_BUDGET  = Strings.intern("budget");
 	private static final AString K_LABEL   = Strings.intern("label");
 	private static final AString K_TS      = Strings.intern("ts");
+	/** On an appended entry, the {@link ResolvedSkill#textId} of the text appended. */
 	private static final AString K_CONTENT_ID = Strings.intern("contentId");
 	private static final AString K_LOADED  = Strings.intern("loaded");
 	/** In a load's result, the key its content was loaded under already. */
@@ -137,6 +138,12 @@ public final class Skills {
 		 *  description one-liner (a contentless skill still announces itself). */
 		public String displayBody() {
 			return (body != null) ? body : description;
+		}
+
+		/** Identity of what a renderer shows: the metadata and the text, which
+		 *  content read from a live file can change while the metadata stays. */
+		convex.core.data.Hash textId() {
+			return Vectors.of(id, Strings.create(displayBody())).getHash();
 		}
 
 		/** True when loading this skill widens the discovery surface. */
@@ -1110,10 +1117,7 @@ public final class Skills {
 			Fields.TOOLS, skill.toolOps(),
 			K_SKILLS, skill.skills(),
 			K_SKILLSETS, skill.skillsets());
-		if (skill.id() != null) {
-			meta = meta.assoc(K_CONTENT_ID, skill.id());
-		}
-		return meta;
+		return meta.assoc(K_CONTENT_ID, skill.textId());
 	}
 
 	/** Refreshes the fields derived from a loaded skill's current source while
@@ -1675,10 +1679,46 @@ public final class Skills {
 	 * spec) and the tool result for the model. The caller (a harness-tool
 	 * handler) glues the entry into its innermost loads tier — the one thing
 	 * only the runtime can do. A null {@code entryMeta} means nothing to
-	 * write: the skill is already loaded under {@code path} (content dedup).
+	 * write, and an {@code existing} in the result nothing to append: the skill
+	 * is already loaded under {@code path}.
 	 */
 	public record LoadOutcome(AString path, AMap<AString, ACell> entryMeta,
 			AMap<AString, ACell> result) {}
+
+	/** What a load answers when the skill's text is in the conversation already; the skill's name goes in. */
+	static final String ALREADY_LOADED = "%s is already loaded, unchanged: its instructions are above.";
+
+	/** {@link #load(Engine, RequestContext, SkillSources, ACell, AMap, AVector, AString)}
+	 *  for a context rendered afresh for each model call. */
+	public static LoadOutcome load(Engine engine, RequestContext ctx,
+			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads) {
+		return load(engine, ctx, sources, toolInput, effectiveLoads, null, null);
+	}
+
+	/** The key {@code skill} is loaded under: its own path, else that of an
+	 *  entry whose source is this skill at another address; null when neither. */
+	private static AString loadedUnder(Engine engine, RequestContext ctx,
+			AMap<AString, ACell> effectiveLoads, ResolvedSkill skill) {
+		if (effectiveLoads != null && isSkillEntry(effectiveLoads.get(skill.path()))) return skill.path();
+		return findLoadedDuplicate(engine, ctx, effectiveLoads, skill.id());
+	}
+
+	/**
+	 * Whether the model's context holds {@code skill}'s text as it reads now,
+	 * from its loads entry {@code prior}. An appended text is the one whose
+	 * identity the entry records. A watched entry appends its own changes. Any
+	 * other was rendered with the frame's initial context.
+	 */
+	private static boolean isShown(ResolvedSkill skill, AMap<AString, ACell> prior, boolean watched,
+			AVector<ACell> rendered, AString dialect) {
+		if (watched) return true;
+		if (Loads.isAppended(prior)) return skill.textId().equals(prior.get(K_CONTENT_ID));
+		if (rendered == null) return true;
+		ACell message = renderSkillMessage(dialect, skill.name(), skill.path(), skill.displayBody(),
+			Loads.isAgentManaged(prior));
+		for (ACell sent : rendered) if (message.equals(sent)) return true;
+		return false;
+	}
 
 	/**
 	 * Executes the {@code skill_load} semantics: resolve the skill (by
@@ -1689,14 +1729,20 @@ public final class Skills {
 	 * declared-but-unresolvable tools. Throws with a diagnosable message on
 	 * any failure (the handler renders it as an {@code Error:} tool result).
 	 *
-	 * <p><b>Content-identity dedup</b>: when {@code effectiveLoads} already
-	 * carries this skill (same metadata hash) under a <i>different</i> path,
-	 * nothing is added — the outcome names the existing entry and its
-	 * {@code entryMeta} is null. Reloading under the SAME path still
-	 * overwrites (budget updates).</p>
+	 * <p><b>One copy of a text</b>: when {@code effectiveLoads} holds this skill,
+	 * under this path or another, and its text as it now reads is in the
+	 * model's context, nothing is appended: the outcome names the existing
+	 * entry in {@code existing}, and its {@code entryMeta} is null, or the
+	 * entry with a new budget. When the text there is an older one, or none,
+	 * the skill is loaded again under the key it has.</p>
+	 *
+	 * @param rendered the messages of the frame's persisted initial context, or
+	 *        null when it is rendered afresh for each model call
+	 * @param dialect the agent's label dialect, which {@code rendered} is written in
 	 */
-	public static LoadOutcome load(Engine engine, RequestContext ctx,
-			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads) {
+	static LoadOutcome load(Engine engine, RequestContext ctx,
+			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads,
+			AVector<ACell> rendered, AString dialect) {
 		AString name = RT.ensureString(RT.getIn(toolInput, Fields.NAME));
 		AString ref = RT.ensureString(RT.getIn(toolInput, AbstractLLMAdapter.K_REF));
 		if (name == null && ref == null) {
@@ -1741,17 +1787,9 @@ public final class Skills {
 			skill = resolveByName(engine, ctx, effective, name.toString());
 		}
 
-		// Same content already loaded under another address → no-op naming it.
-		AString existing = findLoadedDuplicate(engine, ctx, effectiveLoads, skill.id());
-		if (existing != null && !existing.equals(skill.path())) {
-			// Structural (#504): `existing` names the path the identical content
-			// is already loaded under, which is the unload key.
-			return new LoadOutcome(existing, null, Maps.of(
-				Strings.intern("loaded"), CVMBool.TRUE,
-				K_SKILL, Strings.create(skill.name()),
-				Strings.intern("path"), existing,
-				Strings.intern("existing"), existing));
-		}
+		// A skill loaded already, whichever address names it now, keeps its key.
+		AString loadedAs = loadedUnder(engine, ctx, effectiveLoads, skill);
+		if (loadedAs != null && !loadedAs.equals(skill.path())) skill = resolveRef(engine, ctx, loadedAs);
 
 		// Budget precedence: caller > skill.budget facet > skill default.
 		long defaultBudget = (skill.budget() > 0) ? skill.budget()
@@ -1764,22 +1802,23 @@ public final class Skills {
 			throw new InvalidInputException("skill_load volatile must be a boolean");
 		}
 
-		// Same path and unchanged content → no-op notice instead of re-appending the body (#760).
-		ACell priorEntry = (effectiveLoads != null) ? effectiveLoads.get(skill.path()) : null;
-		if (priorEntry instanceof AMap<?, ?> prior && isSkillEntry(prior)
-				&& skill.id() != null && skill.id().equals(prior.get(K_CONTENT_ID))) {
-			boolean budgetChanged = RT.getIn(toolInput, K_BUDGET) != null
-				&& !CVMLong.create(budget).equals(prior.get(K_BUDGET));
-			boolean volatileChanged = volatileCell != null
-				&& !volatileCell.equals(prior.get(Loads.K_VOLATILE));
-			if (!budgetChanged && !volatileChanged) {
-				return new LoadOutcome(skill.path(), null, Maps.of(
+		// Its text is in the conversation → a notice, never a second copy (#760).
+		// A new budget only weighs the entry, so it is recorded without one.
+		if (loadedAs != null) {
+			AMap<AString, ACell> prior = RT.ensureMap(effectiveLoads.get(loadedAs));
+			boolean watches = Loads.isVolatile(prior);
+			boolean switches = volatileCell != null && watches != CVMBool.TRUE.equals(volatileCell);
+			if (!switches && isShown(skill, prior, watches, rendered, dialect)) {
+				AMap<AString, ACell> rebudgeted = null;
+				if (RT.getIn(toolInput, K_BUDGET) != null && Loads.isAgentManaged(prior)) {
+					rebudgeted = prior.assoc(K_BUDGET, CVMLong.create(budget));
+				}
+				return new LoadOutcome(loadedAs, rebudgeted, Maps.of(
 					K_LOADED, CVMBool.TRUE,
 					K_SKILL, Strings.create(skill.name()),
-					Fields.PATH, skill.path(),
-					K_EXISTING, skill.path(),
-					Fields.MESSAGE, Strings.create(
-						skill.name() + " is already loaded, unchanged: its instructions are above.")));
+					Fields.PATH, loadedAs,
+					K_EXISTING, loadedAs,
+					Fields.MESSAGE, Strings.create(ALREADY_LOADED.formatted(skill.name()))));
 			}
 		}
 

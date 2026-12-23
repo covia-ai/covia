@@ -1349,7 +1349,9 @@ state.
 ### 7.3 Frame scoping
 
 A goaltree subgoal inherits the parent's active load declarations but owns its
-own `renderedContext`, `conversation` and `observations`. It therefore observes
+own `renderedContext`, `conversation` and `observations`. What the parent's
+loads appended is in the parent's conversation, so the subgoal's first render
+resolves each inherited load afresh, as after compaction (§5.6). It observes
 a volatile source for itself without mutating the parent's latest value; the
 parent checks again when it next runs. Child load mutations remain scoped to the
 child and do not pollute parent or siblings.

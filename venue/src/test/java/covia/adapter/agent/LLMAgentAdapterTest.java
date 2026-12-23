@@ -1020,8 +1020,8 @@ public class LLMAgentAdapterTest {
 			"unchanged repeat load must not re-append the skill body");
 		assertNotNull(RT.getIn(second.result(), "loaded"), second.result().toString());
 		assertEquals("w/skills/alpha", RT.getIn(second.result(), "existing").toString());
-		assertTrue(RT.getIn(second.result(), Fields.MESSAGE).toString().contains("already loaded, unchanged"),
-			second.result().toString());
+		assertEquals(Strings.create(Skills.ALREADY_LOADED.formatted("alpha")),
+			RT.getIn(second.result(), Fields.MESSAGE));
 
 		// After the stored skill changes, reloading appends the updated body.
 		engine.jobs().invokeOperation("v/ops/covia/write",
@@ -1116,7 +1116,7 @@ public class LLMAgentAdapterTest {
 		assertEquals(1, tools.refreshLoadSnapshot().tools().count());
 		assertEquals(Strings.create("w/skills/alpha"), RT.getIn(second, "existing"),
 			"structural result: existing names the path the identical content is already loaded under (#504)");
-		assertFalse(second.toString().contains("Already loaded"), "no prose note: " + second);
+		assertEquals(Strings.create(Skills.ALREADY_LOADED.formatted("alpha")), RT.getIn(second, Fields.MESSAGE));
 	}
 
 	@Test public void testRepeatedSkillLoadKeepsSingleEntry() throws Exception {

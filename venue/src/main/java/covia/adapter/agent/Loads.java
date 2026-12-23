@@ -234,11 +234,16 @@ public final class Loads {
 		AMap<AString, ACell> outside = loads;
 		for (var entry : loads.entrySet()) {
 			ACell meta = entry.getValue();
-			if (!isVolatile(meta) && meta instanceof AMap<?, ?> m && CVMBool.TRUE.equals(m.get(K_APPENDED))) {
+			if (!isVolatile(meta) && isAppended(meta)) {
 				outside = outside.dissoc(entry.getKey());
 			}
 		}
 		return outside;
+	}
+
+	/** True when the entry's content was appended to its frame's conversation. */
+	static boolean isAppended(ACell spec) {
+		return spec instanceof AMap<?, ?> m && CVMBool.TRUE.equals(m.get(K_APPENDED));
 	}
 
 	/** True only when a trusted declaration boundary stamped this data load. */
@@ -389,11 +394,12 @@ public final class Loads {
 	}
 
 	/**
-	 * Invalidates the derived part of agent-managed loads at a compaction
-	 * boundary. Their declaration and ownership stay active, but the next
-	 * initial render must resolve current content, skill contributions and tool
-	 * definitions because the earlier appended events are now behind the
-	 * compacted summary. Pinned entries remain byte-identical.
+	 * Invalidates the derived part of agent-managed loads for a context that
+	 * does not hold their appended events: a compacted one, whose summary stands
+	 * for them, or a subgoal's, whose parent's conversation has them. Their
+	 * declaration and ownership stay active, but the next initial render must
+	 * resolve current content, skill contributions and tool definitions. Pinned
+	 * entries remain byte-identical.
 	 */
 	@SuppressWarnings("unchecked")
 	static AMap<AString, ACell> invalidateAgentMaterialisation(AMap<AString, ACell> loads) {
@@ -575,7 +581,7 @@ public final class Loads {
 					K_DEDUPLICATED, CVMBool.FALSE));
 				continue;
 			}
-			if (!watched && CVMBool.TRUE.equals(meta.get(K_APPENDED))) {
+			if (!watched && isAppended(meta)) {
 				diagnostics = diagnostics.conj(Maps.of(
 					Fields.REF, key,
 					K_KIND, Strings.create(skill ? "skill" : toolOnly ? "tools" : "load"),

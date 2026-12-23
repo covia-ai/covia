@@ -292,8 +292,13 @@ class FrameTools {
 	// ========== The shared harness tools ==========
 
 	private HarnessTools.LoadScope loadScope() {
-		return new HarnessTools.LoadScope(runtime.engine, ctx, loads(), outerLoads,
+		HarnessTools.LoadScope scope = new HarnessTools.LoadScope(runtime.engine, ctx, loads(), outerLoads,
 			skillSources, sourceConfig);
+		ContextAssembler.Rendered rendered = (activeFrame == null) ? null
+			: ContextAssembler.rendered(Vectors.of((ACell) activeFrame), sourceConfig, cachePrefix);
+		if (rendered != null) scope.rendered = rendered.messages();
+		scope.dialect = labels;
+		return scope;
 	}
 
 	private ToolCycleEngine.ToolOutcome contextLoad(ToolCycleEngine.ToolCall call) {
@@ -327,12 +332,13 @@ class FrameTools {
 	}
 
 	/** A load the call changed is appended to the conversation as it reads now,
-	 *  with any change to the tools it contributes. */
+	 *  with any change to the tools it contributes. One whose content is there
+	 *  already ({@code existing}) appends nothing. */
 	@SuppressWarnings("unchecked")
 	private ToolCycleEngine.ToolOutcome loadedOutcome(ToolCycleEngine.ToolCall call,
 			HarnessTools.LoadScope scope, AMap<AString, ACell> before, ACell result) {
 		AString key = RT.ensureString(RT.getIn(result, AbstractLLMAdapter.K_PATH));
-		if (key == null || before.equals(scope.loads)) {
+		if (key == null || before.equals(scope.loads) || RT.getIn(result, Skills.K_EXISTING) != null) {
 			setLoads(scope.loads);
 			return ToolCycleEngine.ToolOutcome.result(result);
 		}
