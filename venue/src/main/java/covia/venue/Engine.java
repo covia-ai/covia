@@ -4709,13 +4709,12 @@ public class Engine {
 		User user = venueState.users().user(owner);
 		Agent agent = (user != null) ? user.agent(agentId) : null;
 		if (agent == null) return null;
-		ACell policy = Admission.policy(agent.getConfig());
+		AMap<AString, ACell> own = null;
 		if (sessionHex != null) {
 			Blob sid = covia.grid.HexId.parse(Strings.create(sessionHex));
-			AMap<AString, ACell> own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
-			if (own != null && own.containsKey(Fields.ACCEPTS)) policy = own.get(Fields.ACCEPTS);
+			own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
 		}
-		return new Accepts(policy);
+		return new Accepts(Admission.policy(agent.getConfig(), own));
 	}
 
 	/**
@@ -5931,6 +5930,19 @@ public class Engine {
 		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
 			&& inPersonDenial(ctx) == null && !ctx.isNarrowed() && ctx.getCaps() == null
 			&& Provenance.isUncarried(ctx.getRoute());
+	}
+
+	/**
+	 * Whether {@code ctx} may set, change or lift a rule of {@code owner}'s:
+	 * it is that owner present in person ({@link #inPersonDenial}), carried
+	 * by no access token. So no agent, delegate or token of the owner's lifts
+	 * what binds it, and the owner always can (RULES.md). The stored rules
+	 * ask this, and so does a change that would lift what an agent's config
+	 * states as a rule ({@link Admission#opens}).
+	 */
+	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
+			&& inPersonDenial(ctx) == null && ctx.getTokens().isEmpty();
 	}
 
 	/**

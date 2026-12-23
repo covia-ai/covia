@@ -275,7 +275,23 @@ second is a rule:
   grant are refused, and the owner in person and the owner's own access
   tokens pass. Like any rule on talking, it refuses a message a channel
   binding brings and work a schedule fires, which are never the owner in
-  person.
+  person, and the agent's own request or message to itself.
+
+Being a rule, it is lifted as one is: only by the owner present in person,
+through no access token (`Engine.mayChangeRulesOf`), so nothing it binds
+opens what it closed. Whoever may change the agent's config may still set
+`"owner"`, and change everything else, but a change that would replace or
+clear it is refused: on the agent (`agent:update`), in a session's own
+settings (`agent:updateSession`, or `sessionConfig` as a session is created),
+and on a fork, which holds its source's state and so stays as closed as its
+source unless the source's owner says otherwise (`agent:fork`). Deleting a
+closed agent and creating another under its name is not an opening: nothing
+of the closed agent is in the new one.
+
+A message to one of an agent's jobs (`job:message`) is a message to that
+agent, admitted by `job/message` on the job, so it asks the rules on
+`agent/message` for the agent, in the job's session when it has one
+(`AAdapter.requireMayMessage`). That holds for a stored rule as for this one.
 
 An agent that states no `accepts` has neither: outsiders need a grant, and the
 owner's own agents ask it as far as their caps cover asking. A list that

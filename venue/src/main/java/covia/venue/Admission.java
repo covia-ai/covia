@@ -69,6 +69,10 @@ public final class Admission {
 	public static final String A2A_CAPS_OVERRIDES_ACCEPTS =
 		"a2a.caps on a public agent admits anyone and would override accepts; remove a2a.caps and say who may ask in accepts";
 
+	/** Why an {@code accepts} of {@link #OWNER} was not lifted; the owner follows. */
+	public static final String ONLY_OWNER_OPENS =
+		"Only %s present in person, through no access token, opens what accepts: \"owner\" closed";
+
 	private static final AString K_PUBLIC = Strings.intern("public");
 	private static final AString K_CAPS = Strings.intern("caps");
 
@@ -89,6 +93,28 @@ public final class Admission {
 			return ANYONE;
 		}
 		return config.get(Fields.ACCEPTS);
+	}
+
+	/**
+	 * The admission policy in force in a session: its own {@code accepts}
+	 * when its settings state one, which stands for the agent's there, wider
+	 * or narrower; otherwise the agent's ({@link #policy(AMap)}).
+	 *
+	 * @param config   the agent record's config (may be null)
+	 * @param settings the session's own settings (may be null)
+	 */
+	public static ACell policy(AMap<AString, ACell> config, AMap<AString, ACell> settings) {
+		return (settings != null && settings.containsKey(Fields.ACCEPTS)) ? settings.get(Fields.ACCEPTS) : policy(config);
+	}
+
+	/**
+	 * Whether a change of the policy in force from {@code before} to
+	 * {@code after} lifts an {@link #OWNER}. That policy is a rule on the
+	 * agent (RULES.md, "An agent's accepts"), so lifting it needs what
+	 * changing a rule needs, whoever may otherwise change the agent's config.
+	 */
+	public static boolean opens(ACell before, ACell after) {
+		return OWNER.equals(before) && !OWNER.equals(after);
 	}
 
 	/**

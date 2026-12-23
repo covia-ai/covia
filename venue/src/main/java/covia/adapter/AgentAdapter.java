@@ -518,6 +518,28 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	/**
+	 * Refuses a change of who may talk to {@code owner}'s agent, or in one of
+	 * its sessions, that would lift an {@code accepts} of {@code "owner"}
+	 * ({@link Admission#opens}), unless {@code ctx} may change that owner's
+	 * rules ({@link Engine#mayChangeRulesOf}). The policy is a rule (RULES.md,
+	 * "An agent's accepts"), and nothing a rule binds lifts it: an agent that
+	 * may reconfigure a closed agent may still not open it.
+	 */
+	private void requireOwnerToOpen(RequestContext ctx, AString owner, ACell before, ACell after) {
+		if (Admission.opens(before, after) && !engine.mayChangeRulesOf(ctx, owner)) {
+			throw new AuthException(Admission.ONLY_OWNER_OPENS.formatted(owner));
+		}
+	}
+
+	/** What a change of a session's own settings needs of {@code ctx}: what changing the agent's config does, and its owner to open what was closed. */
+	private Agent.SettingsCheck settingsCheck(RequestContext ctx, AgentTarget target) {
+		return (controller, before, after) -> {
+			requireController(ctx, target, controller, true);
+			requireOwnerToOpen(ctx, target.ownerDID(), before, after);
+		};
+	}
+
+	/**
 	 * Resolves an agent reference ({@link AgentAddress#parse}), relative to the
 	 * user {@code ctx} acts for, and requires {@code ability} over the agent it
 	 * names before creating its owner's namespace when {@code createOwner}.
@@ -1813,6 +1835,8 @@ public class AgentAdapter extends AAdapter {
 			job.fail(e);
 			return;
 		}
+		// A fork holds its source's state, so one more open than a closed source is an opening of it
+		requireOwnerToOpen(ctx, sourceTarget.ownerDID(), Admission.policy(sourceConfig), Admission.policy(forkConfig));
 
 		ACell sourceState = sourceRecord.get(Agent.KEY_STATE);
 		AVector<ACell> sourceTimeline = null;
@@ -3398,6 +3422,7 @@ public class AgentAdapter extends AAdapter {
 				controller, (changes == null) ? null : current -> {
 					AMap<AString, ACell> composed = storedCaps(Agent.mergeConfig(current, changes), false);
 					validateComposedConfig(composed);
+					requireOwnerToOpen(ctx, target.ownerDID(), Admission.policy(current), Admission.policy(composed));
 					return composed;
 				}, newState);
 			newConfig = (changes == null) ? null : committed;
@@ -3668,8 +3693,7 @@ public class AgentAdapter extends AAdapter {
 			return;
 		}
 
-		AMap<AString, ACell> settings = agent.updateSessionSettings(sid,
-			controller -> requireController(ctx, target, controller, true), change);
+		AMap<AString, ACell> settings = agent.updateSessionSettings(sid, settingsCheck(ctx, target), change);
 		if (settings == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
 
 		AMap<AString, ACell> result = Maps.of(Fields.SESSION_ID, sid, Fields.CONFIG, settings);
@@ -4374,6 +4398,18 @@ public class AgentAdapter extends AAdapter {
 	// ========== Durability: tasks and chats outlive the process ==========
 
 	@Override public boolean supportsMultiTurn() { return true; }
+
+	/**
+	 * A message to an agent's job is a message to the agent, admitted by
+	 * {@code job/message} on the job, so it asks the rules on talking to that
+	 * agent, in the job's session when it has one ({@link Engine#requireRules}).
+	 */
+	@Override public void requireMayMessage(Job job, RequestContext ctx) {
+		AString address = RT.ensureString(job.getData().get(Fields.ADDRESS));
+		if (address == null) return;
+		Blob sid = Ids.stored(job.getData().get(Fields.SESSION_ID));
+		engine.requireRules(ctx, (sid == null) ? address : Engine.sessionResource(address, sid), Abilities.AGENT_MESSAGE, null);
+	}
 
 	@Override public void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
 		if (!externalAgents().owns(job)) { super.handleMessage(job, messageRecord); return; }
@@ -7007,8 +7043,7 @@ public class AgentAdapter extends AAdapter {
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
 		if (agent != null) validateComposedConfig(configIn(agent.getRecord(),
 			Maps.of(Fields.CONFIG, settings)));
-		return new Agent.Mint(loads, RT.ensureMap(settings),
-			controller -> requireController(ctx, target, controller, true));
+		return new Agent.Mint(loads, RT.ensureMap(settings), settingsCheck(ctx, target));
 	}
 
 	/**

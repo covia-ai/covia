@@ -1499,6 +1499,16 @@ public abstract class AAdapter {
     }
 
     /**
+     * Refuses, by throwing, a message {@code ctx} sends to {@code job} that
+     * this adapter may not take from it, beyond the {@code job/message} its
+     * sender needs. Default: nothing more. An adapter whose jobs speak to
+     * something with rules of its own, as an agent's do, asks them here.
+     */
+    public void requireMayMessage(Job job, RequestContext ctx) {
+    	// Default: job/message is all a message needs.
+    }
+
+    /**
      * Returns true if this adapter supports multi-turn message handling.
      * @return true if handleMessage() is implemented
      */
