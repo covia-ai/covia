@@ -436,7 +436,8 @@ public class AgentAdapterTest {
 	 * An accepts of "owner" is a rule, and nothing a rule binds lifts it: an
 	 * agent that may reconfigure a closed agent may not open it, by an
 	 * update, a session's settings or a fork, and a message to one of its
-	 * jobs asks the same rule. The owner in person opens it.
+	 * jobs asks the same rule. The owner in person opens it, as a request
+	 * through an access token of their own is.
 	 */
 	@Test
 	public void testOnlyTheOwnerOpensWhatOwnerAcceptsClosed() {
@@ -481,6 +482,17 @@ public class AgentAdapterTest {
 			Fields.AGENT_ID, RT.getIn(copy, Fields.ADDRESS), Fields.INPUT, Maps.of("ask", "copy")), helper).getStatus(),
 			"the copy is as closed as its source");
 
+		// The owner's own access token is the owner in person, and opens it where it may configure the agent at all
+		RequestContext full = viaToken("opens-full", covia.lattice.Caps.UNRESTRICTED);
+		assertEquals(Status.COMPLETE, update(full, closed, Maps.of(Fields.ACCEPTS, mine)).getStatus());
+		assertEquals(Status.COMPLETE, update(full, closed, Maps.of(Fields.ACCEPTS, Admission.OWNER)).getStatus());
+		RequestContext limited = viaToken("opens-limited", Vectors.of(
+			convex.auth.ucan.Capability.create(Strings.create("v/ops/agent/update"), Abilities.INVOKE),
+			convex.auth.ucan.Capability.create(closed, Abilities.AGENT_WRITE)));
+		assertEquals(Engine.NOT_CONTROLLERS.formatted(closed, ALICE_DID),
+			update(limited, closed, Maps.of(Fields.ACCEPTS, mine)).getErrorMessage(),
+			"a token under caps configures no agent, so opens none");
+
 		// The owner in person opens it
 		assertEquals(Status.COMPLETE, update(alice, closed, Maps.of(Fields.ACCEPTS, mine)).getStatus());
 		assertNotNull(sessionStartedBy(helper, closed));
@@ -506,6 +518,14 @@ public class AgentAdapterTest {
 		} finally {
 			waiting.cancel();
 		}
+	}
+
+	/** A request through an access token of Alice's own named {@code name}, which offers agent:update under {@code caps}. */
+	private RequestContext viaToken(String name, ACell caps) {
+		ACell made = engine.jobs().invokeOperation("v/ops/token/create", Maps.of(Fields.NAME, name,
+			"access", Maps.of("mcp", Maps.of("tools", Vectors.of("v/ops/agent/update"))),
+			Fields.CAPS, caps), RequestContext.of(ALICE_DID)).awaitResult(5000);
+		return engine.requestContext(ALICE_DID, engine.tokens().lookup(RT.getIn(made, Fields.TOKEN).toString()));
 	}
 
 	/** {@code caller}'s agent:update of {@code address} with {@code config}; the Job, finished. */

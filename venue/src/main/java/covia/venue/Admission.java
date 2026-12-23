@@ -71,7 +71,7 @@ public final class Admission {
 
 	/** Why an {@code accepts} of {@link #OWNER} was not lifted; the owner follows. */
 	public static final String ONLY_OWNER_OPENS =
-		"Only %s acting directly, or a caller their rules let change them, opens what accepts: \"owner\" closed";
+		"Only %s in person, or through an access token of their own, opens what accepts: \"owner\" closed";
 
 	private static final AString K_PUBLIC = Strings.intern("public");
 	private static final AString K_CAPS = Strings.intern("caps");
@@ -110,8 +110,8 @@ public final class Admission {
 	/**
 	 * Whether a change of the policy in force from {@code before} to
 	 * {@code after} lifts an {@link #OWNER}. That policy is a rule on the
-	 * agent (RULES.md, "An agent's accepts"), so lifting it needs what
-	 * changing a rule needs, whoever may otherwise change the agent's config.
+	 * agent (RULES.md, "An agent's accepts"), and only those it lets through lift
+	 * it, the owner in person, whoever else may change the agent's config.
 	 */
 	public static boolean opens(ACell before, ACell after) {
 		return OWNER.equals(before) && !OWNER.equals(after);

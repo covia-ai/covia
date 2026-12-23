@@ -299,12 +299,12 @@ second is a rule:
   binding brings and work a schedule fires, which are never the owner in
   person, and the agent's own request or message to itself.
 
-Being a rule, it is lifted as one is: by whoever may change the owner's
-rules (`Engine.mayChangeRulesOf`), which to start with is the owner acting
-directly alone, so nothing it binds opens what it closed. Whoever may change
-the agent's config may still set
-`"owner"`, and change everything else, but a change that would replace or
-clear it is refused: on the agent (`agent:update`), in a session's own
+Whoever it lets through may lift it, and nobody else: the owner in person,
+which a request through an access token of their own is, when that request
+may change the agent's config. So nothing it refuses opens what it closed.
+Whoever may change the agent's config may still set
+`"owner"`, and change everything else, but from anyone else a change that
+would replace or clear it is refused: on the agent (`agent:update`), in a session's own
 settings (`agent:updateSession`, or `sessionConfig` as a session is created),
 and on a fork, which holds its source's state and so stays as closed as its
 source unless the source's owner says otherwise (`agent:fork`). Deleting a
