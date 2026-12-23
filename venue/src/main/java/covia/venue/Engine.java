@@ -6004,6 +6004,15 @@ public class Engine {
 		startingRules = all;
 	}
 
+	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
+	private volatile AdapterState ruleState;
+
+	private AdapterState ruleState() {
+		AdapterState state = ruleState;
+		if (state == null) ruleState = state = adapterState(RuleAdapter.NAME);
+		return state;
+	}
+
 	/** Refusal to register an adapter whose starting rule another adapter declares already; the adapter, the rule and the other adapter follow. */
 	public static final String STARTING_RULE_TAKEN = "Adapter %s declares the starting rule %s, which adapter %s declares already";
 
@@ -6030,7 +6039,7 @@ public class Engine {
 	 * names one refuses all but the owner acting directly.
 	 */
 	public AVector<ACell> rulesOf(AString owner) {
-		AMap<AString, ACell> stored = RuleAdapter.stored(adapterState(RuleAdapter.NAME), owner);
+		AMap<AString, ACell> stored = RuleAdapter.stored(ruleState(), owner);
 		AMap<AString, ACell> starting = startingRules();
 		AVector<ACell> rules = Vectors.empty();
 		for (var entry : starting.entrySet()) {
