@@ -233,11 +233,16 @@ public final class Loads {
 		AMap<AString, ACell> outside = loads;
 		for (var entry : loads.entrySet()) {
 			ACell meta = entry.getValue();
-			if (!isVolatile(meta) && meta instanceof AMap<?, ?> m && CVMBool.TRUE.equals(m.get(K_APPENDED))) {
+			if (!isVolatile(meta) && isAppended(meta)) {
 				outside = outside.dissoc(entry.getKey());
 			}
 		}
 		return outside;
+	}
+
+	/** True when the entry's content was appended to its frame's conversation. */
+	static boolean isAppended(ACell spec) {
+		return spec instanceof AMap<?, ?> m && CVMBool.TRUE.equals(m.get(K_APPENDED));
 	}
 
 	/** True only when a trusted declaration boundary stamped this data load. */
@@ -272,6 +277,17 @@ public final class Loads {
 	/** True when the load contributes tools but no message content. */
 	static boolean isToolOnly(ACell spec) {
 		return spec instanceof AMap<?, ?> m && KIND_TOOLS.equals(m.get(K_KIND));
+	}
+
+	/** The keys of the agent-managed entries outside {@code keep}, in load
+	 *  order; none when {@code keep} is null. */
+	static AVector<ACell> agentManagedExcept(AMap<AString, ACell> loads, Set<AString> keep) {
+		AVector<ACell> keys = Vectors.empty();
+		if (keep == null) return keys;
+		for (Map.Entry<AString, ACell> entry : ordered(loads)) {
+			if (isAgentManaged(entry.getValue()) && !keep.contains(entry.getKey())) keys = keys.conj(entry.getKey());
+		}
+		return keys;
 	}
 
 	/** True when at least one visible entry in a tier is agent-managed. */
@@ -388,11 +404,12 @@ public final class Loads {
 	}
 
 	/**
-	 * Invalidates the derived part of agent-managed loads at a compaction
-	 * boundary. Their declaration and ownership stay active, but the next
-	 * initial render must resolve current content, skill contributions and tool
-	 * definitions because the earlier appended events are now behind the
-	 * compacted summary. Pinned entries remain byte-identical.
+	 * Invalidates the derived part of agent-managed loads for a context that
+	 * does not hold their appended events: a compacted one, whose summary stands
+	 * for them, or a subgoal's, whose parent's conversation has them. Their
+	 * declaration and ownership stay active, but the next initial render must
+	 * resolve current content, skill contributions and tool definitions. Pinned
+	 * entries remain byte-identical.
 	 */
 	@SuppressWarnings("unchecked")
 	static AMap<AString, ACell> invalidateAgentMaterialisation(AMap<AString, ACell> loads) {
@@ -410,6 +427,7 @@ public final class Loads {
 					.dissoc(Fields.TOOLS)
 					.dissoc(Skills.K_SKILLS)
 					.dissoc(Skills.K_SKILLSETS)
+					.dissoc(Skills.K_CONTENT_ID)
 					.dissoc(AbstractLLMAdapter.K_LABEL);
 			}
 			if (reset != meta) updated = updated.assoc(entry.getKey(), reset);
@@ -441,7 +459,8 @@ public final class Loads {
 		boolean incompleteSkill = Skills.isSkillEntry(meta)
 			&& (!meta.containsKey(Fields.TOOLS)
 				|| !meta.containsKey(Skills.K_SKILLS)
-				|| !meta.containsKey(Skills.K_SKILLSETS));
+				|| !meta.containsKey(Skills.K_SKILLSETS)
+				|| !(isAppended(meta) || meta.containsKey(Skills.K_CONTENT_ID)));
 		if (incompleteSkill) meta = Skills.materialiseLoadMeta(engine, ctx, key, meta);
 		if (meta.get(Fields.TOOLS) != null && !meta.containsKey(K_TOOL_BINDINGS)) {
 			meta = ToolPalette.materialiseLoadToolBindings(engine, ctx, meta);
@@ -574,7 +593,7 @@ public final class Loads {
 					K_DEDUPLICATED, CVMBool.FALSE));
 				continue;
 			}
-			if (!watched && CVMBool.TRUE.equals(meta.get(K_APPENDED))) {
+			if (!watched && isAppended(meta)) {
 				diagnostics = diagnostics.conj(Maps.of(
 					Fields.REF, key,
 					K_KIND, Strings.create(skill ? "skill" : toolOnly ? "tools" : "load"),

@@ -131,6 +131,11 @@ Index<Blob, ACell> userJobs = user.jobs().getAll();
 Adapter-owned state uses `AdapterState`; see
 [`docs/ADAPTERS.md`](docs/ADAPTERS.md#private-state-and-user-managed-storage).
 
+Never wait inside `synchronized` for a lock another thread holds, as
+`engine.flush()` does: on Java 21 to 23 a virtual thread doing so keeps its
+carrier thread, and a few of them stop the venue. Flush after the block, or use
+a `ReentrantLock`.
+
 ### Testing
 
 - A test of components working together, or a long-running or
@@ -241,9 +246,11 @@ java -jar target/covia.jar [config.json]
   a user-signed, self-sovereign token for cross-venue access (covia#292)
 - `docs/SKILLS.md` — agent skill system
 - `docs/OPERATIONS.md` — operation model, defaults, discovery
+- `docs/AGENT_NOTIFICATIONS.md` — adapter publication, subscriptions, per-target read state, history and cleanup
 - `docs/PREFERENCES.md` — per-user preferences: storage, the `x/preferences` view, the edit tool's commands and size limit
 - `docs/ACCESS_TOKENS.md` — access tokens: a token request's identity and authority, the capabilities, operations and store, access points, and `/mcp` with a token
 - `docs/CALLABLES.md` — callables: functions a principal publishes that run an operation with its issuer's authority narrowed by caps, admitted by a gate operation; the record, abilities, operations, view, gate input, kept authority, and what a call never holds
+- `docs/RULES.md` — rules: requirements a principal places on a resource of its own, which every request but the owner's own direct one must satisfy, whatever let it in; the one model of grants, narrowing and rules, the record, abilities, operations and view, the standard gates and their settings, and the parts still a design (starting rules, asking the owner)
 - `docs/MODELS.md` — model definition assets (design): a model is an operation asset at `v/models/<provider>/<id>`
 - `docs/PROJECT.md` — projects (design): a work-breakdown tree at `w/projects/<pid>` where every node has a principal, an assignee, targets, tolerances and PRINCE2-style product descriptions, and the assignee of a node is the principal of its children; the `project` adapter builds, executes and rolls up the tree
 - `docs/GRID_LATTICE_DESIGN.md` — lattice design

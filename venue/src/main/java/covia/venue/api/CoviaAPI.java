@@ -2289,7 +2289,7 @@ public class CoviaAPI extends ACoviaAPI {
 			description = "Streams one frame per run-loop transition of the agent as it happens (#394): "
 					+ "run and cycle boundaries, every inference and tool call, and status changes. The SSE "
 					+ "event name is the event type (status, run:start, cycle:start, inference:start, "
-					+ "inference:end, tool:start, tool:result, cycle:end, run:end) and the SSE id the agent's "
+					+ "inference:progress, inference:end, tool:start, tool:progress, tool:result, cycle:end, run:end) and the SSE id the agent's "
 					+ "monotonic sequence number; the first frame is the current status. Owner-level — the same "
 					+ "authority as GET /agents/{id}. Tool inputs, results and appended turns ride under 'detail', "
 					+ "omitted with ?detail=false. The stream closes after the TERMINATED status frame. "

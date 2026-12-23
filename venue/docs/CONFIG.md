@@ -92,18 +92,29 @@ safe and the reclaimed space comes back at once:
 }
 ```
 
-The venue drives Convex's own cycle (`startGC → transferGC → verifyGC →
-completeGC`; see `convex-core/docs/ETCH_GC.md`): everything reachable from the
-root is copied into `<store>~`, both files are cleanly closed, and the
-collected file is installed under the original name (where memory mappings
-still pin the old file — Windows — the venue opens the collected file directly
-and the rename completes on a later start). Before and after sizes are logged
-at INFO. The cycle needs free disk of roughly the current file size while it
-runs.
+Everything reachable from the root is copied into a new file and checked
+(Convex's `exportCheckpoint`), the store is closed, and the new file takes its
+place in one rename, with the same access permissions. Before and after sizes
+are logged at INFO. Collection needs free disk for what is kept, up to the
+current file size, and a filesystem with hard links.
 
-Collection is maintenance and never stops a venue from starting: a failure
-before cutover cancels the cycle and boots on the untouched original (logged
-at ERROR). `temp`/`memory` stores and a store with no root yet are skipped.
+Collection is maintenance and never stops a venue from starting:
+
+| If the start-up is cut short or fails | The venue then runs on |
+|---|---|
+| while copying, or before the rename | the store as it was; the unfinished copy is removed |
+| after the rename | the collected store |
+
+A crash, a power cut or a kill needs no repair: the next start opens the store
+with everything its last flush wrote, whether or not it collects, and clears
+what was left in the working directory `<store>.collecting/`. A failure is
+logged at ERROR and the same start carries on with the store as it was. That
+includes a rename that Windows refuses because the old file is still mapped,
+which the next start tries again. `temp`/`memory` stores and a store with no
+root yet are skipped, as is a file an [online
+collection](#store-garbage-collection-online) made that has still to take the
+store's name.
+
 The flag pairs with `venue:restart` — restart with it set and the successor
 process collects on its way up. Collecting a **running** venue without a
 restart is `v/ops/venue/gc` — see [Store garbage collection
@@ -297,7 +308,9 @@ should set at least:
 - `trustedProxies` naming that proxy, so rate limiting and the
   authentication throttle see the real client (*Trusted proxies*). A venue
   that receives `X-Forwarded-For` without this set logs one warning.
-- `corsOrigins`: the default `"*"` is right for a public venue — the venue
+- `hostname`: the public name the proxy forwards in `Host`. A loopback venue
+  checks that name when `allowedHosts` is set (*Host names*).
+- `corsOrigins`: `"*"` (the default once `trustedProxies` is set) is right for a public venue — the venue
   never allows credentialed cross-origin requests, so a page on another site
   can only make a visitor's browser do what an anonymous caller could. Set an
   explicit list for a venue whose anonymous reads are not meant for the whole
@@ -314,7 +327,7 @@ should set at least:
 - Rate limiting is on by default for a non-loopback bind; leave it on.
 
 At startup the venue logs its posture in one line (`Posture: bind …, public
-access …, CORS …, security headers …, rate limit …, trusted proxies …`), so a
+access …, CORS …, hosts …, security headers …, rate limit …, trusted proxies …`), so a
 deployment can be checked from its log.
 
 ## Logging
@@ -343,7 +356,9 @@ Per venue (`logging`, both default `false`):
   `secret.extract`, names and outcomes only), held keys put into, removed
   from or used from a keyring (`keyring.add`, `keyring.remove`,
   `keyring.use`, by holder and public key), and venue administration
-  (`venue.gc`, `venue.restart`, `venue.admin`). Events carry DIDs, the client
+  (`venue.gc`, `venue.restart`, `venue.admin`). An event made through a
+  callable names it and who called it in `calledThrough`
+  ([CALLABLES.md](CALLABLES.md#who-called)). Events carry DIDs, the client
   address, names, outcomes and refusal reasons — never a token, secret value,
   email or content — so they can be kept longer than operational logs.
 - `access` — one line per HTTP request on the logger `ACCESS`: method, path
@@ -421,8 +436,17 @@ frontend explicitly:
 
 Supported forms:
 
-- Omitted or `"*"` — allow every valid HTTP(S) origin. This remains the
-  compatibility default, but is permissive for venues holding private data.
+- Omitted — for a **local venue** (a loopback `bindAddress` and no
+  `trustedProxies`), `["loopback", "https://app.covia.ai",
+  "https://preview.covia.ai"]` and the origin of its `baseUrl`, which its own
+  pages have; otherwise `"*"`. Any web page the person
+  visits can make their browser call a venue on their own machine, so by
+  default only pages served from that machine or by the venue itself, and
+  Covia's own apps, may read its responses (security#60). Any other hosted page that should reach a local
+  venue must be listed, and a list given replaces the default, e.g.
+  `["loopback", "https://app.covia.ai", "https://tools.example"]`.
+- `"*"` — allow every valid HTTP(S) origin. The default for a LAN or public
+  venue, but permissive for venues holding private data.
 - One origin string — allow exactly that browser origin.
 - An array of origin strings — allow any listed origin.
 - `"loopback"` — allow literal `localhost`, `127.0.0.1`, or `::1` on any
@@ -455,10 +479,46 @@ dev venue (accepting that a public origin may then reach it across the private
 network), or `false` to refuse them even on loopback. The checked-in
 `local-dev.json` binds loopback, so the demo flow works without setting it.
 
+A preflight from an origin the CORS policy refuses gets no PNA header either,
+so on a local venue with the default CORS policy only loopback pages get it.
+
 > **Safari caveat:** Safari has no PNA opt-in and blocks localhost-from-https
 > regardless of this header. The universal answer for a hosted page reaching a
 > local venue is an https venue (or a tunnel); the header unblocks the
 > Chrome/Edge/Firefox majority only.
+
+## Host names (`allowedHosts`)
+
+CORS stops another site reading responses, but a DNS-rebinding page
+(`attacker.example` re-pointed at `127.0.0.1`) makes same-origin requests that
+CORS never sees. They still carry the attacker's name in `Host`, so the venue
+refuses a request naming a host it does not answer to with **421 Misdirected
+Request**, before any route or CORS header (security#60). The same holds for
+opening a WebSocket.
+
+```json
+{
+  "allowedHosts": ["venue.lan", "venue-alias.example.com"]
+}
+```
+
+- Omitted — checked for a local venue (loopback `bindAddress`, no
+  `trustedProxies`), not checked otherwise, since a LAN or public venue's
+  names cannot be known in advance.
+- An array of host names (no scheme, port optional and ignored) — checked on
+  any bind. `[]` turns the check on with no extra names.
+- `"*"` — never checked.
+
+When checked, the venue always accepts an IP literal (rebinding needs a
+name), `localhost` and `*.localhost` (browsers resolve these to loopback
+themselves), its `hostname`, and the host of `baseUrl`, plus the listed
+names. From a trusted proxy (`trustedProxies`) `X-Forwarded-Host` must pass
+too. A refused request is logged with the name it carried, so a missing
+entry shows up in the log.
+
+A venue that binds loopback and is reached through a tunnel is a local venue
+unless it sets `trustedProxies`. Set its `baseUrl` to the tunnel's address, and
+both the tunnel's name and the venue's own pages there are accepted.
 
 ## Browser security headers (`securityHeaders`)
 
@@ -1537,6 +1597,15 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   maximum and permits an explicit `exp: null`. With a finite ceiling, null and
   later expiries are rejected before the request reaches the approver. A grant
   that omits `exp` uses the shorter of the seven-day default and this ceiling.
+- `hitl.defaultTimeoutSecs` — how long a human request that names no
+  `timeout` stays open, in seconds (default `604800`, 7 days). It then
+  expires: its job fails and the person asked is told they missed it.
+  `null` lets such a request wait without end. A request's own `timeout`
+  always wins, shorter or longer. Changing the setting leaves open requests
+  as they are.
+- `notify.maxUnread` — the most [notifications](AGENT_NOTIFICATIONS.md) one
+  agent may have waiting unread with its owner (default `20`). One more is
+  refused until the owner reads some or the agent replaces or withdraws one.
 - `preferences.maxBytes` — the most one user's preferences (`x/preferences`)
   may hold, measured as the map's Convex storage size (default `4096`). An
   edit that would go over it is refused unless it makes the preferences
@@ -2233,7 +2302,10 @@ for defaults and the upstream audit. These are presets and call parameters;
 use a capability gate for limits.
 
 `defaultLlmOperation` selects the operation used when an agent config does not
-name one; the built-in fallback is the model operation
+name one, with or without a `systemPrompt`. An agent created with a `systemPrompt`,
+or with no config, by anyone but an agent, has the default of that moment written into its config, so
+changing the setting later moves only agents whose config still names none. One an agent creates runs on
+its creator's model instead ([MODELS.md](./MODELS.md), §3). The built-in fallback is the model operation
 `v/models/anthropic/claude-sonnet-5-5`. Standard agent templates are
 provider-neutral, so a later config layer can choose any provider or model
 operation without copying the template. `v/ops/langchain/models` walks the
@@ -2255,12 +2327,13 @@ typically needs `http://host.docker.internal:11434`, with Ollama started as
 `OLLAMA_HOST=0.0.0.0 ollama serve`). A connect failure names the resolved
 URL and this knob instead of a bare ConnectException.
 
-Agent-side bounds: each level-3 LLM call is bounded by the agent's
-`llmTimeoutMs` (default 120s), and is cancelled at it, interrupting the
-in-flight provider call; that fails the work the agent was doing, and the
-agent carries on with the rest. A provider that cannot be reached
-or fails to answer, or a refused key or missing model, suspends the agent
-with its queued work kept (`docs/AGENT_LOOP.md` §3.4). Each tool
+Agent-side bounds: a level-3 LLM call may be silent for the agent's
+`llmTimeoutMs` (default 300s, minimum 1s), and is cancelled then, closing the
+connection to the provider; that fails the work the agent was doing, and the
+agent carries on with the rest. Anything the provider sends starts the count
+again, so the length of a reply is not limited. A model operation called without
+an agent has no limit of its own. A refused key or missing model suspends
+the agent with its queued work kept (`docs/AGENT_LOOP.md` §3.4). Each tool
 call is bounded by `toolCallTimeoutMs`
 (default 300s, minimum 1s). A tool call still running at its limit is not
 cancelled: the model is told the recorded job it is running as, and in a
@@ -2981,7 +3054,9 @@ uses Discord channel snowflakes and Discord's 2000-character message limit.
 Create the application and bot in the Discord Developer Portal, enable the
 **Message Content Intent**, invite it with permissions to view channels, read
 message history, and send messages, then store its token as a venue/user
-secret. `MESSAGE_CONTENT` is required for ordinary guild message content;
+secret. The module accepts the token bare or as `Bot <token>`. The venue's
+Discord connection skill sends the secret whole as its `Authorization` header
+and so needs `Bot <token>`; stored that way, one secret serves both. `MESSAGE_CONTENT` is required for ordinary guild message content;
 DMs and direct mentions alone are not a substitute for enabling it when the
 bot is expected to process guild text.
 

@@ -93,7 +93,8 @@ public final class Skills {
 	private static final AString K_BUDGET  = Strings.intern("budget");
 	private static final AString K_LABEL   = Strings.intern("label");
 	private static final AString K_TS      = Strings.intern("ts");
-	private static final AString K_CONTENT_ID = Strings.intern("contentId");
+	/** On a loads entry, the {@link ResolvedSkill#contentId} of the skill the model was given. */
+	static final AString K_CONTENT_ID = Strings.intern("contentId");
 	private static final AString K_LOADED  = Strings.intern("loaded");
 	/** In a load's result, the key its content was loaded under already. */
 	static final AString K_EXISTING = Strings.intern("existing");
@@ -137,6 +138,12 @@ public final class Skills {
 		 *  description one-liner (a contentless skill still announces itself). */
 		public String displayBody() {
 			return (body != null) ? body : description;
+		}
+
+		/** Identity of the skill as it reads now: its metadata and its text, which
+		 *  content read from a live source can change while the metadata stays. */
+		convex.core.data.Hash contentId() {
+			return Vectors.of(id, Strings.create(displayBody())).getHash();
 		}
 
 		/** True when loading this skill widens the discovery surface. */
@@ -186,7 +193,11 @@ public final class Skills {
 	 * when known (null for error rows).
 	 */
 	public record SkillIndexEntry(String name, String description, AString path, String error,
-			convex.core.data.Hash id) {}
+			convex.core.data.Hash id) {
+		private SkillIndexEntry named(String name) {
+			return new SkillIndexEntry(name, description, path, error, id);
+		}
+	}
 
 	// ========== Enumeration (the index) ==========
 
@@ -199,6 +210,12 @@ public final class Skills {
 	 */
 	public static List<SkillIndexEntry> listSkills(Engine engine, RequestContext ctx,
 			SkillSources sources) {
+		return listSkills(engine, ctx, sources, null);
+	}
+
+	/** As above, also adding to {@code hidden} (when non-null) each skill left out because its name was taken. */
+	private static List<SkillIndexEntry> listSkills(Engine engine, RequestContext ctx,
+			SkillSources sources, List<SkillIndexEntry> hidden) {
 		List<SkillIndexEntry> out = new ArrayList<>();
 		if (sources == null) return out;
 		Set<String> seen = new HashSet<>();
@@ -210,13 +227,13 @@ public final class Skills {
 				if (isContentRef(source.toString())) {
 					// A SKILL.md behind a content provider: the provider pins
 					// the read and the file's frontmatter is the metadata.
-					addEntry(out, seen, describe(engine, ctx, source, source, source));
+					addEntry(out, seen, hidden, describe(engine, ctx, source, source, source));
 					continue;
 				}
 				requireRead(engine, ctx, source);
 				ACell value = engine.resolvePathUnchecked(source, ctx);
 				if (value == null) continue;                          // absent → skip quietly
-				addEntry(out, seen, describe(engine, ctx, source, value, source));
+				addEntry(out, seen, hidden, describe(engine, ctx, source, value, source));
 			} catch (RuntimeException e) {
 				out.add(new SkillIndexEntry(null, null, source, rootMessage(e), null));
 			}
@@ -253,11 +270,37 @@ public final class Skills {
 							null));
 						continue;
 					}
-					addEntry(out, seen, describe(engine, ctx, path, member, path));
+					// The key is the name a load looks up, whatever the metadata's own says.
+					addEntry(out, seen, hidden, describe(engine, ctx, path, member, path).named(key));
 				}
 			} catch (RuntimeException e) {
 				out.add(new SkillIndexEntry(null, null, source, rootMessage(e), null));
 			}
+		}
+		return out;
+	}
+
+	/** A name that different skills share; loading it by name uses the first of {@code paths}. */
+	public record SharedName(String name, List<AString> paths) {}
+
+	/**
+	 * The names in {@code sources} that stand for more than one skill. It is
+	 * allowed, and the first in source order is the one a name loads. The same
+	 * content at two addresses is one skill, and a broken skill, which the index
+	 * shows as invalid, is not counted.
+	 */
+	public static List<SharedName> sharedNames(Engine engine, RequestContext ctx, SkillSources sources) {
+		List<SkillIndexEntry> hidden = new ArrayList<>();
+		List<SkillIndexEntry> listed = listSkills(engine, ctx, sources, hidden);
+		List<SharedName> out = new ArrayList<>();
+		for (SkillIndexEntry first : listed) {
+			if (first.id() == null) continue;
+			Set<convex.core.data.Hash> ids = new HashSet<>(Set.of(first.id()));
+			List<AString> paths = new ArrayList<>(List.of(first.path()));
+			for (SkillIndexEntry other : hidden) {
+				if (first.name().equals(other.name()) && other.id() != null && ids.add(other.id())) paths.add(other.path());
+			}
+			if (paths.size() > 1) out.add(new SharedName(first.name(), List.copyOf(paths)));
 		}
 		return out;
 	}
@@ -371,8 +414,12 @@ public final class Skills {
 	}
 
 	/** First-wins dedup by name; source-error entries always pass through. */
-	private static void addEntry(List<SkillIndexEntry> out, Set<String> seen, SkillIndexEntry entry) {
-		if (entry.name() != null && !seen.add(entry.name())) return;
+	private static void addEntry(List<SkillIndexEntry> out, Set<String> seen, List<SkillIndexEntry> hidden,
+			SkillIndexEntry entry) {
+		if (entry.name() != null && !seen.add(entry.name())) {
+			if (hidden != null) hidden.add(entry);
+			return;
+		}
 		out.add(entry);
 	}
 
@@ -1057,10 +1104,7 @@ public final class Skills {
 			Fields.TOOLS, skill.toolOps(),
 			K_SKILLS, skill.skills(),
 			K_SKILLSETS, skill.skillsets());
-		if (skill.id() != null) {
-			meta = meta.assoc(K_CONTENT_ID, skill.id());
-		}
-		return meta;
+		return meta.assoc(K_CONTENT_ID, skill.contentId());
 	}
 
 	/** Refreshes the fields derived from a loaded skill's current source while
@@ -1075,6 +1119,7 @@ public final class Skills {
 			if (!meta.containsKey(Fields.TOOLS)) meta = meta.assoc(Fields.TOOLS, skill.toolOps());
 			if (!meta.containsKey(K_SKILLS)) meta = meta.assoc(K_SKILLS, skill.skills());
 			if (!meta.containsKey(K_SKILLSETS)) meta = meta.assoc(K_SKILLSETS, skill.skillsets());
+			if (!meta.containsKey(K_CONTENT_ID)) meta = meta.assoc(K_CONTENT_ID, skill.contentId());
 			return meta;
 		} catch (RuntimeException e) {
 			if (!meta.containsKey(Fields.TOOLS)) meta = meta.assoc(Fields.TOOLS, Vectors.empty());
@@ -1622,10 +1667,58 @@ public final class Skills {
 	 * spec) and the tool result for the model. The caller (a harness-tool
 	 * handler) glues the entry into its innermost loads tier — the one thing
 	 * only the runtime can do. A null {@code entryMeta} means nothing to
-	 * write: the skill is already loaded under {@code path} (content dedup).
+	 * write, and an {@code existing} in the result nothing to append: the skill
+	 * is already loaded under {@code path}.
 	 */
 	public record LoadOutcome(AString path, AMap<AString, ACell> entryMeta,
 			AMap<AString, ACell> result) {}
+
+	/** What a load answers when the skill's text is in the conversation already; the skill's name goes in. */
+	static final String ALREADY_LOADED = "%s is already loaded, unchanged: its instructions are above.";
+
+	/** {@link #load(Engine, RequestContext, SkillSources, ACell, AMap, AMap)}
+	 *  for a context rendered afresh for each model call. */
+	public static LoadOutcome load(Engine engine, RequestContext ctx,
+			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads) {
+		return load(engine, ctx, sources, toolInput, effectiveLoads, null);
+	}
+
+	/** The key {@code skill} is loaded under: its own path, else that of an
+	 *  entry whose source is this skill at another address; null when neither. */
+	private static AString loadedUnder(Engine engine, RequestContext ctx,
+			AMap<AString, ACell> effectiveLoads, ResolvedSkill skill) {
+		if (effectiveLoads != null && isSkillEntry(effectiveLoads.get(skill.path()))) return skill.path();
+		return findLoadedDuplicate(engine, ctx, effectiveLoads, skill.id());
+	}
+
+	/**
+	 * Whether the model has {@code skill} as it reads now, by its loads entry
+	 * {@code prior} under {@code key}. The entry records which version it was
+	 * given, or for a pinned entry, which is not rewritten, the frame's
+	 * rendering does. Without either, the skill is read again for each call.
+	 */
+	private static boolean isCurrent(ResolvedSkill skill, AString key, AMap<AString, ACell> prior,
+			AMap<AString, ACell> pinned) {
+		ACell given = prior.get(K_CONTENT_ID);
+		if (given == null) {
+			if (pinned == null) return !Loads.isAppended(prior);
+			given = pinned.get(key);
+		}
+		return skill.contentId().equals(given);
+	}
+
+	/** The version of each pinned skill in {@code loads}, as materialised for a
+	 *  rendering: its key and {@link ResolvedSkill#contentId}. */
+	static AMap<AString, ACell> pinnedVersions(AMap<AString, ACell> loads) {
+		AMap<AString, ACell> versions = Maps.empty();
+		if (loads == null) return versions;
+		for (var entry : loads.entrySet()) {
+			if (!isSkillEntry(entry.getValue()) || Loads.isAgentManaged(entry.getValue())) continue;
+			ACell version = RT.getIn(entry.getValue(), K_CONTENT_ID);
+			if (version != null) versions = versions.assoc(entry.getKey(), version);
+		}
+		return versions;
+	}
 
 	/**
 	 * Executes the {@code skill_load} semantics: resolve the skill (by
@@ -1636,14 +1729,19 @@ public final class Skills {
 	 * declared-but-unresolvable tools. Throws with a diagnosable message on
 	 * any failure (the handler renders it as an {@code Error:} tool result).
 	 *
-	 * <p><b>Content-identity dedup</b>: when {@code effectiveLoads} already
-	 * carries this skill (same metadata hash) under a <i>different</i> path,
-	 * nothing is added — the outcome names the existing entry and its
-	 * {@code entryMeta} is null. Reloading under the SAME path still
-	 * overwrites (budget updates).</p>
+	 * <p><b>One copy of a text</b>: when {@code effectiveLoads} holds this skill,
+	 * under this path or another, and the model has it as it now reads, nothing
+	 * is appended: the outcome names the existing entry in {@code existing}, and
+	 * its {@code entryMeta} is null, or the entry with a new budget. When the
+	 * skill has changed since, it is loaded again under the key it has.</p>
+	 *
+	 * @param pinned the version of each pinned skill in the frame's persisted
+	 *        initial context ({@link #pinnedVersions}), or null when that
+	 *        context is rendered afresh for each model call
 	 */
-	public static LoadOutcome load(Engine engine, RequestContext ctx,
-			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads) {
+	static LoadOutcome load(Engine engine, RequestContext ctx,
+			SkillSources sources, ACell toolInput, AMap<AString, ACell> effectiveLoads,
+			AMap<AString, ACell> pinned) {
 		AString name = RT.ensureString(RT.getIn(toolInput, Fields.NAME));
 		AString ref = RT.ensureString(RT.getIn(toolInput, AbstractLLMAdapter.K_REF));
 		if (name == null && ref == null) {
@@ -1663,7 +1761,7 @@ public final class Skills {
 					ResolvedSkill byRef = null;
 					try {
 						if (!isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
-							ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+							engine.requireExplicitAuthority(ctx, ref, Abilities.SKILL_LOAD);
 						}
 						byRef = resolveRef(engine, ctx, ref);
 					} catch (RuntimeException ignored) {
@@ -1681,24 +1779,16 @@ public final class Skills {
 			}
 		} else if (ref != null) {
 			if (!isAdvertised(engine, ctx, effective, effectiveLoads, ref)) {
-				ctx.requireExplicitCapability(ref, Abilities.SKILL_LOAD);
+				engine.requireExplicitAuthority(ctx, ref, Abilities.SKILL_LOAD);
 			}
 			skill = resolveRef(engine, ctx, ref);
 		} else {
 			skill = resolveByName(engine, ctx, effective, name.toString());
 		}
 
-		// Same content already loaded under another address → no-op naming it.
-		AString existing = findLoadedDuplicate(engine, ctx, effectiveLoads, skill.id());
-		if (existing != null && !existing.equals(skill.path())) {
-			// Structural (#504): `existing` names the path the identical content
-			// is already loaded under, which is the unload key.
-			return new LoadOutcome(existing, null, Maps.of(
-				Strings.intern("loaded"), CVMBool.TRUE,
-				K_SKILL, Strings.create(skill.name()),
-				Strings.intern("path"), existing,
-				Strings.intern("existing"), existing));
-		}
+		// A skill loaded already, whichever address names it now, keeps its key.
+		AString loadedAs = loadedUnder(engine, ctx, effectiveLoads, skill);
+		if (loadedAs != null && !loadedAs.equals(skill.path())) skill = resolveRef(engine, ctx, loadedAs);
 
 		// Budget precedence: caller > skill.budget facet > skill default.
 		long defaultBudget = (skill.budget() > 0) ? skill.budget()
@@ -1711,23 +1801,26 @@ public final class Skills {
 			throw new InvalidInputException("skill_load volatile must be a boolean");
 		}
 
-		// Same path and unchanged content → no-op notice instead of re-appending the body (#760).
-		ACell priorEntry = (effectiveLoads != null) ? effectiveLoads.get(skill.path()) : null;
-		if (priorEntry instanceof AMap<?, ?> prior && isSkillEntry(prior)
-				&& skill.id() != null && skill.id().equals(prior.get(K_CONTENT_ID))) {
-			boolean budgetChanged = RT.getIn(toolInput, K_BUDGET) != null
-				&& !CVMLong.create(budget).equals(prior.get(K_BUDGET));
-			boolean volatileChanged = volatileCell != null
-				&& !volatileCell.equals(prior.get(Loads.K_VOLATILE));
-			if (!budgetChanged && !volatileChanged) {
-				return new LoadOutcome(skill.path(), null, Maps.of(
+		// The model has it as it reads now → a notice, never a second copy (#760).
+		// A new budget only weighs the entry, so it is recorded without one.
+		if (loadedAs != null) {
+			AMap<AString, ACell> prior = RT.ensureMap(effectiveLoads.get(loadedAs));
+			boolean watches = Loads.isVolatile(prior);
+			boolean switches = volatileCell != null && watches != CVMBool.TRUE.equals(volatileCell);
+			if (!switches && isCurrent(skill, loadedAs, prior, pinned)) {
+				AMap<AString, ACell> rebudgeted = null;
+				if (RT.getIn(toolInput, K_BUDGET) != null && Loads.isAgentManaged(prior)) {
+					rebudgeted = prior.assoc(K_BUDGET, CVMLong.create(budget));
+				}
+				return new LoadOutcome(loadedAs, rebudgeted, Maps.of(
 					K_LOADED, CVMBool.TRUE,
 					K_SKILL, Strings.create(skill.name()),
-					Fields.PATH, skill.path(),
-					K_EXISTING, skill.path(),
-					Fields.MESSAGE, Strings.create(
-						skill.name() + " is already loaded, unchanged: its instructions are above.")));
+					Fields.PATH, loadedAs,
+					K_EXISTING, loadedAs,
+					Fields.MESSAGE, Strings.create(ALREADY_LOADED.formatted(skill.name()))));
 			}
+			// Loading a watched skill again leaves the watch on
+			if (watches && volatileCell == null) volatileCell = CVMBool.TRUE;
 		}
 
 		AMap<AString, ACell> entryMeta = buildSkillLoadMeta(budget, skill, engine.currentTimestamp());

@@ -50,6 +50,7 @@
 				"v/skills/root/grid",
 				"v/skills/ops-tools/scheduling",
 				"v/skills/agents/hitl",
+				"v/skills/agents/notifications",
 				"v/skills/root/auth",
 				"v/skills/ops-tools/provenance"
 			],

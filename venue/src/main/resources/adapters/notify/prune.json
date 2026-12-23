@@ -1,0 +1,45 @@
+{
+	"name": "Prune notification history",
+	"description": "Remove old events with no active recipients before the supplied epoch millisecond. Requires venue adapter administration. Continue with next as after.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:prune",
+		"readOnly": false,
+		"toolName": "notify_prune",
+		"input": {
+			"type": "object",
+			"properties": {
+				"before": {
+					"type": "integer"
+				},
+				"after": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$",
+					"description": "Exclusive id from next."
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100,
+					"default": 20
+				}
+			},
+			"required": [
+				"before"
+			],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"removed": {
+					"type": "integer"
+				},
+				"next": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$"
+				}
+			}
+		}
+	}
+}

@@ -74,12 +74,19 @@ public final class Abilities {
 	/** Administer access tokens directly: its leaf {@code admin/token/<access point>}
 	 *  covers the tokens accepted there ({@code <did>/x/token/<name>}). */
 	public static final AString ADMIN_TOKEN   = Strings.intern("admin/token");
+	/** Receive the bearer of an access token a user issued, which acts as that
+	 *  user in person: making the token, rotating it or reading its bearer again
+	 *  ({@code <did>/x/token/<name>}), beside the ability that administers the
+	 *  token. The account's rules guard it from the start. */
+	public static final AString TOKEN_BEARER  = Strings.intern("token/bearer");
 	/** Administer access tokens accepted at MCP, such as fetching a bearer again. */
 	public static final AString ADMIN_TOKEN_MCP = Strings.intern("admin/token/mcp");
 	/** Call a callable without passing its gate ({@code <owner>/x/callable/<name>}). */
 	public static final AString CALLABLE_CALL   = Strings.intern("callable/call");
 	/** Create, change or delete a callable ({@code <did>/x/callable/<name>}). */
 	public static final AString CALLABLE_MANAGE = Strings.intern("callable/manage");
+	/** Create, change or delete a rule ({@code <did>/x/rule/<name>}). */
+	public static final AString RULE_MANAGE = Strings.intern("rule/manage");
 	/** Cancel or trigger a scheduled event ({@code <account>/x/schedule/<id>}). */
 	public static final AString SCHEDULE_MANAGE = Strings.intern("schedule/manage");
 	public static final AString HITL_REQUEST  = Strings.intern("hitl/request");
@@ -173,4 +180,10 @@ public final class Abilities {
 	/** The venue-relative MCP management resource guarded by {@link #MCP_MANAGE}:
 	 *  a delegation names it as {@code <venue DID>/v/mcp}. */
 	public static final AString V_MCP = Strings.intern("v/mcp");
+
+	/** Read a notification feed or inbox, manage subscriptions, clear deliveries or publish. */
+	public static final AString NOTIFY_READ = Strings.intern("notify/read");
+	public static final AString NOTIFY_SUBSCRIBE = Strings.intern("notify/subscribe");
+	public static final AString NOTIFY_UPDATE = Strings.intern("notify/update");
+	public static final AString NOTIFY_PUBLISH = Strings.intern("notify/publish");
 }

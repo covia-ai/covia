@@ -299,6 +299,26 @@ class RelayTest {
 		assertEquals(YES, get(running));
 	}
 
+	@Test void aPollOvertakenByItsVenueLeavingTakesNoLink() throws Exception {
+		assertEquals(200, poll("process-1", Maps.of(Fields.FRESH, CVMBool.TRUE, Fields.WAIT, 0)));
+		assertTrue(relay.connected(VENUE));
+		assertEquals(200, poll("process-1", Maps.of(Fields.LEAVING, CVMBool.TRUE)));
+		assertFalse(relay.connected(VENUE));
+		assertEquals(200, poll("process-1", Maps.of(Fields.WAIT, 0)));
+		assertFalse(relay.connected(VENUE));
+		// The venue started again is another process
+		assertEquals(200, poll("process-2", Maps.of(Fields.FRESH, CVMBool.TRUE, Fields.WAIT, 0)));
+		assertTrue(relay.connected(VENUE));
+	}
+
+	/** The status of a poll posted by {@code process}, with these fields. */
+	private int poll(String process, AMap<AString, ACell> fields) throws Exception {
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + PATH))
+			.header(VENUE_HEADER, VENUE.toString()).header(RelayWire.PROCESS, process)
+			.POST(HttpRequest.BodyPublishers.ofString(RelayWire.print(fields.assoc(Fields.VERSION, RelayWire.VERSION)))).build();
+		return HTTP.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+	}
+
 	@Test void aCallWithoutAnAnswerTimesOut() throws Exception {
 		holdAnswers();
 		linked();
@@ -328,6 +348,8 @@ class RelayTest {
 		take(peer.requests);
 		peer.breakOff();
 		assertEquals(Ending.LOST, ending(running));
+		// The send may fail before the relay learns that the link has ended, which starts the time
+		changes.await("the end", () -> relay.process(VENUE) == null);
 		CompletableFuture<RelayAnswer> waiting = call();
 		serverClock.advance(settings.reconnectMillis());
 		assertEquals(Ending.NOT_REACHED, ending(waiting));

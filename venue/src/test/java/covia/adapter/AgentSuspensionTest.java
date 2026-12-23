@@ -24,10 +24,9 @@ import covia.venue.TestLogs;
 
 /**
  * An agent is suspended only when it cannot continue: its model setup is
- * wrong, its provider cannot be reached, or the venue itself fails (a fault,
- * or data failing its integrity check). It
- * keeps its queue while suspended, and every other failure fails only the work
- * it was on (AGENT_LOOP.md §3.4). Each case runs the real run loop over
+ * wrong, or the venue itself fails (a fault, or data failing its integrity
+ * check). It keeps its queue while suspended, and every other failure fails
+ * only the work it was on (AGENT_LOOP.md §3.4). Each case runs the real run loop over
  * {@code v/test/ops/failllm}, which fails the way its model names.
  *
  * <p>Isolated because the venue-failure cases silence an ERROR log, and that
@@ -121,17 +120,44 @@ public class AgentSuspensionTest {
 	}
 
 	@Test
-	public void anUnreachableProviderOrAFailureValueSuspendsTheAgent(TestInfo info) throws Exception {
+	public void aFailureValueSuspendsTheAgent(TestInfo info) throws Exception {
 		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));
-		for (String model : new String[] {"unavailable", "value"}) {
-			Agent agent = createTaskAgent(owner, "cannot-continue-" + model, model);
-			Job waiting = request(owner, agent.getAgentId().toString(), "go");
-			assertEquals(Agent.SUSPENDED, awaitRest(agent, owner), model);
-			assertTrue(agent.getError().toString().contains(TestAdapter.FAILLLM_REASON.formatted(model)),
-				model + ": " + agent.getError());
-			assertFalse(waiting.isFinished(), model + ": a suspended agent keeps its queue");
-			assertEquals(suspendedNote(agent), progress(waiting), model);
+		Agent agent = createTaskAgent(owner, "cannot-continue", "value");
+		Job waiting = request(owner, "cannot-continue", "go");
+		assertEquals(Agent.SUSPENDED, awaitRest(agent, owner));
+		assertTrue(agent.getError().toString().contains(TestAdapter.FAILLLM_REASON.formatted("value")), agent.getError().toString());
+		assertFalse(waiting.isFinished(), "a suspended agent keeps its queue");
+		assertEquals(suspendedNote(agent), progress(waiting));
+	}
+
+	/** The advice the agent adds to a context the provider refuses keeps what the provider's answer recorded. */
+	@Test
+	public void aContextTheProviderRefusesKeepsItsCode(TestInfo info) {
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));
+		create(owner, "too-long", "context");
+		Job chat = engine.jobs().invokeOperation("v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, "too-long", Fields.MESSAGE, "hello"), owner);
+		assertThrows(Exception.class, () -> chat.awaitResult(10_000));
+		assertEquals(LangChainAdapter.PROVIDER_ERROR, chat.getErrorCode(), chat.getErrorMessage());
+		assertEquals(Maps.of(Fields.HTTP_STATUS, 400), chat.getInfo());
+	}
+
+	/** A dropped connection, a rate limit or a provider that is down is that call's failure, for its caller to retry. */
+	@Test
+	public void aProviderThatDoesNotAnswerFailsOnlyThatWork(TestInfo info) throws Exception {
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));
+		Agent agent = createTaskAgent(owner, "unavailable", "unavailable");
+		Job task = request(owner, "unavailable", "go");
+		Job chat = engine.jobs().invokeOperation("v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, "unavailable", Fields.MESSAGE, "hello"), owner);
+		for (Job failed : new Job[] {task, chat}) {
+			assertThrows(Exception.class, () -> failed.awaitResult(10_000));
+			assertTrue(failed.getErrorMessage().contains(TestAdapter.FAILLLM_REASON.formatted("unavailable")), failed.getErrorMessage());
+			assertEquals(LangChainAdapter.NO_RESPONSE, failed.getErrorCode(), "the caller learns what became of the call");
 		}
+		assertEquals(Agent.SLEEPING, awaitRest(agent, owner));
+		assertNull(agent.getError());
+		assertEquals(0, agent.getTasks().count());
 	}
 
 	@Test
@@ -196,6 +222,7 @@ public class AgentSuspensionTest {
 		assertTrue(chat.getErrorMessage().contains(TestAdapter.FAILLLM_REASON.formatted("setup")),
 			chat.getErrorMessage());
 		assertEquals(Agent.SUSPENDED, agent.getStatus(), "the agent is suspended before its caller hears");
+		assertEquals(LangChainAdapter.PROVIDER_ERROR, chat.getErrorCode(), "the setup's failure keeps its code");
 	}
 
 	@Test

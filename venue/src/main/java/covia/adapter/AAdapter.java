@@ -1247,7 +1247,12 @@ public abstract class AAdapter {
 			stopWork(job);
 			return;
 		}
-		job.future().whenComplete((result, error) -> work.remove(id, future));
+		CompletableFuture<ACell> outcome = job.future();
+		outcome.whenComplete((result, error) -> {
+			// Whoever cancels a run cancels its future, which then cancels the Job.
+			// A thread waiting on that future can get here first, so the work ends here too
+			if (work.remove(id, future) && outcome.isCancelled()) future.cancel(true);
+		});
 	}
 
 	private void stopWork(Job job) {
@@ -1491,6 +1496,32 @@ public abstract class AAdapter {
      */
     public void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
     	// Default: no-op.
+    }
+
+    /**
+     * The rules every account starts with on what this adapter guards
+     * (RULES.md, "Rules an account starts with"), by name: each a capability
+     * with a caveat, its {@code with} a path in the account, and a
+     * description. It binds every account from the start, and an owner
+     * changes what it lets through by changing the rule of that name. An
+     * act that only its owner may do by default is guarded this way, never
+     * by a check of its own, so that the owner can hand it over. The venue
+     * reads it when the adapter is registered, before it is installed, and
+     * holds what it read until the adapter is removed, so it must not depend
+     * on the adapter's state. Default: none.
+     */
+    public AMap<AString, ACell> startingRules() {
+    	return Maps.empty();
+    }
+
+    /**
+     * Refuses, by throwing, a message {@code ctx} sends to {@code job} that
+     * this adapter may not take from it, beyond the {@code job/message} its
+     * sender needs. Default: nothing more. An adapter whose jobs speak to
+     * something with rules of its own, as an agent's do, asks them here.
+     */
+    public void requireMayMessage(Job job, RequestContext ctx) {
+    	// Default: job/message is all a message needs.
     }
 
     /**

@@ -284,6 +284,10 @@ public final class ConversationRenderer {
 		return (value instanceof CVMLong ts) ? ts.longValue() : 0;
 	}
 
+	/** What a model is told after a reply of its own that broke off. */
+	public static final String INTERRUPTED_NOTICE =
+		"The reply above broke off before it was finished. The user may have seen it as it stands.";
+
 	/** Renders every live turn and compacted segment in a frame. */
 	public static AVector<ACell> renderFull(AMap<AString, ACell> frame) {
 		return renderFull(frame, Labels.BRACKET);
@@ -307,6 +311,12 @@ public final class ConversationRenderer {
 				messages = messages.conj(renderSegment(entry, dialect));
 			} else if (GoalTreeContext.isLiveTurn(entry)) {
 				messages = messages.conj(withFailureCut(entry));
+				if (RT.getIn(entry, Fields.INTERRUPTED) != null) {
+					// A user message, not a system one: a provider may take those only
+					// in certain places, and this one has to stay next to the reply
+					messages = messages.conj(Labels.message(GoalTreeContext.ROLE_USER, dialect,
+						Labels.Kind.INTERRUPTED, INTERRUPTED_NOTICE));
+				}
 			}
 		}
 		return messages;
@@ -424,6 +434,8 @@ public final class ConversationRenderer {
 		if (message == null) return null;
 		ACell declined = RT.getIn(value, Fields.DECLINED);
 		if (declined != null) message = message.assoc(Fields.DECLINED, declined);
+		ACell interrupted = RT.getIn(value, Fields.INTERRUPTED);
+		if (interrupted != null) message = message.assoc(Fields.INTERRUPTED, interrupted);
 		return message.dissoc(Fields.PROVIDER_STATE);
 	}
 

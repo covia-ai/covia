@@ -331,7 +331,7 @@ public class AgentSessionCycleTest {
 		assertEquals(Strings.create("work"), Task.nextInput(picked));
 
 		assertEquals(Agent.CycleStart.SESSION, agent.beginCycle(TASK, picked, sid, EPOCH_A,
-			Vectors.of(turn("m1"), turn("work")), 1));
+			Vectors.of(turn("m1"), turn("work")), agent.session(sid).pending().slice(0, 1)));
 		assertNull(Task.nextInput(agent.getTasks().get(TASK)), "the task's input is marked shown");
 		assertEquals(EPOCH_A, agent.session(sid).cycleEpoch(), "the session is claimed");
 		assertEquals(2, rootConversation().count(), "the input is in the conversation");
@@ -348,8 +348,23 @@ public class AgentSessionCycleTest {
 		ACell before = agent.getRecord();
 
 		assertEquals(Agent.CycleStart.MOVED, agent.beginCycle(TASK, picked, sid, EPOCH_A,
-			Vectors.of(turn("m1"), turn("work")), 1));
+			Vectors.of(turn("m1"), turn("work")), agent.session(sid).pending().slice(0, 1)));
 		assertEquals(before, agent.getRecord(), "neither the task nor the session is touched");
+	}
+
+	/** A chat cancelled as it is picked leaves the queue; the message behind it is not taken in its place. */
+	@Test
+	public void testCycleStartTakesNothingWhenItsMessagesMovedSincePicked() {
+		Blob chat = Blob.fromHex("c4a7");
+		agent.session(sid).appendPending(envelope("m1").assoc(Fields.JOB_ID, chat));
+		agent.session(sid).appendPending(envelope("m2"));
+		AVector<ACell> picked = agent.session(sid).pending().slice(0, 1);
+		agent.session(sid).removePendingJob(chat);
+		ACell before = agent.getRecord();
+
+		assertEquals(Agent.CycleStart.MOVED,
+			agent.beginCycle(null, null, sid, EPOCH_A, Vectors.of(turn("m1")), picked));
+		assertEquals(before, agent.getRecord());
 	}
 
 	@Test
@@ -358,7 +373,7 @@ public class AgentSessionCycleTest {
 		agent.sessions().remove(sid);
 
 		assertEquals(Agent.CycleStart.NO_SESSION, agent.beginCycle(TASK, picked, sid, EPOCH_A,
-			Vectors.of(turn("work")), 0));
+			Vectors.of(turn("work")), null));
 		assertNull(Task.nextInput(agent.getTasks().get(TASK)), "the task's input is marked shown");
 	}
 
@@ -488,7 +503,7 @@ public class AgentSessionCycleTest {
 
 	@Test
 	public void testACycleClaimsTheAgentAndItsSession() {
-		assertEquals(Agent.CycleStart.SESSION, agent.beginCycle(null, null, sid, EPOCH_A, null, 0));
+		assertEquals(Agent.CycleStart.SESSION, agent.beginCycle(null, null, sid, EPOCH_A, null, null));
 		assertTrue(agent.holdsClaim(EPOCH_A));
 		assertFalse(agent.holdsClaim(EPOCH_B));
 		assertEquals(EPOCH_A, agent.session(sid).cycleEpoch(), "the session carries the same claim");
@@ -496,7 +511,7 @@ public class AgentSessionCycleTest {
 
 	@Test
 	public void testACycleWithNeitherTaskNorSessionIsClaimedToo() {
-		assertEquals(Agent.CycleStart.NO_SESSION, agent.beginCycle(null, null, null, EPOCH_A, null, 0));
+		assertEquals(Agent.CycleStart.NO_SESSION, agent.beginCycle(null, null, null, EPOCH_A, null, null));
 		assertTrue(agent.holdsClaim(EPOCH_A));
 	}
 
@@ -504,7 +519,7 @@ public class AgentSessionCycleTest {
 	public void testACycleThatPickedOnlyAGoneSessionTakesNothing() {
 		agent.sessions().remove(sid);
 		AMap<AString, ACell> before = agent.getRecord();
-		assertEquals(Agent.CycleStart.MOVED, agent.beginCycle(null, null, sid, EPOCH_A, null, 0));
+		assertEquals(Agent.CycleStart.MOVED, agent.beginCycle(null, null, sid, EPOCH_A, null, null));
 		assertEquals(before, agent.getRecord(), "no claim is issued");
 	}
 
@@ -517,7 +532,7 @@ public class AgentSessionCycleTest {
 				() -> agent.terminate(),
 				agent::revokeClaim}) {
 			agent.setStatus(Agent.SLEEPING);
-			assertEquals(Agent.CycleStart.SESSION, agent.beginCycle(null, null, sid, EPOCH_A, null, 0));
+			assertEquals(Agent.CycleStart.SESSION, agent.beginCycle(null, null, sid, EPOCH_A, null, null));
 			stop.run();
 			assertFalse(agent.holdsClaim(EPOCH_A), "the claim is revoked");
 			assertNull(agent.session(sid).cycleEpoch(), "with its session's copy");
@@ -531,14 +546,14 @@ public class AgentSessionCycleTest {
 		for (AString stopped : new AString[] {Agent.SUSPENDED, Agent.TERMINATED}) {
 			agent.setStatus(stopped);
 			AMap<AString, ACell> before = agent.getRecord();
-			assertEquals(Agent.CycleStart.STOPPED, agent.beginCycle(null, null, sid, EPOCH_A, null, 0));
+			assertEquals(Agent.CycleStart.STOPPED, agent.beginCycle(null, null, sid, EPOCH_A, null, null));
 			assertEquals(before, agent.getRecord(), stopped + ": nothing is taken");
 		}
 	}
 
 	@Test
 	public void testResumeIssuesNoClaim() {
-		agent.beginCycle(null, null, sid, EPOCH_A, null, 0);
+		agent.beginCycle(null, null, sid, EPOCH_A, null, null);
 		agent.suspend(userDid, Strings.create("stop"));
 		assertTrue(agent.tryResume());
 		assertFalse(agent.holdsClaim(EPOCH_A), "the stopped cycle stays stopped");
@@ -547,21 +562,21 @@ public class AgentSessionCycleTest {
 	@Test
 	public void testOnlyTheCycleHoldingTheClaimResolvesItsTask() {
 		ACell picked = queueTask("work");
-		agent.beginCycle(TASK, picked, sid, EPOCH_A, Vectors.of(turn("work")), 0);
+		agent.beginCycle(TASK, picked, sid, EPOCH_A, Vectors.of(turn("work")), null);
 		long revision = Task.revision(agent.getTasks().get(TASK));
 		agent.suspend(userDid, Strings.create("stop"));
 		assertNull(agent.resolveTask(TASK, revision, EPOCH_A, DONE), "a stopped cycle cannot resolve its task");
 		assertNotNull(agent.getTasks().get(TASK), "the task stays queued");
 
 		assertTrue(agent.tryResume());
-		agent.beginCycle(TASK, agent.getTasks().get(TASK), sid, EPOCH_B, null, 0);
+		agent.beginCycle(TASK, agent.getTasks().get(TASK), sid, EPOCH_B, null, null);
 		assertNull(agent.resolveTask(TASK, revision, EPOCH_A, DONE), "nor after a later cycle claims the agent");
 		assertNotNull(agent.resolveTask(TASK, revision, EPOCH_B, DONE), "the cycle holding the claim does");
 	}
 
 	@Test
 	public void testTheMergeEndsTheClaim() {
-		agent.beginCycle(null, null, sid, EPOCH_A, null, 0);
+		agent.beginCycle(null, null, sid, EPOCH_A, null, null);
 		mergeMinimalCycle();
 		assertFalse(agent.holdsClaim(EPOCH_A));
 		assertNull(agent.getRecord().get(Agent.KEY_IN_CYCLE));
@@ -569,7 +584,7 @@ public class AgentSessionCycleTest {
 
 	@Test
 	public void testAStoppedCycleIsRecordedWithItsStop() {
-		agent.beginCycle(null, null, sid, EPOCH_A, null, 0);
+		agent.beginCycle(null, null, sid, EPOCH_A, null, null);
 		agent.suspend(userDid, Strings.create("review"));
 		agent.recordStoppedCycle(Maps.of(Fields.CANCELLED, convex.core.data.prim.CVMBool.TRUE));
 		AVector<ACell> timeline = agent.getTimeline();

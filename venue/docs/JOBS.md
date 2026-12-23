@@ -14,7 +14,7 @@ and can change without notice to anyone outside it.
 
 | Reader | May rely on | Sections here |
 |---|---|---|
-| A remote caller (REST, MCP, A2A, the `job:*` operations) | The job record, its statuses and fields, the six operations and the job abilities, as COG-8 and COG-21 specify them | [Operations and tools](#canonical-operation-and-tool-surface), [capabilities](#job-capabilities), [lifecycle](#lifecycle-and-status-semantics), [ids](#job-ids), [record fields](#record-fields-caller-op-adapter-and-parent), [progress](#progress--the-work-in-flight-in-the-record), [waiting](#waiting-and-polling--no-framework-timeout), [cancellation](#cancellation), [deletion](#deletion), [pause and resume](#pause-and-resume--job-verbs-adapter-opt-in), [message delivery](#message-delivery--no-per-job-queue), what a record shows of [remote delegation](#remote-delegation) and of [mirrors](#mirrors) |
+| A remote caller (REST, MCP, A2A, the `job:*` operations) | The job record, its statuses and fields, the six operations and the job abilities, as COG-8 and COG-21 specify them | [Operations and tools](#canonical-operation-and-tool-surface), [capabilities](#job-capabilities), [lifecycle](#lifecycle-and-status-semantics), [ids](#job-ids), [record fields](#record-fields-caller-op-adapter-parent-and-schedule), [progress](#progress--the-work-in-flight-in-the-record), [waiting](#waiting-and-polling--no-framework-timeout), [cancellation](#cancellation), [deletion](#deletion), [pause and resume](#pause-and-resume--job-verbs-adapter-opt-in), [message delivery](#message-delivery--no-per-job-queue), what a record shows of [remote delegation](#remote-delegation) and of [mirrors](#mirrors) |
 | A Java client (covia-core) | `covia.grid.Venue` and the `covia.grid.Job` handle it returns | [The Java handle](#the-java-handle) |
 | An adapter author | `AAdapter`'s job hooks and the `Job` verbs | [ADAPTERS.md](ADAPTERS.md#ending-a-job); here, [recovery](#recovery-on-restart) and [shutdown](#shutdown) |
 | The venue | Everything else: how a job is admitted, kept, updated, recovered and dispatched | [Entries](#the-venues-job-entries), [state](#a-jobs-state), [the update path](#the-update-path--cas-committed-terminal-sticky), [persistence](#persistence-redaction-validation), [admission](#admission), [dispatch paths](#invokeoperation-runoperation-and-invokeinternal) |
@@ -166,6 +166,9 @@ use a separate read if authorized. A2A methods that return a full Task need to b
 able to read it in addition to their action right. Task-specific agent cancellation
 and continuation also check `job/manage` and `job/message` respectively; agent
 administration and an adapter's internal execution remain separate operations.
+A message to a Job an agent serves is a message to that agent, so it must
+also satisfy the rules on `agent/message` for the agent
+([RULES.md](RULES.md#an-agents-accepts)).
 
 ### Remote authority and host binding
 
@@ -276,11 +279,12 @@ string whose meaning is defined by the producing adapter, not a universal
 Covia error taxonomy. By default there is no code: `job.fail(message)` and
 `job.fail(exception)` leave it absent, and the framework never infers one from
 message wording. Adapters opt in with `job.fail(code, message)`, or by failing
-with an exception whose type defines its code (`CoviaException.failureCode`);
+with an exception that has one (`CoviaException.failureCode`), from its type or
+given as it is raised (`CoviaException.recording`);
 use an adapter prefix to avoid collisions. `info` is an optional map of
 structured facts, which its producer defines: nothing a caller must know is
 only there. Adapters set it with `job.fail(code, message, info)` or an
-exception type's `CoviaException.failureInfo`, with or without a code.
+exception's `CoviaException.failureInfo`, with or without a code.
 
 For example, the agent adapter supplies `agent:unknown-session` when chat,
 query or context rejects a supplied session that does not exist. A client that
@@ -288,7 +292,8 @@ understands that specific contract can choose to start a fresh conversation.
 It also supplies `agent:suspended` for a request or chat to a suspended agent
 ([AGENT_LOOP.md](./AGENT_LOOP.md)). A model operation supplies
 `model:declined`, with `info: {provider, model, category}`, when the
-model's provider declined to answer
+model's provider declined to answer, and `model:not-sent`, `model:no-response`
+or `model:provider-error` when the call failed
 ([MODELS.md §5.3](./MODELS.md#53-inference-options-and-upstream-support)), and
 so do the agent task, chat, query or summary that made the call. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that
@@ -333,7 +338,7 @@ higher. So:
 The random half is unpredictable: an id is not a credential, but one
 observed id does not reveal the next.
 
-## Record fields: `caller`, `op`, `adapter` and `parent`
+## Record fields: `caller`, `op`, `adapter`, `parent` and `schedule`
 
 - **`caller`** is the principal that called the job: the `authority` of the
   frame that made the call, a user or one of a user's agents
@@ -351,6 +356,11 @@ observed id does not reveal the next.
   `admin/sudo` delegate left before `admin/sudo` acted as the user names the
   delegate, though it is kept in the user's account. A scoped context needs
   explicit Job authority even for work it created.
+- **`calledThrough`** lists the callables' calls the job was made within,
+  outermost first, each `{callable, caller}`: the callable's path and who
+  called it. The job's own `caller` is then the callable's issuer, so this is
+  what tells such a call from the issuer's own
+  ([CALLABLES.md](CALLABLES.md#who-called)). Absent on every other job.
 - **`op`** is the reference that was invoked, verbatim: `v/ops/json/merge`,
   `o/my-tool`, a DID URL, or a bare hash when the caller pinned a definition
   explicitly (#499). Only an inline definition has no reference, in which
@@ -374,11 +384,14 @@ observed id does not reveal the next.
   children query; a client reconstructs a tree by tracing `parent` from each
   job it holds. Links are venue- and user-local: a job run on another venue
   through the grid adapter carries none.
+- **`schedule`** is the id of the scheduled event that started the job
+  ([GRID_SCHEDULER.md §7](GRID_SCHEDULER.md)); absent on every other job, those
+  a scheduled job goes on to start included, which have a `parent`.
 
 ### What an adapter adds
 
 A record may hold more than the fields COG-8 defines and the venue's own that
-the sections here describe (`adapter`, `parent`, `progress`, `history`): an
+the sections here describe (`calledThrough`, `adapter`, `parent`, `schedule`, `progress`, `history`): an
 adapter adds what the callers of its operations are told.
 What it keeps only for itself goes in the job's entry
 ([The venue's job entries](#the-venues-job-entries)). The bundled adapters and
@@ -562,7 +575,8 @@ separate durability barrier.
   a DataPart — so each change is a `TaskStatusUpdateEvent`; inbound, a
   remote working Task's status message becomes the mirror's progress. MCP:
   a long call's `notifications/progress` carry the message. The agent tap
-  relays a tool call's as `tool:progress` (AGENT_LOOP.md §2.6).
+  relays a tool call's as `tool:progress` and a model call's as
+  `inference:progress` (AGENT_LOOP.md §2.6).
 
 ## Waiting and polling — no framework timeout
 
@@ -593,7 +607,8 @@ for days, weeks, or months (workflows, HITL, agents). Consequences:
   `agent:cancelTask reason`, `VenueHTTP.cancelJob(id, reason)` — makes the
   reason the job's `error`, so a cancelled job reads like any other
   non-completion: status says cancelled, `error` says why. Without a reason
-  the error names the job. There is no separate reason field, deliberately:
+  the error names the job. `agent:cancelTurn` gives its reason to the task or
+  chat its turn was answering the same way. There is no separate reason field, deliberately:
   one key explains every way a job can end short of completion.
 - Best-effort: side effects already produced are not undone.
 
@@ -986,7 +1001,7 @@ and `grid_job_result` find, and that outlasts a restart. A call that is
 already recorded is its own job and needs none.
 
 - The mirror looks like the call. Its record copies `op`, `input` (secrets
-  hidden), `name`, `adapter`, `caller`, `parent` and `created`, and is kept
+  hidden), `name`, `adapter`, `caller`, `calledThrough`, `parent` and `created`, and is kept
   in the call's account. Which transient call it stands for is the venue's
   to know, in the mirror's entry
   ([The venue's job entries](#the-venues-job-entries)): the record does not

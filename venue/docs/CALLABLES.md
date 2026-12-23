@@ -122,8 +122,12 @@ from the owner.
 - **Changing a callable** needs a request acting with its issuer's authority
   whose own authority covers the callable's caps as they are and as they
   become, as changing an access token does
-  ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)). Deleting one only narrows, so it
-  needs neither.
+  ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)). A call acts as the callable's
+  issuer wherever a rule lists it, so a callable an agent issued is changed
+  by that agent itself, or by a request that may change the account's rules
+  ([RULES.md](RULES.md#rules-an-account-starts-with)): no other agent or
+  token of the account, of any caps, changes what it does. Deleting one only
+  narrows, so it needs none of these.
 - **`callable`** in a call is a reference in the forms an agent reference
   takes in `agent:request`: a bare name for one of the caller's own,
   `x/callable/<name>`, or `<ownerDID>/x/callable/<name>`. **`input`** is the
@@ -180,15 +184,21 @@ read at `<did>/x/callable` under the usual cross-user delegation rules.
 {
   operation: "<ownerDID>/x/callable/<name>",  // the callable being called
   input:     <the call's input>,
-  caller:    <the invoker's DID>
+  caller:    <the invoker's DID>,
+  with:      "<ownerDID>/x/callable/<name>",
+  can:       "callable/call",
+  request:   <the invoker's request>
 }
 ```
 
-This is a capability gate's input. `operation` names the callable, so one gate
+This is a capability gate's input
+([UCAN.md](UCAN.md#the-gates-input)). `operation` names the callable, so one gate
 can serve several, and the callable's owner is in it. For a call made within
-another call, `caller` is the outer callable's issuer. The call is admitted only if the gate
-succeeds. A gate that fails, cannot be resolved or runs past a capability
-gate's time limit refuses the call, and its reason is returned.
+another call, `caller` is the outer callable's issuer. `request` describes the
+invoker's request: an invoker's own access tokens are not named to the
+provider's gate, only that the request is `narrowed`. The call is admitted
+only if the gate succeeds. A gate that fails, cannot be resolved or runs past
+a capability gate's time limit refuses the call, and its reason is returned.
 
 ### Standard gates
 
@@ -240,7 +250,8 @@ the owner's, within the callable's caps:
 
 - jobs it records and events it schedules are the issuer's, recording the
   issuer as their caller, kept in the owner's account, so the invoker does
-  not reach them; an event fires in the call's frame as it stands then, so
+  not reach them. Each job says it came through the callable and who called
+  ([Who called](#who-called)). An event fires in the call's frame as it stands then, so
   the caps must cover `invoke` on the operation the event runs;
 - a human it asks (`hitl:request`) is asked by the issuer, through the
   owner's `h/`, and the request records the call's route, which says who
@@ -253,6 +264,34 @@ the owner's, within the callable's caps:
   tool call starts with the agent's ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.2). A call within a call adds a
   record of its own, after the outer callable's. Work the call leaves running
   and rebuilds from its kept authority alone is not the call, and has none.
+
+### Who called
+
+What a call does carries its issuer's name, so wherever the venue names who
+did something, it also says which callables' calls that came through and who
+made each. `calledThrough` lists them, outermost first:
+
+```
+calledThrough: [{ callable: "<ownerDID>/x/callable/relay",  caller: "<ownerDID>:g:helper" },
+                { callable: "<ownerDID>/x/callable/answer", caller: "<ownerDID>" }]
+```
+
+It is on:
+
+- the record of every job run within the call ([JOBS.md](JOBS.md#record-fields-caller-op-adapter-parent-and-schedule));
+- a notification sent from it, whose source is the issuer ([AGENT_NOTIFICATIONS.md](AGENT_NOTIFICATIONS.md));
+- the audit log's line for anything it does, as JSON;
+- the answer of `auth:whoami` asked within it.
+
+It is read from the request's route ([AUTHORITY.md](AUTHORITY.md#provenance)),
+which a human asked and an agent asked are told as text, and names the caller
+as the route does: the principal that held the request before the call, so an
+agent calling its owner's callable is named, not its owner. Every principal is
+named in full. Where a long route
+folded its middle steps, `{elided: <count>, caller}` stands for them. A
+scheduled event's fire starts a route of its own, so its job names only the
+call that scheduled it. `calledThrough` is absent from what came through no
+callable, no caller can set it, and it grants and refuses nothing.
 
 ## What a call never holds
 
@@ -299,7 +338,8 @@ it (decision 5). Nothing yet bounds how deep calls nest
 2. **Admit** the caller: its authority covers `callable/call` on the
    callable's resource, or its narrowing covers that and the gate, run with
    the callable's authority, succeeds. A gate's refusal is returned with its
-   reason.
+   reason. A rule its owner has placed on the callable binds the call either
+   way ([RULES.md](RULES.md)).
 3. **Enter** the issuer's frame: the issuer's authority narrowed by `caps`
    decides every check, the owner's namespace is where names
    resolve, and the invoker's authority is the frame's caller.
@@ -371,5 +411,3 @@ The token's caps let it reach the guestbook's gate and no other callable's.
 
 - **Calls across venues.** Calling a callable another venue hosts, through
   `grid:run`.
-- **A provider's record of calls.** Whether calls are recorded where the
-  provider can see who called, beyond what a gate records for itself.

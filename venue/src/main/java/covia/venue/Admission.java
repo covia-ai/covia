@@ -29,8 +29,13 @@ import covia.api.Fields;
  * their chain of controllers, each only as far as its caps cover asking. The
  * policy is one of:</p>
  * <ul>
- *   <li>{@link #OWNER} (or absent) — nobody is admitted; a cross-user caller
- *       needs a presented proof, exactly as before.</li>
+ *   <li>Absent — nobody is admitted; a cross-user caller needs a presented
+ *       proof, and the owner's own agents ask as far as their caps cover
+ *       asking.</li>
+ *   <li>{@link #OWNER} — nobody is admitted, and the owner alone may talk to
+ *       the agent: the venue also reads it as a rule on the agent, which binds
+ *       the owner's own agents and a proof's holder (RULES.md, "An agent's
+ *       accepts"; {@code Engine.admissionRule}).</li>
  *   <li>{@link #VENUE} — the venue operator: the venue's own DID and whatever
  *       acts for it. This is distinct from "everyone hosted on this venue",
  *       which is deliberately not a class: it would usually be too broad, and
@@ -53,7 +58,7 @@ import covia.api.Fields;
  */
 public final class Admission {
 
-	/** Nobody besides the owner (the default when {@code accepts} is absent). */
+	/** Nobody besides the owner, the owner's own agents included: admits no one and is a rule on the agent. */
 	public static final AString OWNER = Strings.intern("owner");
 	/** The venue operator: the venue principal and the agents it owns. */
 	public static final AString VENUE = Strings.intern("venue");
@@ -63,6 +68,10 @@ public final class Admission {
 	/** Why an older public {@code a2a.caps} cannot stand beside an {@code accepts} that says otherwise. */
 	public static final String A2A_CAPS_OVERRIDES_ACCEPTS =
 		"a2a.caps on a public agent admits anyone and would override accepts; remove a2a.caps and say who may ask in accepts";
+
+	/** Why an {@code accepts} of {@link #OWNER} was not lifted; the owner follows. */
+	public static final String ONLY_OWNER_OPENS =
+		"Only %s acting directly, or a caller their rules let change them, opens what accepts: \"owner\" closed";
 
 	private static final AString K_PUBLIC = Strings.intern("public");
 	private static final AString K_CAPS = Strings.intern("caps");
@@ -84,6 +93,28 @@ public final class Admission {
 			return ANYONE;
 		}
 		return config.get(Fields.ACCEPTS);
+	}
+
+	/**
+	 * The admission policy in force in a session: its own {@code accepts}
+	 * when its settings state one, which stands for the agent's there, wider
+	 * or narrower; otherwise the agent's ({@link #policy(AMap)}).
+	 *
+	 * @param config   the agent record's config (may be null)
+	 * @param settings the session's own settings (may be null)
+	 */
+	public static ACell policy(AMap<AString, ACell> config, AMap<AString, ACell> settings) {
+		return (settings != null && settings.containsKey(Fields.ACCEPTS)) ? settings.get(Fields.ACCEPTS) : policy(config);
+	}
+
+	/**
+	 * Whether a change of the policy in force from {@code before} to
+	 * {@code after} lifts an {@link #OWNER}. That policy is a rule on the
+	 * agent (RULES.md, "An agent's accepts"), so lifting it needs what
+	 * changing a rule needs, whoever may otherwise change the agent's config.
+	 */
+	public static boolean opens(ACell before, ACell after) {
+		return OWNER.equals(before) && !OWNER.equals(after);
 	}
 
 	/**

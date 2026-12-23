@@ -178,6 +178,58 @@ public class CallableAdapter extends AAdapter {
 		return Strings.create(owner + "/" + CALLABLE_PATH + name);
 	}
 
+	// ========== The calls a request came through ==========
+
+	/**
+	 * The callables' calls {@code ctx} came through, outermost first, each as
+	 * {@code {callable: <ownerDID>/x/callable/<name>, caller: <who called it>}},
+	 * or null when it came through none (CALLABLES.md, Who called). What a call
+	 * does is its issuer's, so whatever names who acted says this beside it
+	 * ({@link Fields#CALLED_THROUGH}). Read from the request's route
+	 * ({@link RequestContext#getRoute}): the caller is the principal that held
+	 * the request before the call, so an agent's call into its owner's callable
+	 * names the agent. Steps folded out of a long route show as one
+	 * {@code {elided: <count>, caller}}. Work started again on a route of its
+	 * own, such as a scheduled event's fire, names the call whose frame it runs in.
+	 * Attribution only: it grants and refuses nothing.
+	 */
+	public static AVector<ACell> calledThrough(RequestContext ctx) {
+		if (ctx == null) return null;
+		AVector<ACell> calls = Vectors.empty();
+		AVector<ACell> route = ctx.getRoute();
+		ACell holder = null;
+		for (long i = 0; route != null && i < route.count(); i++) {
+			AMap<AString, ACell> step = RT.ensureMap(route.get(i));
+			if (step == null) continue;
+			ACell folded = step.get(RequestContext.ROUTE_ELIDED);
+			if (folded != null) {
+				calls = calls.conj(calledBy(Maps.of(RequestContext.ROUTE_ELIDED, folded), holder));
+			} else if (ADAPTER.equals(step.get(Fields.VIA))) {
+				calls = calls.conj(calledBy(Maps.of(Fields.CALLABLE, resource(step)), holder));
+			}
+			holder = step.get(Fields.PRINCIPAL);
+		}
+		AMap<AString, ACell> current = ctx.getCallable();
+		if (current != null) {
+			// The frame it runs in names its call too, for a route that starts after
+			// the call or at it
+			AMap<AString, ACell> call = calledBy(Maps.of(Fields.CALLABLE, resource(current)), ctx.getCaller());
+			long last = calls.count() - 1;
+			boolean recorded = last >= 0 && call.get(Fields.CALLABLE).equals(RT.getIn(calls.get(last), Fields.CALLABLE));
+			calls = recorded ? calls.assoc(last, call) : calls.conj(call);
+		}
+		return calls.isEmpty() ? null : calls;
+	}
+
+	private static AMap<AString, ACell> calledBy(AMap<AString, ACell> call, ACell caller) {
+		return (caller == null) ? call : call.assoc(Fields.CALLER, caller);
+	}
+
+	/** The resource of the callable {@code reference} names. */
+	private static AString resource(AMap<AString, ACell> reference) {
+		return resource(RT.ensureString(reference.get(Fields.OWNER)), RT.ensureString(reference.get(Fields.NAME)));
+	}
+
 	// ========== Working on callables ==========
 
 	/**
@@ -222,7 +274,9 @@ public class CallableAdapter extends AAdapter {
 	 * out stays as it is, and {@code gate: null} removes its gate. It needs a
 	 * request acting with its issuer's authority that covers its caps as they
 	 * are and as they become, so no request widens it beyond what it may do
-	 * itself.
+	 * itself. A call acts as the callable's issuer wherever a rule lists it,
+	 * so an agent's callable is changed by that agent, or where the account's
+	 * rules could be changed ({@link Engine#standInDenial}).
 	 */
 	Callable update(RequestContext ctx, ACell input) {
 		AString owner = owner(ctx);
@@ -234,6 +288,9 @@ public class CallableAdapter extends AAdapter {
 		if (!engine.actsWithAuthorityOf(ctx, callable.issuer()) || engine.capsDenial(ctx, callable.caps().scope()) != null) {
 			throw new AuthException(CALLABLE_NOT_COVERED.formatted(name));
 		}
+		// Its calls act as its issuer, so changing what they do is a way to act as it
+		String denial = engine.standInDenial(ctx, callable.issuer());
+		if (denial != null) throw new AuthException(denial);
 		AString operation = reference(input, Fields.OPERATION);
 		if (operation != null) requireResolves(ctx, operation);
 		boolean regated = (input instanceof AMap<?, ?> given) && given.containsKey(Fields.GATE);
@@ -347,6 +404,8 @@ public class CallableAdapter extends AAdapter {
 			if (!gated(ctx, callable)) throw hidden.get();
 			String refused = engine.jobs().evaluateCallableGate(callable.gate(), resource, input, ctx, call);
 			if (refused != null) throw new AuthException(GATE_REFUSED.formatted(resource, refused));
+			// Its gate admits the call; a rule on the callable still binds it
+			engine.requireRules(ctx, resource, Abilities.CALLABLE_CALL, null);
 		}
 		AString target = callable.operation();
 		Operation operation = engine.jobs().resolveOperation(target, engine.context(callable.owner(), callable.issuer()));

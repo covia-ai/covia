@@ -12,6 +12,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
+import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.exception.InvalidInputException;
 
@@ -118,8 +119,16 @@ public class AbstractLLMAdapterTest {
 		// input objects) pass through untouched — no re-parse.
 		AMap<AString, ACell> map = Maps.of(Strings.create("key"), Strings.create("value"));
 		assertSame(map, AbstractLLMAdapter.parseToolArguments(map));
-		AVector<ACell> vec = Vectors.of(Strings.create("a"));
-		assertSame(vec, AbstractLLMAdapter.parseToolArguments(vec));
+	}
+
+	@Test
+	public void testParseToolArgumentsRefusesWhatIsNotAnObject() {
+		for (ACell value : new ACell[] {Vectors.of(Strings.create("a")), CVMLong.ONE,
+				Strings.create("[1]"), Strings.create("7"), Strings.create("\"text\""),
+				Strings.create("{\"a\":1} {\"b\":2}")}) {
+			assertThrows(InvalidInputException.class,
+				() -> AbstractLLMAdapter.parseToolArguments(value), String.valueOf(value));
+		}
 	}
 
 	@Test

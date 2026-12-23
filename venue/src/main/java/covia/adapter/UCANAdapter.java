@@ -99,18 +99,18 @@ public class UCANAdapter extends AAdapter {
 	 *
 	 * @param token The signed UCAN JWT
 	 * @param issuer Its {@code iss}
-	 * @param caller Who had it minted
+	 * @param request The request that had it minted
 	 * @param audience Its {@code aud}
 	 * @param exp Its expiry in unix seconds, or null for none
 	 */
-	public record Grant(AString token, AString issuer, AString caller, AString audience, Long exp) {
+	public record Grant(AString token, AString issuer, RequestContext request, AString audience, Long exp) {
 		/**
 		 * Records that this grant was issued. {@code ucan:issue} records each
 		 * grant as it returns it; work that mints a grant to hand over later
 		 * records it once it has.
 		 */
 		public void audit(Audit audit) {
-			audit.event(Audit.TOKEN_ISSUED, Audit.K_TYPE, "ucan", Audit.K_DID, caller,
+			audit.event(Audit.TOKEN_ISSUED, request, Audit.K_TYPE, "ucan",
 				Audit.K_SUBJECT, audience, Audit.K_EXP, (exp == null) ? "never" : exp);
 		}
 	}
@@ -278,7 +278,7 @@ public class UCANAdapter extends AAdapter {
 			UCAN.ATT, att,
 			UCAN.PRF, (prf != null) ? prf : Vectors.empty());
 		claims = claims.assoc(UCAN.EXP, (exp == null) ? null : CVMLong.create(exp));
-		return new Grant(JWT.signPublic(claims, signer), issuer, ctx.getAuthorityDID(), audDID, exp);
+		return new Grant(JWT.signPublic(claims, signer), issuer, ctx, audDID, exp);
 	}
 
 	/**

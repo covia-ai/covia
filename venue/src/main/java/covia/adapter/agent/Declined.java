@@ -106,6 +106,7 @@ public final class Declined {
 			ACell entry = history.get(i);
 			if (!GoalTreeContext.ROLE_ASSISTANT.equals(RT.getIn(entry, GoalTreeContext.K_ROLE))) continue;
 			if (RT.getIn(entry, GoalTreeContext.K_REPEAT_OF) != null) continue;
+			if (RT.getIn(entry, Fields.INTERRUPTED) != null) continue;
 			if (!ToolCallIds.allSynthetic(RT.getIn(entry, GoalTreeContext.K_TOOL_CALLS))) return i;
 		}
 		return -1;

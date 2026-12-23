@@ -11,6 +11,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,6 +72,7 @@ import covia.venue.Session;
 import covia.venue.SettingsChange;
 import covia.venue.Task;
 import covia.venue.AgentEvents;
+import covia.venue.Cancellation;
 import covia.api.Abilities;
 import covia.venue.Engine;
 import covia.venue.Ids;
@@ -116,7 +119,7 @@ public class AgentAdapter extends AAdapter {
 	private final ConcurrentHashMap<Blob, Job> externalChildren = new ConcurrentHashMap<>();
 
 	/** The stop signal of each running query or summary transition, by its job. */
-	private final ConcurrentHashMap<Blob, java.util.concurrent.atomic.AtomicBoolean> queryCancellations
+	private final ConcurrentHashMap<Blob, Cancellation> queryCancellations
 		= new ConcurrentHashMap<>();
 
 	private void requireNative(Agent agent, String operation) {
@@ -163,6 +166,8 @@ public class AgentAdapter extends AAdapter {
 		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
+	/** Why {@code agent:compactSession} refuses a {@code keepLoads}; what it was given goes in. */
+	public static final String COMPACT_KEEP_LOADS_INVALID = "keepLoads must be an array of load keys, each a string; got %s";
 	/** Why a task failed after a cycle that neither resolved it nor left anything to resume it. */
 	public static final String TASK_YIELDED_IDLE = "The agent ended its turn with no reply, without completing, "
 		+ "failing or parking the task, and nothing it waits on (a person's answer, a running call or a wake time) "
@@ -183,13 +188,17 @@ public class AgentAdapter extends AAdapter {
 	/** A task id that is not hex: the id follows. */
 	public static final String INVALID_TASK_ID = "Invalid taskId format: ";
 	/** A stopped cycle tried to resolve its task (AGENT_LOOP.md §2.5.1): the task id. */
-	public static final String CYCLE_STOPPED = "Task %s was not resolved: the cycle working on it was stopped, and the task stays queued";
+	public static final String CYCLE_STOPPED = "Task %s was not resolved: the cycle working on it was stopped";
 	public static final String CHAT_UNKNOWN_SESSION = "Unknown sessionId: %s — omit sessionId to start a new session";
 	public static final String CONTEXT_UNKNOWN_SESSION = "Unknown session: %s";
 	/** A task the agent does not hold: the task id follows. */
 	public static final String TASK_NOT_FOUND = "Task not found: ";
 	/** A message to a task that has gone or takes no more messages: the task id follows. */
 	public static final String TASK_CLOSED = "Task not found or no longer accepts messages: ";
+	/** A session id that is not hex: the id follows. */
+	public static final String INVALID_SESSION_ID = "Invalid sessionId format: ";
+	/** An optional field that is not text; names the field. */
+	public static final String NOT_TEXT = "%s must be a string";
 	/** A session the agent does not hold: the session id follows. */
 	public static final String SESSION_NOT_FOUND = "Session not found: ";
 	/** A strict task with no schema to check its result against: the task id follows. */
@@ -246,6 +255,8 @@ public class AgentAdapter extends AAdapter {
 	private static final AString K_COUNT            = Strings.intern("count");
 	private static final AString K_TURN_COUNT       = Strings.intern("turnCount");
 	private static final AString K_KEEP             = Strings.intern("keep");
+	private static final AString K_KEEP_LOADS       = Strings.intern("keepLoads");
+	private static final AString K_DROPPED_LOADS    = Strings.intern("droppedLoads");
 	private static final AString K_KEPT_EXCHANGES   = Strings.intern("keptExchanges");
 	private static final AString K_MAX_TURNS        = Strings.intern("maxTurns");
 	private static final AString K_MAX_CHARS        = Strings.intern("maxChars");
@@ -282,22 +293,88 @@ public class AgentAdapter extends AAdapter {
 		= new ConcurrentHashMap<>();
 
 	/**
-	 * The step a cycle is running, so a stop can end it promptly. Only for
-	 * promptness: the stop's revocation of the cycle's claim is what settles
-	 * the cycle (AGENT_LOOP.md §2.5.1), so a step a stop misses is still
-	 * recorded as stopped.
+	 * Why a running cycle is stopped.
+	 *
+	 * @param reason what its timeline entry and the callers it was answering
+	 *        are told, or null when no reason was given
+	 * @param turnOnly whether the turn alone is stopped, so that whoever asked
+	 *        for it is told it was cancelled; false when its agent is stopped
 	 */
-	private record ActiveStep(java.util.concurrent.atomic.AtomicBoolean cancellation, CompletableFuture<ACell> future) {
-		/** Flips the step's cancellation, which a long step watches through its
-		 *  request context, and cancels its future, which cancels its Job and
-		 *  frees the run loop's wait: cancelling alone does not stop the step's thread. */
-		void stop() {
-			cancellation.set(true);
-			future.cancel(true);
+	private record CycleStop(String reason, boolean turnOnly) {}
+
+	/**
+	 * The cycle an agent is running, registered before it begins, so a stop can
+	 * end what it is doing (AGENT_LOOP.md §2.5.1). A stop is first requested,
+	 * then the cycle's claim revoked, which is what stops its writes, then the
+	 * work in hand ended ({@link #endWork}). The run loop asks for the stop as
+	 * the cycle ends ({@link #finish}) and settles the cycle by it, so a stop
+	 * is either in time for that or refused.
+	 */
+	private static final class ActiveStep {
+		/** The cycle's claim. */
+		final ACell claim;
+		/** The session the cycle works in, or null. */
+		final Blob sessionId;
+		/** The task the cycle works on, or null. */
+		final Blob taskId;
+		/** The Job of the request or chat the cycle answers, or null when it only takes messages. */
+		final Blob ask;
+		final Cancellation cancellation = new Cancellation();
+
+		private CompletableFuture<ACell> future;
+		private CycleStop stop;
+		private boolean finished;
+		/** Calls of this cycle still running past their time limit ({@link #trackCall}). */
+		private final List<Job> outlasting = new ArrayList<>();
+
+		ActiveStep(ACell claim, Blob sessionId, Blob taskId, Blob ask) {
+			this.claim = claim;
+			this.sessionId = sessionId;
+			this.taskId = taskId;
+			this.ask = ask;
+		}
+
+		/** Asks for the cycle to stop. The first stop stands. Returns false when the cycle has already finished. */
+		synchronized boolean request(CycleStop requested) {
+			if (finished) return false;
+			if (stop == null) stop = requested;
+			return true;
+		}
+
+		synchronized boolean isStopping() { return stop != null; }
+
+		/** The transition the cycle runs. */
+		synchronized void runs(CompletableFuture<ACell> transition) { future = transition; }
+
+		/** The cycle's transition is over: the stop to settle it by, or null, and no other is taken. */
+		synchronized CycleStop finish() {
+			finished = true;
+			return stop;
+		}
+
+		/** Notes a call that outlasts its time limit; false when the turn is stopped, so the call must be too. */
+		synchronized boolean outlasts(Job call) {
+			if (stop != null && stop.turnOnly()) return false;
+			outlasting.add(call);
+			return true;
+		}
+
+		synchronized List<Job> outlasting() { return List.copyOf(outlasting); }
+
+		/** Ends the model or tool call the cycle is waiting on, then frees the run loop's wait for the transition. */
+		void endWork() {
+			String reason;
+			CompletableFuture<ACell> transition;
+			synchronized (this) {
+				reason = (stop == null) ? null : stop.reason();
+				transition = future;
+			}
+			cancellation.cancel(reason);
+			if (transition != null) transition.cancel(true);
 		}
 	}
 
-	/** The running step of each agent's cycle ({@link ActiveStep}). */
+	/** The running cycle of each agent ({@link ActiveStep}). */
 	private final ConcurrentHashMap<AgentKey, ActiveStep> activeSteps = new ConcurrentHashMap<>();
 
 	/**
@@ -388,7 +465,10 @@ public class AgentAdapter extends AAdapter {
 
 	/**
 	 * The {@code controller} an input names, which the request must hold the
-	 * authority of ({@link Engine#holdsAuthorityOf}), or null when it names none.
+	 * authority of ({@link Engine#holdsAuthorityOf}), or null when it names
+	 * none. An agent acts for its controller wherever a rule lists that
+	 * controller, so naming an agent the request is not itself needs what
+	 * making any other way to act as it does ({@link Engine#standInDenial}).
 	 */
 	private AString namedController(RequestContext ctx, ACell input) {
 		ACell named = RT.getIn(input, Fields.CONTROLLER);
@@ -400,6 +480,8 @@ public class AgentAdapter extends AAdapter {
 		if (!engine.holdsAuthorityOf(ctx, controller)) {
 			throw new AuthException(Engine.CONTROLLER_NOT_HELD.formatted(controller));
 		}
+		String denial = engine.standInDenial(ctx, controller);
+		if (denial != null) throw new AuthException(denial);
 		return controller;
 	}
 
@@ -438,6 +520,39 @@ public class AgentAdapter extends AAdapter {
 		if (!engine.holdsAuthorityOf(ctx, held)) {
 			throw new AuthException(Engine.NOT_CONTROLLERS.formatted(target.address(), held));
 		}
+	}
+
+	/**
+	 * Refuses a change of who may talk to {@code owner}'s agent, or in one of
+	 * its sessions, that would lift an {@code accepts} of {@code "owner"}
+	 * ({@link Admission#opens}), unless {@code ctx} may change that owner's
+	 * rules ({@link Engine#mayChangeRulesOf}). The policy is a rule (RULES.md,
+	 * "An agent's accepts"), and nothing a rule binds lifts it: an agent that
+	 * may reconfigure a closed agent may still not open it.
+	 */
+	private void requireOwnerToOpen(AString owner, BooleanSupplier mayChangeRules, ACell before, ACell after) {
+		if (Admission.opens(before, after) && !mayChangeRules.getAsBoolean()) {
+			throw new AuthException(Admission.ONLY_OWNER_OPENS.formatted(owner));
+		}
+	}
+
+	/**
+	 * Whether {@code ctx} may change {@code owner}'s rules, asked when first
+	 * needed and once only: a change made inside a record's update may run
+	 * again, and the rule's gate should not.
+	 */
+	private BooleanSupplier mayChangeRules(RequestContext ctx, AString owner) {
+		AtomicReference<Boolean> known = new AtomicReference<>();
+		return () -> known.updateAndGet(was -> (was != null) ? was : engine.mayChangeRulesOf(ctx, owner));
+	}
+
+	/** What a change of a session's own settings needs of {@code ctx}: what changing the agent's config does, and its owner to open what was closed. */
+	private Agent.SettingsCheck settingsCheck(RequestContext ctx, AgentTarget target) {
+		BooleanSupplier mayChangeRules = mayChangeRules(ctx, target.ownerDID());
+		return (controller, before, after) -> {
+			requireController(ctx, target, controller, true);
+			requireOwnerToOpen(target.ownerDID(), mayChangeRules, before, after);
+		};
 	}
 
 	/**
@@ -508,14 +623,36 @@ public class AgentAdapter extends AAdapter {
 	 * @throws JobFailedException when the agent refused the message
 	 */
 	public Job deliverSession(ACell input, RequestContext ctx) {
+		return finishDelivery(admitToSession(input, ctx));
+	}
+
+	/**
+	 * A message committed to an agent's session, still to be flushed.
+	 *
+	 * @param job the chat Job, or null when the participant had taken the message already
+	 */
+	public record SessionAdmission(Job job, AString ownerDID, AString agentId) { }
+
+	/**
+	 * The first half of {@link #deliverSession}, for a caller that commits under
+	 * a lock of its own: the transaction alone. {@link #finishDelivery} follows
+	 * once the lock is released, since it waits for a flush ({@link Engine#flush}).
+	 *
+	 * @throws JobFailedException when the agent refused the message
+	 */
+	public SessionAdmission admitToSession(ACell input, RequestContext ctx) {
 		Delivery delivery = new Delivery(java.util.Objects.requireNonNull(ctx.getSessionDelivery()));
 		Job job = engine.jobs().callOperation("v/ops/agent/chat", input, ctx.withSessionDelivery(delivery));
 		if (!delivery.taken && !delivery.duplicate) throw new JobFailedException(job);
-		engine.flush();
 		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID, Abilities.AGENT_MESSAGE, false);
-		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null && hasWork(agent)) wakeAgent(target.ownerDID(), target.agentId(), true);
-		return delivery.taken ? job : null;
+		return new SessionAdmission(delivery.taken ? job : null, target.ownerDID(), target.agentId());
+	}
+
+	/** The second half of {@link #deliverSession}: flushes, then wakes the agent. Returns the chat Job, or null for a duplicate. */
+	public Job finishDelivery(SessionAdmission admission) {
+		engine.flush();
+		if (engine.getAgent(admission.ownerDID(), admission.agentId()) != null) wakeAgent(admission.ownerDID(), admission.agentId());
+		return admission.job();
 	}
 
 	/**
@@ -698,6 +835,7 @@ public class AgentAdapter extends AAdapter {
 		installAsset("agent/resume",      BASE + "resume.json");
 		installAsset("agent/update",      BASE + "update.json");
 		installAsset("agent/cancel-task",   BASE + "cancelTask.json");
+		installAsset("agent/cancel-turn",   BASE + "cancelTurn.json");
 		installAsset("agent/complete-task", BASE + "completeTask.json");
 		installAsset("agent/fail-task",     BASE + "failTask.json");
 		installAsset("agent/park-task",     BASE + "parkTask.json");
@@ -931,7 +1069,7 @@ public class AgentAdapter extends AAdapter {
 		requireNative(agent, "trigger");
 		boolean force = parseForce(input);
 		if (force && agent != null) recordTriggerWake(target, agent, ctx);
-		wakeAgent(target.ownerDID(), target.agentId(), force);
+		wakeAgent(target.ownerDID(), target.agentId());
 		agent = engine.getAgent(target.ownerDID(), target.agentId());
 		return identify(target, Maps.of(
 			Fields.STATUS, observableStatus(target.ownerDID(), target.agentId(), agent)));
@@ -964,6 +1102,7 @@ public class AgentAdapter extends AAdapter {
 				case "resume"  -> handleResume(job, input, ctx);
 				case "update"       -> handleUpdate(job, input, ctx);
 				case "cancelTask"   -> handleCancelTask(job, input, ctx);
+				case "cancelTurn"   -> handleCancelTurn(job, input, ctx);
 				case "deleteSession" -> handleDeleteSession(job, input, ctx);
 				case "renameSession" -> handleRenameSession(job, input, ctx);
 				case "updateSession" -> handleUpdateSession(job, input, ctx);
@@ -984,6 +1123,21 @@ public class AgentAdapter extends AAdapter {
 
 	// ========== Operation handlers ==========
 
+	/** Refusal of an id for a new agent; the id follows. */
+	public static final String BAD_NEW_ID = "A new agent's id may have only the letters a-z and A-Z, digits, '.', '-' and '_', "
+		+ "so that its DID is valid. Choose another id, not: ";
+
+	private static final java.util.regex.Pattern NEW_ID = java.util.regex.Pattern.compile("[A-Za-z0-9._-]+");
+
+	/**
+	 * Requires the id of an agent about to be made to be one that its DID can
+	 * carry as written (AGENT_LOOP.md, "Agent references"). Agents that already
+	 * have another id stay reachable by it, so only making one checks this.
+	 */
+	private static void requireNewId(AString agentId) {
+		if (!NEW_ID.matcher(agentId.toString()).matches()) throw new InvalidInputException(BAD_NEW_ID + agentId);
+	}
+
 	private void handleCreate(Job job, ACell input, RequestContext ctx) {
 		if (RT.getIn(input, Fields.OVERWRITE) != null) {
 			job.fail("agent:create no longer supports overwrite; delete the existing agent "
@@ -1000,6 +1154,7 @@ public class AgentAdapter extends AAdapter {
 				+ "; update it, or delete it with remove=true before creating it again");
 			return;
 		}
+		requireNewId(agentId);
 		AString controller = newController(ctx, input);
 
 		AMap<AString, ACell> supplied = RT.ensureMap(input);
@@ -1048,7 +1203,7 @@ public class AgentAdapter extends AAdapter {
 			}
 			config = config
 				.assoc(Fields.OPERATION, engine.config().getDefaultTransitionOp())
-				.assoc(K_LLM_OPERATION, engine.config().getDefaultLlmOperation())
+				.dissoc(K_LLM_OPERATION)
 				.dissoc(K_MODEL);
 		}
 
@@ -1129,8 +1284,10 @@ public class AgentAdapter extends AAdapter {
 		if (!config.containsKey(Fields.OPERATION)) {
 			config = config.assoc(Fields.OPERATION, engine.config().getDefaultTransitionOp());
 		}
-		// systemPrompt present implies an LLM agent — ensure llmOperation is set
-		if (config.containsKey(K_SYSTEM_PROMPT) && !config.containsKey(K_LLM_OPERATION)) {
+		// systemPrompt present implies an LLM agent — ensure llmOperation is set. One
+		// an agent makes is left without: it follows its maker's model (configIn).
+		if (config.containsKey(K_SYSTEM_PROMPT) && !config.containsKey(K_LLM_OPERATION)
+				&& !covia.grid.Principals.isAgentDID(controller)) {
 			config = config.assoc(K_LLM_OPERATION, engine.config().getDefaultLlmOperation());
 		}
 		config = storedCaps(config, true);
@@ -1308,7 +1465,26 @@ public class AgentAdapter extends AAdapter {
 		if (!report.denied().isEmpty()) {
 			out = out.conj(Strings.create("no access capability: " + refs(report.denied())));
 		}
+		AString shared = sharedSkillNamesWarning(ctx, config, sources);
+		if (shared != null) out = out.conj(shared);
 		return out;
+	}
+
+	/** Warning for skills the agent starts with that share a name (#806); each name follows, with its paths. */
+	static final String SHARED_SKILL_NAMES = "skill name shared, first one used: ";
+
+	/** {@link #SHARED_SKILL_NAMES} for the configured sources and those that pinned loads add, or null when no name is shared. */
+	private AString sharedSkillNamesWarning(RequestContext ctx, AMap<AString, ACell> config, Skills.SkillSources sources) {
+		try {
+			Skills.SkillSources all = Skills.effectiveSources(engine, ctx, sources, RT.ensureMap(config.get(Fields.LOADS)));
+			java.util.List<String> names = new java.util.ArrayList<>();
+			for (Skills.SharedName shared : Skills.sharedNames(engine, ctx, all)) {
+				names.add(shared.name() + " (" + refs(Vectors.create(shared.paths())) + ")");
+			}
+			return names.isEmpty() ? null : Strings.create(SHARED_SKILL_NAMES + String.join(", ", names));
+		} catch (RuntimeException e) {
+			return null; // malformed loads are refused by the config check, or flagged when the agent runs
+		}
 	}
 
 	/** Comma-separated refs for a one-line advisory. */
@@ -1397,6 +1573,37 @@ public class AgentAdapter extends AAdapter {
 			+ " addition to invoke authority. Until each resolves it is left out of the"
 			+ " agent's toolset; install it, fix the path, or grant metadata read access"
 			+ " and it becomes available on the next cycle — this is only a warning.");
+	}
+
+	/** How many makers a config's model is looked for through, so records that control each other end. */
+	private static final int MAX_MAKERS = 8;
+
+	/**
+	 * The config that applies in {@code session} of the agent {@code record}
+	 * holds ({@link Session#effectiveConfig}). An agent another agent controls
+	 * thinks with that agent's authority, so where neither it nor the session
+	 * names a model it runs on the controller's ({@link Models#passedOn}).
+	 *
+	 * @param record  an agent's record, on this venue
+	 * @param session the stored session, or null for none of its own settings
+	 */
+	public AMap<AString, ACell> configIn(AMap<AString, ACell> record, ACell session) {
+		AMap<AString, ACell> config = RT.ensureMap(RT.getIn(record, Agent.KEY_CONFIG));
+		if (!Models.namesRoute(Session.config(session))) config = withMakersModel(record, config, MAX_MAKERS);
+		return Session.effectiveConfig(config, session, engine.config().getDefaultLlmOperation());
+	}
+
+	/** {@code config}, {@code record}'s own, over the model settings its controller passes on when it names no route itself. */
+	private AMap<AString, ACell> withMakersModel(AMap<AString, ACell> record, AMap<AString, ACell> config, int makers) {
+		if (makers == 0 || Models.namesRoute(config)) return config;
+		Agent maker = engine.getAgent(RT.ensureString(RT.getIn(record, Agent.KEY_CONTROLLER)));
+		AMap<AString, ACell> makersRecord = (maker == null) ? null : maker.getRecord();
+		if (makersRecord == null) return config;
+		AMap<AString, ACell> passed = Models.passedOn(withMakersModel(makersRecord, maker.getConfig(), makers - 1));
+		if (passed.isEmpty() || config == null) return passed.isEmpty() ? config : passed;
+		// A setting cleared with null is one the agent does not name, so the controller's stands.
+		for (AString key : Models.MODEL_KEYS) if (config.get(key) == null) config = config.dissoc(key);
+		return Agent.mergeConfig(passed, config);
 	}
 
 	/**
@@ -1494,7 +1701,7 @@ public class AgentAdapter extends AAdapter {
 		// held at that moment is all there is to give back
 		failHeldWork(key, agent.terminate(), pendingError);
 		engine.agentEvents().status(ownerDID, agentId, Agent.TERMINATED, null);
-		stopActiveStep(key);
+		stopActiveStep(key, pendingError);
 		if (oldLoop != null && !oldLoop.isDone()) {
 			try {
 				awaitLoopExit(oldLoop, HALT_TIMEOUT_MS);
@@ -1666,6 +1873,8 @@ public class AgentAdapter extends AAdapter {
 			job.fail(e);
 			return;
 		}
+		// A fork holds its source's state, so one more open than a closed source is an opening of it
+		requireOwnerToOpen(sourceTarget.ownerDID(), mayChangeRules(ctx, sourceTarget.ownerDID()), Admission.policy(sourceConfig), Admission.policy(forkConfig));
 
 		ACell sourceState = sourceRecord.get(Agent.KEY_STATE);
 		AVector<ACell> sourceTimeline = null;
@@ -1681,6 +1890,7 @@ public class AgentAdapter extends AAdapter {
 				+ "; delete it with remove=true before forking into this name");
 			return;
 		}
+		requireNewId(agentId);
 
 		Agent target = targetUser.agents().createFork(agentId, forkConfig, sourceState, sourceTimeline,
 			newController(ctx, input));
@@ -1852,7 +2062,7 @@ public class AgentAdapter extends AAdapter {
 
 		// Each accepted request guarantees a processing attempt, so bypass the
 		// optional-work launch gate.
-		wakeAgent(target.ownerDID(), agentId, true);
+		wakeAgent(target.ownerDID(), agentId);
 	}
 
 	/**
@@ -1873,21 +2083,49 @@ public class AgentAdapter extends AAdapter {
 		if (agent != null) agent.removeTask(job.getID());
 	}
 
-	/** Cancelling a job ends everything this adapter is doing for it. */
+	/** Cancelling a job ends everything this adapter is doing for it, a turn that is answering it included. */
 	@Override
 	public void stop(Job job) {
 		Blob id = job.getID();
 		outputContexts.remove(id);
-		java.util.concurrent.atomic.AtomicBoolean cancelled = queryCancellations.remove(id);
-		if (cancelled != null) cancelled.set(true);
-		for (ConcurrentHashMap<Blob, ConcurrentHashMap<Blob, Job>> sessions : activeChats.values()) {
-			for (ConcurrentHashMap<Blob, Job> chats : sessions.values()) chats.remove(id, job);
-		}
+		AString error = RT.ensureString(job.getData().get(Fields.ERROR));
+		String reason = (error == null) ? null : error.toString();
+		Cancellation query = queryCancellations.remove(id);
+		if (query != null) query.cancel(reason);
+		activeChats.forEach((key, sessions) -> sessions.forEach((sid, chats) -> {
+			if (chats.remove(id, job)) withdrawChat(key, sid, id);
+		}));
+		// Shutdown cancels what it cannot keep; a cycle it interrupts is not one
+		// a caller stopped, and the restart settles it
+		if (!engine.isClosing()) activeSteps.forEach((key, step) -> {
+			if (step.ask != null && id.equals(step.ask)) stopTurn(key, step, reason);
+		});
 		try {
 			externalAgents().stop(job);
 		} finally {
 			super.stop(job);
 		}
+	}
+
+	/** Takes a cancelled chat's message out of its session's queue, when no cycle has taken it yet. */
+	private void withdrawChat(AgentKey key, Blob sid, Blob chatId) {
+		Agent agent = engine.getAgent(key.owner(), key.id());
+		if (agent != null && agent.session(sid).getRecord() != null) agent.session(sid).removePendingJob(chatId);
+	}
+
+	/** Stops one running turn, leaving its agent to carry on. Returns false when it had already finished. */
+	private boolean stopTurn(AgentKey key, ActiveStep step, String reason) {
+		if (!step.request(new CycleStop(reason, true))) return false;
+		Agent agent = engine.getAgent(key.owner(), key.id());
+		if (agent != null) agent.revokeClaim(step.claim);
+		endTurn(key, step, reason);
+		return true;
+	}
+
+	/** Ends the work of a turn whose claim is revoked, calls that outlasted their time limit included. */
+	private void endTurn(AgentKey key, ActiveStep step, String reason) {
+		step.endWork();
+		for (Job call : step.outlasting()) dropCall(key.owner(), key.id(), call, reason);
 	}
 
 	private void handleMessage(Job job, ACell input, RequestContext ctx) {
@@ -1969,7 +2207,7 @@ public class AgentAdapter extends AAdapter {
 				return;
 			}
 		}
-		wakeAgent(target.ownerDID(), agentId, true);
+		wakeAgent(target.ownerDID(), agentId);
 
 		job.setStatus(Status.STARTED);
 		job.completeWith(identify(target, Maps.of(
@@ -2075,10 +2313,15 @@ public class AgentAdapter extends AAdapter {
 		if (ctx.getSessionDelivery() != null) {
 			return; // deliverSession owns the durability barrier and wake outside Job dispatch.
 		}
+		if (job.isFinished()) {
+			// Cancelled before its message was queued: nothing else will take it out
+			withdrawChat(chatKey, sid, job.getID());
+			return;
+		}
 
 		// Each accepted chat guarantees a processing attempt, so bypass the
 		// optional-work launch gate.
-		wakeAgent(target.ownerDID(), agentId, true);
+		wakeAgent(target.ownerDID(), agentId);
 	}
 
 	/** The common VenueState root contains the agent and adapter-owned receipts.
@@ -2222,16 +2465,16 @@ public class AgentAdapter extends AAdapter {
 			Agent.KEY_PENDING, messages);
 		AMap<AString, ACell> transitionInput = Maps.of(
 			Fields.AGENT_ID, query.target().agentId(),
-			Agent.KEY_CONFIG, Session.effectiveConfig(RT.ensureMap(query.record().get(Agent.KEY_CONFIG)), session),
+			Agent.KEY_CONFIG, configIn(query.record(), session),
 			Agent.KEY_STATE, query.record().get(Agent.KEY_STATE),
 			Fields.MESSAGES, messages, Fields.SESSION, snapshot);
 
-		java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+		Cancellation cancelled = new Cancellation();
 		Blob jobId = job.getID();
 		queryCancellations.put(jobId, cancelled);
 		if (job.isFinished()) {
 			queryCancellations.remove(jobId, cancelled);
-			cancelled.set(true);
+			cancelled.cancel(null);
 		} else {
 			job.future().whenComplete((r, e) -> queryCancellations.remove(jobId, cancelled));
 		}
@@ -2290,11 +2533,13 @@ public class AgentAdapter extends AAdapter {
 		}
 
 		boolean force = parseForce(input);
-		if (force) recordTriggerWake(target, agent, ctx);
-		CompletableFuture<ACell> completion = wakeAgent(target.ownerDID(), agentId, force);
+		boolean woken = force && recordTriggerWake(target, agent, ctx);
+		CompletableFuture<ACell> completion = wakeAgent(target.ownerDID(), agentId);
 		if (completion == null) {
-			// force=true (the default) keeps the historical "must start" contract.
-			if (force) {
+			// force=true (the default) keeps the historical "must start" contract,
+			// met when a run took the wake and ended before this could join it.
+			boolean ran = woken && !agent.isStopped() && !agent.hasDueWake(engine.currentTimestamp().longValue());
+			if (force && !ran) {
 				AString transitionOp = resolveTransitionOp(target.ownerDID(), agentId);
 				if (transitionOp == null) {
 					job.fail("Cannot start agent '" + agentId
@@ -2305,7 +2550,7 @@ public class AgentAdapter extends AAdapter {
 				}
 				return;
 			}
-			// force=false: an idle agent with no work is not an error — return a snapshot.
+			// An idle agent is not an error: return a snapshot.
 			AMap<AString, ACell> snap = identify(target, Maps.of(
 				Fields.STATUS, observableStatus(target.ownerDID(), agentId, agent)));
 			job.completeWith((sid != null) ? snap.assoc(Fields.SESSION_ID, sid) : snap);
@@ -2523,7 +2768,7 @@ public class AgentAdapter extends AAdapter {
 		// the live transition does: in the harness's context, the controller's
 		// frame driving the agent's execution, as a cycle's is.
 		ContextInspectable.Inspection inspection = new ContextInspectable.Inspection(
-			Session.effectiveConfig(recordConfig, session), state, session, inboxOf(input),
+			configIn(record, session), state, session, inboxOf(input),
 			RT.ensureVector(RT.getIn(input, Fields.PENDING)),
 			RT.getIn(input, K_TASK));
 		return new Inspectable(inspectable, inspection, agentCtx);
@@ -3112,10 +3357,10 @@ public class AgentAdapter extends AAdapter {
 		if (externalAgents().isExternal(agent)) externalAgents().cancelAll(agent);
 
 		// The suspension revoked the running cycle's claim, so that cycle is
-		// stopped; end its step promptly too
-		stopActiveStep(target.key());
-		engine.agentEvents().status(target.ownerDID(), agentId, Agent.SUSPENDED,
-			Agent.suspensionDetail(stopped));
+		// stopped; end what it is doing too
+		AString detail = Agent.suspensionDetail(stopped);
+		stopActiveStep(target.key(), detail.toString());
+		engine.agentEvents().status(target.ownerDID(), agentId, Agent.SUSPENDED, detail);
 		noteSuspended(target.key(), agent);
 
 		job.setStatus(Status.STARTED);
@@ -3146,7 +3391,7 @@ public class AgentAdapter extends AAdapter {
 		// The waiting Jobs' suspension notes no longer hold. The run loop writes
 		// no other progress on its queued tasks and chats, so each is cleared.
 		for (Job waiting : waitingJobs(target.key(), agent)) waiting.progress(null, null);
-		if (autoWake) wakeAgent(target.ownerDID(), agentId, false);
+		if (autoWake) wakeAgent(target.ownerDID(), agentId);
 
 		job.setStatus(Status.STARTED);
 		job.completeWith(identify(target, Maps.of(Fields.STATUS, Agent.SLEEPING)));
@@ -3208,10 +3453,12 @@ public class AgentAdapter extends AAdapter {
 		AMap<AString, ACell> newConfig;
 		try {
 			boolean configuring = (changes != null) || (controller != null);
+			BooleanSupplier mayChangeRules = mayChangeRules(ctx, target.ownerDID());
 			AMap<AString, ACell> committed = agent.update(current -> requireController(ctx, target, current, configuring),
 				controller, (changes == null) ? null : current -> {
 					AMap<AString, ACell> composed = storedCaps(Agent.mergeConfig(current, changes), false);
 					validateComposedConfig(composed);
+					requireOwnerToOpen(target.ownerDID(), mayChangeRules, Admission.policy(current), Admission.policy(composed));
 					return composed;
 				}, newState);
 			newConfig = (changes == null) ? null : committed;
@@ -3285,6 +3532,83 @@ public class AgentAdapter extends AAdapter {
 			Fields.CANCELLED, CVMBool.TRUE)));
 	}
 
+	/**
+	 * agent:cancelTurn: stops the turn an agent is running in one session, or
+	 * with {@code toolCallId} one tool call of it (AGENT_LOOP.md §2.5.2). The
+	 * agent is not suspended, and goes on to its other sessions' work. The
+	 * request or chat the turn was answering is cancelled with the reason.
+	 * Answers whether there was anything to stop.
+	 */
+	private void handleCancelTurn(Job job, ACell input, RequestContext ctx) {
+		AgentTarget target = resolveAgentTarget(ctx, input, Fields.AGENT_ID,
+			Abilities.AGENT_WRITE, false);
+		ACell given = RT.getIn(input, Fields.SESSION_ID);
+		if (given == null) throw new InvalidInputException(REQUIRED_FIELD.formatted(Fields.SESSION_ID));
+		Blob sid = parseId(given);
+		if (sid == null) throw new InvalidInputException(INVALID_SESSION_ID + given);
+		AString toolCallId = optionalText(input, Fields.TOOL_CALL_ID);
+		AString reasonCell = optionalText(input, Fields.REASON);
+		String reason = (reasonCell == null) ? null : reasonCell.toString();
+
+		Agent agent = lookupAgent(job, target);
+		if (agent == null) return;
+		if (agent.session(sid).getRecord() == null) {
+			throw new NotFoundException(SESSION_NOT_FOUND + sid, sid.toHexString());
+		}
+		boolean cancelled;
+		if (externalAgents().isExternal(agent)) {
+			if (toolCallId != null) requireNative(agent, "cancelTurn with a toolCallId");
+			Blob turn = agent.session(sid).externalJob();
+			if (turn != null) engine.jobs().requireAccess(turn, ctx, null, Abilities.JOB_MANAGE);
+			cancelled = turn != null && engine.jobs().cancelJob(turn, reason) != null;
+		} else {
+			ActiveStep step = activeSteps.get(target.key());
+			if (step == null || step.sessionId == null || !sid.equals(step.sessionId)) {
+				cancelled = false;
+			} else {
+				if (step.ask != null) engine.jobs().requireAccess(step.ask, ctx, null, Abilities.JOB_MANAGE);
+				cancelled = (toolCallId != null) ? step.cancellation.cancelCall(toolCallId, reason)
+					: cancelTurn(target.key(), step, reason);
+			}
+		}
+		AMap<AString, ACell> result = Maps.of(Fields.SESSION_ID, sid, Fields.CANCELLED, CVMBool.create(cancelled));
+		if (toolCallId != null) result = result.assoc(Fields.TOOL_CALL_ID, toolCallId);
+		job.setStatus(Status.STARTED);
+		job.completeWith(identify(target, result));
+	}
+
+	/**
+	 * Stops a turn as {@link #stopTurn} does. A task it was working on leaves the
+	 * queue and its request is cancelled in the transaction that stops the turn,
+	 * so it is never presented again; a chat is settled as the turn is
+	 * ({@link #settleStoppedCycle}).
+	 */
+	private boolean cancelTurn(AgentKey key, ActiveStep step, String reason) {
+		if (!step.request(new CycleStop(reason, true))) return false;
+		Job request = (step.taskId == null) ? null : engine.jobs().getJob(step.taskId);
+		List<Runnable> after = engine.getVenueState().transact(draft -> {
+			List<Runnable> work = new ArrayList<>();
+			Agent current = agentIn(draft, key.owner(), key.id());
+			if (current == null) return work;
+			current.revokeClaim(step.claim);
+			if (step.taskId != null && current.takeTask(step.taskId) != null) {
+				settle(draft, request, work, recorded -> recorded.cancelIn(draft, reason), live -> live.cancel(reason));
+			}
+			return work;
+		});
+		if (step.taskId != null) outputContexts.remove(step.taskId);
+		after.forEach(Runnable::run);
+		endTurn(key, step, reason);
+		return true;
+	}
+
+	/** An optional text field of an operation's input, or null when it is not given. */
+	private static AString optionalText(ACell input, AString field) {
+		ACell given = RT.getIn(input, field);
+		if (given != null && !(given instanceof AString)) throw new InvalidInputException(NOT_TEXT.formatted(field));
+		return (AString) given;
+	}
+
 	/** Adapter config key: set {@code {"adapters": {"agent": {"sessionDelete":
 	 *  false}}}} in venue config to disable {@code agent:deleteSession}. */
 	private static final AString CONFIG_SESSION_DELETE = Strings.intern("sessionDelete");
@@ -3329,7 +3653,7 @@ public class AgentAdapter extends AAdapter {
 		requireNative(agent, "deleteSession");
 
 		Blob sid = parseId(given);
-		if (sid == null) { job.fail("Invalid sessionId format: " + given); return; }
+		if (sid == null) { job.fail(INVALID_SESSION_ID + given); return; }
 
 		if (agent.session(sid).getRecord() == null) {
 			job.fail(SESSION_NOT_FOUND + sid);
@@ -3395,7 +3719,7 @@ public class AgentAdapter extends AAdapter {
 
 		ACell stored = agent.sessions().get(sid);
 		if (stored == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
-		AMap<AString, ACell> projected = Session.effectiveConfig(agent.getConfig(),
+		AMap<AString, ACell> projected = configIn(agent.getRecord(),
 			RT.ensureMap(stored).assoc(Fields.CONFIG, change.applyTo(Session.config(stored))));
 		try {
 			if (projected != null) validateComposedConfig(projected);
@@ -3404,8 +3728,7 @@ public class AgentAdapter extends AAdapter {
 			return;
 		}
 
-		AMap<AString, ACell> settings = agent.updateSessionSettings(sid,
-			controller -> requireController(ctx, target, controller, true), change);
+		AMap<AString, ACell> settings = agent.updateSessionSettings(sid, settingsCheck(ctx, target), change);
 		if (settings == null) { job.fail(SESSION_NOT_FOUND + sid); return; }
 
 		AMap<AString, ACell> result = Maps.of(Fields.SESSION_ID, sid, Fields.CONFIG, settings);
@@ -3475,6 +3798,7 @@ public class AgentAdapter extends AAdapter {
 			job.fail(COMPACT_KEEP_INVALID.formatted("keep", configValueType(keepGiven)));
 			return;
 		}
+		java.util.Set<AString> keepLoads = keepLoads(RT.getIn(input, K_KEEP_LOADS));
 
 		Agent agent = lookupAgent(job, target);
 		if (agent == null) return;
@@ -3498,7 +3822,7 @@ public class AgentAdapter extends AAdapter {
 			if (frames.isEmpty()) return frames;
 			AMap<AString, ACell> root = RT.ensureMap(frames.get(0));
 			GoalTreeContext.Compaction compaction = GoalTreeContext.compact(
-				root, summary.toString(), provenance, keep);
+				root, summary.toString(), provenance, keep, keepLoads);
 			done.set(compaction);
 			total.set(GoalTreeContext.countTurns(compaction.frame()));
 			return compaction.applied() ? frames.assoc(0, compaction.frame()) : frames;
@@ -3515,13 +3839,34 @@ public class AgentAdapter extends AAdapter {
 		GoalTreeContext.Compaction compaction = done.get();
 		long replaced = (compaction != null) ? compaction.replaced() : 0;
 		long kept = (compaction != null) ? compaction.kept() : 0;
-		job.setStatus(Status.STARTED);
-		job.completeWith(identify(target, Maps.of(
+		AMap<AString, ACell> result = Maps.of(
 			Fields.SESSION_ID, sid,
 			Strings.intern("compacted"), CVMBool.create(replaced > 0),
 			Strings.intern("archivedTurns"), CVMLong.create(replaced),
 			K_KEPT_EXCHANGES, CVMLong.create(kept),
-			K_TURN_COUNT, CVMLong.create(total.get()))));
+			K_TURN_COUNT, CVMLong.create(total.get()));
+		if (keepLoads != null) {
+			result = result.assoc(K_DROPPED_LOADS, (compaction != null) ? compaction.dropped() : Vectors.empty());
+		}
+		job.setStatus(Status.STARTED);
+		job.completeWith(identify(target, result));
+	}
+
+	/** The load keys a compaction's {@code keepLoads} names, or null when it was not given and every load stays. */
+	private static java.util.Set<AString> keepLoads(ACell given) {
+		if (given == null) return null;
+		if (!(given instanceof AVector<?> keys)) {
+			throw new InvalidInputException(COMPACT_KEEP_LOADS_INVALID.formatted(configValueType(given)));
+		}
+		java.util.Set<AString> keep = new java.util.HashSet<>();
+		for (ACell key : keys) {
+			if (!(key instanceof AString loadKey)) {
+				throw new InvalidInputException(COMPACT_KEEP_LOADS_INVALID.formatted(
+					"an array holding a " + configValueType(key)));
+			}
+			keep.add(loadKey);
+		}
+		return keep;
 	}
 
 	/** Explicit owner-side provider-prefix rebuild for one idle session. The
@@ -4087,6 +4432,18 @@ public class AgentAdapter extends AAdapter {
 
 	@Override public boolean supportsMultiTurn() { return true; }
 
+	/**
+	 * A message to an agent's job is a message to the agent, admitted by
+	 * {@code job/message} on the job, so it asks the rules on talking to that
+	 * agent, in the job's session when it has one ({@link Engine#requireRules}).
+	 */
+	@Override public void requireMayMessage(Job job, RequestContext ctx) {
+		AString address = RT.ensureString(job.getData().get(Fields.ADDRESS));
+		if (address == null) return;
+		Blob sid = Ids.stored(job.getData().get(Fields.SESSION_ID));
+		engine.requireRules(ctx, (sid == null) ? address : Engine.sessionResource(address, sid), Abilities.AGENT_MESSAGE, null);
+	}
+
 	@Override public void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
 		if (!externalAgents().owns(job)) { super.handleMessage(job, messageRecord); return; }
 		Job child = externalAgents().child(job);
@@ -4264,8 +4621,9 @@ public class AgentAdapter extends AAdapter {
 	 * What the loop runs for is already on the lattice, written before this
 	 * call: a message, a task, or a trigger's wake ({@link Agent#wake}).
 	 * Returns the live loop's completion
-	 * future, or null if the agent doesn't exist / has no work and wake
-	 * isn't forced.
+	 * future, or null if the agent doesn't exist or has no work. A caller may
+	 * come late, when the running loop has already taken what it wrote, and
+	 * then there is nothing to run for.
 	 *
 	 * <p>All run-loop concurrency flows through this single entry point.
 	 * Launch is serialised by {@link ConcurrentHashMap#compute} on
@@ -4286,11 +4644,8 @@ public class AgentAdapter extends AAdapter {
 	 *
 	 * @param ownerDID the DID whose namespace the agent lives in — the identity
 	 *              the run loop executes as
-	 * @param force if true, skips the {@code hasWork} gate — used where work
-	 *              has just been written, and by {@code agent:trigger} unless
-	 *              it passes {@code force: false}, as scheduler wake fires do
 	 */
-	public CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId, boolean force) {
+	public CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId) {
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return null;
 		if (externalAgents().isExternal(agent)) return null;
@@ -4309,8 +4664,8 @@ public class AgentAdapter extends AAdapter {
 		// marker (normally cleared by startup) and must not lock the agent forever.
 		if (agent.isStopped()) return null;
 
-		// Gate: only start if there's work (or forced).
-		if (!force && !hasWork(agent)) return null;
+		// Gate: only start if there's work.
+		if (!hasWork(agent)) return null;
 
 		AString transitionOp = resolveTransitionOp(ownerDID, agentId);
 		if (transitionOp == null) return null;
@@ -4364,12 +4719,18 @@ public class AgentAdapter extends AAdapter {
 		return mine;
 	}
 
+	/** @deprecated a wake only runs an agent that has work: call {@link #wakeAgent(AString, AString)} */
+	@Deprecated(forRemoval = true)
+	public final CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId, boolean force) {
+		return wakeAgent(ownerDID, agentId);
+	}
+
 	/** Venue-mediated delivery to an already authorized local session. */
 	public boolean deliverSessionMessage(AString ownerDID, AString agentId, Blob sessionId,
 			AString caller, Blob jobId, ACell message) {
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId, caller, jobId, message)) return false;
 		engine.flush();
-		wakeAgent(ownerDID, agentId, true);
+		wakeAgent(ownerDID, agentId);
 		return true;
 	}
 
@@ -4386,7 +4747,7 @@ public class AgentAdapter extends AAdapter {
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId,
 				from.getAuthorityDID(), null, message, from.getRoute(), null)) return false;
 		engine.flush();
-		wakeAgent(ownerDID, agentId, true);
+		wakeAgent(ownerDID, agentId);
 		return true;
 	}
 
@@ -4496,9 +4857,11 @@ public class AgentAdapter extends AAdapter {
 	 * @param job the call's recorded job: the call itself or its mirror
 	 * @param taskId the task whose cycle made the call, or null
 	 * @param call the model's call, {@code {toolCallId?, toolName?}}, or null
+	 * @param claim the claim of the cycle that made the call, whose stop ends
+	 *        the call too while that cycle runs, or null
 	 */
 	public void trackCall(AString ownerDID, AString agentId, Blob sessionId, Blob taskId, Job job,
-			AMap<AString, ACell> call) {
+			AMap<AString, ACell> call, ACell claim) {
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return;
 		AMap<AString, ACell> entry = Maps.of(Fields.SESSION_ID, sessionId);
@@ -4509,6 +4872,17 @@ public class AgentAdapter extends AAdapter {
 		}
 		agent.addPending(job.getID(), entry);
 		deliverWhenFinished(ownerDID, agentId, job);
+		ActiveStep step = activeSteps.get(new AgentKey(ownerDID, agentId));
+		if (step != null && claim != null && step.claim.equals(claim) && !step.outlasts(job)) {
+			dropCall(ownerDID, agentId, job, step.cancellation.reason());
+		}
+	}
+
+	/** Ends a tracked call whose turn was stopped: its outcome is delivered to nobody. */
+	private void dropCall(AString ownerDID, AString agentId, Job job, String reason) {
+		Agent agent = engine.getAgent(ownerDID, agentId);
+		if (agent != null) agent.removePending(job.getID());
+		job.cancel(reason);
 	}
 
 	/** Whether a pending entry is a tracked call ({@link #trackCall}), whose outcome is delivered as a new input. */
@@ -4527,7 +4901,7 @@ public class AgentAdapter extends AAdapter {
 			try {
 				if (deliverCallOutcome(ownerDID, agentId, job.getID(), job.getData())) {
 					engine.flush();
-					wakeAgent(ownerDID, agentId, true);
+					wakeAgent(ownerDID, agentId);
 				}
 			} catch (RuntimeException | Error e) {
 				log.error("Outcome of job {} not delivered to agent {}", job.getID(), agentId, e);
@@ -4614,11 +4988,6 @@ public class AgentAdapter extends AAdapter {
 			: outcome.assoc(Fields.ERROR, record.get(Fields.ERROR));
 	}
 
-	/** Overload: non-forced wake (used by message delivery / resume auto-wake). */
-	CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId) {
-		return wakeAgent(ownerDID, agentId, false);
-	}
-
 	/** Work is a session message waiting, a task with something to run on
 	 *  ({@link Agent#isTaskReady}), or the agent's own wake fallen due
 	 *  ({@link Agent#wake}); a parked task is not work. */
@@ -4635,13 +5004,15 @@ public class AgentAdapter extends AAdapter {
 	 * trigger the agent cannot run records none: one during shutdown, one to an
 	 * agent without a transition operation, or one to a stopped agent
 	 * ({@link Agent#wake}).
+	 *
+	 * @return whether the wake was recorded, or joined one already pending
 	 */
-	private void recordTriggerWake(AgentTarget target, Agent agent, RequestContext ctx) {
+	private boolean recordTriggerWake(AgentTarget target, Agent agent, RequestContext ctx) {
 		AString ownerDID = target.ownerDID();
 		AString agentId = target.agentId();
-		if (engine.isClosing() || resolveTransitionOp(ownerDID, agentId) == null) return;
-		if (isOwnLiveLoop(ownerDID, agentId, ctx.getAuthorityDID())) return;
-		agent.wake();
+		if (engine.isClosing() || resolveTransitionOp(ownerDID, agentId) == null) return false;
+		if (isOwnLiveLoop(ownerDID, agentId, ctx.getAuthorityDID())) return false;
+		return agent.wake();
 	}
 
 	/**
@@ -4656,7 +5027,7 @@ public class AgentAdapter extends AAdapter {
 			if (agent == null || !agent.hasDueWake(engine.currentTimestamp().longValue())) {
 				return CompletableFuture.completedFuture(result);
 			}
-			CompletableFuture<ACell> next = wakeAgent(ownerDID, agentId, false);
+			CompletableFuture<ACell> next = wakeAgent(ownerDID, agentId);
 			return (next == null) ? CompletableFuture.completedFuture(result)
 				: untilWakeTaken(ownerDID, agentId, next);
 		});
@@ -4704,7 +5075,7 @@ public class AgentAdapter extends AAdapter {
 		ACell lastResult = null;
 		int iteration = 0;
 		Index<Blob, ACell> allTaskResults = Index.none();
-		boolean firstIteration = true;
+		ActiveStep step = null;
 		// Stuck-task detection (#215): the oldest task is re-presented every
 		// cycle until it resolves, so the same task id recurring for the whole
 		// iteration budget means the agent burned every cycle without progress.
@@ -4753,13 +5124,11 @@ public class AgentAdapter extends AAdapter {
 				// next boot restores their Jobs and wakes the agent (recoverJob).
 				if (engine.isClosing()) break;
 
-				// On subsequent iterations, exit cleanly if no work remains.
+				// Exit cleanly if no work remains, on the first iteration too: the
+				// run before this one may have taken it as this one launched.
 				// The finally block performs a post-exit re-check that closes
 				// the exit/wake race without a lock.
-				if (!firstIteration && !hasWork(agent)) {
-					break;
-				}
-				firstIteration = false;
+				if (!hasWork(agent)) break;
 
 				// Re-resolve the transition op every cycle: config is read at
 				// transition time, and the record under this agentId may have
@@ -4831,14 +5200,22 @@ public class AgentAdapter extends AAdapter {
 				AVector<ACell> inputTurns = cycleInputTurns(filteredInbox, pickedTaskInput,
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					(pickedTask != null) ? Task.nextInputSource(pickedTask.getValue()) : null, startTs);
+				step = new ActiveStep(claim, pickedSession,
+					(pickedTask != null) ? pickedTask.getKey() : null,
+					(pickedTask != null) ? pickedTask.getKey()
+						: filteredInbox.isEmpty() ? null : Session.chatJob(filteredInbox.get(filteredInbox.count() - 1)));
+				activeSteps.put(key, step);
 				Agent.CycleStart started = agent.beginCycle(
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					(pickedTask != null) ? pickedTask.getValue() : null,
 					(pickedSessionRecord != null) ? pickedSession : null,
-					claim, inputTurns, filteredInbox.count());
+					claim, inputTurns, filteredInbox);
 				// Stopped, the top of the loop exits. Moved, what was picked changed
 				// since and nothing was taken, so pick again.
-				if (started == Agent.CycleStart.STOPPED || started == Agent.CycleStart.MOVED) continue;
+				if (started == Agent.CycleStart.STOPPED || started == Agent.CycleStart.MOVED) {
+					activeSteps.remove(key, step);
+					continue;
+				}
 				if (started != Agent.CycleStart.SESSION) {
 					// The task's session went before the cycle could claim it:
 					// the task runs without one, and took none of its messages.
@@ -4893,7 +5270,7 @@ public class AgentAdapter extends AAdapter {
 				}
 				// The config the cycle runs under: the agent's, with the picked
 				// session's own settings, such as its model, in their place.
-				AMap<AString, ACell> cycleConfig = Session.effectiveConfig(agent.getConfig(), pickedSessionRecord);
+				AMap<AString, ACell> cycleConfig = configIn(agent.getRecord(), pickedSessionRecord);
 				if (cycleConfig != null) {
 					transitionInput = transitionInput.assoc(Agent.KEY_CONFIG, cycleConfig);
 				}
@@ -4910,26 +5287,27 @@ public class AgentAdapter extends AAdapter {
 				// agent:chat that wakes this same agent) is naturally visible
 				// to the next iteration via hasWork(). However the step ends, the
 				// merge settles the cycle by its claim: a stop that revoked it
-				// settles the cycle as stopped. A stop also ends the step
-				// promptly where it can (ActiveStep#stop), but nothing here
+				// settles the cycle as stopped. A stop also ends what the step
+				// is doing where it can (ActiveStep#endWork), but nothing here
 				// depends on that.
-				java.util.concurrent.atomic.AtomicBoolean cancellation =
-					new java.util.concurrent.atomic.AtomicBoolean(false);
 				// The live tap (#394): announce the cycle with what it was given
 				// and hand the transition the handle it emits through.
 				AgentEvents.Cycle cycle = run.beginCycle(pickedSession,
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					cycleStartData(transitionOp, filteredInbox, formattedTasks, resolvedPending));
-				CompletableFuture<ACell> transitionFuture =
-					engine.jobs().invokeInternal(transitionOp, transitionInput,
-						cycleCtx.withCancellation(cancellation).withCycle(cycle));
-				ActiveStep step = new ActiveStep(cancellation, transitionFuture);
-				activeSteps.put(key, step);
-				// A stop revokes the claim, then stops the registered step. One
-				// that came before this registration found no step, so the step
-				// stops itself here: either the stop sees the step or this sees
-				// the revoked claim.
-				if (!agent.holdsClaim(claim)) step.stop();
+				// A stop that came as the cycle began finds nothing to end yet, so
+				// the transition does not start; one that comes later ends it.
+				CompletableFuture<ACell> transitionFuture = step.isStopping()
+					? CompletableFuture.failedFuture(new java.util.concurrent.CancellationException())
+					: engine.jobs().invokeInternal(transitionOp, transitionInput,
+						cycleCtx.withCancellation(step.cancellation).withCycle(cycle));
+				step.runs(transitionFuture);
+				if (step.isStopping()) step.endWork();
+				else if (!agent.holdsClaim(claim)) {
+					// Its agent was stopped just now, and has yet to ask the step to stop
+					step.cancellation.cancel(null);
+					transitionFuture.cancel(true);
+				}
 
 				ACell transitionResult;
 				boolean cannotContinue = false;
@@ -4945,9 +5323,12 @@ public class AgentAdapter extends AAdapter {
 					Throwable reason = (carried != null && carried.getCause() != null) ? carried.getCause() : cause;
 					cannotContinue = agentCannotContinue(reason, Session.config(pickedSessionRecord));
 					transitionResult = failedTransition(reason, carried);
-				} finally {
-					activeSteps.remove(key, step);
 				}
+				// The stop the cycle is settled by. A cycle stopped as it began held
+				// no claim for the stop to revoke, so it is revoked here.
+				CycleStop stop = step.finish();
+				activeSteps.remove(key, step);
+				if (stop != null) agent.revokeClaim(claim);
 
 				// Engine shutdown is a process boundary, not a transition result.
 				// JobManager may settle/cancel the internal transition while close()
@@ -4960,7 +5341,7 @@ public class AgentAdapter extends AAdapter {
 				IterResult merged = mergeAndPostProcess(
 					agent, agentId, ownerDID, transitionOp, framesOwned, transitionResult, currentState, pickedTask,
 					pickedTaskInput, formattedTasks, pickedSession, filteredInbox, resolvedPending,
-					startTs, allTaskResults, cannotContinue, claim, cycle);
+					startTs, allTaskResults, cannotContinue, claim, stop, cycle);
 				// A stopped cycle merged nothing: the top of the loop exits, or
 				// carries on with the work of an agent resumed since
 				if (merged != null) {
@@ -5003,10 +5384,13 @@ public class AgentAdapter extends AAdapter {
 			}
 			String failure = describeFailure(e);
 			suspendOnError(ownerDID, agentId, failure);
-			holdForResume(ownerDID, agentId, failure);
+			holdForResume(ownerDID, agentId, failure, null, null);
 			run.end(Agent.SUSPENDED);
 			completion.completeExceptionally(e);
 		} finally {
+			// Only this loop's own: once its completion is published another loop may
+			// be running the agent, whose cycle a stop must still find
+			if (step != null) activeSteps.remove(key, step);
 			// Release the launcher slot, then re-check for wakes that may
 			// have arrived while this loop was exiting. remove(key, value)
 			// only clears the slot if it still holds OUR completion — a
@@ -5018,7 +5402,7 @@ public class AgentAdapter extends AAdapter {
 				Agent agent = engine.getAgent(ownerDID, agentId);
 				if (agent != null && Agent.SLEEPING.equals(agent.getStatus())
 						&& hasWork(agent)) {
-					wakeAgent(ownerDID, agentId, false);
+					wakeAgent(ownerDID, agentId);
 				}
 			}
 		}
@@ -5029,7 +5413,8 @@ public class AgentAdapter extends AAdapter {
 	 * post-transition bookkeeping: timeline entry, history turns, deferred
 	 * task-completion envelopes, in-flight chat completion. The merge
 	 * transaction first checks the cycle's {@code claim}: a cycle whose claim
-	 * was revoked is stopped, and only its timeline entry is recorded
+	 * was revoked is stopped, and only its timeline entry and what had arrived
+	 * of its reply are recorded
 	 * (AGENT_LOOP.md §2.5.1).
 	 *
 	 * @return what the merge settled, or null for a stopped cycle
@@ -5042,7 +5427,7 @@ public class AgentAdapter extends AAdapter {
 			ACell pickedTaskInput, AVector<ACell> formattedTasks,
 			Blob pickedSession, AVector<ACell> filteredInbox, ACell pending,
 			long startTs, Index<Blob, ACell> allTaskResults, boolean cannotContinue,
-			ACell claim, AgentEvents.Cycle tap) {
+			ACell claim, CycleStop stop, AgentEvents.Cycle tap) {
 		final AgentKey key = new AgentKey(callerDID, agentId);
 		long endTs = engine.currentTimestamp().longValue();
 		ACell newState = RT.getIn(transitionResult, Agent.KEY_STATE);
@@ -5157,20 +5542,23 @@ public class AgentAdapter extends AAdapter {
 		// task the cycle resolved, which leaves the agent with its request's
 		// local outputPath written and its request job settled. A restart finds
 		// the cycle wholly done or not done at all. All of it only while the
-		// cycle's claim is current: a stopped cycle records its entry and
-		// changes nothing it took.
+		// cycle's claim is current: a stopped cycle records its entry and what
+		// had arrived of its reply, and changes nothing it took.
 		record Merge(AMap<AString, ACell> record, Handback handback, boolean stopped, boolean parked) {}
 		Map<Blob, WriteContext> writeContexts = new java.util.HashMap<>();
 		AMap<AString, ACell> cycleEntry = timelineEntry;
 		AVector<ACell> cycleTurns = turnsToAppend;
 		// Where a task that parks goes in the queue: to the back, as it is now
 		long parkedAt = (pickedTask != null && leanError == null) ? engine.jobs().nextSequence() : 0L;
+		var notifications = engine.getAdapter(covia.adapter.notify.NotificationAdapter.ADAPTER)
+			instanceof covia.adapter.notify.NotificationAdapter adapter ? adapter.finishCycle(tap) : null;
 		Merge merge = engine.getVenueState().transact(draft -> {
 			Handback run = new Handback(callerDID, agentId, writeContexts);
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
 			if (!current.holdsClaim(claim)) {
 				AMap<AString, ACell> record = (current.getRecord() == null) ? null : current.recordStoppedCycle(
-					cycleEntry.assoc(Fields.RESULT, Strings.create(TRANSITION_CANCELLED)).assoc(Fields.CANCELLED, CVMBool.TRUE));
+					cycleEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
+					pickedSession, tap.unfinishedReply());
 				return new Merge(record, run, true, false);
 			}
 			boolean parked = false;
@@ -5185,17 +5573,14 @@ public class AgentAdapter extends AAdapter {
 				(results == null) ? cycleEntry : cycleEntry.assoc(Fields.TASK_RESULTS, results),
 				pickedSession, cycleTurns, cycleTokens);
 			run.settleAll(draft, current);
+			if (leanError == null && notifications != null) notifications.accept(draft);
 			return new Merge(record, run, false, parked);
 		});
 		AMap<AString, ACell> merged = merge.record();
 		if (merge.stopped()) {
-			// The stop announced itself; the waiting Jobs of a suspended agent
-			// carry the suspension, and its work waits for the resume
 			AString detail = Agent.suspensionDetail(merged);
-			if (detail == null) detail = Strings.create(TRANSITION_CANCELLED);
-			if (Agent.SUSPENDED.equals(Agent.status(merged))) {
-				holdForResume(callerDID, agentId, detail.toString());
-			}
+			if (detail == null) detail = stoppedDetail(stop);
+			settleStoppedCycle(key, pickedSession, merged, stop, detail.toString());
 			tap.end(Maps.of(Fields.ERROR, detail, Fields.CANCELLED, CVMBool.TRUE));
 			return null;
 		}
@@ -5298,9 +5683,8 @@ public class AgentAdapter extends AAdapter {
 				RT.ensureMap(RT.getIn(transitionResult, Fields.INFO)), cycleTokens);
 		}
 
-		// An agent that cannot continue — its model setup is wrong, its
-		// provider unreachable, or the venue failed unexpectedly — would fail
-		// every unit of work the same way, so it is suspended rather than left
+		// An agent that cannot continue — its model setup is wrong, or the
+		// venue failed unexpectedly — would fail every unit of work the same way, so it is suspended rather than left
 		// to fail them one by one (#88). It keeps its queue: the lattice is
 		// suspended first, so a caller released below sees it, and the work
 		// waits for the cause to be fixed and the agent resumed. The run loop
@@ -5309,7 +5693,8 @@ public class AgentAdapter extends AAdapter {
 			AString errStr = Strings.create(leanError.toString());
 			agent.suspend(errStr);
 			engine.agentEvents().status(callerDID, agentId, Agent.SUSPENDED, errStr);
-			holdForResume(callerDID, agentId, errStr.toString());
+			holdForResume(callerDID, agentId, errStr.toString(), RT.ensureString(RT.getIn(transitionResult, Fields.ERROR_CODE)),
+				RT.ensureMap(RT.getIn(transitionResult, Fields.INFO)));
 		}
 
 		ACell lastResult = Maps.of(
@@ -5320,6 +5705,34 @@ public class AgentAdapter extends AAdapter {
 			Fields.TASK_RESULTS, allTaskResults);
 
 		return new IterResult(lastResult, allTaskResults);
+	}
+
+	/** What a stopped cycle's timeline entry says: the reason it was stopped for, when one was given. */
+	private static AString stoppedDetail(CycleStop stop) {
+		return Strings.create((stop == null || stop.reason() == null) ? TRANSITION_CANCELLED : stop.reason());
+	}
+
+	/**
+	 * Settles what a stopped cycle took and cannot give back, once its entry is
+	 * recorded: the one place a turn that was stopped ends for its session and
+	 * its callers. A task it resolved is handed back. A chat it was answering is
+	 * cancelled when the turn alone was stopped, and fails with {@code detail}
+	 * when its agent was, whether or not that agent has been resumed since: its
+	 * message is in the conversation and is never presented again. A deleted
+	 * agent's work was given back by its deletion.
+	 */
+	private void settleStoppedCycle(AgentKey key, Blob sid, AMap<AString, ACell> record, CycleStop stop, String detail) {
+		if (record == null || Agent.TERMINATED.equals(Agent.status(record))) return;
+		if (stop != null && stop.turnOnly()) {
+			ConcurrentHashMap<Blob, Job> waiters = (sid == null) ? null : sessionChats(key, sid);
+			if (waiters != null) for (Job chat : removeTakenChats(waiters).values()) chat.cancel(stop.reason());
+		}
+		if (Agent.SUSPENDED.equals(Agent.status(record))) {
+			holdForResume(key.owner(), key.id(), detail, null, null);
+		} else {
+			handBackResolved(key.owner(), key.id());
+			failTakenChats(key, sid, detail, null, null, null);
+		}
 	}
 
 	/**
@@ -5363,17 +5776,18 @@ public class AgentAdapter extends AAdapter {
 	 * Holds a suspended agent's work for its resume: queued tasks and chats
 	 * stay, and each waiting Job says the agent is suspended. Only what the
 	 * stopped cycle took and cannot give back is settled: a chat whose message
-	 * is already in its conversation fails with {@code error}, and a task the
+	 * is already in its conversation fails with {@code error} (and its
+	 * {@code code} and {@code info}, when it has them), and a task the
 	 * stopped cycle resolved is handed back, as its merge would have done.
 	 */
-	private void holdForResume(AString ownerDID, AString agentId, String error) {
+	private void holdForResume(AString ownerDID, AString agentId, String error, AString code, AMap<AString, ACell> info) {
 		AgentKey key = new AgentKey(ownerDID, agentId);
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return;
 		handBackResolved(ownerDID, agentId);
 		ConcurrentHashMap<Blob, ConcurrentHashMap<Blob, Job>> agentChats = activeChats.get(key);
 		if (agentChats != null) {
-			for (Blob sid : agentChats.keySet()) failTakenChats(key, sid, error, null, null, null);
+			for (Blob sid : agentChats.keySet()) failTakenChats(key, sid, error, code, info, null);
 		}
 		noteSuspended(key, agent);
 	}
@@ -5873,7 +6287,7 @@ public class AgentAdapter extends AAdapter {
 		}
 		for (AgentKey key : keys) {
 			if (!did.equals(key.owner())) continue;
-			stopActiveStep(key);
+			stopActiveStep(key, Users.ACCOUNT_DELETED);
 			failAllPendingForAgent(did, key.id(), Users.ACCOUNT_DELETED);
 			engine.agentEvents().status(did, key.id(), Agent.TERMINATED, null);
 		}
@@ -5960,7 +6374,7 @@ public class AgentAdapter extends AAdapter {
 					Agent agent = engine.getAgent(did, agentId);
 					if (agent == null || externalAgents().isExternal(agent)) continue;
 					if (isRunning(new AgentKey(did, agentId)) || !hasWork(agent)) continue;
-					wakeAgent(did, agentId, true);
+					wakeAgent(did, agentId);
 					woken++;
 				} catch (RuntimeException failure) {
 					reportAgentFailure(WAKING_AGENT, did, agentId, failure);
@@ -6066,7 +6480,7 @@ public class AgentAdapter extends AAdapter {
 				reconcileAgentAfterRestart(did, b.user(), agent);
 				if (wake && hasWork(agent)) {
 					log.info("Waking agent {} — durable work found on boot", agentId);
-					wakeAgent(did, agentId, true);
+					wakeAgent(did, agentId);
 					woken++;
 				}
 			} catch (RuntimeException failure) {
@@ -6194,10 +6608,10 @@ public class AgentAdapter extends AAdapter {
 		}
 	}
 
-	/** Ends the agent's running step promptly, if it has one ({@link ActiveStep#stop}). */
-	private void stopActiveStep(AgentKey key) {
+	/** Ends what a stopped agent's cycle is doing, if it is running one ({@link ActiveStep#endWork}). */
+	private void stopActiveStep(AgentKey key, String reason) {
 		ActiveStep step = activeSteps.get(key);
-		if (step != null) step.stop();
+		if (step != null && step.request(new CycleStop(reason, false))) step.endWork();
 	}
 
 	/**
@@ -6658,10 +7072,9 @@ public class AgentAdapter extends AAdapter {
 		if (problem != null) throw new InvalidInputException(problem);
 		// The config the session would run with is validated as agent:updateSession validates it.
 		Agent agent = engine.getAgent(target.ownerDID(), target.agentId());
-		if (agent != null) validateComposedConfig(Session.effectiveConfig(agent.getConfig(),
+		if (agent != null) validateComposedConfig(configIn(agent.getRecord(),
 			Maps.of(Fields.CONFIG, settings)));
-		return new Agent.Mint(loads, RT.ensureMap(settings),
-			controller -> requireController(ctx, target, controller, true));
+		return new Agent.Mint(loads, RT.ensureMap(settings), settingsCheck(ctx, target));
 	}
 
 	/**

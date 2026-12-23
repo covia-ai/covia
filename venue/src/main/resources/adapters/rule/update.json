@@ -1,0 +1,31 @@
+{
+	"name": "Rule Update",
+	"description": "Changes a rule in your namespace: its resource, ability, caveats or description. What is left out stays as it is, and nb replaces the caveats whole. Uses already running meet the changed rule at their next action. Needs rule/manage on x/rule/<name>, and to satisfy the rule on your rules, which starts as you alone acting directly. Updating a rule every account starts with makes it your own from what it was: list a principal in its callers to hand the act over. Its with and can cannot change.",
+	"dateCreated": "2026-12-23T00:00:00Z",
+	"operation": {
+		"adapter": "rule:update",
+		"readOnly": false,
+		"input": {
+			"type": "object",
+			"properties": {
+				"name": { "type": "string", "description": "The rule's name" },
+				"with": { "type": "string", "description": "The resource the rule is on" },
+				"can": { "type": "string", "description": "The ability the rule covers" },
+				"nb": { "type": "object", "description": "What a use must satisfy: a gate, with args as its settings, a url, or both" },
+				"description": { "type": "string", "description": "What the rule is for" }
+			},
+			"required": ["name"]
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"name": { "type": "string" },
+				"with": { "type": "string" },
+				"can": { "type": "string" },
+				"nb": { "type": "object" },
+				"description": { "type": "string" },
+				"created": { "type": "integer" }
+			}
+		}
+	}
+}

@@ -614,10 +614,11 @@ public class Scheduler {
 	 * </ul>
 	 * So an event is never consumed without its Job, nor a Job recorded for an
 	 * event left due. The Job's live handle is then published; its adapter
-	 * starts later, off the lock ({@link #fire}). If the Job cannot be prepared
-	 * or recorded (unresolvable op, capability denied, account deleted), the
-	 * event is still claimed, and the error travels with the claim for the
-	 * caller to see. An event whose scheduling agent no longer exists is
+	 * starts later, off the lock ({@link #fire}). An event that cannot run
+	 * (unresolvable op, caller refused) is still claimed: tracked, it gets a
+	 * Job that fails with the reason when started; untracked, or when its
+	 * account is deleted, it gets none, and the error travels with the claim for
+	 * the caller to see. An event whose scheduling agent no longer exists is
 	 * removed, recurring or not, and fails the same way: nothing fires as a
 	 * deleted agent.
 	 */
@@ -630,32 +631,42 @@ public class Scheduler {
 		JobManager.Prepared prepared = null;
 		RuntimeException error = null;
 		boolean tracked = isTracked(rec);
+		AString op = RT.ensureString(rec.get(K_OP));
+		Blob id = Schedule.idOf(key);
 		try {
 			engine.getVenueState().users().requireNotDeleted(accountOf(rec));
+		} catch (RuntimeException e) {
+			error = e;
+		}
+		if (error == null) try {
 			// The fire is a request of its own, started by the scheduler for the event's
 			// caller: how the event was scheduled is not part of its route
 			RequestContext fire = fireContext(rec).via(SCHEDULER, fireRecord(key, rec), fireText(rec));
-			prepared = tracked ? engine.jobs().prepareTracked(RT.ensureString(rec.get(K_OP)), rec.get(K_INPUT), fire)
-				: engine.jobs().prepareUntracked(RT.ensureString(rec.get(K_OP)), rec.get(K_INPUT), fire);
+			prepared = tracked ? engine.jobs().prepareTracked(op, rec.get(K_INPUT), fire, id)
+				: engine.jobs().prepareUntracked(op, rec.get(K_INPUT), fire, id);
 		} catch (RuntimeException e) {
 			error = e;
+			if (tracked && !(e instanceof ShuttingDownException)) {
+				prepared = engine.jobs().prepareRefused(op, listedInput(rec), accountOf(rec),
+					RT.ensureString(rec.get(K_CALLER)), id, e);
+			}
 		}
 		JobManager.Prepared job = prepared;
 		Entry entry = new Entry(key, rec);
 		RuntimeException refused;
 		try {
 			refused = engine.getVenueState().transact(draft -> {
-				Blob id = null;
+				Blob jobId = null;
 				RuntimeException failure = null;
 				if (job != null) {
 					try {
-						id = job.record(draft);
+						jobId = job.record(draft);
 					} catch (RuntimeException e) {
 						// A deleted account is refused before the Job is written: the claim commits without it
 						failure = e;
 					}
 				}
-				draft.schedule().recordFire(entry, now, advance, tracked ? id : null);
+				draft.schedule().recordFire(entry, now, advance, tracked ? jobId : null);
 				return failure;
 			});
 		} catch (RuntimeException | Error e) {

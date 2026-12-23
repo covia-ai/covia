@@ -125,6 +125,19 @@ agent's operation; the agent's `modelOptions`, `maxTokens`, `temperature`,
 cycles, queries, summaries and `agent:context` use the session's model, and
 the agent's other sessions keep the agent's.
 
+An agent that another agent controls, as one it created is, thinks with that
+agent's authority and keys ([UCAN.md](./UCAN.md)). When neither its config nor
+the session names an `llmOperation`, `url` or `apiKey`, it runs on its
+controller's model: the same seven settings, read from the controller's config
+at each cycle, with any the agent names itself (a `model`, say) in their place.
+So it follows the controller when that agent's model changes. One that names a
+model is put on its controller's by clearing it: `agent:update` with
+`llmOperation: null`. Nothing is written
+into its own config. A controller whose `apiKey` is written out rather than a
+reference passes nothing on, and one that names no `llmOperation` has nothing
+to; the venue's default then applies. The controller's caps must cover its key's
+use and the provider's address, as for any model call made with its authority.
+
 ## 4. Paths
 
 ### 4.1 The catalog: `v/models/<provider>/<id-path>`
@@ -391,11 +404,6 @@ provider-plus-id calls and model overrides select the same defaults as presets.
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
 owns HTTP, request serialization and response message conversion.
 
-A model call is sent to its provider once, whichever provider it is. Any failure,
-a 429, a 5xx, a timeout or a dropped connection, fails the call: a request that
-failed after it was sent may have run the model and been billed, so whether to
-send it again is the caller's decision.
-
 | Option | Meaning | Current standard Claude defaults |
 |--------|---------|---------------------------------|
 | `nativeSystemMessages` | Keep late instructions as system messages after the incoming user/tool-result turn; false selects the portable text fallback | `true` |
@@ -423,6 +431,54 @@ operation that wraps another passes the failure on by failing with the exception
 it received (`ModelDeclinedException`), whose code and info its own job then
 records. In an agent's session the declined content is not sent again
 ([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
+
+Every call is streamed from its provider, and its result is the whole reply,
+as if it had not been. With `stream: true` the operation publishes the reply as
+its Job's `progress` while it is written, a few times a second at most:
+`{message, data: {received, content?}}`, where `received` counts the bytes of
+response so far and grows with anything the provider sends, keep-alives
+included, and `content` is the text so far. Reasoning and tool calls are never
+in it. An endpoint that answers with an ordinary JSON document is read as such.
+A provider that refuses a request only because it asks for a stream (HTTP 400
+naming the parameter `stream`, as OpenAI answers for some models until an
+organisation is verified) has run nothing, so it is asked once more without
+one; such a reply shows no progress until it is complete.
+A reply is whole only when the provider says it is finished: a stream that ends
+before that, or holds an error, fails the call, and nothing of it is returned.
+
+The operation sets no limit on how long a reply may take. Its caller decides:
+cancelling the call closes the connection to the provider, before it has begun
+to answer or after. A call that is over, however it ended, leaves no
+connection open. An agent gives up once the model has been silent for its
+`llmTimeoutMs` ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+
+Apart from that, a call is sent to its provider once, whichever provider it is. One that fails
+is not sent again, since the provider may have run it and charged for it: the
+caller decides whether to retry. A call the provider did not answer, or
+answered with an error, fails with a code that says what became of it:
+
+| `errorCode` | What happened |
+|---|---|
+| `model:not-sent` | No connection was made (an unknown host, a refused connection, a failed TLS handshake, no connection in time), so the provider received nothing and sending it again is safe |
+| `model:no-response` | The connection was made, and it broke or the time ran out before the answer was complete. The provider may have run the request and charged for it |
+| `model:provider-error` | The provider answered with an HTTP error, or reported one part-way through its reply |
+
+`info` holds `provider` and `model`, and for `model:provider-error` whatever of
+these the answer gave:
+
+| `info` | Value |
+|---|---|
+| `httpStatus` | The HTTP status; absent for an error part-way through a reply |
+| `providerCode` | The error's own `code`, a string or a number, else its `type` |
+| `providerMetadata` | The error's `metadata`, when it is an object |
+| `retryAfter` | The seconds the answer's `Retry-After` asks the caller to wait |
+
+The message is complete without them ([ERRORS.md](ERRORS.md#messages)). An agent
+task, chat, query or summary that made the call fails with the same code and
+`info`. One whose agent stops waiting first (`llmTimeoutMs`) fails with
+`model:no-response`, its `info` holding only the `model`. Any other failure,
+such as a complete answer that cannot be read or that holds no answer, has no
+code.
 
 These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
 unknown models retain the portable system-message path and provider thinking
@@ -470,7 +526,9 @@ including blocks with an empty thinking string and a nonempty signature.
 `thinkingPrefixMismatch` applies only with adaptive thinking. Explicit
 `providerOptions.thinking` modes such as Sonnet 5.5's `between_tools` and
 Haiku 5.5's `disabled` pass through without adding binding controls or their
-beta header (#563). If thinking is unspecified, `drop`/`error` selects adaptive
+beta header (#563). Sonnet 5.6 takes only `adaptive` and answers any other type,
+`temperature` and `top_p` with a 400; its effort defaults to `medium`, where
+Sonnet 5.5's is `high`. If thinking is unspecified, `drop`/`error` selects adaptive
 thinking and applies the requested binding policy.
 An explicit native `providerOptions.thinking.block_binding.prefix_mismatch_behavior`
 is preserved; the generic option fills it only when absent. Existing agent
@@ -521,7 +579,7 @@ through `providerOptions` are also rejected because receiving a successful
 response without preserving its compaction block would lose continuation state.
 Existing context-budget handling and text tool-change notices remain available.
 
-Two gaps in LangChain4j 1.23.0 affect how a response is read:
+Some gaps in LangChain4j 1.23.0 affect how a response is read:
 
 1. Its Anthropic mapper reads stop reason `refusal` as `OTHER` and exposes
    neither the provider's stop reason nor its `stop_details`, so Covia reads
@@ -534,6 +592,56 @@ Two gaps in LangChain4j 1.23.0 affect how a response is read:
    as the provider failing. An error such a response holds reaches Covia only
    in the exception's own text, which is never passed on, so the failure does
    not say what the provider said.
+3. Its Anthropic and Ollama mappers read a response's content without checking
+   that it has any, so a successful one that holds only an error arrives as a
+   `NullPointerException`. Covia reads that too as a response that holds no
+   answer.
+4. Its streaming models for Ollama, and the listener its JDK transport hands
+   every model, can close a connection only once the response has begun, and
+   say nothing of one that ends early. Covia's transport
+   (`ModelHttpClientBuilder`) runs them all on that client's own publisher,
+   which does both.
+5. Its OpenAI-format model always sends `stream_options`, which Mistral's API
+   does not define. Covia leaves it out of requests to Mistral.
+6. That model reads a message's `content` only as a string, so Mistral's list
+   fails it; it drops the members of a tool call it doesn't know, Gemini's
+   `extra_content` among them; and it sends no empty `reasoning_content`, which
+   DeepSeek needs. Its own Mistral client reads the list but has no custom
+   request fields, so `providerOptions`, `reasoning_effort` included, could not
+   reach the provider. Covia changes the request and response bodies of these
+   three providers instead (§5.4).
+
+### 5.4 One provider's own rules, and what it wants back
+
+What holds for one provider and not for the others lives in that provider's
+class (a `ChatProvider`): its endpoint, how its model is built, where system
+messages go, parameters it needs, and what it wants back with its replies. The
+code that runs a call asks that class wherever providers differ. Two things stay
+outside it: Ollama's address, which a venue configures, and the reading of stop
+reasons, which follows the type of response LangChain4j returns.
+
+A reply holds the answer, which is for Covia, and sometimes something the
+provider wants handed back on later calls so that its model can go on from
+there: its reasoning, or a signature. Covia keeps that as it came, in the stored
+message's `providerState` ([AGENT_CONTEXT.md §1.1](AGENT_CONTEXT.md)), without
+reading it. It goes back only to the provider and model that gave it, is never
+part of the answer or of a reply's progress, and is not written to the log. A
+conversation that changes model leaves the earlier model's state behind.
+
+| Provider | What it gives | What goes back |
+|---|---|---|
+| `anthropic` | Thinking blocks, signed or redacted | The blocks (§5.3 says which shapes) |
+| `deepseek` | `reasoning_content`, text | The text. When the request offers tools and thinking is on, every other assistant message carries an empty one, since DeepSeek answers 400 to a message without it |
+| `gemini` | `extra_content` on a reply's first tool call, holding a signature | The same on the same call. A call without one, which another model or the venue made, carries `skip_thought_signature_validator`, the value Google documents for it; Gemini 1 and 2 have no signatures and get neither |
+| `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
+
+`openrouter` gives reasoning in several forms, and none is kept yet. `openai`
+gives none in this format, and neither does an endpoint a caller's `url` names
+under it: Covia can't tell what is there. An endpoint that speaks one of the
+forms above is called through that provider's operation, with its `url`.
+
+The rules for DeepSeek, Gemini and Mistral follow their documentation and have
+been tested against local servers that answer as it describes.
 
 ## 6. Discovery
 

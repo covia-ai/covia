@@ -68,7 +68,9 @@ final class AgentSocket implements SocketListener {
 	void close() {
 		client.close();
 		tried.complete(null);
-		wake();
+		List<CompletableFuture<Void>> readers;
+		synchronized (this) { readers = takeWaiting(); }
+		wake(readers);
 	}
 
 	/** Completes when the first connection has opened or failed, or it was closed. */
@@ -92,6 +94,7 @@ final class AgentSocket implements SocketListener {
 	@Override public CompletionStage<?> message(SocketConnection connection, String text) {
 		long time = adapter.now();
 		long id;
+		List<CompletableFuture<Void>> readers;
 		synchronized (this) {
 			// Rising across a restart too, so a reader's place still holds
 			id = last = Math.max(last + 1, time);
@@ -102,8 +105,10 @@ final class AgentSocket implements SocketListener {
 				keptChars -= oldest.text().length();
 				dropped = oldest.id();
 			}
+			// With the message, so that a reader who has it already is not woken for it when waiting for the next
+			readers = takeWaiting();
 		}
-		wake();
+		wake(readers);
 		if (client.state() == SocketClient.State.CLOSED) return null;
 		CompletionStage<?> handled;
 		try {
@@ -125,12 +130,15 @@ final class AgentSocket implements SocketListener {
 		error = FaultException.within(HANDLING, FaultException.ADAPTER.formatted(WebSocketAdapter.NAME), cause).getMessage();
 	}
 
-	private void wake() {
-		List<CompletableFuture<Void>> readers;
-		synchronized (this) {
-			readers = List.copyOf(waiting);
-			waiting.clear();
-		}
+	/** Caller holds this. */
+	private List<CompletableFuture<Void>> takeWaiting() {
+		List<CompletableFuture<Void>> readers = List.copyOf(waiting);
+		waiting.clear();
+		return readers;
+	}
+
+	/** Caller does not hold this: what a reader does next runs here. */
+	private static void wake(List<CompletableFuture<Void>> readers) {
 		for (CompletableFuture<Void> reader : readers) reader.complete(null);
 	}
 

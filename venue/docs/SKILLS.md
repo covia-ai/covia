@@ -70,7 +70,7 @@ Everything above the facet is standard asset metadata, unchanged:
 
 | Field | Role |
 |-------|------|
-| `name` | Standard asset field. In a directory source the **key is canonical** and an inner `name` is ignored for identity. |
+| `name` | Standard asset field. In a directory source the **key is canonical**: the index shows it, a load by name looks it up, and an inner `name` is ignored for identity. |
 | `description` | Standard asset field, required for skills: one line for the index — what the skill does and when to load it. Never the documentation. |
 | `content` | The standard content descriptor (`contentType`, `fileName`, `inline`, `ref`, `sha256`) describing where the body lives — exactly as for any other asset. Existing `dlfs` pointers remain a compatibility alias for `ref`. |
 
@@ -200,7 +200,7 @@ A skill is an asset, and indexing one needs only `crud/read` over its path. An `
 
 **Assets and directories are never mixed at one level.** `v/skills` holds skillsets; `v/skills/root` holds the skills an agent starts with. This is what lets a level be walked without guessing what its entries are.
 
-Resolution order is **skills before skillsets**, each in declaration order. Name collisions are first-wins, so an explicitly named skill always beats a same-named member of a skillset.
+Resolution order is **skills before skillsets**, each in declaration order. Name collisions are first-wins, so an explicitly named skill always beats a same-named member of a skillset. Two skills with one name are allowed, and whoever sets the agent up is warned (**Diagnostics** below).
 
 A non-empty declaration of either kind activates both halves of the feature: the initial index snapshot (§4.3) and the `skill_load` tool (§5). A malformed declaration (not a vector, non-string entry) throws at transition time — a configuration error to fix, not to mask.
 
@@ -215,6 +215,7 @@ A non-empty declaration of either kind activates both halves of the feature: the
   skillset missing: w/imaginary
   skillset empty: w/skills
   no access capability: did:some-other-user/s/FOO
+  skill name shared, first one used: research (w/skills/research, v/skills/work/research)
   ```
 
   Each line states a fact and nothing more. No guidance: that would cost context on every create for a reader that mostly does not need it. What these words mean, and what to do about them, lives in the **`agents`** skill — the one an agent creating an agent already has loaded — with `skills` there for a deeper dive into discovery and authoring, and `capabilities` for what an access capability is. The vocabulary is the link.
@@ -224,6 +225,10 @@ A non-empty declaration of either kind activates both halves of the feature: the
   `skillset empty` is not a fault. `w/skills` ships in every standard template precisely so an agent has somewhere to author personal skills, and it is empty until one does — so the caller's own `w/skills` reads as empty rather than missing even when it does not exist yet. Any other absent path is missing.
 
   The denial check is the creator's own access. An ordinary user is null-scope and unrestricted over their own namespace, so it fires for a capability-scoped creator; a clean result is never a guarantee that the agent — which runs under its own `config.caps` — will be able to read it.
+
+  `skill name shared` lists each name that different skills have, with their paths in resolution order. It is not a fault: a user's own `w/skills/<name>` taking the place of a venue skill is a normal way to customise one. Loading by name uses the first path. It covers the configured sources and those that `config.loads` adds, as they are at that moment: a skill written later, or revealed by a skill the agent loads later, is not reported. The same content at two addresses is one skill, and is not listed.
+
+`agent:update` and `agent:updateSession` give the same warnings for the config they leave.
 
 ### 4.2 Hierarchical skill contribution
 
@@ -297,7 +302,7 @@ A `name` that matches nothing fails with a message naming the skills that ARE av
 
    Only what is new is listed. A full refreshed index left the reader to notice how it differed from the `[Skills]` block, and a live agent observably did not: it reported "no new skills" while listing the revealed ones. It also repeated every discoverable skill on each contributing load.
 5. By default, appends the body as a loaded-skill system event and the skill's `skill.context` as one `loaded_context` result under the same key. The next inference in the same tool loop therefore sees both without regenerating either. With `volatile: true`, the persistent declaration is instead watched before each inference: its first value, and only later changed values, append through the same observation lifecycle as other volatile loads.
-6. Returns a compact, purely structural acknowledgement. The body and contributed data occur only in the appended events, not again in this result, and there is no prose: the unload key is `path`, `volatile: true` marks a watched load, and `existing` names the path identical content was already loaded under (the load is then a no-op). `tools`, `revealed`, `skillIndex` and `unresolved` appear only when present:
+6. Returns a compact, purely structural acknowledgement. The body and contributed data occur only in the appended events, not again in this result, the unload key is `path`, and `volatile: true` marks a watched load. `existing` says that nothing was appended, because the model has the skill as it now reads (§5.3): it names the path the skill is loaded under, and `message` says so in words. `tools`, `revealed`, `skillIndex` and `unresolved` appear only when present:
 
 ```json
 {
@@ -317,6 +322,7 @@ Key = the skill's canonical path (what the index shows). Value:
 
 ```json
 {"skill": true, "budget": 2000, "ts": 1789000000000, "label": "pdf-processing", "appended": true,
+ "contentId": "0x…",
  "tools": ["v/ops/file/read", "v/ops/schema/validate"],
  "skills": ["v/skills/pdf-specialists"], "skillsets": []}
 ```
@@ -325,12 +331,13 @@ Key = the skill's canonical path (what the index shows). Value:
 - The **tool paths and child skill-source refs are snapshotted** onto the entry, including empty vectors and the skill's own path as a tool when it is an operation. Editing the body, context or these lists does not affect the active context until an explicit reload or compaction; reload appends the new material, while compaction rebuilds initial context under the canonical rules linked above.
 - A `volatile: true` entry omits `appended`: its body and bundled context are re-resolved and compared as one canonical provider-visible value. Equality adds no prompt bytes; a change appends the new exact messages while retaining earlier versions as history. Tools and child-source refs remain the load-time snapshots above. The durable observation shape and compaction rules are defined once in [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.1 and §5.5.
 - Because the entry is a plain loads-map entry, everything in the scope chain applies unchanged: explicit ownership, advisory budget accounting, and explicit unloading of agent-managed entries.
-- **Skills dedup by content identity, not path.** A skill's identity is its resolved metadata's value hash — the asset identity Convex already computes and memoises on every cell. Identity is compared when an explicit load/reload resolves the candidate. Loading the same skill from a second address (a directory ref vs the asset hash, mirrored directories) is a no-op naming the existing entry; reloading under the same path appends the newer body and updates its budget.
+- **Skills dedup by content identity, not path.** A skill's identity is its resolved metadata's value hash — the asset identity Convex already computes and memoises on every cell. Identity is compared when an explicit load/reload resolves the candidate. A skill loaded already, whichever address names it now (a directory ref, the asset hash, a mirrored directory, a full DID path), keeps the key it was first loaded under.
+- **The model is sent a skill once.** Loading a skill again appends nothing while the model has it as it now reads, whether an earlier load appended it or the frame's initial context holds it: the agent's config or the session declares it, a parent goal loaded it, or compaction put it back. `contentId` on the entry, or for a pinned entry in the rendered context, records the version given, its metadata and text together. A `budget` given then is recorded on an agent-managed entry. When the skill has changed since, in its text, its tools or sources, or only in the content it refers to, the load appends it again as it now reads and brings its tools. A watched skill stays watched, and a load whose `volatile` starts or stops the watch takes effect.
 - **The agent runtimes carry no skill-specific tool state.** Tool contribution remains the generic rule *"a loads entry may declare `tools`, `skills` and `skillsets`"*: a definition and route append when its load first appears, and retract when that load is removed. A plain session load — a note pinned at mint with `{text, tools, skillsets}` — widens a session's palette and discovery exactly as a loaded skill does. Skills are the first producer of such entries; future additions (memory packs, op bundles) ride the same mechanism. The runtimes' only skill surface is the `skill_load` handler, which delegates resolution to the skills subsystem.
 
 ### 5.4 Unloading
 
-`context_unload {path: "w/skills/pdf-processing"}` — the existing tool, using the exact key shown in the loaded-skill header. Removing an agent-loaded entry retracts tool bindings introduced by that load and its contributed discovery sources from the next inference. Its earlier body and context remain honest stale history until explicit compaction/reset; the unload result is the newer state event. Already-loaded children remain independent. A pinned skill has no unload key and is rejected. There is deliberately no `skill_unload`: one unload idiom, no near-duplicate tools to confuse a model.
+`context_unload {path: "w/skills/pdf-processing"}` — the existing tool, using the exact key shown in the loaded-skill header. Removing an agent-loaded entry retracts tool bindings introduced by that load and its contributed discovery sources from the next inference. Its earlier body and context remain honest stale history until explicit compaction/reset; the unload result is the newer state event. Already-loaded children remain independent. A pinned skill has no unload key and is rejected. An owner compacting a session can drop skills too, with `keepLoads` ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §5.6). There is deliberately no `skill_unload`: one unload idiom, no near-duplicate tools to confuse a model.
 
 ---
 
@@ -358,7 +365,7 @@ A skill that fails to resolve appends a visible ownership-specific label with `u
 | Tool offered when | any skill source declared (automatic) | any skill source declared (automatic), or bare `"skill_load"` in `config.tools` (registry opt-in) |
 | Unload scope | session, agent-managed entries only | frame, agent-managed entries only — removing an inherited copy leaves the parent's copy untouched |
 
-A subgoal therefore starts with its parent's loaded skills and may load/unload its own without affecting the parent — the same lexical-scoping semantics as every other load. The durable loads shape and ownership rules are defined only in [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.1 and §7.
+A subgoal therefore starts with its parent's loaded skills, as they read when it starts, in its own initial context, and may load/unload its own without affecting the parent — the same lexical-scoping semantics as every other load. The durable loads shape and ownership rules are defined only in [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.1 and §7.
 
 ---
 

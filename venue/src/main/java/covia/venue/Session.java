@@ -270,12 +270,14 @@ public final class Session extends ALatticeComponent<ACell>
 	 *
 	 * @param agentConfig the agent's config (may be null)
 	 * @param session the stored session (may be null)
+	 * @param defaultLlmOperation the venue's, for an agent whose config names none
 	 * @return the config for the session, or {@code agentConfig} when the session carries no settings
 	 */
-	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session) {
+	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session,
+			AString defaultLlmOperation) {
 		AMap<AString, ACell> own = config(session);
 		if (own == null) return agentConfig;
-		return Agent.mergeConfig(Models.inheritedBy(agentConfig, own), own);
+		return Agent.mergeConfig(Models.inheritedBy(agentConfig, own, defaultLlmOperation), own);
 	}
 
 	/**
@@ -566,6 +568,22 @@ public final class Session extends ALatticeComponent<ACell>
 			if (turns != null && !turns.isEmpty()) session = appendTurnsToRoot(session, turns);
 			if (tokens != null) session = bumpMetaTokens(session, tokens);
 			return session.dissoc(K_IN_CYCLE);
+		});
+	}
+
+	/**
+	 * Keeps what had arrived of a reply its turn was stopped in, unless the turn
+	 * had already kept it. A session deleted meanwhile stays deleted.
+	 */
+	void keepInterrupted(AString content, CVMLong ts) {
+		if (getRecord() == null || content.toString().isBlank()) return;
+		update(session -> {
+			AVector<ACell> frames = frames(session);
+			AVector<ACell> turns = frames.isEmpty() ? Vectors.empty()
+				: GoalTreeContext.activeConversation(RT.ensureMap(frames.get(0)));
+			ACell last = turns.isEmpty() ? null : turns.get(turns.count() - 1);
+			if (RT.getIn(last, Fields.INTERRUPTED) != null && content.equals(RT.getIn(last, Fields.CONTENT))) return session;
+			return appendTurnsToRoot(session, Vectors.of(GoalTreeContext.interruptedTurn(content, ts)));
 		});
 	}
 

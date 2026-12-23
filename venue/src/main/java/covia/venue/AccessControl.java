@@ -38,7 +38,11 @@ public class AccessControl {
 	 * @param account the account the job's record is kept in
 	 */
 	public boolean canAccessJob(RequestContext ctx, AString account, AMap<AString, ACell> jobData, AString ability) {
-		return hasJobAuthority(ctx, account, jobData, ability) || followsItsAsk(ctx, account, jobData, ability);
+		if (hasJobAuthority(ctx, account, jobData, ability)) return true;
+		if (!followsItsAsk(ctx, account, jobData, ability)) return false;
+		// No grant covers a token's own ask, so the rules on the job are asked here
+		return jobData.get(Fields.ID) instanceof Blob id
+			&& engine.ruleDenial(ctx, JobManager.resource(account, id), ability, null) == null;
 	}
 
 	/**

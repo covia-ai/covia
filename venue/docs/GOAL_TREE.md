@@ -269,7 +269,7 @@ Loads are lexically scoped to frames. Children inherit parent loads. On pop, the
 // Root loads methodology
 context_load({path: "w/notes/methodology", budget: 200})
 
-// Child frame inherits it -- no action needed
+// Child frame inherits it, read again as the child starts -- no action needed
 // Visible in child's loaded data section
 ```
 

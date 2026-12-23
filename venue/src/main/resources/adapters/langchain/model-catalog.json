@@ -31,6 +31,7 @@
 			},
 			"models": [
 				{"id": "claude-sonnet-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["balanced"]},
+				{"id": "claude-sonnet-5-6", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}},
 				{"id": "claude-opus-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["quality"]},
 				{"id": "claude-fable-5-2", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["long-running"]},
 				{"id": "claude-fable-5-1", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["previous"]},

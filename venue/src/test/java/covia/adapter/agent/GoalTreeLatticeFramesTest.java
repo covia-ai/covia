@@ -176,7 +176,7 @@ public class GoalTreeLatticeFramesTest {
 			(ACell) Maps.of(Strings.create("message"), Strings.create("hello lattice")));
 		ACell claim = Strings.create("test-claim");
 		assertEquals(Agent.CycleStart.SESSION, agent("inv-agent").beginCycle(null, null, sid, claim,
-			covia.adapter.AgentAdapter.cycleInputTurns(messages, null, null, null, 1), 0));
+			covia.adapter.AgentAdapter.cycleInputTurns(messages, null, null, null, 1), null));
 
 		GoalTreeAdapter adapter = (GoalTreeAdapter) engine.getAdapter("goaltree");
 		RequestContext ctx = RequestContext.of(ALICE_DID).withSessionId(sid);
@@ -294,7 +294,7 @@ public class GoalTreeLatticeFramesTest {
 			gate.release();
 			assertThrows(Exception.class, () -> chatJob.awaitResult(15000),
 				"chat must fail when the transition fails");
-			assertEquals(Agent.SUSPENDED, runEnd.await(), "transition failure suspends the agent");
+			assertEquals(Agent.SUSPENDED, runEnd.await(), "a model setup that fails suspends the agent");
 		}
 		assertEquals(Agent.SUSPENDED, ag.getStatus());
 		AVector<ACell> pendingAfter = ag.session(sid).pending();

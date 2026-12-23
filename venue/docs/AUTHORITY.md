@@ -18,7 +18,8 @@ called it.
   and tool calls run in the frame that started them.
 - Every authority check (`Engine.authorityCovers`, `holdsAuthorityOf`) reads
   `authority` alone. `caller` grants and refuses nothing, and `origin` decides
-  only whether a user is present in person
+  only whether a user is present in person, together with the request's
+  route, which says whether anyone else acted in it on the way
   ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In person").
 - A configured Python function whose settings ask is told its frame's
   `authority` and `caller`, so one offered through a callable can keep each
@@ -140,6 +141,10 @@ same bound holds for `"anyone"` and for every gate, checked before the gate
 runs, since what a gate admits on is its own. The venue's public principal has
 no caps, so nothing narrows what `"anyone"` admits it to.
 
+An `accepts` of `"owner"` admits nobody and is also a rule: only the owner in
+person talks to that agent, whatever else would let a request in
+([RULES.md](RULES.md#an-agents-accepts)).
+
 ## State within one interaction
 
 State that lives only within one interaction, such as a live dictation, belongs
@@ -162,7 +167,9 @@ A record of work is kept in its caller's account, a job in that account's
 beside its caller: the account is the caller's, and the caller's DID names it,
 as an agent's `<ownerDID>:g:<id>` does, so a reader can find the record. This
 is COG-8's `caller`; a record names no `owner`, and none names the request's
-`origin`: the audit log does, where
+`origin`. A job within a callable's call also names each call it came through
+and who made it, as `calledThrough` ([CALLABLES.md](CALLABLES.md#who-called)),
+since its caller is the issuer. The audit log names the `origin`, where
 it is not the `authority`, and so does the route an agent's turn or an
 approval request keeps, whose first record is where the request started
 ([Provenance](#provenance)).
@@ -373,7 +380,11 @@ chose it:
 Its controller is the acting principal of the request that created it, so an
 agent made by another agent runs within that agent, never its owner's whole
 authority, and only a request holding its controller's whole authority makes
-one through a token or within a callable's call.
+one through a token or within a callable's call. A request that names
+another principal as the controller must hold that principal's whole
+authority; when it names an agent it is not itself, it must also be allowed
+to change the account's rules, since an agent passes every rule that lists
+its controller ([RULES.md](RULES.md#rules-an-account-starts-with)).
 
 ## Cases
 

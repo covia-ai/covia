@@ -61,6 +61,12 @@ user's agent therefore requires a matching capability, whichever form names it;
 metadata cannot redirect or authorise the access. Results keep the local
 `agentId` for compatibility and include the canonical `address`.
 
+`agent:create`, `agent:from-skills` and `agent:fork` refuse a new id that has
+anything but the letters `a-z` and `A-Z`, digits, `.`, `-` and `_`: with any
+other character the agent's DID is invalid or reads back as another id, and the
+agent could never be granted anything. An agent that already has such an id
+stays reachable by it; fork it to a valid id to have one that can be granted to.
+
 ---
 
 ## 2. Data Structure
@@ -349,8 +355,8 @@ new agent status or event type.
 - **Revoked** by every change that sets SUSPENDED or TERMINATED or removes the
   record, in that same transaction: `agent:suspend`, `agent:delete`, account
   deletion and a fault suspension alike. So an agent holds a claim only while
-  it is neither SUSPENDED nor TERMINATED. Startup revokes every claim (§6.1),
-  and resume issues none.
+  it is neither SUSPENDED nor TERMINATED. A stop of the turn alone revokes it
+  too (§2.5.2). Startup revokes every claim (§6.1), and resume issues none.
 - **Checked** by each of the cycle's own writes, in that write's transaction:
   the session's frames as the step writes them live, completing or failing its
   task (`agent:completeTask`, `agent:failTask`), and the merge (§4.4 step 6).
@@ -358,10 +364,14 @@ new agent status or event type.
 - **Ended** by the cycle's merge.
 
 A cycle whose claim was revoked is stopped, however its step ended: with a
-result, a failure or a cancellation. Its merge changes nothing the cycle took:
-the task stays queued and runs again after resume, and its state change and
-turns are discarded. A suspension settles the chats it took as any suspension
-does (§3.4). The timeline records the cycle with `cancelled: true`, except on a
+result, a failure or a cancellation. Its state change and turns are discarded,
+except the text of a reply the model was still writing, which its merge keeps in
+the session, marked as interrupted ([AGENT_CONTEXT.md §1.5](AGENT_CONTEXT.md#15-replies-that-broke-off)).
+When its agent was stopped, its merge changes nothing the cycle took: the task
+stays queued and runs again after resume, and the chats it took are settled as
+for any suspension (§3.4), even when the agent was resumed before the merge.
+When the turn alone was stopped, what it was answering is cancelled (§2.5.2).
+The timeline records the cycle with `cancelled: true`, except on a
 TERMINATED agent, which is written no more.
 
 The claim covers the cycle's record of its work, not the step's effects:
@@ -370,11 +380,50 @@ tracked calls. A stop does not undo those, and a stopped task that runs again
 may repeat them.
 
 Stopping promptly is separate from being correct. After its write, a stop also
-cancels the step's Job and its request context's cancellation, so a step that
-watches them ends early. A stop that comes before the step has started finds
-no Job to cancel, so the step, once started, checks its claim and cancels
-itself if it is gone. A step the stop does not reach ends at its next refused
-write or when it returns, and its merge records it as stopped.
+ends what the step is waiting on: the model call, whose connection to the
+provider is closed, and the operation each running tool call invoked, whose job
+is cancelled with the stop's reason. That job ends its own work in turn, so
+asking another agent (`agent:request`, `agent:chat`) stops that agent's turn
+too. A step the stop comes before does not start. A step the stop does not
+reach ends at its next refused write or when it returns, and its merge records
+it as stopped.
+
+### 2.5.2 Stopping one turn or one call
+
+A running turn can be stopped without suspending its agent, which goes on to
+its other work. `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn
+the agent is running in one session:
+
+`{agentId, sessionId, toolCallId?, reason?}` → `{agentId, address, sessionId, toolCallId?, cancelled}`
+
+- **Without `toolCallId`** the turn is stopped as §2.5.1 describes. The task or
+  chat it was answering ends CANCELLED with the reason as its `error`, and a
+  task leaves the queue, so it does not run again. The turn's timeline entry has
+  `cancelled: true` and the reason as its result. What the caller said stays in
+  the conversation, and so does the text of a reply the stop broke off, marked
+  as interrupted; nothing else unfinished does. Calls the turn
+  left running past their time limit (§3.4.2) are cancelled as well, and their
+  outcomes are not delivered.
+- **With `toolCallId`**, the id the `tool:start` event gives, only that call is
+  stopped. The model is told it was stopped, with the reason, and not to call it
+  again unless asked (`AbstractLLMAdapter.TOOL_STOPPED`), and the turn carries
+  on. The call's operation is recorded as a cancelled job even when the agent
+  does not record its tool calls, unless it had not yet started.
+
+`cancelled` says whether there was anything to stop: `false` when the agent is
+not running a turn in that session, or the turn or call has just finished,
+which is not an error. Messages still queued in the session stay queued, and the
+next cycle takes them. Stopping is `agent/write` on the agent, and `job/manage`
+on the task or chat it ends, as cancelling that Job is.
+
+Cancelling the request or chat Job does the same to the turn that is answering
+it. Before a turn takes a chat's message, cancelling the chat takes the message
+out of the queue.
+
+A question the turn put to a person (`hitl:request`) stays open: it has a job
+of its own, and its answer reaches the session as a message. An external
+agent's turn is stopped through its session's job, and its calls cannot be
+stopped one by one.
 
 ### 2.6 Live events
 
@@ -383,8 +432,8 @@ one event on the venue's `AgentEvents` bus (`engine.agentEvents()`), and the
 same ordered stream is served over REST at `GET /api/v1/agents/{id}/sse`.
 Everything else — `agent:info`, `agent:context`, `agent:step`, the timeline —
 is post-hoc; this is the one live surface, and it carries nothing the
-timeline entry does not keep, except the progress a running operation
-reports, which is only ever the current state of work in flight.
+timeline entry does not keep, except the progress a running operation or
+model call reports, which is only ever the current state of work in flight.
 
 | Event | When | Payload |
 |-------|------|---------|
@@ -392,11 +441,12 @@ reports, which is only ever the current state of work in flight.
 | `run:start` | A run loop launched (§4.6) | `run` |
 | `cycle:start` | A cycle picked its work and is invoking the transition | `op`, `tasks`, `messages`, `pending` (counts), `jobs?` (chat job ids presented) |
 | `inference:start` | A model call is starting on an assembled prompt | `op`, `model?`, `messages`, `tools` (counts), `bytes`, `budget` |
-| `inference:end` | The call returned, or failed | `ms`, `content?`, `toolCalls?: [{id, name}]`, `tokens?`, `model?` — or `ms`, `error` |
+| `inference:progress` | The model is still answering: something has arrived from the provider since the last event, a few times a second at most | `content?`: the reply's text so far, each event's in place of the last; absent while only reasoning, tool calls or keep-alives arrive |
+| `inference:end` | The call returned, or failed | `ms`, `content?`, `toolCalls?: [{id, name}]`, `tokens?`, `model?` — or `ms`, `error`, and `content?`, the text that had arrived |
 | `tool:start` | A tool call is being dispatched | `id`, `name`, `activityLabel` (operation metadata → asset name → raw tool name), `detail: {input}` |
 | `tool:progress` | The operation the call invoked published `progress` on its Job — each change once, before the call's `tool:result` | `id`, `name`, `message?` (the operation's own line for a person), `detail: {progress}` (the whole `{message, data?}` record, JOBS.md) |
 | `tool:result` | The call finished | `id`, `name`, `ms`, `isError?`, `detail: {result}` |
-| `cycle:end` | The merge committed — timeline entry and session turns are persisted | `ms`, `response?` \| `error?`, `tokens?`, `timeline` (index of the entry), `detail: {turns?}`; a cycle stopped by suspend/delete carries `error` and `cancelled` |
+| `cycle:end` | The merge committed — timeline entry and session turns are persisted | `ms`, `response?` \| `error?`, `tokens?`, `timeline` (index of the entry), `detail: {turns?}`; a stopped cycle (§2.5.1) carries `error` and `cancelled` |
 | `run:end` | The run loop exited | `run`, `status` (the rest state reached), `cycles` |
 
 Every event carries `seq` (strictly increasing per agent for the life of the
@@ -417,7 +467,10 @@ are not announced. An operation a call invokes is correlated the same way:
 the call is its thread's running call while it dispatches, and the Job it
 invokes is watched from creation, before its adapter starts, until the call
 has its result — so none of the operation's progress is missed and none
-follows the result.
+follows the result. A model call's `inference:progress` comes the same way,
+from the progress its level-3 operation publishes when it is asked to with
+`stream: true` ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)).
+An operation that publishes none has no such events.
 
 **Authority and display.** The stream is owner-level, the same authority as
 `GET /agents/{id}`: it carries what the completed timeline entry exposes,
@@ -565,6 +618,16 @@ boundary; legacy JSON-string history remains replayable. If a model emits
 malformed JSON text, Covia retains that exact text long enough to record and
 return a useful tool error instead of silently replacing it.
 
+**A bad tool call is the model's to correct.** A call whose arguments are not a
+JSON object is never run and never fails the turn: a level 3 operation passes
+the text it received on as `arguments`, and the tool loop answers that call
+with an error, beside the results of the other calls in the same reply. The
+model corrects it in its next reply, within `maxToolIterations`. In the
+conversation sent back to the provider the bad call's arguments are
+`{"invalid_arguments": <what the model wrote>}`, because a provider refuses a
+whole request for one past call whose arguments are not an object. The log names
+the tool only, since the arguments may be private.
+
 ### 3.4 Transition Function Contract
 
 The contract between level 1 and level 2:
@@ -616,7 +679,15 @@ What happens next depends on what failed:
 - **The work.** An expected failure ([ERRORS.md](ERRORS.md)) belongs to the work
   the cycle took. The model gave up on the task (`fail_task`), reached the
   tool-call iteration limit, sent a conversation too big for the model or a
-  request the provider refused or gave no answer to, or an LLM call outlasted `llmTimeoutMs`. The
+  request the provider refused or gave no answer to, the provider could not be
+  reached, was rate-limiting or failed ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)),
+  or a model said nothing for `llmTimeoutMs`, five minutes by default. Any
+  progress the model operation publishes starts that count again, so a reply is
+  never cut off for its length; an operation that publishes none has the limit
+  for its whole call. A reply that broke off is kept in the conversation, marked
+  ([AGENT_CONTEXT.md §1.5](AGENT_CONTEXT.md#15-replies-that-broke-off)). Nothing is sent again: whoever asked
+  for the work decides whether to ask again, and its Job's code says whether
+  the provider got the request. The
   cycle's picked task fails, or the chat it was answering. Work it never
   took stays queued, and the agent carries on with it. A task the agent already
   resolved keeps its own outcome. When the model's provider declined the
@@ -632,23 +703,21 @@ What happens next depends on what failed:
   operation names ([AGENT_CONTEXT.md](AGENT_CONTEXT.md) §4). Every cycle
   resolves the setup again, and `agent:context` and `agent:step` fail with the
   same reason. During the cycle they raise it when a model call fails with
-  `ConfigurationException` (a refused key, a provider's 403, a missing model, an invalid
-  setting) or `UnavailableException` (the provider cannot be reached, or
-  fails to answer; a model call is sent once), or returns a failure
-  value, which a level-3 operation returns only for a setup problem. A fault,
-  reported and logged at ERROR where it happened
-  ([ERRORS.md](ERRORS.md#scopes)), counts the same, as does an integrity
-  failure that escapes the transition, such as the model's key failing its
-  integrity check ([ERRORS.md](ERRORS.md)). The agent is suspended
+  `ConfigurationException` (a refused key, a provider's 403, a missing model,
+  an invalid setting), or returns a failure value, which a level-3 operation
+  returns only for a setup problem. A fault, reported and logged at ERROR where
+  it happened ([ERRORS.md](ERRORS.md#scopes)), counts the same, as does an
+  integrity failure that escapes the transition, such as the model's key
+  failing its integrity check ([ERRORS.md](ERRORS.md)). The agent is suspended
   with the reason or report as its `error` (#88: an agent whose key is missing
   stops after one cycle).
 - **The session's model cannot be used.** In a session that sets up its own
   model ([AGENT_SESSIONS.md](AGENT_SESSIONS.md) §4.4), a model that cannot be
   used (`ModelUnusableException`: the LLM operation or the provider it names
-  does not resolve, or a model call fails with `ConfigurationException`,
-  `UnavailableException` or a failure value) is that session's, not the
-  agent's. It fails the work the cycle took, as an expected failure does, and
-  the agent carries on with its other sessions. Each later message to that
+  does not resolve, or a model call fails with `ConfigurationException` or a
+  failure value) is that session's, not the agent's. It fails the work the
+  cycle took, as an expected failure does, and the agent carries on with its
+  other sessions. Each later message to that
   session fails the same way in a cycle of its own, so nothing is retried
   until its settings are changed. Any other reason the agent cannot continue,
   such as its `systemPrompt` entry, suspends the agent as above.
@@ -767,6 +836,11 @@ An operation reference becomes a tool definition from the operation's
 metadata (name, description, parameters); a harness tool name becomes the
 runtime's own definition.
 
+The built-in model operations give a provider each parameter's type,
+description, string enum, items and nested properties. Its limits, `default`
+and other keywords go in its description as JSON, after `Constraints:`, because
+some providers refuse a request that holds a keyword they do not support.
+
 #### Harness tools
 
 A harness tool is run by the agent runtime itself rather than dispatched as
@@ -780,7 +854,7 @@ describes goaltree's frame controls in use.
 | `context_unload` | both | Remove loads by the keys `context_load`, `skill_load` or `more_tools` returned |
 | `skill_load` | both | Load a skill: its instructions and its tools |
 | `more_tools` | both | Add operations as tools, as a load |
-| `invoke_tool` | both | Call a tool a load added after the initial tool list |
+| `invoke_tool` | both | Call a tool a load added after the initial tool list. A request wrapped once too often, `{input: {name, input}}` and nothing else, is unwrapped as the reply arrives when the session can call the tool it names, so it is stored and run as `{name, input}` |
 | `compact` | both | Archive the conversation, all but its last `compactKeep` exchanges, into a summary the agent writes, freeing context space |
 | `subgoal` | goaltree | Delegate a sub-task to a child frame |
 | `complete` | goaltree | End the frame with a result |
@@ -979,7 +1053,7 @@ functions.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `agentId` | yes | Identifier for the agent slot in the caller's `g/` namespace |
+| `agentId` | yes | Identifier for the agent slot in the caller's `g/` namespace: letters `a-z` and `A-Z`, digits, `.`, `-` and `_` |
 | `config` | no | Framework-level config (typically just `{operation: "..."}`) |
 | `state` | no | Initial state (typically `{config: {systemPrompt, caps, tools, ...}}`) |
 
@@ -1218,7 +1292,8 @@ the response visible to callers without querying agent state separately.
 | **Resume** | `agent:resume` | CAS SUSPENDED→SLEEPING via `tryResume`, clear `error` and `suspension`, clear waiting Jobs' suspension notes. Then wake via §4.6 if there is work. | SUSPENDED only | SLEEPING |
 | **Suspend (manual)** | `agent:suspend` | Atomically set SUSPENDED and `suspension`, clear `error`, and revoke the running cycle's claim, so that cycle is recorded as stopped (§2.5.1); latest stop replaces previous actor/reason. The queue is kept as for any suspension (§3.4). | SLEEPING, RUNNING, SUSPENDED | SUSPENDED |
 | **Trigger** | `agent:trigger` | Wake the agent and (optionally) wait for the run loop to drain. Fails on TERMINATED. See §4.6. | SLEEPING, RUNNING | RUNNING then SLEEPING |
-| **Cancel task** | `agent:cancelTask`, or cancelling the request Job | Remove a pending task from the agent's `tasks` index, so the agent never runs it. Does not affect the run loop directly. | any except TERMINATED | unchanged |
+| **Cancel task** | `agent:cancelTask`, or cancelling the request Job | Remove a pending task from the agent's `tasks` index, so the agent never runs it. A turn already working on it is stopped (§2.5.2). | any except TERMINATED | unchanged |
+| **Cancel turn** | `agent:cancelTurn`, or cancelling the chat Job it answers | Stop the turn running in one session, or one tool call of it (§2.5.2). The run loop goes on to the agent's next work. | any; only a RUNNING agent has a turn to stop | unchanged |
 | **Delete** | `agent:delete` | Accepts exactly one `agentId` or an exact `agentIds` list (maximum 100; no prefixes/wildcards). One Job halts each named agent. Default: set status → TERMINATED (record retained for audit). With `remove:true`: physically remove each lattice slot, making unreachable storage eligible for Etch GC. The full list is validated before deletion starts. | any | TERMINATED (or absent) |
 | **Fork** | `agent:fork` | Create a NEW agent at a different `agentId` from this one's config + optional state + optional timeline. The source is untouched and the target slot must be empty. | source must not be TERMINATED | new agent SLEEPING |
 
@@ -1242,8 +1317,8 @@ against the snapshot it fired with (`Agent.applyStateChange`) — keys it
 changed or removed win, keys it left alone keep the record's current value.
 So `agent:update` never waits for, or refuses, a running agent: config
 applies to future transitions (a started transition keeps its fire-time
-snapshot), state merges, and `agent:suspend` is how a transition in flight
-is halted.
+snapshot), state merges, and `agent:suspend` or `agent:cancelTurn` is how a
+transition in flight is halted.
 
 **Status invariants:**
 
@@ -1262,7 +1337,7 @@ Scheduling combines durable work (`sessions`/`tasks`) with one process-local
 launcher slot. Stable lattice status gates suspended/terminated agents; the
 launcher slot provides exclusion and observable liveness.
 
-**`wakeAgent(ownerDID, agentId, force)`** is the single entry point for all
+**`wakeAgent(ownerDID, agentId)`** is the single entry point for all
 agent wakes. It is called by the intake operations (`agent:request`,
 `agent:message`, `agent:chat`), HITL answers, `agent:resume`, `agent:trigger`
 (including the scheduler's wake events), boot recovery and the run loop's own
@@ -1276,8 +1351,8 @@ exit re-check. The logic (atomic CAS on `runningLoops: ConcurrentHashMap` via
    - Otherwise → read the stable agent status from the lattice.
    - A stale persisted `RUNNING` is allowed through defensively; normal startup
      has already cleared it.
-   - Unless `force`, if there is no work (no session with pending messages,
-     no ready task and no agent wake due) → return null (leave slot empty).
+   - If there is no work (no session with pending messages, no ready task and
+     no agent wake due) → return null (leave slot empty).
    - Resolve `config.operation` → if null, return null.
    - Create a fresh `CompletableFuture<ACell>` and atomically put it in the slot.
    - Persist `RUNNING`, then launch `executeRunLoop` on a
@@ -1345,6 +1420,12 @@ it is on the lattice, where the double-check finds it.
 **No double runs.** `ConcurrentHashMap.compute()` serialises the
 empty-slot → launch transition. Only one thread can populate the slot; all
 others observe it populated and return the existing completion.
+
+**No empty runs.** A wake can come after the run before it has already taken
+what it was for. It then finds no work and starts nothing, and a loop that
+finds none on its first iteration ends without a cycle, so the model is never
+called with nothing to do. A forced trigger whose wake was taken that way is
+satisfied, and answers with the agent's status.
 
 **Scheduled wakes.** Scheduled wake times are kept per session and per task,
 so a sleep on one session never delays another; the agent record's own
@@ -1467,6 +1548,13 @@ task whose cycle asked as its next input, so it runs that task and no other in
 the session; when no task asked, or the task has finished, it goes to that
 exact session as a message. The Job remains the polling and audit fallback; no
 model turn waits for the human.
+
+A request that names no `timeout` expires after the venue's
+`hitl.defaultTimeoutSecs`, 7 days unless set otherwise ([CONFIG.md](CONFIG.md#adapter-configuration)).
+The person asked is told through the `notify` adapter when a request opens
+and when it expires unanswered. An agent with news that needs no answer
+sends a notification instead of a request
+([AGENT_NOTIFICATIONS.md](AGENT_NOTIFICATIONS.md#5-requests-for-a-person)).
 
 External callers keep the standard Job contract: the returned Job remains
 `INPUT_REQUIRED` until it completes or fails.

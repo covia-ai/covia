@@ -293,10 +293,12 @@ public class AgentQueryTest {
 	public void providerFailureDoesNotSuspendAgent() {
 		Agent agent = create("llmagent", Maps.empty());
 		ACell before = agent.getRecord();
-		model.reply = input -> CompletableFuture.failedFuture(new UnavailableException(FAILURE));
+		model.reply = input -> CompletableFuture.failedFuture(
+			new UnavailableException(FAILURE).recording(LangChainAdapter.NOT_SENT, null));
 		Job job = query("question");
 		assertThrows(JobFailedException.class, () -> job.awaitResult(5000));
 		assertTrue(job.getErrorMessage().contains(FAILURE));
+		assertEquals(LangChainAdapter.NOT_SENT, job.getErrorCode());
 		assertEquals(before, agent.getRecord());
 	}
 
@@ -375,8 +377,9 @@ public class AgentQueryTest {
 		Job job = query("question");
 		assertTrue(model.entered.await(5, TimeUnit.SECONDS));
 		job.cancel();
-		assertTrue(model.seenContext.getCancellation().get());
-		held.complete(Maps.of("role", "assistant", "content", "late answer"));
+		assertTrue(model.seenContext.getCancellation().isCancelled());
+		assertThrows(java.util.concurrent.CancellationException.class, () -> held.get(5, TimeUnit.SECONDS),
+			"the model call is ended with the query");
 		assertEquals(Status.CANCELLED, job.getStatus());
 		assertEquals(before, agent.getRecord());
 	}

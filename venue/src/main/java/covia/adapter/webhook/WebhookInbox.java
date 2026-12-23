@@ -3,6 +3,8 @@ package covia.adapter.webhook;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -49,52 +51,69 @@ public final class WebhookInbox {
 	private final Engine engine;
 	private final AdapterState workspace;
 	private final String root;
+	private final Object guard;
+	private final BooleanSupplier open;
 
 	public WebhookInbox(Engine engine, AdapterState workspace, String root) {
+		this(engine, workspace, root, new Object(), () -> true);
+	}
+
+	private WebhookInbox(Engine engine, AdapterState workspace, String root, Object guard, BooleanSupplier open) {
 		this.engine = Objects.requireNonNull(engine);
+		this.guard = Objects.requireNonNull(guard);
+		this.open = Objects.requireNonNull(open);
 		this.workspace = Objects.requireNonNull(workspace);
 		workspace.path(root + "/check");
 		this.root = root;
 	}
 
-	/** Persist before acknowledging. Duplicate deliveries return the original receipt. */
+	/**
+	 * This inbox, writing only while {@code open} says so, which it asks holding
+	 * the monitor of {@code guard}: once a binding has stopped under that
+	 * monitor, no receipt can recreate state it deletes. Call it without holding
+	 * the engine's monitor or the guard's, since a write waits for its flush.
+	 */
+	public WebhookInbox guardedBy(Object guard, BooleanSupplier open) {
+		return new WebhookInbox(engine, workspace, root, guard, open);
+	}
+
+	/** Persist before acknowledging. Duplicate deliveries return the original receipt; null once the guard has closed. */
 	public AMap<AString, ACell> accept(String eventId, ACell input) {
 		Objects.requireNonNull(input);
-		synchronized (engine) {
+		// Flush duplicates too: the original write may have survived in memory
+		// after a failed durability barrier, before the provider retried.
+		return flushed(() -> {
 			AMap<AString, ACell> record = get(eventId);
 			if (record == null) {
 				record = Maps.of(Fields.ID, Strings.create(eventId), Fields.INPUT, input,
 					Fields.STATUS, PENDING, RECEIVED_AT, engine.currentTimestamp());
 				workspace.write(path(eventId), record);
 			}
-			// Flush duplicates too: the original write may have survived in memory
-			// after a failed durability barrier, before the provider retried.
-			engine.flush();
 			return record;
-		}
+		});
 	}
 
-	/** Claim once before starting any Job or send. False means already claimed/completed. */
+	/** Claim once before starting any Job or send. False means already claimed/completed, or that the guard has closed. */
 	public boolean claim(String eventId) {
-		synchronized (engine) {
+		return flushed(() -> {
 			AMap<AString, ACell> record = require(eventId);
-			if (!PENDING.equals(record.get(Fields.STATUS))) return false;
-			workspace.write(path(eventId), record.assoc(Fields.STATUS, STARTED));
-			engine.flush();
-			return true;
-		}
+			if (!PENDING.equals(record.get(Fields.STATUS))) return null;
+			record = record.assoc(Fields.STATUS, STARTED);
+			workspace.write(path(eventId), record);
+			return record;
+		}) != null;
 	}
 
 	/** Mark complete only after processing and any required outbound response. */
 	public void complete(String eventId) {
-		synchronized (engine) {
+		flushed(() -> {
 			AMap<AString, ACell> record = require(eventId);
-			if (COMPLETE.equals(record.get(Fields.STATUS))) { engine.flush(); return; }
+			if (COMPLETE.equals(record.get(Fields.STATUS))) return record;
 			if (!STARTED.equals(record.get(Fields.STATUS))) throw new IllegalStateException(NOT_STARTED);
-			workspace.write(path(eventId), record.assoc(Fields.STATUS, COMPLETE)
-				.assoc(COMPLETED_AT, engine.currentTimestamp()));
-			engine.flush();
-		}
+			record = record.assoc(Fields.STATUS, COMPLETE).assoc(COMPLETED_AT, engine.currentTimestamp());
+			workspace.write(path(eventId), record);
+			return record;
+		});
 	}
 
 	/** Complete a local session handoff inside its venue transaction. The input
@@ -115,16 +134,15 @@ public final class WebhookInbox {
 	 * remains COMPLETE even if a later flush or reply fails; the caller must
 	 * report that failure without claiming the input was rolled back. */
 	public AMap<AString, ACell> fail(String eventId, String reason, String error, long now) {
-		synchronized (engine) {
+		return flushed(() -> {
 			AMap<AString, ACell> record = require(eventId);
 			if (!PENDING.equals(record.get(Fields.STATUS)) && !STARTED.equals(record.get(Fields.STATUS))) return null;
 			record = record.assoc(Fields.STATUS, FAILED).assoc(Fields.REASON, Strings.create(Objects.requireNonNull(reason)))
 				.assoc(FAILED_AT, CVMLong.create(now));
 			if (error != null) record = record.assoc(LAST_ERROR, Strings.create(error));
 			workspace.write(path(eventId), record);
-			engine.flush();
 			return record;
-		}
+		});
 	}
 
 	public AMap<AString, ACell> get(String eventId) {
@@ -155,7 +173,7 @@ public final class WebhookInbox {
 
 	/** Provider chooses a retention horizon longer than its retry/replay window. */
 	public int pruneCompleted(long beforeMillis) {
-		synchronized (engine) {
+		Integer pruned = flushed(() -> {
 			int removed = 0;
 			for (AMap<AString, ACell> record : records(COMPLETE)) {
 				if (record.get(COMPLETED_AT) instanceof CVMLong time && time.longValue() < beforeMillis
@@ -163,9 +181,23 @@ public final class WebhookInbox {
 					if (workspace.delete(path(id.toString()))) removed++;
 				}
 			}
-			if (removed > 0) engine.flush();
-			return removed;
+			return removed > 0 ? removed : null;
+		});
+		return pruned != null ? pruned : 0;
+	}
+
+	/**
+	 * Runs a change under the engine's monitor and then the guard's, and flushes
+	 * it once both are released ({@link Engine#flush}). A change that returns
+	 * null wrote nothing, so there is nothing to flush.
+	 */
+	private <T> T flushed(Supplier<T> change) {
+		T result;
+		synchronized (engine) {
+			synchronized (guard) { result = open.getAsBoolean() ? change.get() : null; }
 		}
+		if (result != null) engine.flush();
+		return result;
 	}
 
 	private AMap<AString, ACell> require(String eventId) {

@@ -71,6 +71,8 @@ import covia.adapter.LangChainAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.callable.Callable;
 import covia.adapter.callable.CallableAdapter;
+import covia.adapter.rule.RuleAdapter;
+import covia.exception.RuleRefusedException;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
 import covia.adapter.token.TokenAdapter;
@@ -107,6 +109,7 @@ import covia.grid.auth.VenueAuth;
 import covia.grid.client.VenueHTTP;
 import covia.lattice.Cap;
 import covia.lattice.CapabilityChecker;
+import covia.lattice.CapabilityGate;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
 import covia.lattice.Namespace;
@@ -937,6 +940,9 @@ public class Engine {
 	// Persistence — see venue/docs/PERSISTENCE.md
 	// ========================================================================
 
+	/** What a flush says of a caller that holds the engine's monitor. */
+	static final String FLUSH_IN_MONITOR = "Flush called while holding the engine's monitor";
+
 	/**
 	 * Publishes the complete hosted root and invokes the host store's physical
 	 * durability barrier.
@@ -950,8 +956,21 @@ public class Engine {
 	 * durability to someone outside: before acknowledging (an accepted job
 	 * handle, a webhook receipt, a login) and before an external effect that
 	 * must not be repeated after a crash. Each call does its own fsync.</p>
+	 *
+	 * <p>Never call it inside {@code synchronized}. It waits for the host's
+	 * lock, and on Java 21 to 23 a virtual thread that waits while it holds a
+	 * monitor keeps its carrier thread. A few of those leave the thread that has
+	 * the lock nothing to run on, and the venue stops for good. With Java
+	 * assertions on, as in tests, a caller that holds the engine's own monitor
+	 * is refused.</p>
 	 */
 	public void flush() {
+		assert !Thread.holdsLock(this) : FLUSH_IN_MONITOR;
+		flushNow();
+	}
+
+	/** The flush itself, for the engine's own start, close and adapter registration, which hold its monitor. */
+	private void flushNow() {
 		try {
 			publishApplicationRoot();
 			flushStore();
@@ -1063,7 +1082,7 @@ public class Engine {
 
 		if (flush && venueState != null) {
 			try {
-				flush();
+				flushNow();
 			} catch (RuntimeException e) {
 				recordCloseFailure(startupFailure, "Final persistence flush failed during close", e);
 			}
@@ -1238,6 +1257,7 @@ public class Engine {
 			new Orchestrator(),
 			new TokenAdapter(),
 			new CallableAdapter(),
+			new RuleAdapter(),
 			new MCPAdapter(),
 			new LangChainAdapter(),
 			new CoviaAdapter(),
@@ -1264,6 +1284,7 @@ public class Engine {
 			new LLMAgentAdapter(),
 			new covia.adapter.agent.GoalTreeAdapter(),
 			new covia.adapter.HITLAdapter(),
+			new covia.adapter.notify.NotificationAdapter(),
 			new covia.adapter.ProjectAdapter(),
 			new covia.adapter.VenueAdapter()));
 	}
@@ -1495,6 +1516,8 @@ public class Engine {
 	 */
 	public synchronized void registerAdapter(AAdapter adapter) {
 		if (venueState == null) throw new IllegalStateException(ADAPTER_BEFORE_PREPARE);
+		String clash = startingRuleClash(adapter);
+		if (clash != null) throw new ConfigurationException(clash);
 		// Adapters collected at start-up were migrated in the venue's start-up transaction.
 		if (!migratedAtStart.remove(adapter)) migrateAdapterState(adapter);
 		String name = adapter.getName();
@@ -1517,6 +1540,7 @@ public class Engine {
 		if (notInstalled != null && isStarted() && !disabled) throw notInstalled;
 		if (disabled || refused != null || notInstalled != null) {
 			park(adapter, previous);
+			declareRules(name, adapter);
 			if (refused != null) unconfiguredAdapters.add(name);
 			RuntimeException failure = (refused != null) ? refused : notInstalled;
 			if (failure != null && !disabled) adapterFailures.put(name, failure);
@@ -1527,6 +1551,7 @@ public class Engine {
 			return;
 		}
 		activate(adapter, previous, true);
+		declareRules(name, adapter);
 		unconfiguredAdapters.remove(name);
 	}
 
@@ -2171,6 +2196,7 @@ public class Engine {
 			removed = disabledAdapters.remove(name);
 		}
 		if (removed == null) return null;
+		declareRules(name, null);
 		installedAdapters.remove(removed);
 		runtimeAdapterConfig.remove(name);
 		adapterFailures.remove(name);
@@ -4197,7 +4223,7 @@ public class Engine {
 	private void resumeCoreUserDeletions() {
 		AMap<AString, ACell> pending = venueState.pendingUserDeletions("_venue");
 		for (AString did : pending.keySet()) finishCoreUserDeletion(did, null);
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -4217,12 +4243,12 @@ public class Engine {
 					adapter.deleteUserState(did, draft.adapterState(name));
 				}
 			});
-			flush();
+			flushNow();
 			if (!venueState.pendingUserDeletions(name).containsKey(did)) continue;
 			adapter.onUserDeleted(did, null);
 			venueState.finishUserDeletion(name, did, tombstone);
 		}
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -4673,11 +4699,28 @@ public class Engine {
 	 * considered. False when {@code resource} is not an agent record here.
 	 */
 	private boolean acceptsAdmit(RequestContext ctx, AString resource) {
-		if (ctx == null || ctx.getAuthorityDID() == null || resource == null) return false;
+		if (ctx == null || ctx.getAuthorityDID() == null) return false;
+		Accepts accepts = acceptsAt(resource);
+		return accepts != null && sessionCaller(ctx).admittedBy(accepts.policy());
+	}
+
+	/** The admission policy in force somewhere: an agent's {@code accepts}, or a session's own; null for none stated. */
+	private record Accepts(ACell policy) {}
+
+	/**
+	 * The admission policy for talking at {@code resource}, an agent record
+	 * {@code <owner>/g/<id>} or one of its sessions, whose own
+	 * {@code accepts}, when it has one, stands for the agent's. Null when
+	 * {@code resource} is neither here. Admission ({@link #acceptsAdmit}) and
+	 * the rule an {@code "owner"} policy is ({@link #admissionRule}) both read
+	 * it, so they never disagree on which policy governs a resource.
+	 */
+	private Accepts acceptsAt(AString resource) {
+		if (resource == null) return null;
 		AString owner = ownerOf(resource);
-		if (owner == null) return false;
+		if (owner == null) return null;
 		String rest = resource.toString().substring(owner.toString().length());
-		if (!rest.startsWith("/g/")) return false;
+		if (!rest.startsWith("/g/")) return null;
 		String agentId = rest.substring(3);
 		String sessionHex = null;
 		int slash = agentId.indexOf('/');
@@ -4686,21 +4729,37 @@ public class Engine {
 			// own accepts, when it has one, stands for the agent's.
 			String tail = agentId.substring(slash);
 			agentId = agentId.substring(0, slash);
-			if (!tail.startsWith(SESSIONS_SEGMENT)) return false;
+			if (!tail.startsWith(SESSIONS_SEGMENT)) return null;
 			sessionHex = tail.substring(SESSIONS_SEGMENT.length());
-			if (sessionHex.isEmpty() || sessionHex.indexOf('/') >= 0) return false;
+			if (sessionHex.isEmpty() || sessionHex.indexOf('/') >= 0) return null;
 		}
-		if (agentId.isEmpty()) return false;
+		if (agentId.isEmpty()) return null;
 		User user = venueState.users().user(owner);
 		Agent agent = (user != null) ? user.agent(agentId) : null;
-		if (agent == null) return false;
-		ACell policy = Admission.policy(agent.getConfig());
+		if (agent == null) return null;
+		AMap<AString, ACell> own = null;
 		if (sessionHex != null) {
 			Blob sid = covia.grid.HexId.parse(Strings.create(sessionHex));
-			AMap<AString, ACell> own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
-			if (own != null && own.containsKey(Fields.ACCEPTS)) policy = own.get(Fields.ACCEPTS);
+			own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
 		}
-		return sessionCaller(ctx).admittedBy(policy);
+		return new Accepts(Admission.policy(agent.getConfig(), own));
+	}
+
+	/**
+	 * The rule an {@code accepts} of {@link Admission#OWNER} is on talking at
+	 * {@code named} (RULES.md, "An agent's accepts"): the owner gate, with
+	 * nothing listed, on that agent or session for {@code ability}. Null
+	 * for any other policy, resource or ability. The policy is the owner's
+	 * own statement in the agent's config, so the rules check
+	 * ({@link #ruleDenial}) asks it beside the rules the owner has stored,
+	 * and it binds whoever they bind: the owner's agents and whoever holds a
+	 * grant included.
+	 */
+	private ACell admissionRule(AString named, AString ability) {
+		if (!isTalkAbility(ability)) return null;
+		Accepts accepts = acceptsAt(named);
+		if (accepts == null || !Admission.OWNER.equals(accepts.policy())) return null;
+		return Capability.create(named, ability).assoc(Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE));
 	}
 
 	/** The path segment under an agent record that names one of its sessions. */
@@ -4897,13 +4956,20 @@ public class Engine {
 	 *  (a secret into an outbound request): a grant's {@code nb.url} caveat must
 	 *  cover it. */
 	public AString requireLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
+		AString owner = grantedLocalAccess(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+		return owner;
+	}
+
+	/** {@link #requireLocalAccess} before the rules on the resource are asked. */
+	private AString grantedLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
 			requireStanding(ctx);
-			return requireLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
+			return grantedLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
 		}
 		if (ownedByCaller(ctx, resource) || (ctx != null && controlsAgentAt(ctx, resource))) {
-			requireAuthority(ctx, resource, ability, destination);   // own namespace → scope seam
+			requireGrants(ctx, resource, ability, destination);      // own namespace → scope seam
 			AString owner = ownerOf(resource);
 			return (owner != null) ? owner : (ctx != null) ? ctx.getUserDID() : null;
 		}
@@ -5073,16 +5139,24 @@ public class Engine {
 	}
 
 	/**
-	 * {@code check} with {@code asset/read}, else with {@code crud/read}: either
-	 * ability over a hash is enough to read the asset's metadata. Reports the
-	 * refusal of the expected ability.
+	 * {@code check} with {@code asset/read}, else with {@code crud/read}: a
+	 * grant of either ability over a hash is enough to read the asset's
+	 * metadata. Reports the lack of the expected ability.
+	 *
+	 * <p>The second ability stands in for a missing grant only: a rule's
+	 * refusal is final, and each check asks the rules on both abilities
+	 * ({@link #ruleAbilities}).</p>
 	 */
 	private static <T> T assetRead(java.util.function.Function<AString, T> check) {
 		try {
 			return check.apply(Abilities.ASSET_READ);
+		} catch (RuleRefusedException refused) {
+			throw refused;
 		} catch (covia.exception.AuthException denied) {
 			try {
 				return check.apply(Capability.CRUD_READ);
+			} catch (RuleRefusedException refused) {
+				throw refused;
 			} catch (covia.exception.AuthException alsoDenied) {
 				throw denied;
 			}
@@ -5591,20 +5665,80 @@ public class Engine {
 		+ "principal acting for the user, and not work the venue carries on later";
 
 	/**
+	 * What a gate is told of the request making the use it rules on (UCAN.md
+	 * §3.3, "Capability gates"), in AUTHORITY.md's terms: the principal whose
+	 * {@code authority} applies, the {@code caller} that called into it and the
+	 * {@code origin} it authenticated as, each when there is one; its
+	 * {@code entry}, how it started ({@link Provenance#entry});
+	 * {@code narrowed}, true, when an access token or a callable narrows it;
+	 * {@code inPerson}, true, when its authority is a user present in person
+	 * ({@link #inPersonDenial}); and {@code direct}, true, when that user acts
+	 * directly ({@link #actsDirectlyAs}). A gate takes those two from here and
+	 * never works them out from the principals, which do not say who acted on
+	 * the way.
+	 *
+	 * <p>The owner of the resource being acted on is also told which of its own
+	 * tokens and callable those are, by path, as {@code tokens} and
+	 * {@code callable}. Another principal's are counted by {@code narrowed}
+	 * alone, so a gate never learns the names of tokens that are not its
+	 * resource's owner's.</p>
+	 *
+	 * @param resource the resource the use is on; a bare path is in the
+	 *                 namespace the request acts in
+	 */
+	public AMap<AString, ACell> requestFacts(RequestContext ctx, AString resource) {
+		AMap<AString, ACell> facts = Maps.empty();
+		if (ctx == null) return facts;
+		if (ctx.getAuthorityDID() != null) facts = facts.assoc(Fields.AUTHORITY, ctx.getAuthorityDID());
+		if (ctx.getCaller() != null) facts = facts.assoc(Fields.CALLER, ctx.getCaller());
+		if (ctx.getOrigin() != null) facts = facts.assoc(Fields.ORIGIN, ctx.getOrigin());
+		AString entry = Provenance.entry(ctx.getRoute());
+		if (entry != null) facts = facts.assoc(Fields.ENTRY, entry);
+		if (inPersonDenial(ctx) == null) facts = facts.assoc(Fields.IN_PERSON, CVMBool.TRUE);
+		if (actsDirectlyAs(ctx, ctx.getAuthorityDID())) facts = facts.assoc(Fields.DIRECT, CVMBool.TRUE);
+
+		AVector<ACell> tokens = ctx.getTokens();
+		AMap<AString, ACell> callable = ctx.getCallable();
+		if (tokens.isEmpty() && callable == null) return facts;
+		facts = facts.assoc(Fields.NARROWED, CVMBool.TRUE);
+		AString owner = ownerOf(resource);
+		if (owner == null) owner = ctx.getUserDID();
+		AVector<ACell> own = Vectors.empty();
+		for (ACell token : tokens) {
+			AString name = ownName(RT.ensureMap(token), owner);
+			if (name != null) own = own.conj(Strings.create(owner + "/" + TokenAdapter.resource(name)));
+		}
+		if (!own.isEmpty()) facts = facts.assoc(Fields.TOKENS, own);
+		AString called = ownName(callable, owner);
+		if (called != null) facts = facts.assoc(Fields.CALLABLE, CallableAdapter.resource(owner, called));
+		return facts;
+	}
+
+	/** The name of the token or callable {@code reference} names, when {@code owner} owns it; otherwise null. */
+	private static AString ownName(AMap<AString, ACell> reference, AString owner) {
+		if (reference == null || owner == null || !owner.equals(reference.get(Fields.OWNER))) return null;
+		return RT.ensureString(reference.get(Fields.NAME));
+	}
+
+	/**
 	 * Why {@code ctx} is not the user in person, or null when it is: the
 	 * principal whose authority applies is a user acting in its own account,
-	 * and that user is the request's origin
-	 * ({@link RequestContext#getOrigin()}). So an agent, the public
-	 * principal, a callable's call, a delegate under {@code admin/sudo} and
-	 * work resumed from what a job or event kept are each refused. An act that
-	 * needs the user present, such as answering their approval requests, asks
-	 * this beside its authority check.
+	 * that user is the request's origin
+	 * ({@link RequestContext#getOrigin()}), and the request has been that
+	 * user's all the way here, every record of its route vouching for them
+	 * ({@link Provenance#namesOnly}). So an agent, the public principal,
+	 * another principal's call into a callable, a call an agent or another
+	 * principal's callable made on the way, a delegate under
+	 * {@code admin/sudo} and work resumed from what a job or event kept are
+	 * each refused. An act that needs the user present, such as answering
+	 * their approval requests, asks this beside its authority check.
 	 */
 	public String inPersonDenial(RequestContext ctx) {
 		AString authority = (ctx == null) ? null : ctx.getAuthorityDID();
 		if (authority == null || isPublicPrincipal(authority)) return NOT_IN_PERSON;
 		if (!authority.equals(ctx.getUserDID())) return NOT_IN_PERSON;
 		if (!authority.equals(ctx.getOrigin())) return NOT_IN_PERSON;
+		if (!Provenance.namesOnly(ctx.getRoute(), authority)) return NOT_IN_PERSON;
 		return null;
 	}
 
@@ -5758,6 +5892,255 @@ public class Engine {
 			AccessToken current = resolveToken(token);
 			return (current == null) ? Vectors.empty() : current.caps().scope();
 		}, RT.ensureString(token.get(Fields.OWNER)));
+	}
+
+	// ========== Rules (RULES.md) ==========
+
+	/**
+	 * Why a rule on {@code resource} refuses this use, or null when the use
+	 * satisfies every rule that applies. The rules are those the resource's
+	 * owner has placed on its account's resources, asked of every request but
+	 * the owner's own direct one ({@link #actsDirectlyAs}), once its grants
+	 * and what narrows it allow the use: a rule never authorises.
+	 *
+	 * <p>A rule's gate is told the use and the request
+	 * ({@link #requestFacts}) and runs with the owner's authority. Within a
+	 * gate's own evaluation none can run, so a gated rule refuses there; a
+	 * question asked before the invocation's input exists
+	 * ({@link #authorityMayCover}) counts each as passing.</p>
+	 *
+	 * @param resource the resource the use is on, as {@code ctx} names it
+	 */
+	public String ruleDenial(RequestContext ctx, AString resource, AString ability, AString destination) {
+		if (ctx == null || resource == null || ability == null) return null;
+		AString named = ruleResource(resource, ctx.getUserDID());
+		AString owner = ownerOf(named);
+		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
+		AVector<ACell> rules = rulesOf(owner);
+		ACell admission = admissionRule(named, ability);
+		if (admission != null) rules = rules.conj(admission);
+		if (rules.isEmpty()) return null;
+		CapabilityGate gate = ctx.gatesPending() ? (gateOp, args, use) -> null
+			: ctx.isGateEvaluation() ? null
+			: (gateOp, args, use) -> jobs().evaluateRuleGate(gateOp, args, use, ctx, owner);
+		return CapabilityChecker.ruleDenial(rules, named, ruleAbilities(named, owner, ability), owner,
+			new CapabilityGate.Use(ctx.getOp(), ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
+	}
+
+	/**
+	 * The abilities whose rules a use of {@code ability} on {@code named}
+	 * must satisfy: its own and, where it reads {@code owner}'s assets, the
+	 * other ability that reads them. An asset's metadata is read with
+	 * {@code asset/read} or {@code crud/read}, so a rule on either binds both:
+	 * a data read of the assets or of what contains them is a read of an
+	 * asset, and a read of an asset is a data read there.
+	 */
+	private static List<AString> ruleAbilities(AString named, AString owner, AString ability) {
+		AString assets = Strings.create(owner + "/" + Namespace.A);
+		boolean within = Capability.resourceCovers(assets, named);
+		if ((within || Capability.resourceCovers(named, assets)) && Capability.abilityCovers(ability, Capability.CRUD_READ)) {
+			return List.of(ability, Abilities.ASSET_READ);
+		}
+		if (within && Capability.abilityCovers(ability, Abilities.ASSET_READ)) return List.of(ability, Capability.CRUD_READ);
+		return List.of(ability);
+	}
+
+	/**
+	 * Whether {@code ctx} is {@code owner} acting directly as themselves: in
+	 * person ({@link #inPersonDenial}), with nothing narrowing their
+	 * authority, and carried by nothing, its route being its own start alone
+	 * ({@link Provenance#isUncarried}). Such a request is not bound by the
+	 * rules its owner has set (RULES.md). One that came through an access
+	 * token, a callable's call, a schedule or any other carrier is, whatever
+	 * the context it runs in holds, and so is one under caps.
+	 */
+	public boolean actsDirectlyAs(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
+			&& inPersonDenial(ctx) == null && !ctx.isNarrowed() && ctx.getCaps() == null
+			&& Provenance.isUncarried(ctx.getRoute());
+	}
+
+	/**
+	 * Whether {@code ctx} may set, change or lift a rule of {@code owner}'s:
+	 * it holds {@code rule/manage} on that account's rules and satisfies the
+	 * rule on them, which an account starts with letting only its owner
+	 * acting directly through ({@link RuleAdapter#startingRules}). So nothing
+	 * a rule binds lifts it unless the owner has said it may (RULES.md). A
+	 * change that would lift what an agent's config states as a rule asks
+	 * this too ({@link Admission#opens}).
+	 */
+	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null
+			&& authorityCovers(ctx, Strings.create(owner + "/" + RuleAdapter.RULES_RESOURCE), Abilities.RULE_MANAGE);
+	}
+
+	/** Refusal to make another way to act as an agent; the agent's DID follows, twice. */
+	public static final String NOT_ITS_OWN = "Only %s itself, its owner acting directly, or a caller its owner's rules let "
+		+ "change them, makes another way to act as %s";
+
+	/**
+	 * Why {@code ctx} may not make another way to act as {@code principal},
+	 * such as an access token that is it, an agent it controls or a change to
+	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
+	 * then let through too, so making such a way for an agent the request is
+	 * not itself is as much as changing its account's rules and asks the same
+	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal
+	 * a listed one (RULES.md). A user is listed by no rule that its agents and
+	 * tokens do not pass already, so this refuses none for one; what guards a
+	 * user's own bearer is its adapter's.
+	 */
+	public String standInDenial(RequestContext ctx, AString principal) {
+		if (principal == null || !covia.grid.Principals.isAgentDID(principal)) return null;
+		if (ctx != null && principal.equals(actingPrincipal(ctx))) return null;
+		if (mayChangeRulesOf(ctx, accountOf(principal))) return null;
+		return NOT_ITS_OWN.formatted(principal, principal);
+	}
+
+	/**
+	 * The starting rules each registered adapter declares, by the adapter's
+	 * name, from its registration until it is removed: stopping or restarting
+	 * an adapter changes nothing here. Written under the engine monitor.
+	 */
+	private final ConcurrentHashMap<String, AMap<AString, ACell>> declaredRules = new ConcurrentHashMap<>();
+
+	/** Every adapter's starting rules as one map, replaced whole when {@link #declaredRules} changes. */
+	private volatile AMap<AString, ACell> startingRules = Maps.empty();
+
+	/**
+	 * The rules every account starts with, by name: those each registered
+	 * adapter declares on what it guards ({@link AAdapter#startingRules}),
+	 * whether it is running or not, so that stopping one adapter lifts no
+	 * guard another relies on. An account holding a rule of one's name is
+	 * bound by its own instead ({@link #rulesOf}).
+	 */
+	public AMap<AString, ACell> startingRules() {
+		return startingRules;
+	}
+
+	/** Records the starting rules of {@code adapter}, now registered, or forgets those of a removed one. Caller holds the engine monitor. */
+	private void declareRules(String name, AAdapter adapter) {
+		AMap<AString, ACell> rules = (adapter == null) ? null : adapter.startingRules();
+		if (rules == null || rules.isEmpty()) declaredRules.remove(name);
+		else declaredRules.put(name, rules);
+		AMap<AString, ACell> all = Maps.empty();
+		for (AMap<AString, ACell> declared : declaredRules.values()) all = all.merge(declared);
+		startingRules = all;
+	}
+
+	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
+	private volatile AdapterState ruleState;
+
+	private AdapterState ruleState() {
+		AdapterState state = ruleState;
+		if (state == null) ruleState = state = adapterState(RuleAdapter.NAME);
+		return state;
+	}
+
+	/** Refusal to register an adapter whose starting rule another adapter declares already; the adapter, the rule and the other adapter follow. */
+	public static final String STARTING_RULE_TAKEN = "Adapter %s declares the starting rule %s, which adapter %s declares already";
+
+	/** Why {@code adapter} cannot be registered beside the others for the starting rules it declares, or null when it can. */
+	private String startingRuleClash(AAdapter adapter) {
+		AMap<AString, ACell> declared = adapter.startingRules();
+		for (var other : declaredRules.entrySet()) {
+			if (other.getKey().equals(adapter.getName())) continue;
+			for (var entry : other.getValue().entrySet()) {
+				if (declared.containsKey(entry.getKey())) {
+					return STARTING_RULE_TAKEN.formatted(adapter.getName(), entry.getKey(), other.getKey());
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The rules that bind uses of {@code owner}'s resources: those every
+	 * account starts with ({@link #startingRules}), each as the owner has
+	 * changed it ({@link #asStarted}), and those the owner has added. A stored
+	 * rule binds while it is stored, whatever state the rule adapter is in:
+	 * stopped, it changes none and its own gates cannot run, so a rule that
+	 * names one refuses all but the owner acting directly.
+	 */
+	public AVector<ACell> rulesOf(AString owner) {
+		AMap<AString, ACell> stored = RuleAdapter.stored(ruleState(), owner);
+		AMap<AString, ACell> starting = startingRules();
+		AVector<ACell> rules = Vectors.empty();
+		for (var entry : starting.entrySet()) {
+			if (!stored.containsKey(entry.getKey())) rules = rules.conj(entry.getValue());
+		}
+		for (var entry : stored.entrySet()) rules = rules.conj(asStarted(starting.get(entry.getKey()), entry.getValue()));
+		return rules;
+	}
+
+	/**
+	 * An account's own rule {@code own} as it binds, given the rule
+	 * {@code starting} every account starts with under its name, or null for
+	 * none. An account changes what a starting rule lets through, never what
+	 * it guards: the resource and ability stay the starting rule's, so no
+	 * change leaves the act unguarded.
+	 */
+	public static ACell asStarted(ACell starting, ACell own) {
+		AMap<AString, ACell> rule = RT.ensureMap(own);
+		if (starting == null || rule == null) return own;
+		return rule.assoc(Capability.WITH, RT.getIn(starting, Capability.WITH)).assoc(Capability.CAN, RT.getIn(starting, Capability.CAN));
+	}
+
+	/**
+	 * {@code resource} as rules name it (RULES.md, "one name for rules"): one name
+	 * for each thing, in its account. An asset is {@code <owner>/a/<hash>}
+	 * however it was referred to, a bare hash included. What an agent holds
+	 * under its own DID lies beneath its place in its owner's account,
+	 * {@code <owner>/g/<agentId>/…}, so a rule on the account or on the agent
+	 * covers it. A use that names no resource is of the account. Anything
+	 * else is its path in {@code namespace} or under the DID it names.
+	 *
+	 * @param namespace the account a bare {@code resource} is in
+	 * @return the resource, or as given when it is in no account, as the
+	 *         venue's {@code v/} view and a scheme reference are
+	 */
+	public static AString ruleResource(AString resource, AString namespace) {
+		if (resource == null) return null;
+		AString holder = ownerOf(resource);
+		if (holder == null) holder = namespace;
+		if (holder == null) return resource;
+		AString account = covia.grid.Principals.isAgentDID(holder) ? covia.grid.Principals.userOf(holder) : holder;
+		Hash asset = AssetAdapter.parseAssetId(resource);
+		if (asset != null && account.equals(holder)) {
+			return Strings.create(account + "/" + Namespace.A + "/" + asset.toHexString());
+		}
+		String bare = CapabilityChecker.canonicalResource(resource.toString(), null);
+		if (bare.equals("v") || bare.startsWith("v/") || CapabilityChecker.isScheme(bare)) return resource;
+		// A use that names no resource is of the account itself
+		String named = bare.isEmpty() ? holder.toString() : CapabilityChecker.canonicalResource(resource.toString(), holder);
+		if (account.equals(holder)) return named.equals(resource.toString()) ? resource : Strings.create(named);
+		return Strings.create(account + "/" + Namespace.G + "/" + covia.grid.Principals.agentIdOf(holder)
+			+ named.substring(holder.toString().length()));
+	}
+
+	/**
+	 * Refuses a use that a rule on its resource refuses ({@link #ruleDenial}).
+	 * {@link #requireAuthority} and {@link #requireLocalAccess} ask this
+	 * themselves; an adapter that admits a use some other way, as a callable's
+	 * gate does, asks it once the use is admitted.
+	 *
+	 * @throws RuleRefusedException when a rule refuses it
+	 */
+	public void requireRules(RequestContext ctx, AString resource, AString ability, AString destination) {
+		String refused = ruleDenial(ctx, resource, ability, destination);
+		if (refused != null) {
+			throw new RuleRefusedException(refused, ruleResource(resource, ctx.getUserDID()), ability, ctx.getAuthorityDID());
+		}
+	}
+
+	/**
+	 * Requires a grant that names {@code ability} on {@code resource}, even
+	 * from a request whose scope is unrestricted
+	 * ({@link RequestContext#requireExplicitCapability}), and that the use
+	 * satisfies the rules on the resource.
+	 */
+	public void requireExplicitAuthority(RequestContext ctx, AString resource, AString ability) {
+		ctx.requireExplicitCapability(resource, ability);
+		requireRules(ctx, resource, ability, null);
 	}
 
 	// ========== Callables (CALLABLES.md) ==========
@@ -5950,7 +6333,10 @@ public class Engine {
 	 * not. No caller need classify a resource before asking.</li>
 	 * </ul>
 	 *
-	 * <p>Grants are additive: nothing subtracts.</p>
+	 * <p>Grants are additive: nothing subtracts. A use they cover must also
+	 * satisfy the rules its resource's owner has placed on it
+	 * ({@link #ruleDenial}), which bind every request but that owner's own
+	 * direct one and grant nothing.</p>
 	 */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability) {
 		return authorityCovers(ctx, resource, ability, null);
@@ -5971,9 +6357,18 @@ public class Engine {
 	/** As above for a use that sends a value to {@code destination}: a grant's
 	 *  {@code nb.url} caveat must cover it. */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability, AString destination) {
+		return grantsCover(ctx, resource, ability, destination)
+			&& ruleDenial(ctx, resource, ability, destination) == null;
+	}
+
+	/**
+	 * What {@link #authorityCovers} asks before the rules on the resource: do
+	 * the request's grants, as what narrows it leaves them, cover the use?
+	 */
+	private boolean grantsCover(RequestContext ctx, AString resource, AString ability, AString destination) {
 		if (ctx == null) return false;
 		RequestContext frame = authorityFrame(ctx);
-		if (frame != ctx) return authorityCovers(frame, ctx.inNamespace(resource), ability, destination);
+		if (frame != ctx) return grantsCover(frame, ctx.inNamespace(resource), ability, destination);
 		if (isAnothers(ctx, resource)) return crossUserAllows(ctx, resource, ability, destination) && narrowingsCover(ctx, resource, ability, destination);
 		return scopeOrHeldCovers(ctx, resource, ability, destination);
 	}
@@ -6023,13 +6418,19 @@ public class Engine {
 
 	/** As above for a use that sends a value to {@code destination}. */
 	public void requireAuthority(RequestContext ctx, AString resource, AString ability, AString destination) {
+		requireGrants(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+	}
+
+	/** Throwing form of {@link #grantsCover}. */
+	private void requireGrants(RequestContext ctx, AString resource, AString ability, AString destination) {
 		requireStanding(ctx);
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
-			requireAuthority(frame, ctx.inNamespace(resource), ability, destination);
+			requireGrants(frame, ctx.inNamespace(resource), ability, destination);
 			return;
 		}
-		if (authorityCovers(ctx, resource, ability, destination)) return;
+		if (grantsCover(ctx, resource, ability, destination)) return;
 		if (ctx != null && isAnothers(ctx, resource)) throw anothersDenial(ctx, resource, ability);
 		throw scopeDenial(ctx, resource, ability, destination);
 	}

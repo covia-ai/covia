@@ -29,10 +29,10 @@ public class SessionSettingsTest {
 	public void sessionSettingsStandForTheAgentsAndRemovingOneRestoresIt() {
 		AMap<AString, ACell> bare = Session.newSession(Strings.create("did:key:zStarter"), null, null, CVMLong.ZERO);
 		assertNull(Session.config(bare));
-		assertSame(AGENT, Session.effectiveConfig(AGENT, bare), "no settings: the agent's config itself");
+		assertSame(AGENT, Session.effectiveConfig(AGENT, bare, Models.DEFAULT_LLM_OPERATION), "no settings: the agent's config itself");
 
 		AMap<AString, ACell> own = Session.newSession(null, null, Maps.of(Fields.ACCEPTS, "owner"), CVMLong.ZERO);
-		AMap<AString, ACell> effective = Session.effectiveConfig(AGENT, own);
+		AMap<AString, ACell> effective = Session.effectiveConfig(AGENT, own, Models.DEFAULT_LLM_OPERATION);
 		assertEquals(Strings.create("owner"), effective.get(Fields.ACCEPTS));
 		assertEquals(AGENT.get(Fields.OPERATION), effective.get(Fields.OPERATION));
 

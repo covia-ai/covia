@@ -1,6 +1,7 @@
 package covia.adapter.agent;
 
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -23,6 +24,8 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
+import covia.adapter.LangChainAdapter;
+import covia.adapter.agent.ContextInspectable.Inspection;
 import covia.adapter.ToolCallArguments;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
@@ -32,12 +35,13 @@ import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
 import covia.exception.ModelDeclinedException;
 import covia.exception.NotFoundException;
-import covia.exception.UnavailableException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Operation;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.AgentEvents;
+import covia.venue.Cancellation;
 import covia.venue.Engine;
 import covia.venue.Models;
 import covia.venue.RequestContext;
@@ -69,8 +73,12 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final AString K_CONFIG          = Strings.intern("config");
 	public static final AString K_MODEL           = Models.K_MODEL;
 	public static final AString K_SYSTEM_PROMPT   = Strings.intern("systemPrompt");
-	/** How the failure begins when an LLM call outlasts the agent's {@code llmTimeoutMs}. */
+	/** How the failure begins when a model sends nothing for the agent's {@code llmTimeoutMs}. */
 	public static final String LLM_TIMEOUT_PREFIX = "LLM call timed out after ";
+	/** A model call ended, or never made, because its turn was stopped. */
+	public static final String LLM_CALL_STOPPED = "LLM call stopped with its turn";
+	/** The failure when a model sends nothing for so long, after {@link #LLM_TIMEOUT_PREFIX}: milliseconds, then the operation. */
+	private static final String LLM_TIMEOUT = LLM_TIMEOUT_PREFIX + "%dms with nothing from the model (%s)";
 	/** A failed LLM call: the operation, then why. */
 	public static final String LLM_CALL_FAILED = "LLM call failed (%s): %s";
 
@@ -117,13 +125,14 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	public static final long DEFAULT_TOOL_CALL_TIMEOUT_MS = 300_000L;
 
 	/**
-	 * Per-call timeout default for the level 3 LLM invocation. Bounds the wait
-	 * on a single provider call so a hung HTTP connection (or a provider that
-	 * ignores its own client-side timeout) cannot stall an agent run loop
-	 * indefinitely. On timeout the L3 invocation is cancelled — interrupting
-	 * the provider worker — and the transition fails.
+	 * How long a model call may be silent by default. An agent takes one turn
+	 * at a time, so a connection that died without closing would hold up its
+	 * other work for ever. Any progress the model operation publishes on its
+	 * Job starts the count again, so a long reply is never cut off for its
+	 * length. At the limit the invocation is cancelled, which closes the
+	 * connection to the provider, and the transition fails.
 	 */
-	public static final long DEFAULT_LLM_TIMEOUT_MS = 120_000L;
+	public static final long DEFAULT_LLM_TIMEOUT_MS = 300_000L;
 
 	// ========== Message field keys ==========
 
@@ -295,7 +304,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 */
 	protected ModelSetup modelSetup(AMap<AString, ACell> config, RequestContext ctx) {
 		AMap<AString, ACell> effective = resolveSystemPrompt((config != null) ? config : Maps.empty(), ctx);
-		AString ref = Models.llmOperation(effective);
+		AString ref = Models.llmOperation(effective, engine.config().getDefaultLlmOperation());
 		Operation operation;
 		Models.Resolved model;
 		try {
@@ -522,22 +531,58 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * @return the L3 result (assistant message with content and/or toolCalls)
 	 */
 	protected ACell invokeLevel3(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx) {
+		return invokeLevel3(model, prompt, ctx, new PartialReply());
+	}
+
+	/**
+	 * A model call's reply while it is written, from the progress its operation
+	 * publishes: the text so far, and when the model last gave a sign of life.
+	 */
+	private static final class PartialReply {
+		/** The reply's text so far, or null. */
+		private volatile AString content;
+		private volatile long lastHeard = System.nanoTime();
+		private AgentEvents.Cycle tap;
+		private int depth;
+
+		/** Announces each change on a cycle's live events; {@code tap} may be null. */
+		void announceTo(AgentEvents.Cycle tap, int depth) {
+			this.tap = tap;
+			this.depth = depth;
+		}
+
+		void progressed(ACell progress) {
+			lastHeard = System.nanoTime();
+			AString text = RT.ensureString(RT.getIn(Job.progressData(progress), K_CONTENT));
+			content = (text != null && text.count() > 0) ? text : null;
+			if (tap != null) tap.inferenceProgress(content, depth);
+		}
+
+		/** Milliseconds left until the model has been silent for {@code limitMs}; zero or less once it has. */
+		long remaining(long limitMs) {
+			return limitMs - (System.nanoTime() - lastHeard) / 1_000_000;
+		}
+	}
+
+	private ACell invokeLevel3(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx,
+			PartialReply partial) {
 		// The cycle record (#392) sees every call made from an assembled
 		// prompt: what it newly sent, then the reply verbatim or the failure.
 		CycleRecord record = CycleRecord.current();
 		if (record != null) {
+			partial.announceTo(record.tap(), record.depth());
 			record.beginInference(prompt, model.operationRef(), RT.ensureString(model.config().get(K_MODEL)),
 				engine.currentTimestamp());
 		}
 		try {
-			ACell reply = invokeLevel3(model, prompt.toL3Input(model.config()), prompt.messages(), ctx);
+			ACell reply = invokeLevel3(model, prompt.toL3Input(model.config()), prompt.messages(), ctx, partial);
 			if (record != null) record.endInference(reply);
 			return reply;
 		} catch (RuntimeException e) {
 			// Reported once here, so the record and the transition carry the same report
 			CoviaException reported = FaultException.within(LLM_CALL.formatted(model.operationRef()),
 				FaultException.ADAPTER.formatted(getName()), e);
-			if (record != null) record.failInference(reported.getMessage());
+			if (record != null) record.failInference(reported.getMessage(), partial.content);
 			throw reported;
 		}
 	}
@@ -546,41 +591,57 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * A cycle's model call ({@link #invokeLevel3}) on {@code frameTools}' frame.
 	 * A call the provider declines fails as any other does, once what it added
 	 * to the conversation is marked declined ({@link Declined}), so the next
-	 * call in the session is not declined for the same content.
+	 * call in the session is not declined for the same content. A reply that
+	 * broke off is kept, marked as interrupted (AGENT_CONTEXT.md §1.5). The reply's
+	 * calls are repaired here, before they are stored or run
+	 * ({@link FrameTools#repairInvocations}).
 	 */
 	protected ACell callModel(ModelSetup model, ContextAssembler.Prompt prompt, RequestContext ctx,
 			FrameTools frameTools) {
+		PartialReply partial = new PartialReply();
 		try {
-			return invokeLevel3(model, prompt, ctx);
+			return frameTools.repairInvocations(invokeLevel3(model, prompt, ctx, partial));
 		} catch (ModelDeclinedException declined) {
 			frameTools.markDeclined(declined);
 			throw declined;
+		} catch (RuntimeException e) {
+			if (partial.content != null) frameTools.keepInterrupted(partial.content);
+			throw e;
 		}
 	}
 
 	private ACell invokeLevel3(ModelSetup model, AMap<AString, ACell> l3Input,
-			AVector<ACell> messages, RequestContext ctx) {
+			AVector<ACell> messages, RequestContext ctx, PartialReply partial) {
 		AString llmOperation = model.operationRef();
 		// The model call is the harness's, not the agent's: the owner chose the
 		// model in the agent's config, and the agent's caps bound what it does
 		// in its tool calls (UCAN.md §5.4). Each runtime passes its harness context.
 		// Park (cheaply, on a virtual thread) until the LLM op completes,
-		// bounded by llmTimeoutMs: a hung provider connection must fail the
-		// transition, not stall the agent run loop indefinitely. On timeout the
+		// or has been silent for llmTimeoutMs: a hung provider connection must fail
+		// the transition, not stall the agent run loop indefinitely. Then the
 		// invocation is cancelled — LangChainAdapter bridges cancellation to a
-		// worker-thread interrupt, closing the in-flight HTTP call.
+		// worker-thread interrupt, closing the in-flight HTTP call. A stop of the
+		// turn cancels it the same way.
+		Cancellation cancellation = ctx.getCancellation();
+		if (cancellation != null && cancellation.isCancelled()) throw new JobFailedException(LLM_CALL_STOPPED);
 		long llmTimeoutMs = resolveLlmTimeoutMs(model.config());
+		ToolCycleEngine.ProgressRelay relay = new ToolCycleEngine.ProgressRelay(partial::progressed);
 		CompletableFuture<ACell> invocation = engine.jobs().invokeInternal(llmOperation, model.operation(),
-			l3Input, ctx, null);
+			l3Input.assoc(Fields.STREAM, CVMBool.TRUE), ctx, relay::watch);
 		ACell result;
-		try {
-			result = invocation.get(llmTimeoutMs, TimeUnit.MILLISECONDS);
+		try (Cancellation.Registration stoppable = (cancellation == null) ? null
+				: cancellation.onCancel(null, stop -> invocation.cancel(true))) {
+			result = awaitReply(invocation, partial, llmTimeoutMs);
+		} catch (CancellationException e) {
+			throw new JobFailedException(LLM_CALL_STOPPED);
 		} catch (TimeoutException e) {
 			invocation.cancel(true);
-			JobFailedException failure = new JobFailedException(LLM_TIMEOUT_PREFIX + llmTimeoutMs
-				+ "ms (" + llmOperation + ")");
+			JobFailedException failure = new JobFailedException(LLM_TIMEOUT.formatted(llmTimeoutMs, llmOperation));
 			failure.initCause(e);
-			throw failure;
+			// The provider may be running the request, as when its own time runs out
+			AString modelId = RT.ensureString(model.config().get(K_MODEL));
+			throw failure.recording(LangChainAdapter.NO_RESPONSE,
+				(modelId == null) ? null : Maps.of(Fields.MODEL, modelId));
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			invocation.cancel(true);
@@ -592,13 +653,15 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 				JobFailedException failure = new JobFailedException(CONTEXT_TOO_LARGE_ADVICE.formatted(
 					llmOperation, Cells.storageSize(messages), reason));
 				failure.initCause(cause);
-				throw failure;
+				throw (cause instanceof CoviaException typed)
+					? failure.recording(typed.failureCode(), typed.failureInfo()) : failure;
 			}
-			// The setup the call runs under is wrong, or the provider cannot be
-			// reached or failed to answer, and a model call is sent only once: the
-			// model cannot be used for now. Anything else is about this
-			// request and fails only the work (AGENT_LOOP.md §3.4).
-			if (cause instanceof ConfigurationException || cause instanceof UnavailableException) {
+			// The setup the call runs under is wrong: the next call on this model
+			// would fail the same way, so it cannot be used. Anything else, a
+			// provider that did not answer included, is about this request and
+			// fails only the work, whose caller decides whether to try again
+			// (AGENT_LOOP.md §3.4).
+			if (cause instanceof ConfigurationException) {
 				throw new ModelUnusableException(LLM_CALL_FAILED.formatted(llmOperation, reason), cause);
 			}
 			// A decline is typed here however the operation reported it
@@ -606,6 +669,8 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			if (declined != null) throw declined;
 			if (cause instanceof RuntimeException re) throw re;
 			throw FaultException.within(LLM_CALL.formatted(llmOperation), FaultException.ADAPTER.formatted(getName()), cause);
+		} finally {
+			relay.close();
 		}
 
 		// A level-3 op that completes with a failure VALUE — {status: FAILED,
@@ -624,6 +689,18 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		// Level 3 operation returns OpenAI-style JSON text. Malformed text remains
 		// intact so executeToolCall can produce a visible, correctable error.
 		return ToolCallArguments.canonicaliseAssistantMessage(result);
+	}
+
+	/** Waits for a reply for as long as the model is heard from within each {@code silenceMs}. */
+	private static ACell awaitReply(CompletableFuture<ACell> invocation, PartialReply partial, long silenceMs)
+			throws InterruptedException, ExecutionException, TimeoutException {
+		while (true) {
+			try {
+				return invocation.get(Math.max(1, partial.remaining(silenceMs)), TimeUnit.MILLISECONDS);
+			} catch (TimeoutException e) {
+				if (partial.remaining(silenceMs) <= 0) throw e;
+			}
+		}
 	}
 
 	// ========== The `model` facet: rendering hints and context budget ==========
@@ -950,7 +1027,8 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * {@link java.util.concurrent.CompletableFuture#get(long, TimeUnit)} so a
 	 * stuck downstream op cannot hang the agent loop forever. Inside a cycle
 	 * with a live tap, the progress the operation publishes while it runs is
-	 * announced against the tool call that invoked it.
+	 * announced against the tool call that invoked it. A stop of the turn, or of
+	 * this call alone, cancels the operation ({@link RunningOperation}).
 	 *
 	 * @param resolved the definition resolved for an unbound, caller-selected
 	 *        reference, or null for a bound tool route
@@ -963,8 +1041,14 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 		// (parseToolArguments); a wrong-shaped input is the caller's error and
 		// surfaces from the op's own validation (#89).
 		ToolCycleEngine.ProgressRelay relay = ToolCycleEngine.relayForRunningCall();
-		java.util.concurrent.atomic.AtomicReference<Job> started = new java.util.concurrent.atomic.AtomicReference<>();
-		try {
+		// The call being dispatched, which a stop reaches from before it is
+		// announced, or a call the harness makes for itself, which ends with its turn
+		RunningOperation dispatching = ToolCycleEngine.runningOperation();
+		RunningOperation running = (dispatching != null) ? dispatching : new RunningOperation();
+		Cancellation cancellation = ctx.getCancellation();
+		try (Cancellation.Registration stoppable = (cancellation == null || dispatching != null) ? null
+				: cancellation.onCancel(null, running::stop)) {
+			if (running.stopped() != null) return toolStopped(operation, running.stopped());
 			// HITL is naturally longer-lived than a model turn. Its operation
 			// already owns a durable Job, so a sessioned agent receives that handle
 			// immediately; HITLAdapter delivers the eventual outcome back to this
@@ -984,7 +1068,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 				return receipt;
 			}
 			java.util.function.Consumer<Job> watch = job -> {
-				started.set(job);
+				running.started(job, engine.jobs());
 				if (relay != null) relay.watch(job);
 			};
 			CompletableFuture<ACell> call = (resolved != null)
@@ -993,14 +1077,25 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			ACell result = call.get(timeoutMs, TimeUnit.MILLISECONDS);
 			return (result != null) ? result : Maps.empty();
 		} catch (TimeoutException e) {
-			return stillRunning(operation, started.get(), ctx, timeoutMs);
+			return stillRunning(operation, running.job(), ctx, timeoutMs);
 		} catch (InterruptedException e) {
 			return toolInterrupted();
 		} catch (Exception e) {
+			if (running.stopped() != null) return toolStopped(operation, running.stopped());
 			return Strings.create("Error: " + toolFailure(e, operation.toString(), FaultException.VENUE));
 		} finally {
 			if (relay != null) relay.close();
 		}
+	}
+
+	/** The result of a tool call that was stopped alone: the operation, then the reason if one was given. */
+	public static final String TOOL_STOPPED = "Error: %s was stopped on request%s. "
+		+ "Do not call it again unless you are asked to.";
+
+	static AString toolStopped(AString operation, Cancellation.Stop stop) {
+		String reason = stop.reason();
+		return Strings.create(TOOL_STOPPED.formatted(operation,
+			(reason == null || reason.isBlank()) ? "" : ": " + reason.strip()));
 	}
 
 	/**
@@ -1059,7 +1154,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	}
 
 	/**
-	 * Resolves the per-call level 3 LLM timeout from the agent's merged config.
+	 * Resolves how long a model call may be silent from the agent's merged config.
 	 * Accepts CVMLong (ms) with a 1s minimum; falls back to
 	 * {@link #DEFAULT_LLM_TIMEOUT_MS} if absent, non-numeric, or below it.
 	 */
@@ -1137,7 +1232,7 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 			return Strings.create(String.format(TOOL_STILL_RUNNING_UNTRACKED, operation, timeoutMs, id));
 		}
 		try {
-			agents.trackCall(ctx.getUserDID(), agentId, sessionId, ctx.getTaskId(), job, ToolCycleEngine.runningCall());
+			agents.trackCall(ctx.getUserDID(), agentId, sessionId, ctx.getTaskId(), job, ToolCycleEngine.runningCall(), ctx.getClaim());
 		} catch (RuntimeException e) {
 			// Untracked, nothing will follow: say so rather than promise a message
 			log.error("Tool call job {} not tracked for agent {}", id, agentId, e);
@@ -1192,10 +1287,11 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 * Accepts canonical structured tool-call {@code arguments}, plus JSON text
 	 * from OpenAI-style provider boundaries and legacy conversation history.
 	 * Parsing is deliberately generous: absent/empty → empty map; structured
-	 * values pass through; a JSON string is parsed; a double-encoded object or
-	 * array gets one more pass. Outright garbage <b>throws</b> — callers turn
-	 * that into a structured tool error the LLM sees and can correct on its next
-	 * turn, never a silent {@code Maps.empty()} substitution.
+	 * values pass through; a JSON string is parsed; a double-encoded object
+	 * gets one more pass. Outright garbage, and any value that is not an object,
+	 * <b>throws</b> — callers turn that into a structured tool error the LLM
+	 * sees and can correct on its next turn, never a silent
+	 * {@code Maps.empty()} substitution.
 	 *
 	 * <p>This is the ONE place tolerant parsing is allowed. Everything
 	 * downstream is internal dispatch and must preserve types exactly — no
@@ -1203,11 +1299,11 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	 *
 	 * @param rawArguments the {@code arguments} cell from an LLM tool call
 	 * @return the parsed arguments value
-	 * @throws InvalidInputException if the arguments are not valid JSON
+	 * @throws InvalidInputException if the arguments are not a JSON object
 	 */
 	public static ACell parseToolArguments(ACell rawArguments) {
 		try {
-			return ToolCallArguments.parse(rawArguments);
+			return ToolCallArguments.parseObject(rawArguments);
 		} catch (IllegalArgumentException e) {
 			throw new InvalidInputException(e.getMessage(), e);
 		}

@@ -87,7 +87,7 @@ a reason, and the task runs again.
 | No reply | `FAILED` | A cycle ended without a reply, leaving the task open with nothing to bring it back (§5.2) |
 | Stuck | `FAILED` | A run presented it for its whole iteration budget without resolving it |
 | Wait lost | `FAILED` | It was parked on something that a restart or a session's removal ended |
-| Cancelled | `CANCELLED` | `agent:cancelTask`, whose optional `reason` becomes the Job's error, or cancelling the request Job. A cycle already working on the task is not stopped |
+| Cancelled | `CANCELLED` | `agent:cancelTask`, whose optional `reason` becomes the Job's error, or cancelling the request Job, either of which also stops a turn already working on the task; or `agent:cancelTurn`, which stops that turn ([AGENT_LOOP.md](./AGENT_LOOP.md) §2.5.2) |
 
 An agent that cannot continue is suspended instead, and the task stays queued
 for after it resumes ([AGENT_LOOP.md](./AGENT_LOOP.md) §3.4).

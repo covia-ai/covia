@@ -339,8 +339,10 @@ the hook included, so the store stays open until the final save
 
 **Reclaiming space.** Etch never reclaims space on its own. A store is collected
 at boot, before anything refers to it
-([`etch.gc.onStart`](CONFIG.md#garbage-collection-at-startup-etchgconstart)), or
-while the venue runs
+([`etch.gc.onStart`](CONFIG.md#garbage-collection-at-startup-etchgconstart)):
+`StartupCollection` exports the root to a new file, checks it and renames it
+over the store, since Etch v3 refuses the target of Convex's online cycle after
+a crash (covia#614). It is also collected while the venue runs
 ([`v/ops/venue/gc`](CONFIG.md#store-garbage-collection-online)), where the old
 `EtchStore` handle stays a working view after cutover, so no live reference is
 rebound.

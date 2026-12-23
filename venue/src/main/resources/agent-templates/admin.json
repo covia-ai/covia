@@ -37,6 +37,7 @@
 			],
 			"skills": [
 				"v/skills/agents/hitl",
+				"v/skills/agents/notifications",
 				"v/skills/admin/users",
 				"v/skills/adapters/adapters",
 				"v/skills/caps-permissions/capabilities",

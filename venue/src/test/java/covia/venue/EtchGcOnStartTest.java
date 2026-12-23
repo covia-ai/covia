@@ -32,7 +32,8 @@ import covia.venue.server.VenueServer;
  * {@code etch.gc.onStart} the venue collects the store before it serves —
  * unreachable data goes, root state stays, both handles close cleanly so a
  * plain relaunch opens the collected file. The failed-cycle path lives in
- * {@link EtchGcOnStartFailureTest}, which must run alone.
+ * {@link covia.venue.server.StartupCollectionFailureTest}, which must run
+ * alone, and the crashes in {@link covia.venue.server.StartupCollectionTest}.
  *
  * <p>Venue launches are the expensive part, so each story runs as one
  * scenario on one store and launches only the start-ups it checks; state is

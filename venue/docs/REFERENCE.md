@@ -16,6 +16,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `mcp` | Model Context Protocol client, bridging, and the MCP access point for access tokens, with MCP token operations (`ACCESS_TOKENS.md`) | `tools-list`, `tools-call`, `add-server`, `add-tool`, `remove-server`, `refresh`, `create-token`, `update-token`, `delete-token`, `list-tokens`, `get-token` |
 | `token` | Access tokens: scoped bearers acting with their issuer's authority within caps, accepted at the access points they name; the store other adapters build on, with a read-only user view at `x/token` (`ACCESS_TOKENS.md`) | `create`, `update`, `delete`, `list`, `get` |
 | `callable` | Callables: functions a principal publishes for others to call, running an operation with the issuer's authority within caps, admitted by `callable/call` or a gate operation; invoked as an operation by its path `<owner>/x/callable/<name>`; read-only user view at `x/callable` (`CALLABLES.md`) | `create`, `update`, `delete`, `list`, `call`, `gates/anyone`, `gates/callers` |
+| `rule` | Rules: requirements a principal places on resources of its own, each a capability with a gate or url caveat that every use of the resource must satisfy, whatever let the request in; read-only user view at `x/rule` (`RULES.md`) | `create`, `update`, `delete`, `list`, `gates/owner` |
 | `a2a` | Agent-to-Agent protocol client — remote agent cards, tasks and message relay | `send`, `get-task`, `cancel`, `agent-card`, `import-agent` |
 | `langchain` | AI/LLM models | `openai`, `ollama`, `anthropic`, `gemini`, `xai`, `deepseek`, `mistral`, `openrouter`, `models` |
 | `http` | HTTP requests (SSRF-protected, bounded validated redirects, default User-Agent; `adapters.http`) | `get`, `post` |
@@ -29,10 +30,11 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `orchestrator` | Multi-step workflows | Custom orchestration |
 | `covia` | Lattice CRUD | `read`, `write`, `copy`, `delete`, `append`, `slice`, `list`, `inspect`, `aggregate` |
 | `asset` | Content-addressed assets | `store`, `get`, `getContent`, `list`, `pin` |
-| `agent` | Agent lifecycle | `create`, `fromSkills`, `fork`, `request`, `message`, `trigger`, `query`, `list`, `delete`, `suspend`, `resume`, `update`, `cancelTask`, `parkTask`, `updateSession`, `deleteSession` |
+| `agent` | Agent lifecycle | `create`, `fromSkills`, `fork`, `request`, `message`, `trigger`, `query`, `list`, `delete`, `suspend`, `resume`, `update`, `cancelTask`, `cancelTurn`, `parkTask`, `updateSession`, `deleteSession` |
 | `llmagent` | LLM agent transitions | `chat` |
 | `goaltree` | Goal-tree agent planning | `chat` |
 | `hitl` | Human-in-the-Loop (COG-16) | `request`, `respond`, `list` over the per-user `h/` inbox; `expire` (venue-only, fired by a request's scheduled timeout) |
+| `notify` | [Durable notifications](AGENT_NOTIFICATIONS.md) with shared history and independent active entries | `send` (an agent to its owner), `withdraw`, `publish`, `subscribe`, `unsubscribe`, `subscriptions`, `poll`, `get`, `digest`, `mark-read`, `archive`, `history`, `prune` |
 | `project` | Projects as a work breakdown tree at `w/projects/<pid>` (`PROJECT.md`); publishes the `projects` skill family | none yet — skills only |
 | `dlfs` | Decentralised file system; entries carry application metadata (`DLFS_ADAPTER.md`) | `listDrives`, `createDrive`, `deleteDrive`, `list`, `tree`, `read`, `create`, `write`, `append`, `mkdir`, `delete`, `stat`, `setMetadata` |
 | `vault` | Personal vault (configurable-drive DLFS wrapper) | `read`, `create`, `write`, `list`, `mkdir`, `delete`, `setMetadata` |

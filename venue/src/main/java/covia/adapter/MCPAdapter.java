@@ -1135,7 +1135,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	/** Creates an MCP token offering the input's tools, with {@code mcp/token} on it. */
 	ACell handleCreateToken(RequestContext ctx, ACell input) {
 		TokenAdapter tokens = tokenAdapter();
-		return mcpResult(tokens.create(ctx, TokenAdapter.requireName(input), mcpAccess(RT.getIn(input, Fields.TOOLS)),
+		return mcpResult(tokens.create(ctx, TokenAdapter.requireName(input), RT.getIn(input, Fields.ISSUER), mcpAccess(RT.getIn(input, Fields.TOOLS)),
 			RT.getIn(input, Fields.CAPS), RT.getIn(input, Fields.EXPIRES), tokens.onlyAt(ACCESS_POINT, Abilities.MCP_TOKEN)));
 	}
 

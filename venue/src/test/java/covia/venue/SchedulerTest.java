@@ -608,22 +608,54 @@ public class SchedulerTest {
 	}
 
 	/**
-	 * A tracked fire whose Job cannot even be prepared (here: an unresolvable
-	 * operation) is still claimed — the schedule advances exactly as an
-	 * untracked failure would — and the error reaches the caller. No half
-	 * state: no Job, no lastJob, event still scheduled.
+	 * A tracked fire that cannot start (here: its operation does not resolve) is
+	 * still claimed, and leaves a failed Job saying why, which lastJob names.
 	 */
 	@Test
-	public void testTrackedPrepareFailureStillClaims() {
-		Blob handle = sched.schedule(s("v/no/such/op"), s("x"), ctx, future(), everyHour(), Boolean.TRUE);
+	public void testTrackedFireThatCannotStartLeavesAFailedJob() {
+		Blob handle = sched.schedule(s("v/no/such/op"), Maps.of("token", "hidden"), ctx, future(), everyHour(), Boolean.TRUE);
+		ACell id = only(sched.list(ctx)).get(Fields.ID);
 
 		ExecutionException ex = assertThrows(ExecutionException.class,
 			() -> sched.trigger(handle, ctx).get(5, TimeUnit.SECONDS));
-		assertInstanceOf(covia.exception.NotFoundException.class, ex.getCause());
+		assertInstanceOf(NotFoundException.class, ex.getCause());
 
 		AMap<AString, ACell> rec = only(sched.list(ctx));
 		assertTrue(rec.get(Schedule.K_LAST_FIRED) instanceof CVMLong, "the fire was claimed");
-		assertNull(rec.get(Schedule.K_LAST_JOB), "no Job was created, so none is recorded");
+		AMap<AString, ACell> job = engine.jobs().getJobData((Blob) rec.get(Schedule.K_LAST_JOB), ctx);
+		assertEquals(Status.FAILED, job.get(Fields.STATUS));
+		assertEquals(s("v/no/such/op"), job.get(Fields.OP));
+		assertEquals(s(JobManager.CANNOT_RESOLVE_OPERATION + "v/no/such/op"), job.get(Fields.ERROR));
+		assertEquals(id, job.get(Fields.SCHEDULE));
+		assertNull(job.get(Fields.INPUT), "its secret fields are unknown, so none of it is shown");
+		assertTrue(sched.cancel(handle, ctx));
+	}
+
+	/** A one-shot event goes when it fires, so its failed Job is all its owner has to see. */
+	@Test
+	public void testOneShotThatCannotStartLeavesAFailedJob() {
+		Blob handle = sched.schedule(s("v/no/such/op"), null, ctx, future(), null, Boolean.TRUE);
+		assertThrows(ExecutionException.class, () -> sched.trigger(handle, ctx).get(5, TimeUnit.SECONDS));
+		assertTrue(sched.list(ctx).isEmpty());
+
+		Index<Blob, ACell> jobs = engine.jobs().getJobs(ctx);
+		assertEquals(1, jobs.count());
+		assertEquals(Status.FAILED, RT.getIn(jobs.entryAt(0).getValue(), Fields.STATUS));
+		assertEquals(Schedule.idOf(handle), RT.getIn(jobs.entryAt(0).getValue(), Fields.SCHEDULE));
+	}
+
+	/** A job a schedule started names its event, the same for every run; one its owner started names none. */
+	@Test
+	public void testJobNamesTheEventThatStartedIt() throws Exception {
+		Blob handle = sched.schedule(s("v/test/ops/echo"), s("x"), ctx, future(), everyHour(), Boolean.TRUE);
+		ACell id = only(sched.list(ctx)).get(Fields.ID);
+		for (int run = 0; run < 2; run++) {
+			sched.trigger(handle, ctx).get(5, TimeUnit.SECONDS);
+			Blob job = (Blob) only(sched.list(ctx)).get(Schedule.K_LAST_JOB);
+			assertEquals(id, engine.jobs().getJobData(job, ctx).get(Fields.SCHEDULE));
+		}
+		Job direct = engine.jobs().invokeOperation("v/test/ops/echo", s("x"), ctx);
+		assertNull(direct.getData().get(Fields.SCHEDULE));
 		assertTrue(sched.cancel(handle, ctx));
 	}
 

@@ -10,9 +10,11 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import covia.api.Fields;
 import covia.exception.ModelDeclinedException;
+import covia.venue.Agent;
 import covia.venue.RequestContext;
 
 /**
@@ -154,6 +156,21 @@ class FrameTools {
 		reload();
 	}
 
+	/**
+	 * Keeps what had arrived of a reply that broke off, marked as interrupted:
+	 * a person has seen it, so the model should know that it said it.
+	 */
+	void keepInterrupted(AString content) {
+		if (content.toString().isBlank()) return;
+		AMap<AString, ACell> turn = GoalTreeContext.interruptedTurn(content, runtime.engine.currentTimestamp());
+		// A stopped cycle no longer owns the session and writes nothing: its merge keeps the text
+		store.update(frames -> {
+			AMap<AString, ACell> frame = (frameIndex < frames.count()) ? RT.ensureMap(frames.get(frameIndex)) : null;
+			return (frame == null) ? frames : frames.assoc(frameIndex, GoalTreeContext.appendTurn(frame, turn));
+		});
+		reload();
+	}
+
 	void appendTurn(AMap<AString, ACell> turn) {
 		if (activeFrame != null) activeFrame = GoalTreeContext.appendTurn(activeFrame, turn);
 	}
@@ -275,8 +292,12 @@ class FrameTools {
 	// ========== The shared harness tools ==========
 
 	private HarnessTools.LoadScope loadScope() {
-		return new HarnessTools.LoadScope(runtime.engine, ctx, loads(), outerLoads,
+		HarnessTools.LoadScope scope = new HarnessTools.LoadScope(runtime.engine, ctx, loads(), outerLoads,
 			skillSources, sourceConfig);
+		ContextAssembler.Rendered rendered = (activeFrame == null) ? null
+			: ContextAssembler.rendered(Vectors.of((ACell) activeFrame), sourceConfig, cachePrefix);
+		if (rendered != null) scope.pinnedSkills = rendered.pinnedSkills();
+		return scope;
 	}
 
 	private ToolCycleEngine.ToolOutcome contextLoad(ToolCycleEngine.ToolCall call) {
@@ -310,11 +331,13 @@ class FrameTools {
 	}
 
 	/** A load the call changed is appended to the conversation as it reads now,
-	 *  with any change to the tools it contributes. */
+	 *  with any change to the tools it contributes. One whose content is there
+	 *  already ({@code existing}) appends nothing. */
+	@SuppressWarnings("unchecked")
 	private ToolCycleEngine.ToolOutcome loadedOutcome(ToolCycleEngine.ToolCall call,
 			HarnessTools.LoadScope scope, AMap<AString, ACell> before, ACell result) {
 		AString key = RT.ensureString(RT.getIn(result, AbstractLLMAdapter.K_PATH));
-		if (key == null || before.equals(scope.loads)) {
+		if (key == null || before.equals(scope.loads) || RT.getIn(result, Skills.K_EXISTING) != null) {
 			setLoads(scope.loads);
 			return ToolCycleEngine.ToolOutcome.result(result);
 		}
@@ -337,6 +360,30 @@ class FrameTools {
 		Loads.Snapshot after = loadSnapshot(scope.loads);
 		adoptLoadSnapshot(after);
 		return ToolCycleEngine.ToolOutcome.result(result, HarnessTools.toolStateEvent(before, after));
+	}
+
+	/**
+	 * Unwraps each {@code invoke_tool} call of a reply that was wrapped once too
+	 * often ({@link HarnessTools#unwrapInvocation}). Done as the reply arrives,
+	 * so the conversation, its readers and the call that runs all have the same
+	 * request.
+	 */
+	@SuppressWarnings("unchecked")
+	ACell repairInvocations(ACell assistant) {
+		AVector<ACell> calls = RT.ensureVector(RT.getIn(assistant, AbstractLLMAdapter.K_TOOL_CALLS));
+		if (calls == null || !offers(HarnessTools.INVOKE_TOOL)) return assistant;
+		AVector<ACell> repaired = calls;
+		for (long i = 0; i < calls.count(); i++) {
+			AString name = RT.ensureString(RT.getIn(calls.get(i), AbstractLLMAdapter.K_NAME));
+			if (name == null || !HarnessTools.INVOKE_TOOL.equals(name.toString())) continue;
+			ACell arguments = RT.getIn(calls.get(i), AbstractLLMAdapter.K_ARGUMENTS);
+			ACell request = HarnessTools.unwrapInvocation(arguments, tool -> callableNames().contains(tool));
+			if (request == arguments) continue;
+			repaired = repaired.assoc(i, ((AMap<AString, ACell>) calls.get(i))
+				.assoc(AbstractLLMAdapter.K_ARGUMENTS, request));
+		}
+		return (repaired == calls) ? assistant
+			: ((AMap<AString, ACell>) assistant).assoc(AbstractLLMAdapter.K_TOOL_CALLS, repaired);
 	}
 
 	private ToolCycleEngine.ToolOutcome invokeTool(ToolCycleEngine.ToolCall call) {

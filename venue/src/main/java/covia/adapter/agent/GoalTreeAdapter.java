@@ -435,7 +435,7 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			.register(TOOL_SUBGOAL, (call, ignored) ->
 				ToolCycleEngine.ToolOutcome.result(Strings.create(STEP_SUBGOAL_NOTE)));
 
-		AMap<AString, ACell> reply = assistant;
+		AMap<AString, ACell> reply = RT.ensureMap(frameTools.repairInvocations(assistant));
 		AVector<ACell> calls = RT.ensureVector(reply.get(K_TOOL_CALLS));
 		if (calls == null) {
 			AMap<AString, ACell> rewritten = ToolCycleEngine.recogniseTextualControlCall(
@@ -516,7 +516,7 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 		// the frame run below — subgoal recursion included, all on this
 		// virtual thread — and rides out on the output, or on the failure
 		// that ends the cycle.
-		CycleRecord.begin(ctx.getCycle());
+		CycleRecord.begin(ctx);
 		try {
 			return goal(job, ctx, input);
 		} catch (RuntimeException e) {
@@ -743,7 +743,9 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			}
 			log.info("Subgoal pushed: {}", description);
 
-			AMap<AString, ACell> childLoads = GoalTreeContext.getLoads(activeFrame);
+			// What the parent appended is in its conversation, not the child's
+			AMap<AString, ACell> childLoads = Loads.invalidateAgentMaterialisation(
+				GoalTreeContext.getLoads(activeFrame));
 			AMap<AString, ACell> declared;
 			try {
 				ACell declaredCell = RT.getIn(call.input(), Fields.LOADS);

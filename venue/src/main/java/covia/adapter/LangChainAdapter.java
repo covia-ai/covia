@@ -38,6 +38,8 @@ import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Asset;
+import covia.grid.Job;
+import covia.grid.Status;
 import covia.venue.Engine;
 import covia.venue.Models;
 import covia.venue.RequestContext;
@@ -53,12 +55,11 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ResponseFormatType;
 import dev.langchain4j.model.chat.request.json.JsonSchema;
 import dev.langchain4j.model.chat.response.ChatResponse;
-import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
-import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
 import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
 import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
@@ -69,14 +70,8 @@ import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonRawSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
-import dev.langchain4j.model.anthropic.AnthropicChatModel;
-import dev.langchain4j.model.anthropic.AnthropicChatRequestParameters;
-import dev.langchain4j.model.anthropic.internal.mapper.AnthropicMapper;
-import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaModelCard;
 import dev.langchain4j.model.ollama.OllamaModels;
-import dev.langchain4j.model.openai.OpenAiChatModel;
-import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 
 /**
  * LLM adapter providing level 3 (single LLM call) operations.
@@ -105,15 +100,27 @@ public class LangChainAdapter extends AAdapter {
 
 	private static final Logger log = LoggerFactory.getLogger(LangChainAdapter.class);
 
-	/** IO timeout for LLM API calls */
-	private static final Duration IO_TIMEOUT = Duration.ofSeconds(120);
+	/** How long a connection to a provider may take to open. Once it is open the
+	 *  venue sets no limit: how long to wait for a reply is the caller's to say. */
+	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
 
-	/**
-	 * A model call is sent once. One that failed after it was sent may have run
-	 * the model and been billed, and langchain4j's own retries, two unless set,
-	 * don't tell that failure from one that is safe to send again (#781).
-	 */
-	private static final int MAX_RETRIES = 0;
+	/** What a person reads of a model call at work: the job's progress line. */
+	public static final String MODEL_WORKING = "The model is working on its reply";
+
+	/** Every provider, by the name operations use, in the order they are listed. */
+	private static final Map<String, ChatProvider> PROVIDERS = new LinkedHashMap<>();
+	static {
+		for (ChatProvider provider : List.of(new OllamaProvider(), new OpenAiProvider(), new AnthropicProvider(),
+				new GeminiProvider(), new OpenAiFormatProvider("xai", "https://api.x.ai/v1"), new DeepSeekProvider(),
+				new MistralProvider(), new OpenRouterProvider())) {
+			PROVIDERS.put(provider.name, provider);
+		}
+	}
+
+	/** The provider of this name, or null when there is none. */
+	static ChatProvider provider(String name) {
+		return PROVIDERS.get(name);
+	}
 
 	private static final AString DEFAULT_PROMPT = Strings.create("Say hello in an entertaining way and remind the user that then need to provide a 'prompt' string input");
 	private static final AString DEFAULT_SYSTEM_PROMPT = Strings.create("You are an AI agent for the Covia platform. Give concise, clear and accurate responses to any user message you receive.");
@@ -162,6 +169,14 @@ public class LangChainAdapter extends AAdapter {
 	static final AString ROLE_TOOL      = Strings.intern("tool");
 
 	// ========== Provider failures (ERRORS.md) ==========
+
+	/** The {@code errorCode} of a call that made no connection, so the provider received nothing. */
+	public static final String NOT_SENT = "model:not-sent";
+	/** The {@code errorCode} of a call that connected and got no answer: the provider may have run it. */
+	public static final String NO_RESPONSE = "model:no-response";
+	/** The {@code errorCode} of a call the provider answered with an HTTP error, whose status is in {@code info}. */
+	public static final String PROVIDER_ERROR = "model:provider-error";
+
 	// Each names the provider and model and what failed. Where the provider
 	// answered, the %s after the model takes providerNote: its status and its
 	// error exactly as sent.
@@ -178,8 +193,15 @@ public class LangChainAdapter extends AAdapter {
 		"Model provider %s did not answer in time for model %s%s; retry later";
 	public static final String PROVIDER_FAILED =
 		"Model provider %s failed to answer for model %s%s; retry later";
+	/** No connection was made, so the provider received nothing. */
 	public static final String PROVIDER_UNREACHABLE =
-		"Could not reach model provider %s for model %s, or the connection failed; check the url and retry";
+		"Could not reach model provider %s for model %s, so nothing was sent; check the url and retry";
+	/** The connection failed once it was made: the provider may have run the request. */
+	public static final String PROVIDER_CONNECTION_LOST =
+		"Model provider %s lost the connection before answering for model %s; it may have run the request, so retrying may run it twice";
+	/** The provider's stream ended with the reply unfinished. */
+	public static final String REPLY_CUT_SHORT =
+		"Model provider %s lost the connection before finishing its reply for model %s; retrying runs the request again";
 	public static final String MODEL_NOT_FOUND =
 		"Model provider %s has no model %s%s, or the url names no model API; check the model id and the url";
 	public static final String FEATURE_NOT_SUPPORTED =
@@ -323,6 +345,7 @@ public class LangChainAdapter extends AAdapter {
 		return (value != null) ? value : fallback;
 	}
 
+	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> modelSpecificProfile(AMap<AString, ACell> providerMeta,
 			AString modelId) {
 		AMap<AString, ACell> byModel = RT.ensureMap(
@@ -382,7 +405,12 @@ public class LangChainAdapter extends AAdapter {
 
 		// subOp may be "ollama:modelName" or "openai" etc.
 		String[] subParts = subOp.split(":", 2);
-		String provider = subParts[0];
+		final String provider = subParts[0];
+		final ChatProvider chatProvider = provider(provider);
+		if (chatProvider == null) {
+			return CompletableFuture.failedFuture(new InvalidInputException(
+				"Unknown provider: '" + provider + "'. Supported: " + String.join(", ", PROVIDERS.keySet())));
+		}
 
 		// Get URL parameter
 		AString urlParam = RT.ensureString(RT.getIn(input, "url"));
@@ -414,7 +442,7 @@ public class LangChainAdapter extends AAdapter {
 		// Resolve the API key for the endpoint it is going to: the url the caller
 		// named, else the provider's own. A granted key's url caveat is checked
 		// against that destination.
-		final String destination = (urlParam != null) ? urlParam.toString() : defaultBaseUrl(provider);
+		final String destination = (urlParam != null) ? urlParam.toString() : chatProvider.baseUrl;
 		final ApiKey key;
 		try {
 			key = resolveApiKey(meta, input, ctx, destination);
@@ -428,7 +456,7 @@ public class LangChainAdapter extends AAdapter {
 		// (breaking the CompletableFuture contract) and OpenAI silently sends
 		// a request with junk auth, producing the misleading "you didn't provide
 		// an API key" error from OpenAI's server. See #91, #780.
-		if (providerNeedsApiKey(provider) && (apiKey == null || apiKey.isBlank())) {
+		if (chatProvider.needsApiKey() && (apiKey == null || apiKey.isBlank())) {
 			AString apiKeyParam = RT.ensureString(RT.getIn(input, "apiKey"));
 			String keyRef = keyReference(meta);
 			String hint = apiKeyParam != null ? apiKeyParam.toString()
@@ -467,12 +495,13 @@ public class LangChainAdapter extends AAdapter {
 		// Build the ChatModel. The selected operation's data has already supplied
 		// any default, with caller input winning.
 		final String resolvedModelName = finalModelName;
-		final ChatModel chatModel = buildProviderModel(ctx, provider, finalModelName, apiKey, effectiveUrl, operatorUrl, tuning,
-			toResponseFormat(responseFormatCell));
-		if (chatModel == null) {
-			return CompletableFuture.failedFuture(
-				new InvalidInputException("Unknown provider: '" + provider + "'. Supported: ollama, openai, anthropic, gemini, xai, deepseek, mistral, openrouter")
-			);
+		final ModelHttpClientBuilder http = new ModelHttpClientBuilder(engine, ctx, operatorUrl);
+		final StreamedChatModel chatModel = chatProvider.model(new ChatProvider.Call(apiKey,
+			(effectiveUrl != null) ? effectiveUrl.toString() : chatProvider.baseUrl, finalModelName, CONNECT_TIMEOUT,
+			tuning, toResponseFormat(responseFormatCell), http));
+
+		if (CVMBool.TRUE.equals(RT.getIn(input, Fields.STREAM)) && ctx.getJob() != null) {
+			chatModel.watchedBy(progressOf(ctx.getJob()));
 		}
 
 		// Build messages: either from explicit messages array or from prompt string
@@ -508,12 +537,8 @@ public class LangChainAdapter extends AAdapter {
 		// head, and is placed against the turns the provider is actually sent.
 		final NormalisedMessages sent = withoutSilentTurns(
 			serialiseToolResultsForProvider(messages), cacheMarksOf(input, tuning), provider, finalModelName);
-		final NormalisedMessages normalised = "anthropic".equals(provider) && tuning.options().nativeSystemMessages()
-			? normaliseNativeSystemMessages(sent.messages(), sent.cacheMarks(),
-				AbstractLLMAdapter.labelDialect(resolvedModel.executionProfile()))
-			: normaliseSystemMessages(sent.messages(), sent.cacheMarks(),
-			AbstractLLMAdapter.modelOptionText(resolvedModel.executionProfile(), OPT_SYSTEM_MESSAGES),
-			AbstractLLMAdapter.labelDialect(resolvedModel.executionProfile()));
+		final NormalisedMessages normalised = chatProvider.placeSystemMessages(sent, tuning.options(),
+			resolvedModel.executionProfile());
 		final AVector<ACell> providerMessages = normalised.messages();
 		final Set<Long> cacheMarks = normalised.cacheMarks();
 
@@ -540,7 +565,7 @@ public class LangChainAdapter extends AAdapter {
 					result = callModel(provider, resolvedModelName, chatModel, resolvedMessages, tools,
 						responseFormatCell, cacheMarks, tuning.options().emptyResponse());
 				} catch (RuntimeException e) {
-					throw providerFailure(provider, resolvedModelName, key.operators(), ollamaUrl, e);
+					throw providerFailure(provider, resolvedModelName, key.operators(), ollamaUrl, http.retryAfter(), e);
 				}
 				if (legacyOutput) {
 					// Wrap assistant message as {response: content}
@@ -550,12 +575,41 @@ public class LangChainAdapter extends AAdapter {
 				pending.complete(result);
 			} catch (Throwable t) {
 				pending.completeExceptionally(t);
+			} finally {
+				http.close();
 			}
 		});
 		pending.whenComplete((r, e) -> {
 			if (pending.isCancelled()) worker.cancel(true);
 		});
 		return pending;
+	}
+
+	/** In a model call's progress: bytes of response received, which grows for as long as the provider is there. */
+	public static final AString K_RECEIVED = Strings.intern("received");
+
+	/**
+	 * Publishes a reply as {@code job}'s progress while it is written:
+	 * {@code data} holds {@code received}, and {@code content}, the text so far
+	 * once there is some. Text a model writes as its reasoning is left out.
+	 */
+	private static StreamedChatModel.Watcher progressOf(Job job) {
+		return (text, received) -> {
+			AMap<AString, ACell> data = Maps.of(K_RECEIVED, CVMLong.create(received));
+			String visible = visibleSoFar(text);
+			if (!visible.isEmpty()) data = data.assoc(K_CONTENT, Strings.create(visible));
+			job.progress(MODEL_WORKING, data);
+		};
+	}
+
+	private static final String THINK_START = "<think>";
+
+	/** The part of an unfinished reply that is not reasoning in {@code <think>} tags, as {@link #stripThinkTags} leaves it. */
+	static String visibleSoFar(String text) {
+		if (text.contains("</think>")) return stripThinkTags(text);
+		String start = text.stripLeading();
+		boolean reasoning = start.startsWith(THINK_START) || THINK_START.startsWith(start);
+		return reasoning ? "" : text;
 	}
 
 	// ========== Model construction ==========
@@ -676,11 +730,13 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * <p>The type says what failed. A refused key or a missing model is the
 	 * setup the call runs under, so {@code ConfigurationException}; a provider
-	 * that cannot be reached or fails to answer is
-	 * {@code UnavailableException}; anything about this request's content,
+	 * that cannot be reached or did not answer this call, which is sent once,
+	 * is {@code UnavailableException}; anything about this request's content,
 	 * or a response that holds no answer, is {@code InvalidInputException},
 	 * {@code ResponseException} or {@code UnsupportedException}. The agent
-	 * harness relies on this split (AGENT_LOOP.md §3.4).</p>
+	 * harness relies on this split (AGENT_LOOP.md §3.4). Its code says whether
+	 * the provider got the request: {@link #NOT_SENT}, {@link #NO_RESPONSE} or
+	 * {@link #PROVIDER_ERROR}.</p>
 	 *
 	 * @param operatorKey whether the API key sent is the venue's own, which
 	 *        says who can fix a refused key
@@ -688,16 +744,37 @@ public class LangChainAdapter extends AAdapter {
 	 */
 	static RuntimeException providerFailure(String provider, String model, boolean operatorKey,
 			String ollamaUrl, RuntimeException e) {
+		return providerFailure(provider, model, operatorKey, ollamaUrl, null, e);
+	}
+
+	/** @param retryAfter the seconds the provider's answer asked its caller to wait, or null when it didn't */
+	static RuntimeException providerFailure(String provider, String model, boolean operatorKey,
+			String ollamaUrl, Long retryAfter, RuntimeException e) {
 		if (e instanceof CoviaException || causedBy(e, InterruptedException.class)) return e;
 		if (e instanceof dev.langchain4j.exception.NonRetriableException
 				&& e.getCause() instanceof CoviaException refused) return refused;
 		Integer status = httpStatus(e);
 		String note = providerNote(status, e);
-		RuntimeException failure;
-		if (ollamaUrl != null && isConnectFailure(e)) {
-			// Almost always topology: a Dockerised venue reaching for its own localhost (#224).
-			String at = origin(ollamaUrl);
-			failure = new UnavailableException(OLLAMA_UNREACHABLE.formatted(at != null ? at : "its configured url"));
+		CoviaException failure;
+		String code = (status != null) ? PROVIDER_ERROR : null;
+		if (isConnectFailure(e)) {
+			code = NOT_SENT;
+			if (ollamaUrl != null) {
+				// Almost always topology: a Dockerised venue reaching for its own localhost (#224).
+				String at = origin(ollamaUrl);
+				failure = new UnavailableException(OLLAMA_UNREACHABLE.formatted(at != null ? at : "its configured url"));
+			} else {
+				failure = new UnavailableException(PROVIDER_UNREACHABLE.formatted(provider, model));
+			}
+		} else if (e instanceof StreamedChatModel.CutShort) {
+			code = NO_RESPONSE;
+			failure = new UnavailableException(REPLY_CUT_SHORT.formatted(provider, model));
+		} else if (e instanceof StreamedChatModel.StreamError error) {
+			code = PROVIDER_ERROR;
+			failure = streamFailure(provider, model, error.body());
+		} else if (e instanceof dev.langchain4j.model.ollama.OllamaStreamingException) {
+			code = PROVIDER_ERROR;
+			failure = new UnavailableException(PROVIDER_FAILED.formatted(provider, model, " (" + e.getMessage() + ")"));
 		} else if (e instanceof dev.langchain4j.exception.AuthenticationException) {
 			// langchain4j maps 401 and 403 alike; only a 401 says the key was not accepted.
 			String refused = Integer.valueOf(403).equals(status) ? REQUEST_REFUSED
@@ -706,12 +783,13 @@ public class LangChainAdapter extends AAdapter {
 		} else if (e instanceof dev.langchain4j.exception.RateLimitException) {
 			failure = new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.TimeoutException) {
+			if (status == null) code = NO_RESPONSE;
 			failure = new UnavailableException(PROVIDER_TIMED_OUT.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.InternalServerException && status == null) {
 			// With no HTTP answer behind it, this is a response the provider
 			// sent successfully that holds no answer: langchain4j raises an
 			// OpenAI-format response with no choices, or only an error, as a
-			// server error (MODELS.md §5.3).
+			// server error, once and without retrying it (MODELS.md §5.3).
 			// An error the response holds is only in the exception's text,
 			// which is never passed on. Once langchain4j reports this case
 			// distinctly, match on that and pass the provider's message on as
@@ -724,25 +802,65 @@ public class LangChainAdapter extends AAdapter {
 		} else if (e instanceof dev.langchain4j.exception.UnsupportedFeatureException) {
 			failure = new UnsupportedException(FEATURE_NOT_SUPPORTED.formatted(provider, model));
 		} else if (e instanceof dev.langchain4j.exception.ContentFilteredException) {
+			code = null; // a decline has a code and info of its own
 			failure = new ModelDeclinedException(ProviderStop.DECLINED.formatted(provider, model, ""), provider, model, null);
 		} else if (e instanceof dev.langchain4j.exception.InvalidRequestException) {
 			failure = mentionsContextSize(e)
 				? new InvalidInputException(PROVIDER_CONTEXT_TOO_LARGE.formatted(provider, model, note))
 				: new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
-		} else if (e instanceof dev.langchain4j.exception.JsonReadException) {
+		} else if (e instanceof dev.langchain4j.exception.JsonReadException
+				|| (status == null && causedBy(e, com.fasterxml.jackson.core.JacksonException.class))) {
+			// The whole answer arrived. Jackson's exceptions are IOExceptions, so this comes before those.
 			failure = new ResponseException(MALFORMED_RESPONSE.formatted(provider, model));
 		} else if (status != null) {
 			failure = new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
-		} else if (e instanceof dev.langchain4j.exception.UnresolvedModelServerException
-				|| causedBy(e, java.io.IOException.class)
-				|| causedBy(e, java.nio.channels.UnresolvedAddressException.class)) {
+		} else if (causedBy(e, java.io.IOException.class)) {
 			// The HTTP client wraps every IOException in a bare RuntimeException.
-			failure = new UnavailableException(PROVIDER_UNREACHABLE.formatted(provider, model));
+			code = NO_RESPONSE;
+			failure = new UnavailableException(PROVIDER_CONNECTION_LOST.formatted(provider, model));
 		} else {
 			return e;
 		}
 		failure.initCause(e);
-		return failure;
+		return (code == null) ? failure : failure.recording(code, failureInfo(provider, model, status, retryAfter, e));
+	}
+
+	private static final AString K_PARAM = Strings.intern("param");
+
+	/**
+	 * Whether a provider refused a request only because it was to be streamed,
+	 * as OpenAI does some models for an organisation it has not verified: a 400
+	 * that names {@code stream} as the parameter at fault.
+	 */
+	static boolean refusesStreaming(Throwable e) {
+		if (!Integer.valueOf(400).equals(httpStatus(e))) return false;
+		return Fields.STREAM.equals(RT.getIn(errorDetail(jsonObject(httpFailure(e).getMessage())), K_PARAM));
+	}
+
+	/** What a failed call records beside its code: who was asked, and what a provider that answered said. */
+	private static AMap<AString, ACell> failureInfo(String provider, String model, Integer status, Long retryAfter, Throwable e) {
+		AMap<AString, ACell> info = Maps.of(Fields.PROVIDER, Strings.create(provider), Fields.MODEL, Strings.create(model));
+		String answer = (e instanceof StreamedChatModel.StreamError error) ? error.body()
+			: (status != null) ? httpFailure(e).getMessage() : null;
+		if (answer == null) return info;
+		if (status != null) info = info.assoc(Fields.HTTP_STATUS, CVMLong.create(status));
+		AMap<AString, ACell> detail = errorDetail(jsonObject(answer));
+		ACell said = errorCode(detail);
+		if (said != null) info = info.assoc(Fields.PROVIDER_CODE, said);
+		AMap<AString, ACell> metadata = RT.ensureMap(RT.getIn(detail, Fields.METADATA));
+		if (metadata != null) info = info.assoc(Fields.PROVIDER_METADATA, metadata);
+		return (retryAfter == null) ? info : info.assoc(Fields.RETRY_AFTER, CVMLong.create(retryAfter));
+	}
+
+	/** Where a provider's JSON answer describes its error: the {@code error} object, else the answer itself. */
+	private static AMap<AString, ACell> errorDetail(AMap<AString, ACell> answer) {
+		return (RT.getIn(answer, Fields.ERROR) instanceof AMap<?, ?> object) ? RT.ensureMap(object) : answer;
+	}
+
+	/** The provider's own code for an error, a string or a number, else its {@code type}, else null. */
+	private static ACell errorCode(AMap<AString, ACell> detail) {
+		ACell code = RT.getIn(detail, K_CODE);
+		return (code instanceof AString || code instanceof CVMLong) ? code : RT.ensureString(RT.getIn(detail, K_TYPE));
 	}
 
 	/** A status for a message, from httpStatus: " (HTTP 400)", or nothing when unknown. */
@@ -763,6 +881,27 @@ public class LangChainAdapter extends AAdapter {
 		if (http == null) return httpNote(status);
 		String body = http.getMessage();
 		if (body == null || body.isBlank()) return httpNote(status);
+		return errorNote("HTTP " + status, body);
+	}
+
+	/**
+	 * The failure for an error the provider reported inside its stream, once it
+	 * had begun to answer: the request was accepted, so a refusal of its content
+	 * is the only one that is the request's fault.
+	 */
+	private static CoviaException streamFailure(String provider, String model, String body) {
+		String note = errorNote(null, body);
+		AMap<AString, ACell> answer = jsonObject(body);
+		AString type = RT.ensureString(RT.getIn(answer, Fields.ERROR, K_TYPE));
+		return switch ((type != null) ? type.toString() : "") {
+			case "rate_limit_error" -> new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
+			case "invalid_request_error" -> new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
+			default -> new UnavailableException(PROVIDER_FAILED.formatted(provider, model, note));
+		};
+	}
+
+	/** " (status, code: message)" from a provider's error body, without the status when there is none. */
+	private static String errorNote(String status, String body) {
 		AString code = null;
 		AString said = null;
 		AMap<AString, ACell> answer = jsonObject(body);
@@ -770,14 +909,15 @@ public class LangChainAdapter extends AAdapter {
 			if (answer.get(Fields.ERROR) instanceof AString error) {
 				said = error;
 			} else {
-				AMap<AString, ACell> detail = (answer.get(Fields.ERROR) instanceof AMap<?, ?> object) ? RT.ensureMap(object) : answer;
+				AMap<AString, ACell> detail = errorDetail(answer);
 				said = RT.ensureString(detail.get(Fields.MESSAGE));
 				code = RT.ensureString(detail.get(K_CODE));
 				if (code == null) code = RT.ensureString(detail.get(K_TYPE));
 			}
 		}
-		if (said == null) return " (HTTP " + status + ": " + body + ")";
-		return " (HTTP " + status + ((code != null) ? ", " + code : "") + ": " + said + ")";
+		String at = (status != null) ? status : "";
+		if (said != null && code != null) at += (at.isEmpty() ? "" : ", ") + code;
+		return " (" + at + (at.isEmpty() ? "" : ": ") + ((said != null) ? said : body) + ")";
 	}
 
 	private static AMap<AString, ACell> jsonObject(String text) {
@@ -808,13 +948,30 @@ public class LangChainAdapter extends AAdapter {
 		return false;
 	}
 
-	/** Whether the connection itself failed: refused, no route, no such host, or no connect in time. */
+	/** Whether no connection was made, so nothing was sent: refused, no route, no such host, no TLS
+	 *  handshake, or no connect in time. */
 	private static boolean isConnectFailure(Throwable e) {
-		return causedBy(e, java.net.ConnectException.class)
+		return e instanceof dev.langchain4j.exception.UnresolvedModelServerException
+			|| causedBy(e, java.net.ConnectException.class)
+			|| causedBy(e, javax.net.ssl.SSLHandshakeException.class) || answeredInPlainText(e)
 			|| causedBy(e, java.net.UnknownHostException.class)
 			|| causedBy(e, java.net.NoRouteToHostException.class)
 			|| causedBy(e, java.net.http.HttpConnectTimeoutException.class)
 			|| causedBy(e, java.nio.channels.UnresolvedAddressException.class);
+	}
+
+	/**
+	 * Whether a TLS handshake was answered in plain text. The JDK gives that no
+	 * type of its own, only {@code SSLException}, which a connection that breaks
+	 * later also raises, so its wording decides. In other words it would count
+	 * as a request that may have been sent, the safe way to be wrong.
+	 */
+	private static boolean answeredInPlainText(Throwable e) {
+		for (Throwable t = e; t != null; t = (t.getCause() != t) ? t.getCause() : null) {
+			if (t instanceof javax.net.ssl.SSLException && t.getMessage() != null
+				&& t.getMessage().contains("recognized SSL message")) return true;
+		}
+		return false;
 	}
 
 	/** Whether the provider's own text says the context exceeded the model's window. */
@@ -828,12 +985,6 @@ public class LangChainAdapter extends AAdapter {
 			}
 		}
 		return false;
-	}
-
-	static boolean providerNeedsApiKey(String provider) {
-		return "openai".equals(provider) || "anthropic".equals(provider) || "gemini".equals(provider)
-			|| "xai".equals(provider) || "deepseek".equals(provider)
-			|| "mistral".equals(provider) || "openrouter".equals(provider);
 	}
 
 	/**
@@ -859,12 +1010,12 @@ public class LangChainAdapter extends AAdapter {
 	 */
 	public static java.util.List<String> ollamaModelCapabilities(Engine engine, RequestContext ctx, String baseUrl,
 			boolean operatorUrl, String model) {
-		try {
+		try (ModelHttpClientBuilder http = new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null).withReadTimeout()) {
 			OllamaModelCard card = OllamaModels.builder()
-				.httpClientBuilder(new ModelHttpClientBuilder(engine, ctx, operatorUrl ? baseUrl : null))
+				.httpClientBuilder(http)
 				.baseUrl(baseUrl)
 				.timeout(Duration.ofSeconds(2))
-				.maxRetries(MAX_RETRIES)
+				.maxRetries(0)
 				.build()
 				.modelCard(model)
 				.content();
@@ -873,218 +1024,6 @@ public class LangChainAdapter extends AAdapter {
 		} catch (RuntimeException e) {
 			return null;
 		}
-	}
-
-	/** @param operatorUrl the provider URL when the operator configured it, else null (ModelHttpClientBuilder) */
-	private ChatModel buildProviderModel(RequestContext ctx, String provider, String modelName, String apiKey, AString urlParam,
-			String operatorUrl, ModelTuning tuning, ResponseFormat responseFormat) {
-		String baseUrl = (urlParam != null) ? urlParam.toString() : defaultBaseUrl(provider);
-		if (baseUrl == null) return null;
-		return switch (provider) {
-			case "ollama" -> buildOllamaModel(baseUrl, modelName, IO_TIMEOUT, tuning, new ModelHttpClientBuilder(engine, ctx, operatorUrl));
-			case "anthropic" -> buildAnthropicModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning, responseFormat, new ModelHttpClientBuilder(engine, ctx, operatorUrl));
-			// OpenRouter fronts many vendors; model ids are vendor-prefixed and
-			// openrouter/auto lets the router choose.
-			case "openrouter" -> buildOpenRouterModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning,
-				new ModelHttpClientBuilder(engine, ctx, operatorUrl));
-			// OpenAI, and the OpenAI-compatible APIs: Gemini's compatibility
-			// endpoint, xAI, DeepSeek and Mistral.
-			default -> buildOpenAiModel(apiKey, baseUrl, modelName, IO_TIMEOUT, tuning,
-				tuning.nativeOptions(), new ModelHttpClientBuilder(engine, ctx, operatorUrl));
-		};
-	}
-
-	/** OpenRouter's prefix on the ids of Anthropic's models. */
-	static final String OPENROUTER_ANTHROPIC = "anthropic/";
-
-	/**
-	 * The custom request fields of an OpenRouter call: the caller's
-	 * {@code providerOptions}, and for an Anthropic model while caching is on,
-	 * Anthropic's top-level automatic {@code cache_control}, which OpenRouter
-	 * passes on. Without it OpenRouter caches nothing for Claude; the
-	 * OpenAI-format client carries no per-message cache marks. A
-	 * {@code cache_control} the caller set is kept (#648).
-	 */
-	static Map<String, Object> openRouterParameters(String model, ModelTuning tuning) {
-		Map<String, Object> options = tuning.nativeOptions();
-		if (!tuning.caching() || model == null || !model.startsWith(OPENROUTER_ANTHROPIC)) return options;
-		Map<String, Object> out = (options != null) ? new LinkedHashMap<>(options) : new LinkedHashMap<>();
-		Map<String, Object> cacheControl = new LinkedHashMap<>();
-		cacheControl.put("type", "ephemeral");
-		if (!ModelCallOptions.DEFAULT.cacheTtl().equals(tuning.options().cacheTtl())) {
-			cacheControl.put("ttl", tuning.options().cacheTtl());
-		}
-		out.putIfAbsent("cache_control", cacheControl);
-		return out;
-	}
-
-	// Request/response logging is disabled by default — these flags would
-	// leak full prompts and completions (potentially sensitive user data)
-	// to stdout if the langchain4j logger were ever bumped to DEBUG.
-
-	static ChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning) {
-		return buildOllamaModel(baseUrl, model, timeout, tuning, null);
-	}
-
-	static ChatModel buildOllamaModel(String baseUrl, String model, Duration timeout, ModelTuning tuning,
-			dev.langchain4j.http.client.HttpClientBuilder http) {
-		Map<String, Object> providerOptions = tuning.nativeOptions();
-		if (providerOptions != null) {
-			throw new UnsupportedException("providerOptions are not supported by the Ollama client");
-		}
-		var builder = OllamaChatModel.builder()
-			.httpClientBuilder(http)
-			.baseUrl(baseUrl)
-			.logRequests(false)
-			.logResponses(false)
-			.modelName(model)
-			.timeout(timeout)
-			.maxRetries(MAX_RETRIES);
-		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
-		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
-		return builder.build();
-	}
-
-	static ChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {
-		return buildOpenAiModel(apiKey, baseUrl, model, timeout, tuning, tuning.nativeOptions(), null);
-	}
-
-	private static ChatModel buildOpenRouterModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
-			dev.langchain4j.http.client.HttpClientBuilder http) {
-		return buildOpenAiModel(apiKey, baseUrl, model, timeout, tuning, openRouterParameters(model, tuning), http);
-	}
-
-	/** @param providerOptions custom request fields, sent as they are */
-	static ChatModel buildOpenAiModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning,
-			Map<String, Object> providerOptions, dev.langchain4j.http.client.HttpClientBuilder http) {
-		// strictJsonSchema(true) enables OpenAI structured outputs for the
-		// response_format path — server-enforced schema conformance on the
-		// assistant's text response. This is how typed agent outputs are
-		// implemented (see GoalTreeAdapter).
-		//
-		// strictTools is intentionally NOT enabled. It would force every
-		// object in every tool's parameter schema to have additionalProperties:
-		// false, which makes polymorphic tool inputs (e.g. agent_request.input
-		// or grid_run.input) impossible — strict mode reduces them to {} only.
-		// Tool argument validation still happens, just not as strict-mode
-		// pre-validation by OpenAI.
-		var builder = OpenAiChatModel.builder()
-			.httpClientBuilder(http)
-			.apiKey(apiKey)
-			.baseUrl(baseUrl)
-			.logRequests(false)
-			.logResponses(false)
-			.modelName(model)
-			.timeout(timeout)
-			.maxRetries(MAX_RETRIES)
-			.strictJsonSchema(true);
-		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
-		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
-		if (providerOptions != null) builder = builder.customParameters(providerOptions);
-		return builder.build();
-	}
-
-	static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout, ModelTuning tuning) {
-		return buildAnthropicModel(apiKey, baseUrl, model, timeout, tuning, null);
-	}
-
-	/**
-	 * Anthropic carries structured output as {@code output_config.format}, the
-	 * same object as native options such as {@code output_config.effort}. The
-	 * response format is therefore fixed on the model, where it can be merged
-	 * with a caller's {@code providerOptions.output_config} — LangChain4j
-	 * would otherwise serialise both as separate top-level {@code output_config}
-	 * keys. {@link #callModel} leaves it off the request for this provider.
-	 * Plain JSON mode (no schema) has no Anthropic equivalent and is dropped.
-	 */
-	static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
-			ModelTuning tuning, ResponseFormat responseFormat) {
-		return buildAnthropicModel(apiKey, baseUrl, model, timeout, tuning, responseFormat, null);
-	}
-
-	static ChatModel buildAnthropicModel(String apiKey, String baseUrl, String model, Duration timeout,
-			ModelTuning tuning, ResponseFormat responseFormat,
-			dev.langchain4j.http.client.HttpClientBuilder http) {
-		Map<String, Object> providerOptions = tuning.nativeOptions();
-		if (providerOptions != null && (providerOptions.containsKey("compaction")
-				|| String.valueOf(providerOptions.get("context_management")).contains("compact_20260112"))) {
-			throw new UnsupportedException("compaction" + ModelCallOptions.UPSTREAM_REQUIRED);
-		}
-		// Thinking blocks are bound only under adaptive thinking: Anthropic refuses
-		// block_binding beside any other type (Sonnet 5.5's between_tools, Haiku
-		// 5.5's disabled), so a caller that turns thinking off keeps its setting.
-		boolean bindThinking = false;
-		if (!"provider".equals(tuning.options().thinkingPrefixMismatch())) {
-			Map<String, Object> thinking = new LinkedHashMap<>();
-			if (providerOptions != null && providerOptions.get("thinking") instanceof Map<?, ?> configured) {
-				configured.forEach((k, v) -> thinking.put(String.valueOf(k), v));
-			}
-			thinking.putIfAbsent("type", "adaptive");
-			if ("adaptive".equals(thinking.get("type"))) {
-				Map<String, Object> binding = new LinkedHashMap<>();
-				if (thinking.get("block_binding") instanceof Map<?, ?> configured) {
-					configured.forEach((k, v) -> binding.put(String.valueOf(k), v));
-				}
-				// Explicit native settings may already be stored on an agent.
-				// Model defaults must not replace that caller-selected policy.
-				binding.putIfAbsent("prefix_mismatch_behavior", "drop".equals(tuning.options().thinkingPrefixMismatch()) ? "drop_block" : "error");
-				thinking.put("block_binding", binding);
-				providerOptions = providerOptions == null ? new LinkedHashMap<>() : new LinkedHashMap<>(providerOptions);
-				providerOptions.put("thinking", thinking);
-				bindThinking = true;
-			}
-		}
-		if (responseFormat != null && responseFormat.jsonSchema() == null) responseFormat = null;
-		if (responseFormat != null && providerOptions != null
-				&& providerOptions.get(ANTHROPIC_OUTPUT_CONFIG) instanceof Map<?, ?> outputConfig) {
-			Map<String, Object> merged = new LinkedHashMap<>();
-			outputConfig.forEach((k, v) -> merged.put(String.valueOf(k), v));
-			// The mapper LangChain4j itself uses for output_config.format, so
-			// both routes send the same schema (additionalProperties: false).
-			merged.put("format", Map.of("type", "json_schema",
-				"schema", AnthropicMapper.toAnthropicSchema(responseFormat.jsonSchema().rootElement())));
-			providerOptions = new LinkedHashMap<>(providerOptions);
-			providerOptions.put(ANTHROPIC_OUTPUT_CONFIG, merged);
-			responseFormat = null;
-		}
-		AnthropicChatModel.AnthropicChatModelBuilder builder = AnthropicChatModel.builder()
-			.httpClientBuilder(http)
-			.apiKey(apiKey)
-			.baseUrl(baseUrl)
-			.logRequests(false)
-			.logResponses(false)
-			.modelName(model)
-			.timeout(timeout)
-			.maxRetries(MAX_RETRIES)
-			// Anthropic prompt caching is explicit opt-in: mark the system
-			// prompt and tool definitions with cache_control (the assembler
-			// keeps both stable across calls), and the caller's cacheMarks
-			// place the conversation breakpoints — see toChatMessages.
-			.cacheSystemMessages(tuning.caching())
-			.cacheTools(tuning.caching())
-			.cacheTtl(tuning.options().cacheTtl())
-			.cacheAutomatically(tuning.caching() && tuning.options().automaticCaching())
-			.midConversationSystemMessages(tuning.options().nativeSystemMessages())
-			// Thinking is provider continuation state, not assistant content.
-			// Ask LangChain4j to retain it so all assistant replies can persist and
-			// replay it; providers/models that return none add no state at all.
-			.returnThinking(true)
-			.sendThinking(true);
-		if (bindThinking) builder.beta(ModelCallOptions.BINDING_BETA);
-		// Anthropic requires max_tokens on every request. Built-in provider and
-		// model operations declare an overridable operation.default; requiring the
-		// effective value here also keeps authored operations from silently falling
-		// through to langchain4j's hidden 1024-token default (#391).
-		if (tuning.maxTokens() == null) {
-			throw new ConfigurationException("Anthropic requires an effective maxTokens; "
-				+ "declare operation.default.maxTokens or supply maxTokens in the call");
-		}
-		builder = builder.maxTokens(tuning.maxTokens());
-		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
-		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
-		if (responseFormat != null) builder = builder.responseFormat(responseFormat);
-		if (providerOptions != null) builder = builder.customParameters(providerOptions);
-		return builder.build();
 	}
 
 	// ========== API key resolution ==========
@@ -1353,22 +1292,8 @@ public class LangChainAdapter extends AAdapter {
 		AString url = RT.ensureString(RT.getIn(meta, Fields.OPERATION, Fields.DEFAULT, Fields.URL));
 		if (url != null) return covia.utils.HTTPURLs.normalize(url.toString()).toString();
 		String subOp = getSubOperation(meta);
-		return (subOp == null) ? null : defaultBaseUrl(subOp.split(":", 2)[0]);
-	}
-
-	/** The provider's own endpoint, used when the caller names no url. */
-	static String defaultBaseUrl(String provider) {
-		return switch (provider) {
-			case "ollama" -> "http://localhost:11434";
-			case "openai" -> "https://api.openai.com/v1";
-			case "anthropic" -> "https://api.anthropic.com/v1/";
-			case "gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai/";
-			case "xai" -> "https://api.x.ai/v1";
-			case "deepseek" -> "https://api.deepseek.com/v1";
-			case "mistral" -> "https://api.mistral.ai/v1";
-			case "openrouter" -> "https://openrouter.ai/api/v1";
-			default -> null;
-		};
+		ChatProvider provider = (subOp == null) ? null : provider(subOp.split(":", 2)[0]);
+		return (provider == null) ? null : provider.baseUrl;
 	}
 
 	/**
@@ -1398,7 +1323,7 @@ public class LangChainAdapter extends AAdapter {
 	 * <p>Provider-aware structured output (#81): callers request structured
 	 * output uniformly via {@code responseFormat}; THIS is the layer that
 	 * picks the mechanism. Most providers take it on the request; Anthropic
-	 * has it fixed on the model ({@link #responseFormatOnModel}) — same
+	 * has it fixed on the model ({@link ChatProvider#responseFormatOnModel}) — same
 	 * contract, different plumbing, so flipping providers is transparent to
 	 * agents and harnesses.</p>
 	 *
@@ -1415,59 +1340,50 @@ public class LangChainAdapter extends AAdapter {
 			ModelCallOptions.DEFAULT.emptyResponse());
 	}
 
+	/**
+	 * The provider's answer. langchain4j's Anthropic and Ollama mappers read the
+	 * answer's content without checking that it has any, so one that holds none,
+	 * such as only an {@code error}, reaches here as a
+	 * {@code NullPointerException} (MODELS.md §5.3).
+	 */
+	private static ChatResponse answer(String provider, String modelName, java.util.function.Supplier<ChatResponse> call) {
+		try {
+			return call.get();
+		} catch (NullPointerException e) {
+			ResponseException failure = new ResponseException(ProviderStop.NO_ANSWER.formatted(provider, modelName, ""));
+			failure.initCause(e);
+			throw failure;
+		}
+	}
+
 	static ACell callModel(String provider, String modelName, ChatModel model, AVector<ACell> messages,
 			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks, String emptyResponse) {
 		List<ChatMessage> chatMessages = toChatMessages(messages, cacheMarks, provider, modelName);
 		ResponseFormat responseFormat = toResponseFormat(responseFormatCell);
 
-		if (responseFormatOnModel(provider)) {
-			// Already fixed on the model (see buildAnthropicModel)
-			responseFormat = null;
-		}
+		ChatProvider chatProvider = provider(provider);
+		if (chatProvider != null && chatProvider.responseFormatOnModel()) responseFormat = null;
 
 		log.debug("LLM call: {} messages, {} tools", chatMessages.size(),
 			(tools != null) ? tools.count() : 0);
-		for (int i = 0; i < chatMessages.size(); i++) {
-			log.debug("  msg[{}]: {}", i, chatMessages.get(i));
+		if (log.isDebugEnabled()) {
+			for (int i = 0; i < chatMessages.size(); i++) log.debug("  msg[{}]: {}", i, loggable(chatMessages.get(i)));
 		}
 
 		boolean hasTools = tools != null && tools.count() > 0;
-		boolean cacheTail = cachesTailAutomatically(provider, messages, cacheMarks);
-		boolean needsRequest = hasTools || responseFormat != null || cacheTail;
+		ChatRequestParameters parameters = (chatProvider == null) ? null
+			: chatProvider.parameters(modelName, messages, cacheMarks, hasTools);
+		boolean needsRequest = hasTools || responseFormat != null || parameters != null;
 		ChatResponse response;
 		if (needsRequest) {
 			ChatRequest.Builder builder = ChatRequest.builder().messages(chatMessages);
-			if (hasTools && "openai".equals(provider) && isOpenAiReasoningModel(modelName)) {
-				// OpenAI rejects function tools together with a reasoning
-				// effort on /v1/chat/completions for the gpt-5.x family
-				// ("Function tools with reasoning_effort are not supported
-				// for <model> in /v1/chat/completions. To use function
-				// tools, use /v1/responses or set reasoning_effort to
-				// 'none'.") langchain4j's OpenAiChatModel never sets
-				// reasoning_effort itself, but the API defaults it to a
-				// non-'none' value server-side whenever it's omitted — so an
-				// explicit 'none' here is required, not just a fallback.
-				// Scoped to hasTools: a tool-free turn keeps the provider's
-				// default reasoning effort.
-				OpenAiChatRequestParameters.Builder paramsBuilder = OpenAiChatRequestParameters.builder()
-					.toolSpecifications(toToolSpecifications(tools))
-					.reasoningEffort("none");
-				if (responseFormat != null) paramsBuilder.responseFormat(responseFormat);
-				builder.parameters(paramsBuilder.build());
-			} else {
-				if (cacheTail) {
-					builder.parameters(AnthropicChatRequestParameters.builder().cacheAutomatically(true).build());
-				}
-				if (hasTools) {
-					builder.toolSpecifications(toToolSpecifications(tools));
-				}
-				if (responseFormat != null) {
-					builder.responseFormat(responseFormat);
-				}
-			}
-			response = model.chat(builder.build());
+			if (parameters != null) builder.parameters(parameters);
+			if (hasTools) builder.toolSpecifications(toToolSpecifications(tools));
+			if (responseFormat != null) builder.responseFormat(responseFormat);
+			ChatRequest request = builder.build();
+			response = answer(provider, modelName, () -> model.chat(request));
 		} else {
-			response = model.chat(chatMessages);
+			response = answer(provider, modelName, () -> model.chat(chatMessages));
 		}
 
 		log.debug("LLM response: text='{}', toolCalls={}",
@@ -1482,34 +1398,10 @@ public class LangChainAdapter extends AAdapter {
 		return reply;
 	}
 
-	// ========== Provider-aware structured output (#81) ==========
-
-	/** The provider {@code output_config} object, shared by structured output and effort. */
-	private static final String ANTHROPIC_OUTPUT_CONFIG = "output_config";
-
-	/**
-	 * Providers whose response format is fixed on the model at build time
-	 * rather than set per request (see {@link #buildAnthropicModel}). Forced
-	 * tool choice is not an option there: current Claude models reject it.
-	 */
-	static boolean responseFormatOnModel(String provider) {
-		return "anthropic".equals(provider);
-	}
-
-	/**
-	 * OpenAI's gpt-5.x family are reasoning models: {@code /v1/chat/completions}
-	 * defaults their reasoning effort to a non-'none' value whenever the
-	 * request omits it, which OpenAI rejects together with function tools
-	 * (see the {@code reasoningEffort("none")} call site in {@link #callModel}).
-	 * Every model this adapter's catalog recommends for {@code provider:
-	 * "openai"} is gpt-5.x (openai.json / HostedProvider "openai"); this check
-	 * is deliberately scoped to that prefix rather than applied to every
-	 * openai-compatible provider, since {@code reasoning_effort} is an
-	 * OpenAI-specific field an arbitrary compatible endpoint (or an older,
-	 * non-reasoning model a caller names explicitly) may reject outright.
-	 */
-	static boolean isOpenAiReasoningModel(String modelName) {
-		return modelName != null && modelName.toLowerCase(java.util.Locale.ROOT).startsWith("gpt-5");
+	/** A message as the log shows it: without what its provider gave to be handed back, such as its reasoning. */
+	private static Object loggable(ChatMessage message) {
+		if (!(message instanceof AiMessage ai)) return message;
+		return AiMessage.builder().text(ai.text()).toolExecutionRequests(ai.toolExecutionRequests()).build();
 	}
 
 	// ========== Response conversion ==========
@@ -1536,7 +1428,7 @@ public class LangChainAdapter extends AAdapter {
 	private static ACell toAssistantMessage(ChatResponse response, String provider, String modelName,
 			ProviderStop stop) {
 		AMap<AString, ACell> msg = (AMap<AString, ACell>)
-			toAssistantMessage(response.aiMessage(), provider, modelName);
+			toAssistantMessage(response.aiMessage());
 
 		TokenUsage usage = response.tokenUsage();
 		if (usage != null) {
@@ -1547,47 +1439,23 @@ public class LangChainAdapter extends AAdapter {
 			if (in != null)  tokens = tokens.assoc(K_INPUT,  CVMLong.create(in));
 			if (out != null) tokens = tokens.assoc(K_OUTPUT, CVMLong.create(out));
 			if (tot != null) tokens = tokens.assoc(K_TOTAL,  CVMLong.create(tot));
-			if (usage instanceof AnthropicTokenUsage cached) {
-				Integer read = cached.cacheReadInputTokens();
-				Integer write = cached.cacheCreationInputTokens();
-				if (read != null && read > 0) tokens = tokens.assoc(Fields.CACHE_READ, CVMLong.create(read));
-				if (write != null && write > 0) tokens = tokens.assoc(Fields.CACHE_WRITE, CVMLong.create(write));
-			}
 			if (tokens.count() > 0) msg = msg.assoc(K_TOKENS, tokens);
 		}
 
 		if (stop.finishReason != null) msg = msg.assoc(Fields.FINISH_REASON, stop.finishReason);
 		if (stop.providerValue != null) msg = msg.assoc(Fields.PROVIDER_FINISH_REASON, stop.providerValue);
-		// Diagnostic fields do not yet have typed SDK accessors. The SDK owns
-		// transport and all message parsing; read only this report from its public
-		// raw-response metadata so prefix-drop policies remain observable.
-		if (response.metadata() instanceof AnthropicChatResponseMetadata anthropic
-				&& anthropic.rawHttpResponse() != null) {
-			ACell raw = JSON.parse(anthropic.rawHttpResponse().body());
-			ACell transformations = RT.getIn(raw, "input_transformations");
-			if (transformations != null) msg = msg.assoc(Strings.intern("inputTransformations"), transformations);
-			AMap<AString, ACell> tokens = RT.ensureMap(msg.get(K_TOKENS));
-			if (tokens == null) tokens = Maps.empty();
-			// The SDK does not yet expose TTL-specific creation counters. Preserve
-			// provider measurements; never infer the split from the requested TTL.
-			CVMLong fiveMinutes = RT.ensureLong(RT.getIn(raw, "usage", "cache_creation", "ephemeral_5m_input_tokens"));
-			CVMLong oneHour = RT.ensureLong(RT.getIn(raw, "usage", "cache_creation", "ephemeral_1h_input_tokens"));
-			if (fiveMinutes != null && fiveMinutes.longValue() >= 0) tokens = tokens.assoc(Fields.CACHE_WRITE_5M, fiveMinutes);
-			if (oneHour != null && oneHour.longValue() >= 0) tokens = tokens.assoc(Fields.CACHE_WRITE_1H, oneHour);
-			if (!tokens.isEmpty()) msg = msg.assoc(K_TOKENS, tokens);
-		}
-
+		ChatProvider chatProvider = provider(provider);
+		if (chatProvider != null) msg = chatProvider.report(msg, response);
+		AMap<AString, ACell> providerState = ProviderState.capture(chatProvider, modelName, response);
+		if (providerState != null) msg = msg.assoc(Fields.PROVIDER_STATE, providerState);
 		return msg;
 	}
 
 	/**
 	 * Converts a LangChain4j AiMessage to a Convex assistant message map.
 	 */
+	@SuppressWarnings("unchecked")
 	static ACell toAssistantMessage(AiMessage ai) {
-		return toAssistantMessage(ai, null, null);
-	}
-
-	static ACell toAssistantMessage(AiMessage ai, String provider, String modelName) {
 		AMap<AString, ACell> msg = Maps.of(K_ROLE, ROLE_ASSISTANT);
 
 		// Text content (strip <think> tags)
@@ -1613,9 +1481,6 @@ public class LangChainAdapter extends AAdapter {
 			}
 			msg = msg.assoc(K_TOOL_CALLS, toolCalls);
 		}
-
-		AMap<AString, ACell> providerState = ProviderState.capture(provider, modelName, ai);
-		if (providerState != null) msg = msg.assoc(Fields.PROVIDER_STATE, providerState);
 
 		return msg;
 	}
@@ -1698,7 +1563,7 @@ public class LangChainAdapter extends AAdapter {
 			boolean marked = cacheMarks.contains(i);
 			if (saysNothing(message)) {
 				AiMessage empty = AiMessage.builder().build();
-				if (ProviderState.restore(provider, model,
+				if (ProviderState.restore(provider(provider), model,
 						RT.getIn(message, Fields.PROVIDER_STATE), empty) == empty) {
 					if (marked && !out.isEmpty()) marks.add(out.count() - 1);
 					continue;
@@ -1733,6 +1598,7 @@ public class LangChainAdapter extends AAdapter {
 	 * </ul>
 	 * Never reorders, never drops, never adds content of its own.
 	 */
+	@SuppressWarnings("unchecked")
 	static AVector<ACell> normaliseSystemMessages(AVector<ACell> messages, String systemMode, AString dialect) {
 		return normaliseSystemMessages(messages, Set.of(), systemMode, dialect).messages();
 	}
@@ -1740,112 +1606,6 @@ public class LangChainAdapter extends AAdapter {
 	/** Provider messages together with cache marks translated from canonical
 	 * message indices to the corresponding provider-message indices. */
 	static record NormalisedMessages(AVector<ACell> messages, Set<Long> cacheMarks) {}
-
-	/** Retains the instruction role while placing each batch of late system
-	 * messages after its user/tool-result turn, as required by Anthropic. A
-	 * batch with no such turn before the next assistant turn or the end, such
-	 * as context an agent pins again after its compaction summary, takes the
-	 * portable form in place: one user message of {@code [system: …]} elements
-	 * in {@code dialect}. The SDK handles the native wire representation.
-	 * Canonical history is untouched.
-	 *
-	 * <p>A cache mark on a late system message sent natively stays on it only
-	 * when it ends the request where it was placed, for the call to carry
-	 * ({@link #cachesTailAutomatically}); otherwise it goes to the message
-	 * before it in the caller's order, never forward onto a turn it was moved
-	 * after. A batch in the portable form is a user message and takes the mark
-	 * itself. A mark on the leading system messages is dropped: the system
-	 * prompt takes its own. */
-	static NormalisedMessages normaliseNativeSystemMessages(AVector<ACell> messages, Set<Long> cacheMarks,
-			AString dialect) {
-		AVector<ACell> out = Vectors.empty();
-		List<ACell> pending = new ArrayList<>();
-		List<PendingMark> pendingMarks = new ArrayList<>();
-		Set<Long> marks = new java.util.LinkedHashSet<>();
-		boolean started = false;
-		for (long i = 0; i < messages.count(); i++) {
-			ACell message = messages.get(i);
-			ACell role = RT.getIn(message, K_ROLE);
-			if (ROLE_SYSTEM.equals(role) && started) {
-				if (cacheMarks.contains(i)) pendingMarks.add(new PendingMark(pending.size(), out.count()));
-				pending.add(message);
-				continue;
-			}
-			if (ROLE_ASSISTANT.equals(role) && !pending.isEmpty()) {
-				out = flushNativeSystem(out, pending, pendingMarks, marks, false, dialect);
-			}
-			if (cacheMarks.contains(i) && !ROLE_SYSTEM.equals(role)) marks.add(out.count());
-			out = out.conj(message);
-			if (!ROLE_SYSTEM.equals(role)) started = true;
-		}
-		out = flushNativeSystem(out, pending, pendingMarks, marks, true, dialect);
-		return new NormalisedMessages(out, marks);
-	}
-
-	/** A marked late system message: its place in the pending batch, and how
-	 *  many messages had been sent when it arrived. */
-	private record PendingMark(int position, long arrival) {}
-
-	/** Sends a pending batch ({@link #appendNativeSystem}) and places its marks
-	 *  as {@link #normaliseNativeSystemMessages} describes. */
-	private static AVector<ACell> flushNativeSystem(AVector<ACell> out, List<ACell> pending,
-			List<PendingMark> pendingMarks, Set<Long> marks, boolean endsRequest, AString dialect) {
-		if (pending.isEmpty()) return out;
-		long start = out.count();
-		boolean inline = takesInlineSystem(out);
-		for (PendingMark mark : pendingMarks) {
-			if (!inline) {
-				marks.add(start);
-			} else if (endsRequest && mark.arrival() == start && mark.position() == pending.size() - 1) {
-				marks.add(start + mark.position());
-			} else if (mark.arrival() > 0) {
-				marks.add(mark.arrival() - 1);
-			}
-		}
-		pendingMarks.clear();
-		return appendNativeSystem(out, pending, dialect);
-	}
-
-	/** Whether Anthropic takes a system message after these: only after a user turn. */
-	private static boolean takesInlineSystem(AVector<ACell> messages) {
-		ACell preceding = messages.isEmpty() ? null : RT.getIn(messages.get(messages.count() - 1), K_ROLE);
-		return ROLE_USER.equals(preceding) || ROLE_TOOL.equals(preceding);
-	}
-
-	/**
-	 * Whether this Anthropic call carries its last cache mark with the
-	 * provider's automatic breakpoint: the request ends in a marked system
-	 * message sent inline, which LangChain4j gives no {@code cache_control}.
-	 * The automatic breakpoint lands on the request's last block and takes the
-	 * place of that mark, so the count of breakpoints is unchanged (#726).
-	 */
-	static boolean cachesTailAutomatically(String provider, AVector<ACell> messages, Set<Long> cacheMarks) {
-		if (!"anthropic".equals(provider) || messages.isEmpty()) return false;
-		long last = messages.count() - 1;
-		if (!cacheMarks.contains(last) || !ROLE_SYSTEM.equals(RT.getIn(messages.get(last), K_ROLE))) return false;
-		for (long i = 0; i < last; i++) {
-			if (!ROLE_SYSTEM.equals(RT.getIn(messages.get(i), K_ROLE))) return true;
-		}
-		return false;   // all system prompt, which takes its own mark
-	}
-
-	private static AVector<ACell> appendNativeSystem(AVector<ACell> messages, List<ACell> pending, AString dialect) {
-		if (pending.isEmpty()) return messages;
-		if (takesInlineSystem(messages)) {
-			for (ACell message : pending) messages = messages.conj(message);
-		} else {
-			// Anthropic takes a system message only after a user turn
-			StringBuilder portable = new StringBuilder();
-			for (ACell message : pending) {
-				AString content = RT.ensureString(RT.getIn(message, K_CONTENT));
-				if (portable.length() > 0) portable.append("\n\n");
-				portable.append(covia.adapter.agent.Labels.wrapSystem(dialect, content != null ? content.toString() : ""));
-			}
-			messages = messages.conj(Maps.of(K_ROLE, ROLE_USER, K_CONTENT, Strings.create(portable.toString())));
-		}
-		pending.clear();
-		return messages;
-	}
 
 	@SuppressWarnings("unchecked")
 	static NormalisedMessages normaliseSystemMessages(AVector<ACell> messages,
@@ -2081,6 +1841,7 @@ public class LangChainAdapter extends AAdapter {
 	 * Converts Convex message maps to LangChain4j ChatMessage list.
 	 * Supports all message types: system, user, assistant (with toolCalls), tool.
 	 */
+	@SuppressWarnings("unchecked")
 	static List<ChatMessage> toChatMessages(AVector<ACell> messages) {
 		return toChatMessages(messages, Set.of());
 	}
@@ -2095,6 +1856,7 @@ public class LangChainAdapter extends AAdapter {
 	 * last content block, making it a prompt-cache breakpoint (other providers
 	 * ignore the attribute).
 	 */
+	@SuppressWarnings("unchecked")
 	static List<ChatMessage> toChatMessages(AVector<ACell> messages, Set<Long> cacheMarks) {
 		return toChatMessages(messages, cacheMarks, null, null);
 	}
@@ -2170,11 +1932,11 @@ public class LangChainAdapter extends AAdapter {
 						ai = AiMessage.from(content.toString());
 					} else {
 						// A signed continuation can have neither visible text nor tools.
-						ai = ProviderState.restore(provider, modelName,
+						ai = ProviderState.restore(provider(provider), modelName,
 							RT.getIn(entry, Fields.PROVIDER_STATE), AiMessage.builder().build());
 						if (ai.thinking() == null && ai.attributes().isEmpty()) break;
 					}
-					ai = ProviderState.restore(provider, modelName,
+					ai = ProviderState.restore(provider(provider), modelName,
 						RT.getIn(entry, Fields.PROVIDER_STATE), ai);
 					if (marked) {
 						Map<String, Object> attributes = new LinkedHashMap<>(ai.attributes());
@@ -2295,6 +2057,48 @@ public class LangChainAdapter extends AAdapter {
 
 	// ========== JSON Schema conversion ==========
 
+	/** Keywords the typed schema elements have no place for, in the order a description gives them. */
+	private static final List<AString> CONSTRAINTS = List.of(
+		Strings.intern("const"), Strings.intern("default"), Strings.intern("minimum"), Strings.intern("maximum"),
+		Strings.intern("exclusiveMinimum"), Strings.intern("exclusiveMaximum"), Strings.intern("multipleOf"),
+		Strings.intern("minLength"), Strings.intern("maxLength"), Strings.intern("pattern"), Strings.intern("format"),
+		Strings.intern("minItems"), Strings.intern("maxItems"), Strings.intern("uniqueItems"),
+		Strings.intern("minProperties"), Strings.intern("maxProperties"), Strings.intern("examples"));
+
+	/** Comes before the keywords, as JSON, that a description carries. */
+	static final String CONSTRAINED = "Constraints: ";
+
+	private static final AString K_ADDITIONAL_PROPERTIES = Strings.intern("additionalProperties");
+
+	/**
+	 * What a model is told of {@code schema} in words: its description, then as
+	 * JSON the keywords that the typed schema elements cannot hold. They go in
+	 * the description, which every provider takes, since some refuse a whole
+	 * request for a keyword they do not support.
+	 *
+	 * @return the description, or null when there is nothing to say
+	 */
+	private static String described(AMap<AString, ACell> schema) {
+		AString description = RT.ensureString(schema.get(K_DESCRIPTION));
+		AMap<AString, ACell> constraints = Maps.empty();
+		if (schema.get(K_ENUM) instanceof AVector<?> values && !allStrings(values)) constraints = constraints.assoc(K_ENUM, values);
+		for (AString keyword : CONSTRAINTS) {
+			if (schema.containsKey(keyword)) constraints = constraints.assoc(keyword, schema.get(keyword));
+		}
+		// The schema of a map's values. Whether other properties are allowed at all needs no telling.
+		if (schema.get(K_ADDITIONAL_PROPERTIES) instanceof AMap<?, ?> values && !values.isEmpty()) {
+			constraints = constraints.assoc(K_ADDITIONAL_PROPERTIES, values);
+		}
+		if (constraints.isEmpty()) return (description == null) ? null : description.toString();
+		String told = CONSTRAINED + JSON.toString(constraints);
+		return (description == null || description.isEmpty()) ? told : description + " " + told;
+	}
+
+	private static boolean allStrings(AVector<?> values) {
+		for (ACell value : values) if (!(value instanceof AString)) return false;
+		return true;
+	}
+
 	/**
 	 * Converts a Convex map representing a JSON Schema object to a JsonObjectSchema.
 	 */
@@ -2326,8 +2130,8 @@ public class LangChainAdapter extends AAdapter {
 			if (!reqList.isEmpty()) builder.required(reqList);
 		}
 
-		AString desc = RT.ensureString(schema.get(K_DESCRIPTION));
-		if (desc != null) builder.description(desc.toString());
+		String description = described(schema);
+		if (description != null) builder.description(description);
 
 		return builder.build();
 	}
@@ -2337,13 +2141,13 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * <p>Supports: string, number, integer, boolean, array (with items), object (nested),
 	 * enum (string type with {@code enum} array), and unchanged union or
-	 * unconstrained schemas through the upstream raw schema representation.</p>
+	 * unconstrained schemas through the upstream raw schema representation.
+	 * Limits, defaults and other keywords the typed elements cannot hold are
+	 * told in the description ({@link #described}).</p>
 	 */
 	@SuppressWarnings("unchecked")
 	static JsonSchemaElement toSchemaElement(AMap<AString, ACell> prop) {
 		AString type = RT.ensureString(prop.get(K_TYPE));
-		AString desc = RT.ensureString(prop.get(K_DESCRIPTION));
-		String descStr = (desc != null) ? desc.toString() : null;
 
 		// Keep unions and unconstrained values in their declared form. In
 		// particular, MCP token caps accept an array or "unrestricted", never
@@ -2352,6 +2156,7 @@ public class LangChainAdapter extends AAdapter {
 		if (type == null || prop.containsKey(K_ONE_OF) || prop.containsKey(K_ANY_OF)) {
 			return JsonRawSchema.from(JSON.toString(prop));
 		}
+		String descStr = described(prop);
 
 		// Check for enum values — applies to string type
 		ACell enumCell = prop.get(K_ENUM);

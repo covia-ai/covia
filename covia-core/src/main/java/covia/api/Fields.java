@@ -140,6 +140,10 @@ public class Fields {
 	public static final StringShort CATEGORY = Strings.intern("category");
 	/** On a session frame, the entries a model provider declined; on a history entry as read, its own mark. */
 	public static final StringShort DECLINED = Strings.intern("declined");
+	/** On an assistant turn in a session, true when the reply broke off and {@code content} is only the part that arrived. */
+	public static final StringShort INTERRUPTED = Strings.intern("interrupted");
+	/** Input of a model operation: true to publish the reply as the job's progress while it is written. */
+	public static final StringShort STREAM = Strings.intern("stream");
 	
 	// MCP stuff
 	public static final StringShort ADAPTER = Strings.intern("adapter");
@@ -325,6 +329,28 @@ public class Fields {
 	 *  differs from {@link #CALLER}. Ownership and access control key on it.
 	 *  Read and written with {@link covia.grid.Attribution}. */
 	public static final StringShort OWNER = Strings.intern("owner");
+	/** In a gate's input: the request making the use the gate rules on, as
+	 *  {@link #AUTHORITY}, {@link #CALLER}, {@link #ORIGIN}, {@link #ENTRY},
+	 *  {@link #IN_PERSON}, {@link #DIRECT}, {@link #NARROWED}, {@link #TOKENS}
+	 *  and {@link #CALLABLE} (UCAN.md §3.3). */
+	public static final StringShort REQUEST = Strings.intern("request");
+	/** Of a request: the principal it authenticated as where it entered the
+	 *  venue; absent from work the venue starts itself (AUTHORITY.md). */
+	public static final StringShort ORIGIN = Strings.intern("origin");
+	/** Of a request: how it started. {@code "direct"} for trusted code in
+	 *  process, else the name of the adapter that wrote its first route record,
+	 *  such as {@code "auth"} or {@code "token"} (AUTHORITY.md, Provenance). */
+	public static final StringShort ENTRY = Strings.intern("entry");
+	/** Of a request: true when its authority is a user present in person
+	 *  (VENUE_AUTHORITY.md, "In person"). */
+	public static final StringShort IN_PERSON = Strings.intern("inPerson");
+	/** Of a request: true when its authority is a user acting directly, in
+	 *  person with nothing narrowing or carrying the request (RULES.md). */
+	public static final StringShort DIRECT = Strings.intern("direct");
+	/** Of a request: true when an access token or a callable narrows it. */
+	public static final StringShort NARROWED = Strings.intern("narrowed");
+	/** In a gate's input: where the use sends a value, when it sends one. */
+	public static final StringShort DESTINATION = Strings.intern("destination");
 	/** A lifecycle control was accepted; does not assert remote cessation. */
 	public static final StringShort ACCEPTED = Strings.intern("accepted");
 	/** On an agent: the principal whose authority its harness runs under, and
@@ -366,12 +392,22 @@ public class Fields {
 	 *  execution this job was dispatched. Absent on top-level jobs. Only the
 	 *  up-link is stored; a client reconstructs a job tree by tracing parents. */
 	public static final StringShort PARENT = Strings.intern("parent");
+	/** On the record of a job the scheduler started: the id of the scheduled event. */
+	public static final StringShort SCHEDULE = Strings.intern("schedule");
 	public static final StringShort ROLES = Strings.intern("roles");
 	public static final StringShort REQUIRES = Strings.intern("requires");
 	public static final StringShort EMAIL = Strings.intern("email");
 	/** Stable pseudonymous OAuth identity derived from the normalised email. */
 	public static final StringShort COVIA_UID = Strings.intern("covia_uid");
 	public static final StringShort PROVIDER = Strings.intern("provider");
+	/** In a failed model call's {@link #INFO}: the HTTP status the provider answered with. */
+	public static final StringShort HTTP_STATUS = Strings.intern("httpStatus");
+	/** In a failed model call's {@link #INFO}: the provider's own error code or type, as it sent it. */
+	public static final StringShort PROVIDER_CODE = Strings.intern("providerCode");
+	/** In a failed model call's {@link #INFO}: the {@code metadata} object of the provider's error, as it sent it. */
+	public static final StringShort PROVIDER_METADATA = Strings.intern("providerMetadata");
+	/** In a failed model call's {@link #INFO}: the seconds the provider asked its caller to wait. */
+	public static final StringShort RETRY_AFTER = Strings.intern("retryAfter");
 	public static final StringShort PROVIDER_SUB = Strings.intern("providerSub");
 	public static final StringShort SUB = Strings.intern("sub");
 	public static final StringShort KID = Strings.intern("kid");
@@ -422,6 +458,8 @@ public class Fields {
 	public static final StringShort CALLABLE = Strings.intern("callable");
 	/** On a callable: the operation that decides who may call it, beyond those holding {@code callable/call}. */
 	public static final StringShort GATE = Strings.intern("gate");
+	/** On work done within a callable's call: each call it came through, outermost first, as {@code {callable, caller}}. */
+	public static final StringShort CALLED_THROUGH = Strings.intern("calledThrough");
 	/** On the callers gate: the principals and namespaces it admits. */
 	public static final StringShort CALLERS = Strings.intern("callers");
 

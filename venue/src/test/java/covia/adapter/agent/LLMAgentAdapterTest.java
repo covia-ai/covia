@@ -100,6 +100,7 @@ public class LLMAgentAdapterTest {
 			assertThrows(covia.exception.JobFailedException.class, () -> chat.awaitResult(10_000));
 			assertTrue(chat.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
 				"expected a timeout failure, got: " + chat.getErrorMessage());
+			assertEquals(covia.adapter.LangChainAdapter.NO_RESPONSE, chat.getErrorCode(), "the provider may have run it");
 			watch.awaitRest(1);
 		}
 		assertEquals(Agent.SLEEPING, agent.getStatus(), "a timeout does not suspend the agent");
@@ -415,9 +416,11 @@ public class LLMAgentAdapterTest {
 		multiAgent.session(multiSid).appendPending(Maps.of(
 			Strings.intern("content"), Strings.create("Turn 2")));
 
+		// Not forced: the first run, still exiting, may take this message itself
+		// (AgentWorkspaceTest), and a forced trigger would ask for a cycle more.
 		engine.jobs().invokeOperation(
 			"v/ops/agent/trigger",
-			Maps.of(Fields.AGENT_ID, "multi-run-agent"),
+			Maps.of(Fields.AGENT_ID, "multi-run-agent", Fields.FORCE, CVMBool.FALSE),
 			RequestContext.of(ALICE_DID)).awaitResult(5000);
 		AgentWatch.awaitTimeline(engine, ALICE_DID, multiAgent, 2);
 
@@ -1014,8 +1017,8 @@ public class LLMAgentAdapterTest {
 			"unchanged repeat load must not re-append the skill body");
 		assertNotNull(RT.getIn(second.result(), "loaded"), second.result().toString());
 		assertEquals("w/skills/alpha", RT.getIn(second.result(), "existing").toString());
-		assertTrue(RT.getIn(second.result(), Fields.MESSAGE).toString().contains("already loaded, unchanged"),
-			second.result().toString());
+		assertEquals(Strings.create(Skills.ALREADY_LOADED.formatted("alpha")),
+			RT.getIn(second.result(), Fields.MESSAGE));
 
 		// After the stored skill changes, reloading appends the updated body.
 		engine.jobs().invokeOperation("v/ops/covia/write",
@@ -1110,7 +1113,7 @@ public class LLMAgentAdapterTest {
 		assertEquals(1, tools.refreshLoadSnapshot().tools().count());
 		assertEquals(Strings.create("w/skills/alpha"), RT.getIn(second, "existing"),
 			"structural result: existing names the path the identical content is already loaded under (#504)");
-		assertFalse(second.toString().contains("Already loaded"), "no prose note: " + second);
+		assertEquals(Strings.create(Skills.ALREADY_LOADED.formatted("alpha")), RT.getIn(second, Fields.MESSAGE));
 	}
 
 	@Test public void testRepeatedSkillLoadKeepsSingleEntry() throws Exception {

@@ -34,6 +34,7 @@ import covia.adapter.agent.ConversationRenderer;
 import covia.adapter.agent.GoalTreeContext;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.JobFailedException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -41,6 +42,7 @@ import covia.venue.Admission;
 import covia.venue.SettingsChange;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
+import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.Session;
 import covia.venue.Ids;
@@ -387,6 +389,129 @@ public class AgentAdapterTest {
 		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", change.assoc(Fields.AGENT_ID, address)
 			.assoc(Fields.SESSION_ID, Strings.create(sid.toHexString())), caller);
 		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	/**
+	 * An accepts of "owner" closes an agent, or one session, to all but its
+	 * owner: the owner's other agents are refused there, and where a session
+	 * says otherwise the session's own accepts governs it.
+	 */
+	@Test
+	public void testOwnerAcceptsIsTheOwnerAloneInAnAgentOrASession() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "only-me", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "any-of-mine", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "only-me-helper",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("only-me-helper")));
+		String notTheOwner = covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID);
+
+		Blob mine = sessionStartedBy(alice, closed);
+		assertEquals(Status.COMPLETE, inSession("request", alice, closed, mine).getStatus(), "the owner talks to it as before");
+		assertEquals(Status.COMPLETE, inSession("message", alice, closed, mine).getStatus());
+		Job asked = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, closed, Fields.INPUT, Maps.of("ask", "new")), helper);
+		assertThrows(covia.exception.JobFailedException.class, () -> asked.awaitResult(5000));
+		assertTrue(asked.getErrorMessage().contains(notTheOwner), asked::getErrorMessage);
+		assertEquals(Status.FAILED, inSession("message", helper, closed, mine).getStatus(), "nor in a session of the owner's");
+
+		// A session's own accepts governs that session, wider or narrower.
+		assertEquals(Status.COMPLETE, updateSession(alice, closed, mine,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(ALICE_DID)))).getStatus());
+		assertEquals(Status.COMPLETE, inSession("request", helper, closed, mine).getStatus(),
+			"the owner opened this session to what acts for them");
+		Blob shared = sessionStartedBy(helper, open);
+		assertEquals(Status.COMPLETE, inSession("request", helper, open, shared).getStatus());
+		assertEquals(Status.COMPLETE, updateSession(alice, open, shared,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus());
+		Job shut = inSession("request", helper, open, shared);
+		assertEquals(Status.FAILED, shut.getStatus(), "the owner closed this session to all but themselves");
+		assertTrue(shut.getErrorMessage().contains(notTheOwner), shut::getErrorMessage);
+		assertEquals(Status.COMPLETE, inSession("request", alice, open, shared).getStatus());
+		assertNotNull(sessionStartedBy(helper, open), "the agent's other sessions are as they were");
+	}
+
+	/**
+	 * An accepts of "owner" is a rule, and nothing a rule binds lifts it: an
+	 * agent that may reconfigure a closed agent may not open it, by an
+	 * update, a session's settings or a fork, and a message to one of its
+	 * jobs asks the same rule. The owner in person opens it.
+	 */
+	@Test
+	public void testOnlyTheOwnerOpensWhatOwnerAcceptsClosed() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "closed-to-open", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "open-with-closed-session", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "would-open",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("would-open")));
+		String onlyOwner = Admission.ONLY_OWNER_OPENS.formatted(ALICE_DID);
+		ACell mine = Vectors.of(ALICE_DID);
+
+		// The agent's own accepts: replaced, or cleared
+		for (ACell accepts : new ACell[] {mine, Admission.ANYONE, null}) {
+			Job opened = update(helper, closed, Maps.of(Fields.ACCEPTS, accepts));
+			assertEquals(Status.FAILED, opened.getStatus(), "accepts " + accepts);
+			assertEquals(onlyOwner, opened.getErrorMessage());
+		}
+		assertEquals(Status.COMPLETE, update(helper, closed, Maps.of("acceptTasks", true)).getStatus(),
+			"it may still reconfigure the agent otherwise");
+		assertEquals(Status.COMPLETE, update(helper, closed, Maps.of(Fields.ACCEPTS, Admission.OWNER)).getStatus());
+
+		// A session's own accepts, wider than the closed agent's or cleared from a closed session
+		Blob session = sessionStartedBy(alice, closed);
+		Job widened = updateSession(helper, closed, session, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, mine)));
+		assertEquals(Status.FAILED, widened.getStatus());
+		assertEquals(onlyOwner, widened.getErrorMessage());
+		Blob shut = sessionStartedBy(alice, open);
+		assertEquals(Status.COMPLETE, updateSession(helper, open, shut,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus(), "closing is no opening");
+		Job cleared = updateSession(helper, open, shut, Maps.of(Fields.REMOVE, Vectors.of(Fields.ACCEPTS)));
+		assertEquals(Status.FAILED, cleared.getStatus());
+		assertEquals(onlyOwner, cleared.getErrorMessage());
+
+		// A fork that says otherwise; one that says nothing stays closed
+		Job forked = engine.jobs().invokeOperation("v/ops/agent/fork", Maps.of("sourceId", "closed-to-open",
+			Fields.AGENT_ID, "closed-fork-opened", Fields.CONFIG, Maps.of(Fields.ACCEPTS, mine)), helper);
+		assertEquals(onlyOwner, assertThrows(JobFailedException.class, () -> forked.awaitResult(5000)).getMessage());
+		ACell copy = engine.jobs().invokeOperation("v/ops/agent/fork", Maps.of("sourceId", "closed-to-open",
+			Fields.AGENT_ID, "closed-fork"), helper).awaitResult(5000);
+		assertEquals(Status.FAILED, engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
+			Fields.AGENT_ID, RT.getIn(copy, Fields.ADDRESS), Fields.INPUT, Maps.of("ask", "copy")), helper).getStatus(),
+			"the copy is as closed as its source");
+
+		// The owner in person opens it
+		assertEquals(Status.COMPLETE, update(alice, closed, Maps.of(Fields.ACCEPTS, mine)).getStatus());
+		assertNotNull(sessionStartedBy(helper, closed));
+	}
+
+	/** A message to a job of a closed agent is a message to that agent. */
+	@Test
+	public void testAJobMessageAsksTheRulesOnTalkingToItsAgent() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "closed-waiting", Fields.CONFIG,
+			Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true, Fields.ACCEPTS, Admission.OWNER)), alice).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "would-message",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("would-message")));
+		Job waiting = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, "closed-waiting", Fields.INPUT, Maps.of("task", "wait")), alice);
+		try {
+			AMap<AString, ACell> message = Maps.of(Fields.MESSAGE, Strings.create("let me in"));
+			var refused = assertThrows(covia.exception.RuleRefusedException.class,
+				() -> engine.jobs().deliverMessage(waiting.getID(), message, helper));
+			assertTrue(refused.getMessage().contains(covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID)), refused::getMessage);
+			assertDoesNotThrow(() -> engine.jobs().deliverMessage(waiting.getID(), message, alice));
+		} finally {
+			waiting.cancel();
+		}
+	}
+
+	/** {@code caller}'s agent:update of {@code address} with {@code config}; the Job, finished. */
+	private Job update(RequestContext caller, AString address, AMap<AString, ACell> config) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, address, Fields.CONFIG, config), caller);
+		try { job.awaitResult(5000); } catch (JobFailedException e) { /* inspected by the caller */ }
 		return job;
 	}
 
@@ -1072,6 +1197,26 @@ public class AgentAdapterTest {
 			"inspection should expose the effective model supplied by the model operation");
 	}
 
+	/** An agent whose config names no LLM operation, and no prompt to have one written in for, runs on the venue's. */
+	@Test
+	public void testAnAgentThatNamesNoModelRunsOnTheVenuesDefault() {
+		Engine venue = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.DEFAULT_LLM_OPERATION, "v/test/ops/llm"));
+		try {
+			Engine.addDemoAssets(venue);
+			RequestContext alice = RequestContext.of(ALICE_DID);
+			venue.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "plain",
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/ops/llmagent/chat")), alice).awaitResult(5000);
+			assertNull(RT.getIn(venue.getVenueState().users().user(ALICE_DID).agent("plain").getConfig(), "llmOperation"));
+			Job chat = venue.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, "plain", Fields.MESSAGE, "hello"), alice);
+			assertNotNull(RT.getIn(chat.awaitResult(5000), Fields.RESPONSE));
+		} finally {
+			venue.close();
+		}
+	}
+
 	@Test
 	public void testCreateAgentWithConfig() {
 		ACell input = Maps.of(
@@ -1328,6 +1473,43 @@ public class AgentAdapterTest {
 		assertTrue(warnings.toString().contains("skillset empty: w/skills"), warnings.toString());
 		// A fact, nothing more — what to do about it lives in the skills skill.
 		assertFalse(warnings.toString().contains("load skill"), warnings.toString());
+	}
+
+	/** Skills may share a name; whoever sets the agent up is told, on create and on update (#806). */
+	@Test
+	public void testCreateAndUpdateWarnOfSkillsSharingAName() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		for (String path : new String[] {"w/shared-a/report", "w/shared-b/report", "w/shared-b/other"}) {
+			engine.jobs().invokeInternal("v/ops/covia/write", Maps.of("path", path,
+				"value", Maps.of(Fields.DESCRIPTION, "Skill at " + path)), ctx).get(5, java.util.concurrent.TimeUnit.SECONDS);
+		}
+		String warning = AgentAdapter.SHARED_SKILL_NAMES + "report (w/shared-a/report, w/shared-b/report)";
+		AMap<AString, ACell> config = Maps.of(
+			"operation", "v/ops/llmagent/chat",
+			"llmOperation", "v/ops/langchain/openai",
+			"model", "gpt-5.4-mini");
+
+		ACell both = Vectors.of(Strings.create("w/shared-a"), Strings.create("w/shared-b"));
+		ACell created = engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, config.assoc(Strings.create("skillsets"), both)), ctx).awaitResult(5000);
+		assertTrue(strings(RT.getIn(created, Fields.WARNINGS)).contains(warning), created.toString());
+
+		ACell one = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, Maps.of("skillsets", Vectors.of(Strings.create("w/shared-a")))), ctx).awaitResult(5000);
+		assertNull(RT.getIn(one, Fields.WARNINGS), "one skill has the name now: " + one);
+
+		// A pinned load that adds the second skillset counts as part of the setup.
+		ACell pinned = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, Maps.of("loads", Maps.of("w/shared-note",
+				Maps.of("skillsets", Vectors.of(Strings.create("w/shared-b")))))), ctx).awaitResult(5000);
+		assertTrue(strings(RT.getIn(pinned, Fields.WARNINGS)).contains(warning), pinned.toString());
+	}
+
+	private static java.util.List<String> strings(ACell values) {
+		java.util.List<String> out = new java.util.ArrayList<>();
+		AVector<ACell> vector = RT.ensureVector(values);
+		for (long i = 0; vector != null && i < vector.count(); i++) out.add(vector.get(i).toString());
+		return out;
 	}
 
 	/**
@@ -2546,6 +2728,35 @@ public class AgentAdapterTest {
 			forkConfig.get(Strings.create("model")));
 		assertEquals(Strings.create("original"),
 			RT.getIn(fork.getState(), Strings.create("memory")));
+	}
+
+	@Test
+	public void testANewAgentsIdMustSuitItsDID() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "Id.source_1-a"), alice).awaitResult(5000);
+		for (String id : List.of("my worker", "a\"b", "50%", "a<b", "a|b", "a\nb", "a?b", "a#b", "a%41", "na\u00efve")) {
+			Job create = engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id), alice);
+			assertTrue(assertThrows(JobFailedException.class, () -> create.awaitResult(5000))
+				.getMessage().contains(AgentAdapter.BAD_NEW_ID), id);
+			Job fork = engine.jobs().invokeOperation("v/ops/agent/fork",
+				Maps.of("sourceId", "Id.source_1-a", Fields.AGENT_ID, id), alice);
+			assertTrue(assertThrows(JobFailedException.class, () -> fork.awaitResult(5000))
+				.getMessage().contains(AgentAdapter.BAD_NEW_ID), id);
+		}
+
+		// One made before the rule is still found, updated, forked to a valid id and deleted
+		User user = engine.getVenueState().users().user(ALICE_DID);
+		assertNotNull(user.agents().create(Strings.create("my worker"),
+			Maps.of(Fields.OPERATION, "v/test/ops/echo"), null, null, null));
+		assertEquals(Strings.create("my worker"), RT.getIn(engine.jobs().invokeOperation("v/ops/agent/info",
+			Maps.of(Fields.AGENT_ID, "my worker"), alice).awaitResult(5000), Fields.AGENT_ID));
+		engine.jobs().invokeOperation("v/ops/agent/trigger", Maps.of(Fields.AGENT_ID, "my worker"), alice).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/agent/fork",
+			Maps.of("sourceId", "my worker", Fields.AGENT_ID, "my-worker"), alice).awaitResult(5000);
+		assertNotNull(engine.getAgent(ALICE_DID, Strings.create("my-worker")));
+		engine.jobs().invokeOperation("v/ops/agent/delete",
+			Maps.of(Fields.AGENT_ID, "my worker", "remove", CVMBool.TRUE), alice).awaitResult(5000);
+		assertNull(engine.getAgent(ALICE_DID, Strings.create("my worker")));
 	}
 
 	@Test
@@ -4123,7 +4334,8 @@ public class AgentAdapterTest {
 			requestJob.awaitResult(100);
 			fail("awaitResult should throw when the job cannot complete within the timeout");
 		} catch (covia.exception.JobPollingFailedException e) {
-			assertEquals(Status.STARTED, requestJob.getStatus(),
+			// Its status may still be PENDING: the agent takes it up in its own time
+			assertFalse(requestJob.isFinished(),
 				"timing out locally must not fail the long-running request");
 		}
 	}
@@ -5036,8 +5248,9 @@ public class AgentAdapterTest {
 				RequestContext.of(ALICE_DID));
 			assertTrue(gate.awaitEntered(10, java.util.concurrent.TimeUnit.SECONDS));
 			assertNotNull(worker.getResolved().get(request.getID()), "resolved, not yet merged");
-			request.cancel();
+			// Watching first: the cancel stops the turn, which may end before the gate opens
 			try (AgentWatch watch = AgentWatch.open(engine, ALICE_DID, agentId)) {
+				request.cancel();
 				gate.release();
 				watch.awaitCycles(1);
 			}
@@ -5222,7 +5435,7 @@ public class AgentAdapterTest {
 
 	/**
 	 * agent:request via invokeInternal with short timeout against a helper that
-	 * never completes — returns a STARTED snapshot (not error) so the LLM can
+	 * never completes — returns an unfinished snapshot (not error) so the LLM can
 	 * poll via grid:jobResult.
 	 */
 	@Test
@@ -5243,8 +5456,8 @@ public class AgentAdapterTest {
 		assertNotNull(result, "Should return a snapshot on timeout, not error");
 		assertInstanceOf(Blob.class, RT.getIn(result, Fields.ID), "Snapshot should carry the task Job id for polling");
 		assertEquals(Strings.create("slow-helper"), RT.getIn(result, Fields.AGENT_ID));
-		assertEquals(Status.STARTED, RT.getIn(result, Fields.STATUS),
-			"Timed-out delegation should expose STARTED status for polling");
+		assertNotNull(RT.getIn(result, Fields.STATUS), "Snapshot should carry a status for polling");
+		assertFalse(Job.isFinished(RT.ensureMap(result)), "the helper has not answered, so its status is one to poll on");
 	}
 
 	/**

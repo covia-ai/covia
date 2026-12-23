@@ -9,9 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -212,6 +216,38 @@ class WebSocketRoutesTest {
 		for (String denied : List.of("https://elsewhere.example", "http://venue.example", "null",
 				"http://127.0.0.1:" + server.port())) {
 			assertEquals(403, refused(OPEN, Map.of("Origin", denied)), denied);
+		}
+	}
+
+	@Test void aLocalVenueOpensNoSocketUnderAnotherName() throws Exception {
+		VenueServer local = VenueServer.launch(Maps.of(
+			Config.PORT, 0, Config.STORE, "memory",
+			Config.BIND_ADDRESS, "127.0.0.1",
+			Config.CORS_ORIGINS, "*"),
+			List.of(routes -> routes.ws(OPEN, ws -> {})));
+		try {
+			assertEquals(101, upgradeStatus(local, "localhost:" + local.port()));
+			assertEquals(421, upgradeStatus(local, "elsewhere.example:" + local.port()));
+		} finally {
+			local.close();
+		}
+	}
+
+	/** The status an upgrade gets when it names {@code host}, over a plain socket since a client sets that itself. */
+	private static int upgradeStatus(VenueServer venue, String host) throws Exception {
+		try (Socket socket = new Socket("127.0.0.1", venue.port())) {
+			socket.setSoTimeout(10_000);
+			socket.getOutputStream().write(String.join("\r\n",
+				"GET " + OPEN + " HTTP/1.1",
+				"Host: " + host,
+				"Origin: http://" + host,
+				"Connection: Upgrade",
+				"Upgrade: websocket",
+				"Sec-WebSocket-Version: 13",
+				"Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
+				"", "").getBytes(StandardCharsets.US_ASCII));
+			String status = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+			return Integer.parseInt(status.split(" ")[1]);
 		}
 	}
 

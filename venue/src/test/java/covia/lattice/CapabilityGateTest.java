@@ -59,7 +59,7 @@ public class CapabilityGateTest {
 		// evaluating any gate — gates only run when they are the deciding
 		// authority.
 		AtomicInteger evaluations = new AtomicInteger();
-		CapabilityGate countingGate = (g, op, in, c) -> {
+		CapabilityGate countingGate = (g, args, use) -> {
 			evaluations.incrementAndGet();
 			return "should never be consulted";
 		};
@@ -80,7 +80,7 @@ public class CapabilityGateTest {
 			gatedCaps("v/test/ops", "invoke", "v/test/ops/allowgate"),
 			Strings.create("v/test/ops/echo"), Strings.create("invoke"), ALICE_DID, ALICE_DID,
 			Strings.create("v/test/ops/echo"), null,
-			(g, op, in, c) -> null);
+			(g, args, use) -> null);
 		assertNull(denial, "a passing gate authorises the gated grant");
 	}
 
@@ -90,7 +90,7 @@ public class CapabilityGateTest {
 			gatedCaps("v/test/ops", "invoke", "v/test/ops/denygate"),
 			Strings.create("v/test/ops/echo"), Strings.create("invoke"), ALICE_DID, ALICE_DID,
 			Strings.create("v/test/ops/echo"), null,
-			(g, op, in, c) -> "gate " + g + ": computer says no");
+			(g, args, use) -> "gate " + g + ": computer says no");
 		assertNotNull(denial);
 		assertTrue(denial.contains("v/test/ops/echo"), denial);
 		assertTrue(denial.contains("computer says no"), "the gate's reason must surface: " + denial);
@@ -113,7 +113,7 @@ public class CapabilityGateTest {
 			gatedCaps("v/other/ops", "invoke", "v/test/ops/allowgate"),
 			Strings.create("v/test/ops/echo"), Strings.create("invoke"), ALICE_DID, ALICE_DID,
 			Strings.create("v/test/ops/echo"), null,
-			(g, op, in, c) -> { evaluations.incrementAndGet(); return null; });
+			(g, args, use) -> { evaluations.incrementAndGet(); return null; });
 		assertNotNull(denial, "a grant that does not cover structurally grants nothing");
 		assertEquals(0, evaluations.get(), "gates on non-covering grants are never consulted");
 	}
@@ -125,7 +125,7 @@ public class CapabilityGateTest {
 		String denial = CapabilityChecker.allows(caps,
 			Strings.create("v/test/ops/echo"), Strings.create("invoke"), ALICE_DID, ALICE_DID,
 			Strings.create("v/test/ops/echo"), null,
-			(g, op, in, c) -> "gate-a".equals(g.toString()) ? "a refuses" : null);
+			(g, args, use) -> "gate-a".equals(g.toString()) ? "a refuses" : null);
 		assertNull(denial, "any passing gate among covering gated grants authorises");
 	}
 
@@ -166,7 +166,7 @@ public class CapabilityGateTest {
 		boolean allowed = CapabilityChecker.proofsCover(chain.proofs(), chain.caller(),
 			RootAuthorityPolicy.SELF_SOVEREIGN, chain.resource(), Capability.CRUD_READ,
 			System.currentTimeMillis() / 1000, Strings.create("v/ops/covia/read"),
-			Maps.of(Fields.PATH, chain.resource()), (gate, op, input, caller) -> {
+			Maps.of(Fields.PATH, chain.resource()), (gate, args, use) -> {
 				if ("v/gates/root".equals(gate.toString())) {
 					rootChecks.incrementAndGet();
 					return null;
@@ -187,7 +187,7 @@ public class CapabilityGateTest {
 		boolean allowed = CapabilityChecker.proofsCover(chain.proofs(), chain.caller(),
 			RootAuthorityPolicy.SELF_SOVEREIGN, chain.resource(), Capability.CRUD_READ,
 			System.currentTimeMillis() / 1000, Strings.create("v/ops/covia/read"), null,
-			(gate, op, input, caller) -> {
+			(gate, args, use) -> {
 				checks.incrementAndGet();
 				return "parent refuses";
 			});
@@ -205,7 +205,7 @@ public class CapabilityGateTest {
 		boolean allowed = CapabilityChecker.proofsCover(chain.proofs(), chain.caller(),
 			RootAuthorityPolicy.SELF_SOVEREIGN, chain.resource(), Capability.CRUD_READ,
 			System.currentTimeMillis() / 1000, Strings.create("v/ops/covia/read"), null,
-			(gate, op, input, caller) -> {
+			(gate, args, use) -> {
 				checks.incrementAndGet();
 				return null;
 			});
@@ -236,7 +236,7 @@ public class CapabilityGateTest {
 		boolean allowed = CapabilityChecker.proofsCover(Vectors.of(leaf.toMap()), callerDID,
 			RootAuthorityPolicy.SELF_SOVEREIGN, resource, Capability.CRUD_READ,
 			System.currentTimeMillis() / 1000, Strings.create("v/ops/covia/read"), null,
-			(gate, op, input, audience) -> {
+			(gate, args, use) -> {
 				checks.incrementAndGet();
 				return "v/gates/deny".equals(gate.toString()) ? "this path refuses" : null;
 			});
@@ -269,9 +269,9 @@ public class CapabilityGateTest {
 			Capability.NB, Strings.create("not-a-map")));
 
 		assertNotNull(CapabilityChecker.allows(unknownLocal, resource,
-			Capability.CRUD_READ, null, null, null, null, (g, o, i, c) -> null));
+			Capability.CRUD_READ, null, null, null, null, (g, args, use) -> null));
 		assertNotNull(CapabilityChecker.allows(malformedLocal, resource,
-			Capability.CRUD_READ, null, null, null, null, (g, o, i, c) -> null));
+			Capability.CRUD_READ, null, null, null, null, (g, args, use) -> null));
 
 		AKeyPair owner = AKeyPair.generate();
 		AKeyPair caller = AKeyPair.generate();
@@ -285,7 +285,7 @@ public class CapabilityGateTest {
 			Vectors.empty());
 		assertFalse(CapabilityChecker.proofsCover(Vectors.of(unknownProof.toMap()), callerDID,
 			RootAuthorityPolicy.SELF_SOVEREIGN, proofResource, Capability.CRUD_READ, now,
-			null, null, (g, o, i, c) -> null),
+			null, null, (g, args, use) -> null),
 			"an unsupported caveat on a delegated proof must not become unconditional");
 		assertTrue(CapabilityChecker.proofsStructurallyCover(
 			Vectors.of(unknownProof.toMap()), callerDID,
@@ -418,8 +418,8 @@ public class CapabilityGateTest {
 
 	@Test
 	public void testGateReceivesInvocationDescription() {
-		// The gate contract: {operation, input, caller}. The amount gate reads
-		// input.amount, so a passing 840 call proves input threading; this test
+		// The gate contract (UCAN.md, "The gate's input"): the invocation's
+		// input is under `input`. The amount gate reads input.amount, so a passing 840 call proves input threading; this test
 		// additionally proves the operation reference and caller reach the gate
 		// by using capturectx via a gate that echoes its input — covered
 		// implicitly: a wrong shape would make the amount gate deny 840.

@@ -120,8 +120,8 @@ public class SecretUseTest {
 			"with", Strings.create("s/FOO"), "can", use,
 			"nb", Maps.of("url", Strings.create("https://safe.com/api"),
 				"gate", Strings.create("v/test/ops/gate"))));
-		CapabilityGate deny = (g, op, in, c) -> "no";
-		CapabilityGate allow = (g, op, in, c) -> null;
+		CapabilityGate deny = (g, a, u) -> "no";
+		CapabilityGate allow = (g, a, u) -> null;
 		AString covered = Strings.create("https://safe.com/api");
 		assertNotNull(CapabilityChecker.allows(both, resource, use, alice, alice, null, null, deny, covered));
 		assertNull(CapabilityChecker.allows(both, resource, use, alice, alice, null, null, allow, covered));

@@ -23,6 +23,17 @@ there, so it serves only to exercise the rules with a second access point.
 - **Identity.** A token is not a principal. A request through it is its
   issuer's: a user, or an agent acting in its owner's namespace. Its namespace
   is the issuer's, and jobs and records attribute its work to the issuer.
+- **The issuer is the principal the token acts as.** It is whoever makes the
+  token unless `issuer` names another principal of the account that the
+  maker acts with the authority of: a user names one of their agents, and the
+  token is then that agent. It is bounded by the agent's own caps as well as
+  its own, is deleted with the agent, is never the user in person, and passes
+  a rule that lists the agent ([RULES.md](RULES.md)). That is the token to
+  hand to another program, in preference to one that acts as the user. Its
+  bearer goes to that agent itself, and otherwise only to a request that may
+  change the account's rules, which to start with is the user acting
+  directly: no other agent or token of the account, of any caps, makes,
+  changes, rotates or reads back a token that is an agent it is not.
 - **Authority.** A request through a token may do what the token's caps allow
   within the issuer's authority, both read at each point of action
   (`Engine.tokenContext`). The caps are fixed on the token, while the issuer's
@@ -86,17 +97,33 @@ however a token, callable or agent's caps narrow it (`Engine.actsWithAuthorityOf
 a delegate under `admin/sudo` acts as the user), and may itself do all that the token's
 caps allow, as they are and as they become. So a request through a token can
 change any of its issuer's tokens within its own caps, itself included, and
-none wider. Deleting a token only narrows, so it needs neither.
+none wider. Whoever holds a token's bearer is given what a change gives, so
+a change is also refused to a request that could not be handed the bearer
+for who it is: a user's token is changed by a request the rule
+`token-bearers` lets through (below), though it needs no `token/bearer`
+since it hands out no bearer, and an agent's by that agent or a request that
+may change the account's rules. Deleting a token only narrows, so it needs
+none of these.
 
-**Handing out a user's bearer needs the user in person.** A request through a
-token a user issued is that user in person
+**Handing out a user's bearer is the user's alone to start with.** A request
+through a token a user issued is that user in person
 ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today)), so its bearer
 stands for the user's identity. Making such a token, rotating it and reading
-its bearer again each need the user in person: a delegate acting as the user
-under `admin/sudo`, a callable's call and work the venue carries on cannot
-(`Engine.inPersonDenial`). A request through one of the user's tokens is the
-user in person, so it may. An agent's token is never in person, so whatever
-manages it may.
+its bearer again each need `token/bearer` on the token, beside the ability
+that administers it. A user holds it in their own account, and so does an
+unrestricted token or agent; caps that are a list hold it only by naming it,
+so a token limited to managing tokens makes none that act as its user. Every
+account also starts with the rule `token-bearers` on it
+([RULES.md](RULES.md#rules-an-account-starts-with)): it lets through the user
+in person, which a request through one of the user's own tokens is, and
+refuses a delegate acting as the user under `admin/sudo`, a callable's call
+and work the venue carries on. The user hands it over by listing a principal
+on that rule: an agent with all of the user's authority, once listed, makes
+a token that names the user as its `issuer`. Nothing else does, whatever it
+holds. An agent's token is never in person, but it is that agent wherever a
+rule lists it, so its bearer goes to the agent itself or to a request that
+may change the account's rules
+([RULES.md](RULES.md#rules-an-account-starts-with)).
 
 ### What revocation cannot take back
 
@@ -120,6 +147,7 @@ operation reaches it.
 | `admin/token` | The parent of every `admin/token/<access point>` leaf, so every access point |
 | `mcp/token` | Creating, changing and deleting MCP tokens through the MCP token operations |
 | `crud/read` on `x/token` | Reading the user's view of its tokens, and listing them |
+| `token/bearer` | Receiving the bearer of a token a user issued: making it, rotating it or reading it back, beside the ability above that administers it |
 
 - **Direct work** on a token needs `admin/token/<p>` for every access point
   `p` it carries before and after the change: a bearer works at each of them.
@@ -129,12 +157,14 @@ operation reaches it.
   access point alone, so they never touch a token they could not have made.
   A token with any other entry is refused there.
 - **Fetching a kept bearer** also needs what changing the token needs.
+- **A user's bearer** needs `token/bearer` as well, whichever operation hands
+  it out, and the rule on it (below). An agent's does not.
 
 ## Operations
 
 | Operation | Input | Result | Needs |
 |-----------|-------|--------|-------|
-| `v/ops/token/create` | `name`, `access`, `caps?`, `expires?` | the token, with `token` the bearer | `admin/token/<p>` for each access point named |
+| `v/ops/token/create` | `name`, `access`, `caps?`, `expires?`, `issuer?` | the token, with `token` the bearer | `admin/token/<p>` for each access point named, the issuer's authority, and `token/bearer` when the issuer is a user |
 | `v/ops/token/update` | `name`, `access?`, `caps?`, `expires?`, `rotate?` | the token; `token` only on rotate | `admin/token/<p>` for each access point before and after, and what changing a token needs |
 | `v/ops/token/delete` | `name` | `{name, deleted}` | `admin/token/<p>` for each access point it carries |
 | `v/ops/token/list` | none | `{tokens, total}`, never a bearer | `crud/read` on `x/token` |
@@ -150,6 +180,12 @@ operation reaches it.
   `can` names one ability; granting read and write uses two entries, not an
   array of abilities in one entry.
 - **Expiry:** milliseconds since the epoch, still to come. Left out, never.
+- **Issuer:** the DID of the principal the token acts as: the account's user
+  or one of its agents, which exists. Left out, the principal the request
+  acts as. The request must act with that principal's authority
+  (`Engine.actsWithAuthorityOf`): a user names any of their agents, an agent
+  with caps names itself, and an agent with all of its user's authority names
+  any of them. `v/ops/mcp/create-token` takes it too.
 - **The bearer** is `cvtok_` followed by 32 random bytes in base58. It is
   returned once, to a caller waiting for the result, and the job record holds
   it hidden (`secretFields`). Rotating gives a new bearer and retires the old.

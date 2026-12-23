@@ -15,6 +15,7 @@ import java.util.function.UnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -24,12 +25,14 @@ import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import covia.lattice.CapabilityChecker;
+import covia.lattice.CapabilityGate;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.Utils;
 import convex.core.data.prim.CVMBool;
 import convex.core.json.schema.JsonSchema;
 import covia.adapter.AAdapter;
+import covia.adapter.callable.CallableAdapter;
 import covia.api.Fields;
 import covia.api.Abilities;
 import covia.exception.AuthException;
@@ -115,6 +118,27 @@ public class JobManager {
 	/** The refusal of operation reference {@code ref}, which resolves to nothing. */
 	public static NotFoundException unresolved(AString ref) {
 		return new NotFoundException(CANNOT_RESOLVE_OPERATION + ref, ref.toString());
+	}
+
+	/** What {@link #unresolved} says when the reference names a catalogue operation by its adapter: that operation's path. */
+	public static final String DID_YOU_MEAN = " (did you mean %s?)";
+
+	/**
+	 * As {@link #unresolved(AString)}, naming the catalogue path when
+	 * {@code ref} has the form {@code adapter:operation}, in which an operation's
+	 * definition names what runs it and which is not itself a reference.
+	 */
+	private NotFoundException unresolvedHere(AString ref) {
+		String[] parts = ref.toString().split(":", -1);
+		if (parts.length == 2) {
+			String path = "v/ops/" + parts[0] + "/"
+				+ parts[1].replaceAll("([a-z0-9])([A-Z])", "$1-$2").toLowerCase(java.util.Locale.ROOT);
+			Asset named = engine.resolveAsset(Strings.create(path));
+			if (named != null && ref.equals(RT.getIn(named.meta(), Fields.OPERATION, Fields.ADAPTER))) {
+				return new NotFoundException(CANNOT_RESOLVE_OPERATION + ref + DID_YOU_MEAN.formatted(path), ref.toString());
+			}
+		}
+		return unresolved(ref);
 	}
 
 	private static InvalidInputException notAnOperation(Asset asset) {
@@ -236,8 +260,7 @@ public class JobManager {
 	private RequestContext invocationContext(RequestContext ctx, ACell input) {
 		return ctx.isGateEvaluation()
 			? ctx.withInvocation(input, null)
-			: ctx.withInvocation(input, (gateOp, opRef, gateInput, caller) ->
-				evaluateGate(gateOp, opRef, gateInput, caller, ctx));
+			: ctx.withInvocation(input, (gateOp, args, use) -> evaluateGate(gateOp, args, use, ctx));
 	}
 
 	/** HTTP submission: acknowledge a durable handle independently of adapter execution. */
@@ -275,11 +298,28 @@ public class JobManager {
 	 * @param ref Operation reference (hex hash, DID URL, workspace path, etc.)
 	 * @param input Input parameters
 	 * @param ctx Request context (caller identity, caps, scope)
+	 * @param schedule the scheduled event's id, which the Job's record names
 	 * @return the prepared Job, not yet recorded
 	 */
-	Prepared prepareTracked(AString ref, ACell input, RequestContext ctx) {
+	Prepared prepareTracked(AString ref, ACell input, RequestContext ctx, Blob schedule) {
 		return prepareOperation(resolveOperation(ref, ctx).meta(), input, invoking(ctx, ref),
-			false, Invocation.SCHEDULED);
+			false, Invocation.SCHEDULED).startedBy(schedule);
+	}
+
+	/**
+	 * Prepare the durable Job of a tracked fire that cannot start: recorded and
+	 * started like any other, it fails with {@code reason} instead of running,
+	 * so its owner finds the fire and why in their job history.
+	 *
+	 * @param input the event's input as a job record may show it, or null
+	 * @param reason what prevented {@link #prepareTracked}
+	 */
+	Prepared prepareRefused(AString ref, ACell input, AString ownerDID, AString callerDID, Blob schedule,
+			RuntimeException reason) {
+		Admission admission = jobAdmission(engine.currentTimestamp().longValue(), ref, Maps.empty(), input,
+			ownerDID, callerDID, null, false, true, false, null);
+		return new Prepared(admission, FaultException.within(STARTING_JOB, FaultException.VENUE, reason))
+			.startedBy(schedule);
 	}
 
 	/**
@@ -293,9 +333,9 @@ public class JobManager {
 	}
 
 	/** Prepare an untracked scheduled fire, bound to its account when it is recorded with its claim. */
-	Prepared prepareUntracked(AString ref, ACell input, RequestContext ctx) {
+	Prepared prepareUntracked(AString ref, ACell input, RequestContext ctx, Blob schedule) {
 		return prepareOperation(resolveOperation(ref, ctx).meta(), input, invoking(ctx, ref),
-			true, Invocation.SCHEDULED_TRANSIENT);
+			true, Invocation.SCHEDULED_TRANSIENT).startedBy(schedule);
 	}
 
 	/**
@@ -321,6 +361,8 @@ public class JobManager {
 		private final AMap<AString, ACell> meta;
 		private final ACell input;
 		private final boolean lookup;
+		/** Why the Job fails instead of running, or null when it runs. */
+		private final CoviaException refusal;
 		private final AtomicBoolean started = new AtomicBoolean();
 		private VenueJob job;
 		private RequestContext jobCtx;
@@ -333,6 +375,24 @@ public class JobManager {
 			this.meta = meta;
 			this.input = input;
 			this.lookup = lookup;
+			this.refusal = null;
+		}
+
+		/** A Job that cannot run, and fails with {@code refusal} when started. */
+		private Prepared(Admission admission, CoviaException refusal) {
+			this.admission = admission;
+			this.adapter = null;
+			this.ctx = null;
+			this.meta = Maps.empty();
+			this.input = null;
+			this.lookup = false;
+			this.refusal = refusal;
+		}
+
+		/** Names the scheduled event that starts the Job on its record. Before it is recorded. */
+		private Prepared startedBy(Blob schedule) {
+			admission.status = admission.status.assoc(Fields.SCHEDULE, schedule);
+			return this;
 		}
 
 		/**
@@ -369,6 +429,7 @@ public class JobManager {
 				job = admission.publish();
 				if (job.isRecorded()) log.info("Submitted job: {}", job.getID());
 				else log.debug("Started transient job: {}", job.getID());
+				if (refusal != null) return job;
 				// Every adapter sees the immediate Job wrapper, including a transient one.
 				// jobId is narrower: it names a durable t/ temp scope. Preserve an inherited
 				// parent scope for internal composition, and establish a new scope only for
@@ -397,6 +458,10 @@ public class JobManager {
 			accept();
 			if (!started.compareAndSet(false, true)) throw new IllegalStateException(ALREADY_STARTED + job.getID());
 			if (job.isFinished()) return job;
+			if (refusal != null) {
+				job.fail(refusal);
+				return job;
+			}
 			try {
 				job.requireAccount();
 				// Only a generic reference invocation needs invoke. A bound tool
@@ -454,7 +519,7 @@ public class JobManager {
 		if (ref == null) throw operationRequired();
 
 		Asset asset = engine.resolveAsset(ref, ctx);
-		if (asset == null) throw unresolved(ref);
+		if (asset == null) throw unresolvedHere(ref);
 
 		Operation op = Operation.from(asset);
 		if (op == null) throw notAnOperation(asset);
@@ -538,10 +603,13 @@ public class JobManager {
 		if (opID == null) opID = Strings.create(meta.getHash().toHexString());
 		Blob parentID = parentJobID(ctx);
 		long ts = engine.currentTimestamp().longValue();
-		Admission admission = jobAdmission(ts, opID, meta, input, ownerDID, ctx,
+		Admission admission = jobAdmission(ts, opID, meta, input, ownerDID, ctx.getAuthorityDID(),
 			parentID, memoryOnly, resultOriented,
 			(invocation == Invocation.RUN || invocation == Invocation.CALL_RUN) && ctx.getJob() == null && ctx.getJobId() == null,
 			adapter);
+		// Its caller is the callable's issuer within a call, so it says who called too
+		AVector<ACell> calledThrough = CallableAdapter.calledThrough(ctx);
+		if (calledThrough != null) admission.status = admission.status.assoc(Fields.CALLED_THROUGH, calledThrough);
 		// A recorded job keeps the state it runs in from admission until it finishes
 		admission.state = jobState(ctx);
 		return new Prepared(admission, adapter, ctx, meta, input, invocation.lookup);
@@ -649,7 +717,7 @@ public class JobManager {
 		if (ref == null) return Run.failed(operationRequired());
 		try {
 			Asset asset = engine.resolveAsset(ref, ctx);
-			if (asset == null) return Run.failed(unresolved(ref));
+			if (asset == null) return Run.failed(unresolvedHere(ref));
 			Operation op = Operation.from(asset);
 			if (op == null) return Run.failed(notAnOperation(asset));
 			return startOperation(op.meta(), input, invoking(ctx, ref), privateJob, invocation);
@@ -748,7 +816,7 @@ public class JobManager {
 		} catch (Exception e) {
 			return CompletableFuture.failedFuture(e);
 		}
-		if (asset == null) return CompletableFuture.failedFuture(unresolved(ref));
+		if (asset == null) return CompletableFuture.failedFuture(unresolvedHere(ref));
 
 		Operation op = Operation.from(asset);
 		if (op == null) return CompletableFuture.failedFuture(notAnOperation(asset));
@@ -871,11 +939,10 @@ public class JobManager {
 
 	/**
 	 * Evaluates a capability gate (#216): invokes the grant's {@code nb.gate}
-	 * operation with {@code {operation, input, caller}} describing the
-	 * invocation being authorised: {@code caller} is the principal whose
-	 * authority the check runs on. The capability applies iff the gate op
-	 * succeeds; any failure — the op fails, doesn't resolve, or times out —
-	 * denies with the reason (fail-closed, never fail-open).
+	 * operation with the use being authorised and the request making it
+	 * ({@link #gateInput}). The capability applies iff the gate op succeeds; any
+	 * failure — the op fails, doesn't resolve, or times out — denies with the
+	 * reason (fail-closed, never fail-open).
 	 *
 	 * <p>The gate runs under a constrained derivative of the caller's authority:
 	 * it may invoke the gate definition itself and use ordinary ungated grants,
@@ -888,11 +955,12 @@ public class JobManager {
 	 * ({@link CapabilityChecker#bindGate}). Naming a gate is consent to run it as
 	 * a gate check, so its definition is resolved without a read check: the
 	 * caller need not be able to read a private gate to be checked by it.</p>
+	 *
+	 * @param request the request whose invocation is being authorised
 	 */
-	String evaluateGate(AString gateOp, AString opRef, ACell input, AString caller,
-			RequestContext authorityCtx) {
-		return runGate(gateOp, gateInput(opRef, input, caller),
-			engine.authorityFrame(authorityCtx).forGateEvaluation(gateOp));
+	String evaluateGate(AString gateOp, AMap<AString, ACell> args, CapabilityGate.Use use, RequestContext request) {
+		return runGate(gateOp, gateInput(args, use, request),
+			engine.authorityFrame(request).forGateEvaluation(gateOp));
 	}
 
 	/**
@@ -907,14 +975,46 @@ public class JobManager {
 	 */
 	public String evaluateCallableGate(AString gateOp, AString callable, ACell input, RequestContext invoker,
 			RequestContext call) {
-		return runGate(gateOp, gateInput(callable, input, invoker.getAuthorityDID()),
-			call.asGateEvaluation(gateOp));
+		CapabilityGate.Use use = new CapabilityGate.Use(callable, input, invoker.getAuthorityDID(),
+			callable, Abilities.CALLABLE_CALL, null);
+		return runGate(gateOp, gateInput(null, use, invoker), call.asGateEvaluation(gateOp));
 	}
 
-	/** A gate's input: the operation being authorised, its input and the principal that acted. */
-	private static AMap<AString, ACell> gateInput(AString operation, ACell input, AString caller) {
-		AMap<AString, ACell> gateInput = Maps.of(Fields.OPERATION, operation, Fields.INPUT, input);
-		return (caller == null) ? gateInput : gateInput.assoc(Fields.CALLER, caller);
+	/**
+	 * Evaluates a rule's gate (RULES.md): as a capability gate, with the same
+	 * input, outcome and limits, but run with the authority of {@code owner},
+	 * whose rule it is, as a Convex trust monitor runs as its actor, so it can
+	 * consult the owner's private records.
+	 *
+	 * @param request the request making the use the rule is on
+	 * @return null when the gate passes, else why not
+	 */
+	String evaluateRuleGate(AString gateOp, AMap<AString, ACell> args, CapabilityGate.Use use, RequestContext request,
+			AString owner) {
+		return runGate(gateOp, gateInput(args, use, request), engine.context(owner).asGateEvaluation(gateOp));
+	}
+
+	/** What the venue tells a gate, which no setting of the gate can stand in for. */
+	private static final AString[] TOLD = {Fields.OPERATION, Fields.INPUT, Fields.CALLER, Capability.WITH,
+		Capability.CAN, Fields.DESTINATION, Fields.REQUEST};
+
+	/**
+	 * A gate's input (UCAN.md, "The gate's input"): the operation being
+	 * authorised, its input and the principal that acted, the resource and
+	 * ability the check is on, where the use sends a value when it sends one,
+	 * and the request making it ({@link Engine#requestFacts}). The settings its
+	 * capability gives the gate ({@code args}) lie beneath these, as an
+	 * operation's defaults do, so they never stand in for what the venue tells.
+	 */
+	private AMap<AString, ACell> gateInput(AMap<AString, ACell> args, CapabilityGate.Use use, RequestContext request) {
+		AMap<AString, ACell> gateInput = (args == null) ? Maps.empty() : args;
+		for (AString told : TOLD) gateInput = gateInput.dissoc(told);
+		gateInput = gateInput.assoc(Fields.OPERATION, use.operation()).assoc(Fields.INPUT, use.input());
+		if (use.caller() != null) gateInput = gateInput.assoc(Fields.CALLER, use.caller());
+		if (use.resource() != null) gateInput = gateInput.assoc(Capability.WITH, use.resource());
+		if (use.ability() != null) gateInput = gateInput.assoc(Capability.CAN, use.ability());
+		if (use.destination() != null) gateInput = gateInput.assoc(Fields.DESTINATION, use.destination());
+		return gateInput.assoc(Fields.REQUEST, engine.requestFacts(request, use.resource()));
 	}
 
 	/** Runs gate {@code gateOp} on {@code gateInput} under {@code gateCtx}: null when it succeeds, else why not. */
@@ -1030,18 +1130,17 @@ public class JobManager {
 	 *
 	 * @param ownerDID the account the job is kept in, and what access control
 	 *        keys on
-	 * @param ctx the request, whose authority made the call: the record names
-	 *        it as its caller, left out when it is the account itself
-	 *        ({@link Attribution})
+	 * @param callerDID the authority of the request that made the call: the
+	 *        record names it as its caller, left out when it is the account
+	 *        itself ({@link Attribution})
 	 * @param parentID nearest recorded enclosing job, or null for a top-level
 	 *        job. Stamped on transient wrappers too (in memory only) so a
 	 *        recorded grandchild dispatched through a transient layer still
 	 *        links to its nearest recorded ancestor.
 	 */
 	private Admission jobAdmission(long ts, AString opID, AMap<AString, ACell> meta, ACell input, AString ownerDID,
-			RequestContext ctx, Blob parentID, boolean memoryOnly, boolean resultOriented, boolean directRun,
+			AString callerDID, Blob parentID, boolean memoryOnly, boolean resultOriented, boolean directRun,
 			AAdapter adapter) {
-		AString callerDID = ctx.getAuthorityDID();
 		if (ownerDID == null || callerDID == null) throw new AuthException("Authentication required");
 
 		OutputRules rules = OutputRules.of(meta);
@@ -1099,7 +1198,7 @@ public class JobManager {
 	final class Admission {
 		private final long ts;
 		/** The Job's record without its id. */
-		private final AMap<AString, ACell> status;
+		private AMap<AString, ACell> status;
 		private final OutputRules rules;
 		private final AString ownerDID;
 		private final boolean memoryOnly;
@@ -1320,7 +1419,7 @@ public class JobManager {
 	/** What a mirror copies from its call when it is made. */
 	private static final AString[] MIRRORED_FIELDS = {
 		Fields.OP, Fields.INPUT, Fields.NAME, Fields.ADAPTER,
-		Fields.CALLER, Fields.PARENT, Fields.CREATED };
+		Fields.CALLER, Fields.CALLED_THROUGH, Fields.PARENT, Fields.CREATED };
 
 	/** What a mirror copies from its call when the call ends. */
 	private static final AString[] OUTCOME_FIELDS = { Fields.OUTPUT, Fields.ERROR, Fields.ERROR_CODE, Fields.INFO };
@@ -1329,7 +1428,7 @@ public class JobManager {
 	 * A recorded job for a call that has none, so a caller who stops waiting
 	 * can be pointed at a job to look up, one that outlasts a restart. The
 	 * mirror looks like the call: its operation, input (secrets hidden), name,
-	 * adapter, caller, parent and creation time, kept in the call's account. Which call it
+	 * adapter, caller, the calls it came through, parent and creation time, kept in the call's account. Which call it
 	 * stands for is the venue's own: its entry names the call
 	 * ({@link JobIndex#MIRROR_OF}), not its record. It stays STARTED until the call ends, then takes
 	 * the call's status, output and error; cancelling it cancels the call.
@@ -1728,6 +1827,8 @@ public class JobManager {
 		if (data == null) throw jobNotFound(jobID);
 		Job job = liveJob(jobID);
 		if (job == null) throw notLive(jobID, data);
+		AAdapter adapter = resolveJobAdapter(job);
+		if (adapter != null) adapter.requireMayMessage(job, ctx);
 		deliverMessage(job, message, ctx.getAuthorityDID());
 	}
 

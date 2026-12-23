@@ -1,0 +1,20 @@
+{
+	"name": "trello",
+	"description": "Work with Trello boards, lists and cards using an API key and token (OAuth header via secretHeaders). Load for Trello, boards, cards or kanban lists.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Trello\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `https://api.trello.com/1` with `secretHeaders: {\"Authorization\": \"s/TRELLO_AUTH\"}`. Store the secret as the complete header value `OAuth oauth_consumer_key=\"<key>\", oauth_token=\"<token>\"` (the API key comes from a Power-Up you own at trello.com/power-ups/admin; generate a token for that key, read-only unless changes are needed). Only the secret reference goes in the request; never the key or token in the URL.\n\nCommon calls:\n- Current member: `GET /members/me`\n- Your boards: `GET /members/me/boards?fields=name,url`\n- A board's lists: `GET /boards/{id}/lists`\n- A list's cards: `GET /lists/{id}/cards`\n- One card: `GET /cards/{id}`\n- Create a card: `POST /cards?idList={listId}&name=<encoded>&desc=<encoded>`\n- Comment: `POST /cards/{id}/actions/comments?text=<encoded>`\n\nRules:\n- Check `status`; a bad key or token returns 401 with plain text such as `invalid token`.\n- URL-encode free text (`name`, `desc`, `text`) with `v/ops/jvm/url-encode`.\n- Cards and comments are seen by everyone on the board: confirm first.\n"
+	},
+	"connection": {
+		"baseUrl": "https://api.trello.com/1",
+		"auth": { "kind": "secret-header", "alternatives": ["s/TRELLO_AUTH"] }
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}

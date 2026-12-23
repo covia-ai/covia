@@ -1,0 +1,35 @@
+{
+	"name": "List notification subscriptions",
+	"description": "List subscriptions to currently readable sources for this target.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:subscriptions",
+		"readOnly": true,
+		"toolName": "notify_subscriptions",
+		"input": {
+			"type": "object",
+			"properties": {
+				"target": {
+					"type": "string",
+					"enum": [
+						"self",
+						"token"
+					],
+					"description": "Choose self for the principal, token for a separate client. Required for token requests."
+				}
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"items": {
+					"type": "array",
+					"items": {
+						"type": "object"
+					}
+				}
+			}
+		}
+	}
+}

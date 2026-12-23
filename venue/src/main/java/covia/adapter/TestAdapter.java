@@ -275,7 +275,7 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 case "neverfailllm": {
                     ACell r = handleNeverToolLlm(input, true);
                     return (r == null)
-                        ? CompletableFuture.failedFuture(new UnavailableException("scripted L3 failure"))
+                        ? CompletableFuture.failedFuture(new covia.exception.ConfigurationException("scripted L3 failure"))
                         : CompletableFuture.completedFuture(withMockTokens(r, input));
                 }
                 case "subgoalllm":
@@ -1421,8 +1421,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 
     /**
      * The #216 canonical example as a capability gate: passes iff the gated
-     * invocation's input carries {@code amount <= 2000}. Gate input shape is
-     * {@code {operation, input, caller}} — the invocation's own input is under
+     * invocation's input carries {@code amount <= 2000}. In a gate's input
+     * (UCAN.md, "The gate's input") the invocation's own input is under
      * {@code input}. Fail-closed on a missing or non-numeric amount: a gate
      * that can't see what it rules on must deny.
      */
@@ -1891,6 +1891,7 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
      * agent run loop's failure rules (AGENT_LOOP.md §3.4): {@code setup}
      * ({@code ConfigurationException}), {@code unavailable}, {@code value} (a
      * failure value), {@code content} ({@code InvalidInputException}),
+     * {@code context} (as a provider refusing too long a context),
      * {@code bug} ({@code IllegalStateException}), {@code integrity} (an
      * {@code IntegrityException} not yet logged), {@code declined} (a
      * {@code ModelDeclinedException}) or {@code long-setup} (as
@@ -1909,10 +1910,12 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
             }
             String reason = FAILLLM_REASON.formatted(model[0]);
             return switch (model[0]) {
-                case "setup" -> throw new covia.exception.ConfigurationException(reason);
-                case "unavailable" -> throw new UnavailableException(reason);
+                case "setup" -> throw new covia.exception.ConfigurationException(reason).recording(LangChainAdapter.PROVIDER_ERROR, null);
+                case "unavailable" -> throw new UnavailableException(reason).recording(LangChainAdapter.NO_RESPONSE, null);
                 case "value" -> Status.failure(reason);
                 case "content" -> throw new InvalidInputException(reason);
+                case "context" -> throw new InvalidInputException(covia.adapter.agent.AbstractLLMAdapter.CONTEXT_TOO_LARGE
+                    + ": " + reason).recording(LangChainAdapter.PROVIDER_ERROR, Maps.of(Fields.HTTP_STATUS, 400));
                 case "bug" -> throw new IllegalStateException(reason);
                 case "integrity" -> throw new covia.exception.IntegrityException(reason);
                 case "declined" -> throw new covia.exception.ModelDeclinedException(reason, "test", model[0], null);
@@ -1965,8 +1968,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 TestGate gate = TEST_GATES.get(word.substring(5));
                 if (gate == null) throw new IllegalStateException("Unknown test gate: " + word.substring(5));
                 gate.pass();
-                java.util.concurrent.atomic.AtomicBoolean cancelled = ctx.getCancellation();
-                if (cancelled != null && cancelled.get()) throw new CancellationException("step cancelled");
+                covia.venue.Cancellation cancelled = ctx.getCancellation();
+                if (cancelled != null && cancelled.isCancelled()) throw new CancellationException("step cancelled");
                 continue;
             }
             if (word.startsWith("park:")) {

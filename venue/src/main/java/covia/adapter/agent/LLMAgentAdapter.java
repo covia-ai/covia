@@ -232,7 +232,7 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 	public AMap<AString, ACell> stepContext(Inspection in, AMap<AString, ACell> assistant, RequestContext ctx) {
 		Preview p = preview(in, ctx);
 		FrameTools frameTools = p.frameTools();
-		AMap<AString, ACell> reply = assistant;
+		AMap<AString, ACell> reply = RT.ensureMap(frameTools.repairInvocations(assistant));
 		AVector<ACell> calls = RT.ensureVector(reply.get(K_TOOL_CALLS));
 		if (calls == null && p.spec().task() != null) {
 			AMap<AString, ACell> rewritten = recogniseTextualControlCall(reply, 0);
@@ -312,7 +312,7 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 		// The cycle record (#392) collects every inference and tool call made
 		// below — thread-confined, nothing threaded through the loop — and
 		// rides out on the output, or on the failure that ends the cycle.
-		CycleRecord.begin(ctx.getCycle());
+		CycleRecord.begin(ctx);
 		try {
 			return chat(ctx, input);
 		} catch (RuntimeException e) {

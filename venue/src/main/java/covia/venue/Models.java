@@ -57,7 +57,7 @@ public final class Models {
 		return false;
 	}
 
-	/** The LLM operation of an agent whose config names none. */
+	/** A venue's default LLM operation when its config sets none ({@link Config#getDefaultLlmOperation()}). */
 	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-5");
 
 	/** The {@code model} facet key on an LLM operation asset. */
@@ -75,10 +75,16 @@ public final class Models {
 	/** Model option: {@code false} declares a model that cannot call tools. */
 	public static final AString OPT_TOOL_CALLING = Strings.intern("toolCalling");
 
-	/** The LLM operation {@code config} names, or {@link #DEFAULT_LLM_OPERATION}. */
+	/** @deprecated misses the venue's default: use {@link #llmOperation(AMap, AString)} */
+	@Deprecated(forRemoval = true)
 	public static AString llmOperation(AMap<AString, ACell> config) {
+		return llmOperation(config, DEFAULT_LLM_OPERATION);
+	}
+
+	/** The LLM operation {@code config} names, or the venue's default. */
+	public static AString llmOperation(AMap<AString, ACell> config, AString venueDefault) {
 		AString op = (config == null) ? null : RT.ensureString(config.get(K_LLM_OPERATION));
-		return (op != null) ? op : DEFAULT_LLM_OPERATION;
+		return (op != null) ? op : venueDefault;
 	}
 
 	/**
@@ -90,13 +96,40 @@ public final class Models {
 	 * and a layer that can only add to the config could not clear them. A layer
 	 * that names the same operation, or only a {@code model}, keeps them all.
 	 * Returns {@code config} itself when nothing is dropped.
+	 *
+	 * @param venueDefault the operation a config that names none runs on
 	 */
-	public static AMap<AString, ACell> inheritedBy(AMap<AString, ACell> config, AMap<AString, ACell> overrides) {
+	public static AMap<AString, ACell> inheritedBy(AMap<AString, ACell> config, AMap<AString, ACell> overrides,
+			AString venueDefault) {
 		if (config == null || overrides == null) return config;
 		AString op = RT.ensureString(overrides.get(K_LLM_OPERATION));
-		if (op == null || op.equals(llmOperation(config))) return config;
+		if (op == null || op.equals(llmOperation(config, venueDefault))) return config;
 		for (AString key : OPERATION_QUALIFIERS) config = config.dissoc(key);
 		return config;
+	}
+
+	/** Whether {@code config} says itself where its model calls go: the operation, its endpoint or its key. */
+	public static boolean namesRoute(AMap<AString, ACell> config) {
+		return config != null
+			&& (config.get(K_LLM_OPERATION) != null || config.get(K_URL) != null || config.get(K_API_KEY) != null);
+	}
+
+	/**
+	 * The model settings an agent with {@code config} passes on to the agents
+	 * it controls that name no route of their own ({@link #namesRoute}): all of
+	 * {@link #MODEL_KEYS}, or none when it names no operation or its key is
+	 * written out rather than a reference, which stays in its own config.
+	 */
+	public static AMap<AString, ACell> passedOn(AMap<AString, ACell> config) {
+		AMap<AString, ACell> out = Maps.empty();
+		if (config == null || config.get(K_LLM_OPERATION) == null) return out;
+		ACell key = config.get(K_API_KEY);
+		if (key != null && !Engine.isSecretRef(key.toString())) return out;
+		for (AString k : MODEL_KEYS) {
+			ACell v = config.get(k);
+			if (v != null) out = out.assoc(k, v);
+		}
+		return out;
 	}
 
 	/**

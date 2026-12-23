@@ -252,12 +252,10 @@ public class RequestContext {
 	 *  cross-venue hops. Parsed proofs cannot be re-signed (a JWT signature covers
 	 *  the JWT bytes), so forwarding requires the originals. */
 	private final AVector<ACell> rawUcans;
-	/** Cancellation signal for the transition cycle this context drives, or
-	 *  null outside a run-loop cycle. Flipped by the framework alongside
-	 *  {@code transitionFuture.cancel(true)} — cancelling the future does NOT
-	 *  stop the running transition thread, so long-running transition
-	 *  adapters poll this to stop work (and lattice writes) promptly. */
-	private final java.util.concurrent.atomic.AtomicBoolean cancellation;
+	/** The stop signal of the transition cycle this context drives, or null
+	 *  outside a run-loop cycle. The framework cancels it alongside the
+	 *  transition's future, which does not end the running transition itself. */
+	private final Cancellation cancellation;
 	/** The live-event handle of the run-loop cycle this context drives, or
 	 *  null outside one. Set by the run loop beside {@link #cancellation};
 	 *  the transition adapter emits its inference and tool activity through
@@ -351,7 +349,7 @@ public class RequestContext {
 
 	private RequestContext(Authority authority, ExecutionScope executionScope,
 			AVector<ACell> rawUcans, AString op,
-			java.util.concurrent.atomic.AtomicBoolean cancellation,
+			Cancellation cancellation,
 			ACell invocationInput, CapabilityGate gate, boolean gateEvaluation, Job job,
 			AgentEvents.Cycle cycle, SessionDelivery sessionDelivery, boolean venueSession, Carried carried,
 			AString origin, AString caller, ScopeSource scopeSource) {
@@ -775,8 +773,21 @@ public class RequestContext {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
+	/**
+	 * The input of the invocation this request is making, which a gate rules
+	 * on; null outside an invocation and within a gate's own evaluation.
+	 */
+	ACell getInvocationInput() {
+		return invocationInput;
+	}
+
+	/** Whether every gate counts as passing for now ({@link #withGatesPending}). */
+	boolean gatesPending() {
+		return gate == GATES_PENDING;
+	}
+
 	/** A gate evaluator that runs no gate and counts each as passing ({@link #withGatesPending}). */
-	private static final CapabilityGate GATES_PENDING = (gateOp, opRef, input, caller) -> null;
+	private static final CapabilityGate GATES_PENDING = (gateOp, args, use) -> null;
 
 	/**
 	 * This context with every {@code nb.gate} caveat counted as passing, for a
@@ -825,21 +836,22 @@ public class RequestContext {
 	}
 
 	/**
-	 * Returns a new context carrying a cancellation signal for the transition
-	 * cycle it drives. Set by the run loop before dispatching a transition;
-	 * flipped alongside {@code transitionFuture.cancel(true)}, which does not
-	 * stop the running transition thread by itself.
+	 * Returns a new context carrying the stop signal of the transition cycle it
+	 * drives. Set by the run loop before dispatching a transition, and
+	 * cancelled alongside the transition's future, which frees the wait for the
+	 * transition but does not end what it is doing.
 	 */
-	public RequestContext withCancellation(java.util.concurrent.atomic.AtomicBoolean cancellation) {
+	public RequestContext withCancellation(Cancellation cancellation) {
 		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, gate, gateEvaluation, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
 	}
 
 	/**
 	 * Gets the transition-cycle cancellation signal, or null when this context
-	 * does not drive a run-loop cycle. Long-running transition adapters poll
-	 * this to stop work promptly after a suspend/delete.
+	 * does not drive a run-loop cycle. A transition adapter registers the work
+	 * it waits on ({@link Cancellation#onCancel}), so that a stop ends it, and
+	 * checks this before starting more.
 	 */
-	public java.util.concurrent.atomic.AtomicBoolean getCancellation() {
+	public Cancellation getCancellation() {
 		return cancellation;
 	}
 

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterAll;
@@ -68,6 +69,27 @@ class WebhookInboxTest {
 		assertNotNull(inbox.get("keep-pending"));
 		assertNotNull(inbox.get("keep-uncertain"));
 		assertEquals(WebhookInbox.NOT_STARTED, assertThrows(IllegalStateException.class, () -> inbox.complete("keep-pending")).getMessage());
+	}
+
+	@Test void aClosedGuardWritesNothing(TestInfo info) {
+		var state = venue.adapterState(stateName(info));
+		var inbox = new WebhookInbox(venue, state, "inbox");
+		Object lock = new Object();
+		var running = new AtomicBoolean(true);
+		var guarded = inbox.guardedBy(lock, () -> {
+			assertTrue(Thread.holdsLock(lock));
+			return running.get();
+		});
+		assertNotNull(guarded.accept("pending", Maps.empty()));
+		assertNotNull(guarded.accept("started", Maps.empty()));
+		assertTrue(guarded.claim("started"));
+		var written = state.read("inbox");
+		running.set(false);
+		assertNull(guarded.accept("late", Maps.empty()));
+		assertFalse(guarded.claim("pending"));
+		guarded.complete("started");
+		assertNull(guarded.fail("pending", "reason", null, 0));
+		assertEquals(written, state.read("inbox"));
 	}
 
 	@Test void retriesDurabilityBarrierEvenForDuplicateReceipts() throws Exception {
