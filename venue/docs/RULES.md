@@ -372,7 +372,9 @@ the owner acting directly ([decision 12](#decisions)).
 
 **Handing over the owner's identity.** A token that acts as the owner is the
 owner in person wherever it is presented, so `token-bearers` is the rule
-that guards the owner's identity. Listing an agent there is the owner's
+that guards the owner's identity, and `token/bearer` is an ability of its
+own: a token or agent whose caps are a list makes no token that acts as the
+owner unless they name it. Listing an agent there is the owner's
 choice to make and is not the recommended one. The alternative is a token
 that acts as an agent of the owner's ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
 `issuer`): it is bounded by that agent's caps, is never the owner in person,
@@ -418,10 +420,9 @@ Until then a gate that needs the owner refuses and says so.
 
 ## Open questions
 
-1. Whether a request that token administration admits should also need a
-   grant of `token/bearer`, so that a restricted token of the owner's makes
-   further tokens only when its caps say so. Today the rule alone guards it,
-   as the fixed check did.
+1. Which other acts need an ability of their own, as `token/bearer` is, so
+   that limited caps hold them only by name, as each remaining fixed check
+   becomes a starting rule.
 2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
    user it hosts.
 3. How a waiting call carries on after an approval.

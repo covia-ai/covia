@@ -353,13 +353,15 @@ public class TokenAdapter extends AAdapter {
 	/**
 	 * Refuses handing out the bearer of token {@code name}, which user
 	 * {@code issuer} issued in {@code owner}'s account, by making, rotating or
-	 * reading it, to a request the account's rules on {@code token/bearer}
-	 * refuse ({@link #startingRules}). An agent's token is never in person, so
-	 * its bearer needs only the authority to manage it.
+	 * reading it, to a request that does not hold {@code token/bearer} on it
+	 * or that the account's rules refuse ({@link #startingRules}). The ability
+	 * is no part of token administration, so a request whose caps are a list
+	 * holds it only when they name it. An agent's token is never in person,
+	 * so its bearer needs only the authority to manage it.
 	 */
 	private void requireMayHold(RequestContext ctx, AString owner, AString name, AString issuer) {
 		if (Engine.agentIdIn(owner, issuer) != null) return;
-		engine.requireRules(ctx, resource(name), Abilities.TOKEN_BEARER, null);
+		engine.requireAuthority(ctx, resource(name), Abilities.TOKEN_BEARER);
 	}
 
 	/** Refuses caps beyond what {@code ctx} may do itself ({@link Engine#capsDenial}); null is unrestricted. */

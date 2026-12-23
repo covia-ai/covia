@@ -99,8 +99,11 @@ none wider. Deleting a token only narrows, so it needs neither.
 through a token a user issued is that user in person
 ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today)), so its bearer
 stands for the user's identity. Making such a token, rotating it and reading
-its bearer again each ask the account's rules for `token/bearer` on the
-token, and every account starts with the rule `token-bearers`
+its bearer again each need `token/bearer` on the token, beside the ability
+that administers it. A user holds it in their own account, and so does an
+unrestricted token or agent; caps that are a list hold it only by naming it,
+so a token limited to managing tokens makes none that act as its user. Every
+account also starts with the rule `token-bearers` on it
 ([RULES.md](RULES.md#rules-an-account-starts-with)): it lets through the user
 in person, which a request through one of the user's own tokens is, and
 refuses a delegate acting as the user under `admin/sudo`, a callable's call
@@ -132,7 +135,7 @@ operation reaches it.
 | `admin/token` | The parent of every `admin/token/<access point>` leaf, so every access point |
 | `mcp/token` | Creating, changing and deleting MCP tokens through the MCP token operations |
 | `crud/read` on `x/token` | Reading the user's view of its tokens, and listing them |
-| `token/bearer` | Receiving the bearer of a token a user issued. Asked of the account's rules, of a request the abilities above admit: no grant need name it |
+| `token/bearer` | Receiving the bearer of a token a user issued: making it, rotating it or reading it back, beside the ability above that administers it |
 
 - **Direct work** on a token needs `admin/token/<p>` for every access point
   `p` it carries before and after the change: a bearer works at each of them.
@@ -142,12 +145,14 @@ operation reaches it.
   access point alone, so they never touch a token they could not have made.
   A token with any other entry is refused there.
 - **Fetching a kept bearer** also needs what changing the token needs.
+- **A user's bearer** needs `token/bearer` as well, whichever operation hands
+  it out, and the rule on it (below). An agent's does not.
 
 ## Operations
 
 | Operation | Input | Result | Needs |
 |-----------|-------|--------|-------|
-| `v/ops/token/create` | `name`, `access`, `caps?`, `expires?`, `issuer?` | the token, with `token` the bearer | `admin/token/<p>` for each access point named, and the issuer's authority |
+| `v/ops/token/create` | `name`, `access`, `caps?`, `expires?`, `issuer?` | the token, with `token` the bearer | `admin/token/<p>` for each access point named, the issuer's authority, and `token/bearer` when the issuer is a user |
 | `v/ops/token/update` | `name`, `access?`, `caps?`, `expires?`, `rotate?` | the token; `token` only on rotate | `admin/token/<p>` for each access point before and after, and what changing a token needs |
 | `v/ops/token/delete` | `name` | `{name, deleted}` | `admin/token/<p>` for each access point it carries |
 | `v/ops/token/list` | none | `{tokens, total}`, never a bearer | `crud/read` on `x/token` |
