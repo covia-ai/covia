@@ -1,6 +1,6 @@
 {
 	"name": "Rule Delete",
-	"description": "Deletes a rule in your namespace: uses of its resource need satisfy it no longer. Needs rule/manage on x/rule/<name>, from you in person and through no access token.",
+	"description": "Deletes a rule in your namespace: uses of its resource need satisfy it no longer. Needs rule/manage on x/rule/<name>, and to satisfy the rule on your rules, which starts as you alone acting directly. Deleting your change to a rule every account starts with gives the starting rule back; one you have not changed cannot be deleted.",
 	"dateCreated": "2026-12-23T00:00:00Z",
 	"operation": {
 		"adapter": "rule:delete",

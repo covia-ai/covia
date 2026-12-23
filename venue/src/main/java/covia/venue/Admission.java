@@ -71,7 +71,7 @@ public final class Admission {
 
 	/** Why an {@code accepts} of {@link #OWNER} was not lifted; the owner follows. */
 	public static final String ONLY_OWNER_OPENS =
-		"Only %s present in person, through no access token, opens what accepts: \"owner\" closed";
+		"Only %s acting directly, or a caller their rules let change them, opens what accepts: \"owner\" closed";
 
 	private static final AString K_PUBLIC = Strings.intern("public");
 	private static final AString K_CAPS = Strings.intern("caps");

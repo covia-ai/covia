@@ -99,6 +99,15 @@ different resource fails, and direct binding does not skip resource checks.
 If a condition is meant to constrain every execution, it must be attached
 to an action check every execution crosses, not only to generic `invoke`.
 
+An act only its owner may do by default is not a check in the operation. The
+adapter declares a rule every account starts with (`AAdapter.startingRules`:
+a capability on the resource it guards, by a name unique in the venue, with
+the gate that lets the owner through) and asks for the ability with
+`Engine.requireAuthority` like any other, so the owner can see the rule and
+hand the act over ([RULES.md](RULES.md#rules-an-account-starts-with)). Test
+that an unrestricted agent of the owner's is refused to start with, and passes
+once the owner lists it on the rule.
+
 `engine.venueContext()` is the operator's authority. Act under it only on what
 the operator declared: venue configuration, or a record created under
 `requireVenueAuthority`. Never use it on a reference taken from operation

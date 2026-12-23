@@ -5888,7 +5888,7 @@ public class Engine {
 		AString named = ruleResource(resource, ctx.getUserDID());
 		AString owner = ownerOf(named);
 		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
-		AVector<ACell> rules = (getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter) ? adapter.rules(owner) : Vectors.empty();
+		AVector<ACell> rules = rulesOf(owner);
 		ACell admission = admissionRule(named, ability);
 		if (admission != null) rules = rules.conj(admission);
 		if (rules.isEmpty()) return null;
@@ -5934,15 +5934,66 @@ public class Engine {
 
 	/**
 	 * Whether {@code ctx} may set, change or lift a rule of {@code owner}'s:
-	 * it is that owner present in person ({@link #inPersonDenial}), carried
-	 * by no access token. So no agent, delegate or token of the owner's lifts
-	 * what binds it, and the owner always can (RULES.md). The stored rules
-	 * ask this, and so does a change that would lift what an agent's config
-	 * states as a rule ({@link Admission#opens}).
+	 * it holds {@code rule/manage} on that account's rules and satisfies the
+	 * rule on them, which an account starts with letting only its owner
+	 * acting directly through ({@link RuleAdapter#startingRules}). So nothing
+	 * a rule binds lifts it unless the owner has said it may (RULES.md). A
+	 * change that would lift what an agent's config states as a rule asks
+	 * this too ({@link Admission#opens}).
 	 */
 	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
-		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
-			&& inPersonDenial(ctx) == null && ctx.getTokens().isEmpty();
+		return ctx != null && owner != null
+			&& authorityCovers(ctx, Strings.create(owner + "/" + RuleAdapter.RULES_RESOURCE), Abilities.RULE_MANAGE);
+	}
+
+	/** The rules every account starts with, as the adapters loaded at {@code version} of the registry declare them. */
+	private record StartingRules(long version, AMap<AString, ACell> rules) {}
+
+	private volatile StartingRules startingRules;
+
+	/**
+	 * The rules every account starts with, by name: those each loaded adapter
+	 * declares on what it guards ({@link AAdapter#startingRules}). An account
+	 * holding a rule of one's name is bound by its own instead
+	 * ({@link #rulesOf}).
+	 */
+	public AMap<AString, ACell> startingRules() {
+		long version = adapterRegistryVersion.get();
+		StartingRules known = startingRules;
+		if (known != null && known.version() == version) return known.rules();
+		AMap<AString, ACell> declared = Maps.empty();
+		for (AAdapter adapter : adapters.values()) declared = declared.merge(adapter.startingRules());
+		startingRules = new StartingRules(version, declared);
+		return declared;
+	}
+
+	/**
+	 * The rules that bind uses of {@code owner}'s resources: those every
+	 * account starts with ({@link #startingRules}), each as the owner has
+	 * changed it ({@link #asStarted}), and those the owner has added.
+	 */
+	public AVector<ACell> rulesOf(AString owner) {
+		AMap<AString, ACell> stored = (getAdapter(RuleAdapter.NAME) instanceof RuleAdapter adapter) ? adapter.stored(owner) : Maps.empty();
+		AMap<AString, ACell> starting = startingRules();
+		AVector<ACell> rules = Vectors.empty();
+		for (var entry : starting.entrySet()) {
+			if (!stored.containsKey(entry.getKey())) rules = rules.conj(entry.getValue());
+		}
+		for (var entry : stored.entrySet()) rules = rules.conj(asStarted(starting.get(entry.getKey()), entry.getValue()));
+		return rules;
+	}
+
+	/**
+	 * An account's own rule {@code own} as it binds, given the rule
+	 * {@code starting} every account starts with under its name, or null for
+	 * none. An account changes what a starting rule lets through, never what
+	 * it guards: the resource and ability stay the starting rule's, so no
+	 * change leaves the act unguarded.
+	 */
+	public static ACell asStarted(ACell starting, ACell own) {
+		AMap<AString, ACell> rule = RT.ensureMap(own);
+		if (starting == null || rule == null) return own;
+		return rule.assoc(Capability.WITH, RT.getIn(starting, Capability.WITH)).assoc(Capability.CAN, RT.getIn(starting, Capability.CAN));
 	}
 
 	/**

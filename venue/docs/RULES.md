@@ -34,6 +34,18 @@ says which parts this build has.
 Rules make the requirement one thing, declared as data and checked in one
 place, and the fixed checks become the rules an account starts with.
 
+## What the model governs
+
+Covia maintains a trusted execution boundary for anything running within the
+grid or its agents: requests, the agents that make them, access tokens,
+callables and whatever else reaches a venue through an operation. Rules,
+grants and narrowing govern all of that. Outside the boundary it is the
+operator's decision what code to run. The application that runs a venue, such
+as [Tau](https://github.com/covia-ai/tau), is that code: it can call the
+engine and its adapters directly, so nothing here binds it, and what it lets
+its own users do through its own interface is its decision
+([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#trusted-code)).
+
 ## The model
 
 Every check asks one question: may this request do this action to this
@@ -133,20 +145,29 @@ nothing subtracts" stays true of grants.
     question asked before an invocation's input exists
     (`Engine.authorityMayCover`) counts a rule's gate as passing, as it does
     a grant's; the use itself runs it.
-13. **Changing a rule needs its owner.** It needs `rule/manage` on the rule,
-    from the rules' owner present in person and through no access token, so
-    that nothing a rule binds can lift it. This is fixed in the adapter for
-    now. It is to become a rule an account starts with
-    ([below](#rules-an-account-starts-with)), which a user who trusts an
-    agent with their rules can change. A rule may cover the rules
-    themselves, as it may anything in the account: it binds an agent or a
-    token that reads them, never the owner acting directly.
+13. **Changing a rule needs its owner, until the owner says otherwise.** It
+    needs `rule/manage` on the rule and must satisfy the rule on the
+    account's rules, [`rules`](#rules-an-account-starts-with), which every
+    account starts with letting through only its owner acting directly. So
+    nothing a rule binds can lift it, and a user who trusts an agent with
+    their rules lists it there. A rule may cover the rules themselves, as it
+    may anything in the account: it binds an agent or a token that reads
+    them, never the owner acting directly.
 14. **A rule may cover any ability, reading included.** A rule with only
     `nb.url` costs a comparison; one with a gate costs a gate evaluation for
     each use it touches, which is its owner's choice. A use may be checked
     more than once, so a gate must give the same answer each time.
-15. **An account with no rules is untouched.** No rule exists until its owner
-    makes one, so this changes nothing for an account that exists already.
+15. **An account that has made no rules behaves as it did.** It holds only
+    the rules every account starts with, each with the effect of the fixed
+    check it replaces.
+16. **Anything an owner alone may do, the owner may hand over, and never by
+    default.** No check stays fixed for everyone. Each is a rule an account
+    starts with that lets only its owner through, and handing it over is a
+    deliberate change to that rule by the owner. A grant, however broad,
+    never does it: an unrestricted agent is still not listed. An access
+    token that stands for the user's whole identity is the user's own
+    choice to make and is not the recommended way: a rule that lists one
+    agent for one act is.
 
 ## Data shapes
 
@@ -277,9 +298,10 @@ second is a rule:
   binding brings and work a schedule fires, which are never the owner in
   person, and the agent's own request or message to itself.
 
-Being a rule, it is lifted as one is: only by the owner present in person,
-through no access token (`Engine.mayChangeRulesOf`), so nothing it binds
-opens what it closed. Whoever may change the agent's config may still set
+Being a rule, it is lifted as one is: by whoever may change the owner's
+rules (`Engine.mayChangeRulesOf`), which to start with is the owner acting
+directly alone, so nothing it binds opens what it closed. Whoever may change
+the agent's config may still set
 `"owner"`, and change everything else, but a change that would replace or
 clear it is refused: on the agent (`agent:update`), in a session's own
 settings (`agent:updateSession`, or `sessionConfig` as a session is created),
@@ -317,9 +339,31 @@ name is an open question.
 
 ## Rules an account starts with
 
-Each fixed check becomes a rule a new account holds, with the same effect as
-today, and an account that changes none of them behaves as it does now. The
-table is the starting point for that work, not its result.
+An act that only its owner may do by default is guarded by a rule every
+account starts with, never by a check of its own, so that the owner can see
+it and hand it over. Each adapter declares the starting rules on what it
+guards (`AAdapter.startingRules`), by name, and the venue asks them of every
+account beside the rules its owner has added (`Engine.rulesOf`).
+
+A starting rule is shown with the account's own, marked `starting: true`
+(`rule:list`, `x/rule`). The owner changes one with `rule:update` under its
+name: the account then holds the rule as its own, starting from what it was,
+and what the change leaves out stays. A change is to what the rule lets
+through, its `nb`, and to its description: its `with` and `can` stay the
+starting rule's, so no change leaves the act unguarded. `rule:delete` removes
+the account's
+change, which gives back the rule the account started with; a starting rule
+the account has not changed cannot be deleted, and its name cannot be taken
+by `rule:create`. Handing an act over is therefore always explicit: the owner
+lists a principal in the rule's `callers`, and that principal still needs a
+grant that covers the act.
+
+| Rule | On | Lets through to start with | State |
+|------|----|----------------------------|-------|
+| `rules` | `rule/manage` at `x/rule` | Only the owner acting directly, whom no rule binds | Built |
+
+The fixed checks still in code, each to become a starting rule with the same
+effect as today:
 
 | Today, in code | As a rule |
 |----------------|-----------|
@@ -328,11 +372,6 @@ table is the starting point for that work, not its result.
 | Only the user in person exports or clones their account, or mints their identity token | `owner`, on each |
 | Only the user in person reads a secret back | `owner`, on `secret/extract` at `s/` |
 | Only a grant that names it loads a skill or a tool | A gate that passes a caller whose own caps name the act |
-| Only the user present, through no token, changes a rule | `owner`, `present: "direct"` and no callers, on `rule/manage` at `x/rule`: only the owner acting directly, whom no rule binds, changes one |
-
-Which of these an owner may loosen, and whether any stays fixed for everyone,
-is an open question. Reading a secret back and exporting an account are the
-candidates for staying fixed.
 
 ## Asking the owner
 
@@ -358,12 +397,15 @@ Until then a gate that needs the owner refuses and says so.
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | An agent's or session's `accepts: "owner"` as a rule | Built |
-| Rules an account starts with, replacing the fixed checks | Design |
+| Rules an account starts with, declared by adapters, and `rules` on changing rules | Built |
+| The other fixed checks as starting rules | Design |
 | Asking the owner | Design |
 
 ## Open questions
 
-1. Which fixed checks an owner may loosen, and whether any stays fixed.
+1. How an access token is named on a starting rule. A rule's `callers` lists
+   principals, and a token is not one until it can act as a principal its
+   issuer controls.
 2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
    user it hosts.
 3. How a waiting call carries on after an approval.
