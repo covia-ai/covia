@@ -746,7 +746,9 @@ public class GoalTreeAdapter extends AbstractLLMAdapter implements FramesOwning 
 			}
 			log.info("Subgoal pushed: {}", description);
 
-			AMap<AString, ACell> childLoads = GoalTreeContext.getLoads(activeFrame);
+			// What the parent appended is in its conversation, not the child's
+			AMap<AString, ACell> childLoads = Loads.invalidateAgentMaterialisation(
+				GoalTreeContext.getLoads(activeFrame));
 			AMap<AString, ACell> declared;
 			try {
 				ACell declaredCell = RT.getIn(call.input(), Fields.LOADS);

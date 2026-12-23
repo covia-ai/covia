@@ -99,6 +99,7 @@ shape:
   head:         Long,                    // end index of the head band
   live:         Long,                    // end index of the initial live band
   labels:       String?,                 // selected label dialect
+  pinnedSkills: Map<String, Hash>?,      // the version of each pinned skill in it, by load key (SKILLS.md §5.3)
   sourceConfig: Map                      // required; declarative rebuild key
 }
 
@@ -1296,9 +1297,10 @@ runtime-owned fields. This is their canonical definition:
 | `toolBindings` | Vector<{`definition`: Map, `operation`: String, `activityLabel`?: String}>? | Materialised route, exact provider schema, and optional UI-only activity label for stable load tools; the single durable source for rendering, dispatch, and activity events. The label is omitted when it equals the provider tool name; legacy bindings without it use that same fallback |
 | `skills` | Vector<String>? | Snapshotted individual skill sources contributed by a loaded skill |
 | `skillsets` | Vector<String>? | Snapshotted skillset sources contributed by a loaded skill |
+| `contentId` | Hash? | The version of a loaded skill the model was given: the identity of its metadata and text together |
 
-For an agent-managed entry, `tools`, `toolBindings`, `skills`, `skillsets` and
-the derived skill label are materialised when the entry is loaded. Compaction
+For an agent-managed entry, `tools`, `toolBindings`, `skills`, `skillsets`,
+`contentId` and the derived skill label are materialised when the entry is loaded. Compaction
 removes those derived skill/tool fields and `appended`, but retains the source
 declaration, ownership, trust, budget and order. The next inference runs the
 same initial-load resolver as a new conversation. A cached model atomically
@@ -1349,7 +1351,9 @@ state.
 ### 7.3 Frame scoping
 
 A goaltree subgoal inherits the parent's active load declarations but owns its
-own `renderedContext`, `conversation` and `observations`. It therefore observes
+own `renderedContext`, `conversation` and `observations`. What the parent's
+loads appended is in the parent's conversation, so the subgoal's first render
+resolves each inherited load afresh, as after compaction (§5.6). It observes
 a volatile source for itself without mutating the parent's latest value; the
 parent checks again when it next runs. Child load mutations remain scoped to the
 child and do not pollute parent or siblings.

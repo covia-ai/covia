@@ -130,6 +130,7 @@ public final class ContextAssembler {
 	private static final AString K_RENDERED_HEAD     = Strings.intern("head");
 	private static final AString K_RENDERED_LIVE     = Strings.intern("live");
 	private static final AString K_RENDERED_LABELS   = Strings.intern("labels");
+	private static final AString K_RENDERED_SKILLS   = Strings.intern("pinnedSkills");
 	private static final AString K_RENDERED_CONFIG   = Strings.intern("sourceConfig");
 	private static final AString K_RENDERED_VERSION  = Strings.intern("renderVersion");
 	private static final AString K_RENDERED_TOOLS    = Strings.intern("tools");
@@ -159,12 +160,13 @@ public final class ContextAssembler {
 	public record Rendered(AVector<ACell> tools, AMap<AString, ACell> toolIndex,
 			int baseToolStart, int baseToolEnd, AVector<ACell> messages,
 			int headEnd, int liveEnd, AString labels,
-			AMap<AString, ACell> sourceConfig) {
+			AMap<AString, ACell> sourceConfig, AMap<AString, ACell> pinnedSkills) {
 		public Rendered {
 			tools = (tools != null) ? tools : Vectors.empty();
 			toolIndex = (toolIndex != null) ? toolIndex : Maps.empty();
 			messages = (messages != null) ? messages : Vectors.empty();
 			sourceConfig = normaliseConfig(sourceConfig);
+			pinnedSkills = (pinnedSkills != null) ? pinnedSkills : Maps.empty();
 		}
 
 		@SuppressWarnings("unchecked")
@@ -177,7 +179,7 @@ public final class ContextAssembler {
 				throw new IllegalArgumentException("Invalid base tool range");
 			}
 			return new Rendered(tools, index, baseStart, baseEnd,
-				messages, headEnd, liveEnd, labels, sourceConfig);
+				messages, headEnd, liveEnd, labels, sourceConfig, pinnedSkills);
 		}
 
 		ACell toCell() {
@@ -192,6 +194,7 @@ public final class ContextAssembler {
 				K_RENDERED_LIVE, CVMLong.create(liveEnd),
 				K_RENDERED_CONFIG, sourceConfig);
 			if (labels != null) value = value.assoc(K_RENDERED_LABELS, labels);
+			if (!pinnedSkills.isEmpty()) value = value.assoc(K_RENDERED_SKILLS, pinnedSkills);
 			return value;
 		}
 
@@ -226,7 +229,8 @@ public final class ContextAssembler {
 				(AVector<ACell>) messages,
 				Math.toIntExact(head.longValue()), Math.toIntExact(live.longValue()),
 				RT.ensureString(map.get(K_RENDERED_LABELS)),
-				(AMap<AString, ACell>) sourceConfig);
+				(AMap<AString, ACell>) sourceConfig,
+				(map.get(K_RENDERED_SKILLS) instanceof AMap<?, ?> skills) ? (AMap<AString, ACell>) skills : null);
 		}
 
 		boolean matchesConfig(AMap<AString, ACell> config) {
@@ -668,7 +672,7 @@ public final class ContextAssembler {
 		return new Rendered(p.tools(), Maps.empty(), 0, 0, p.messages(),
 			p.marks().getOrDefault(Band.HEAD, 0),
 			p.marks().getOrDefault(Band.LIVE, 0), spec.labels(),
-			spec.sourceConfig());
+			spec.sourceConfig(), Skills.pinnedVersions(spec.effectiveLoads()));
 	}
 
 	/**
