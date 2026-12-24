@@ -719,9 +719,6 @@ The refresh does **not** touch `/o/` — user pins are sacred, and a user can pi
 - Cross-venue capability negotiation (different doc).
 - The `/v/config/` sub-namespace (reserved but unused).
 - Other potential `/v/info/` fields (`/v/info/peers`, `/v/info/host`, runtime metrics) — added as concrete consumers appear.
-- Unifying budget / overflow semantics across `covia:read`, `covia:slice`, `covia:inspect` — tracked separately as [covia-ai/covia#78](https://github.com/covia-ai/covia/issues/78).
-- Toolsets (named bundles of operations) — tracked separately as [covia-ai/covia#79](https://github.com/covia-ai/covia/issues/79).
-- Bridging external MCP servers into the catalog — tracked separately as [covia-ai/covia#80](https://github.com/covia-ai/covia/issues/80).
 
 ---
 
