@@ -17,7 +17,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `token` | Access tokens: scoped bearers acting with their issuer's authority within caps, accepted at the access points they name; the store other adapters build on, with a read-only user view at `x/token` (`ACCESS_TOKENS.md`) | `create`, `update`, `delete`, `list`, `get` |
 | `callable` | Callables: functions a principal publishes for others to call, running an operation with the issuer's authority within caps, admitted by `callable/call` or a gate operation; invoked as an operation by its path `<owner>/x/callable/<name>`; read-only user view at `x/callable` (`CALLABLES.md`) | `create`, `update`, `delete`, `list`, `call`, `gates/anyone`, `gates/callers` |
 | `rule` | Rules: requirements a principal places on resources of its own, each a capability with a gate or url caveat that every use of the resource must satisfy, whatever let the request in; read-only user view at `x/rule` (`RULES.md`) | `create`, `update`, `delete`, `list`, `gates/owner` |
-| `a2a` | Agent-to-Agent protocol client — remote agent cards, tasks and message relay | `send`, `get-task`, `cancel`, `agent-card`, `import-agent` |
+| `a2a` | Agent-to-Agent protocol client — remote agent cards, tasks and message relay | `send`, `get-task`, `cancel`, `agent-card`, `import-agent`; diagnostics against a bare URL `raw/send`, `raw/get-task`, `raw/cancel`, `raw/agent-card` |
 | `langchain` | AI/LLM models | `openai`, `ollama`, `anthropic`, `gemini`, `xai`, `deepseek`, `mistral`, `openrouter`, `models` |
 | `http` | HTTP requests (SSRF-protected, bounded validated redirects, default User-Agent; `adapters.http`) | `get`, `post` |
 | `websocket` | WebSockets kept open to other servers for users and agents, whose messages wake a session, run an operation or wait to be read (`adapters/WEBSOCKET.md`) | `connect`, `send`, `receive`, `list`, `close` |
@@ -29,8 +29,8 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `json` | JSON value utilities | `merge`, `cond`, `assoc`, `select` |
 | `orchestrator` | Multi-step workflows | Custom orchestration |
 | `covia` | Lattice CRUD | `read`, `write`, `copy`, `delete`, `append`, `slice`, `list`, `inspect`, `aggregate` |
-| `asset` | Content-addressed assets | `store`, `get`, `getContent`, `list`, `pin` |
-| `agent` | Agent lifecycle | `create`, `fromSkills`, `fork`, `request`, `message`, `trigger`, `query`, `list`, `delete`, `suspend`, `resume`, `update`, `cancelTask`, `cancelTurn`, `parkTask`, `updateSession`, `deleteSession` |
+| `asset` | Content-addressed assets | `store`, `get`, `content`, `getContent`, `list`, `pin` |
+| `agent` | Agent lifecycle, conversations, sessions and tasks | `create`, `fromSkills`, `fork`, `update`, `delete`, `suspend`, `resume`, `list`, `info`, `query`; `chat`, `request`, `message`, `trigger`; `sessions`, `history`, `updateSession`, `renameSession`, `compactSession`, `summarise`, `reloadContext`, `deleteSession`; `cancelTurn`, `cancelTask`, `parkTask`, `completeTask`, `failTask`; `context` and `step` for inspecting what a model would see; legacy `sessionRead` (use `history`) |
 | `llmagent` | LLM agent transitions | `chat` |
 | `goaltree` | Goal-tree agent planning | `chat` |
 | `hitl` | Human-in-the-Loop (COG-16) | `request`, `respond`, `list` over the per-user `h/` inbox; `expire` (venue-only, fired by a request's scheduled timeout) |
@@ -46,8 +46,8 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `scheduler` | Deferred grid-op invocation, one-shot or `repeat.every`; tracked fires are durable Jobs (`GRID_SCHEDULER.md`) | `schedule`, `cancel`, `trigger`, `list` |
 | `auth` | Authentication and identity | `whoami`, `identity-token` (caller-only bearer saved as a secret) |
 | `oauth` | Connected accounts — OAuth 2.0 grants held for users; `http:*` attaches tokens via `bearerSecret: "oauth/<provider>"` | `connect`, `complete`, `status`, `disconnect` |
-| `user` | Explicit user registration, operator account deletion and discovery (arbitrary DIDs; venue-managed did:web usernames), and a user's settings | `create`, `delete`, `info`, `list`, `update-config`, `set-config` |
-| `venue` | Venue administration — runtime adapter/module lifecycle and process restart (venue-owned; `CONFIG.md`) | `adapters`, `adapter/enable`, `adapter/disable`, `adapter/configure`, `adapter/restart`, `module/load`, `module/unload`, `restart`, `gc` |
+| `user` | Explicit user registration, operator account deletion and discovery (arbitrary DIDs; venue-managed did:web usernames), and a user's settings | `create`, `delete`, `info`, `list`, `update-config`, `set-config`, `sudo`, `export`, `import`, `clone`, `authentication-add`, `authentication-list`, `authentication-revoke` |
+| `venue` | Venue administration — runtime adapter/module lifecycle and process restart (venue-owned; `CONFIG.md`) | `adapters`, `adapter/enable`, `adapter/disable`, `adapter/configure`, `adapter/restart`, `module/load`, `module/unload`, `restart`, `gc`, `show-config` |
 | `test` | Testing; also a second access-token access point that no route serves (`ACCESS_TOKENS.md`) | `echo`, `delay`, `fail`, `never`, `hold` (finishes when the test releases its gate), `holdstart` (as `hold`, inside its own invocation, so its start waits too), `random`, `chat`, `pause`, `taskComplete`, `failllm` (a model call that fails as the agent's `model` names: `setup`, `unavailable`, `value`, `content`, `bug`, `long-setup`), `step` (an agent transition scripted by its input: hold at a gate, complete, fail or park the task, fail the cycle, yield) |
 
 ### Module Adapters
@@ -64,7 +64,7 @@ Shaded module jars, not in `covia.jar` — see [`CONFIG.md`](CONFIG.md) ("Venue 
 | `slack` | covia-slack | Slack workspace bindings with DMs/channel mentions over signed Events API callbacks or Socket Mode, durable intake and thread replies; `relay` bindings as for WhatsApp | `send`, `create`, `delete`, `bots` |
 | `sonnylabs` | covia-sonnylabs | SonnyLabs AI-firewall scanning for prompt injection and related LLM safety findings | `scan` |
 | `documents` | covia-documents | Readable text from PDF and Office documents (PDFBox, POI) behind `mode: "extract"` on file/vault/dlfs reads; page ranges and a character cap | `extract` |
-| `speech` | covia-speech | Speech to text and text to speech over an OpenAI-compatible audio API (a cloud provider, or a local server so audio stays on the machine), or transcription in-process with sherpa-onnx (`engine: "local"`); `transcribe` doubles as a messaging `mediaOperation`, `speak` stores Ogg/Opus voice notes | `transcribe`, `speak`, `engines`, `prepare`, `listen`, `hear` |
+| `speech` | covia-speech | Speech to text and text to speech over an OpenAI-compatible audio API (a cloud provider, or a local server so audio stays on the machine), or transcription in-process with sherpa-onnx (`engine: "local"`); `transcribe` doubles as a messaging `mediaOperation`, `speak` stores Ogg/Opus voice notes | `transcribe`, `speak`, `say` (audio returned inline), `engines`, `prepare`, `listen`, `hear` |
 | `claudecode` | covia-claude-code | Drives the Claude Code CLI in venue-authorised project directories: one-shot runs and long-lived resumable sessions over a bounded warm-process pool | `run`, `session`, `sessions`, `stop`, `projects`, `create`, `delete` |
 | `kubernetes` | covia-kubernetes | Workloads on operator-declared Kubernetes clusters through the official client, for agents: kubectl-style kind names, kubectl's list table, server-side apply, logs from a pod or a workload, scale and rollout restart, waiting on a watch until an object is ready, a survey of what a cluster runs and what is wrong in it, Secrets whose values are generated in the venue | `clusters`, `resources`, `get`, `list`, `logs`, `apply`, `delete`, `secret`, `scale`, `restart`, `wait`, `overview`, `health` |
 
@@ -74,7 +74,7 @@ Base path: `/api/v1/`
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/status` | GET | Venue status and health; `access.{public,userAutoCreate}` states the admission policy truthfully (#255) |
+| `/status` | GET | Venue status and health, with `venueVersion`, the venue's schema version, and its `timezone`; `access.{public,userAutoCreate}` states the admission policy truthfully (#255) |
 | `/assets/{ref}` | GET | Asset metadata for any ref form; `/content/{ref}` GET returns content (#368); `/assets` POST registers; `/assets/{id}/content` GET/PUT (hash-only, deprecated GET) |
 | `/invoke` | POST | Execute an operation — async by default (201 + job record); `?wait=true` blocks up to the 120s cap, `?wait=<ms>` up to that many ms |
 | `/run` | POST | Execute an operation and return only its result; the one route for `secret:extract` |

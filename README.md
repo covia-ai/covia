@@ -284,6 +284,7 @@ java -jar venue/target/covia.jar
 | `covia-documents` | Optional loadable documents module — readable text from PDF and Office files (PDFBox, POI) behind `mode: "extract"` on file, vault and DLFS reads |
 | `covia-speech` | Optional loadable speech module — transcribes audio and speaks text over an OpenAI-compatible audio API (a cloud provider or a local server); transcription doubles as a messaging `mediaOperation` |
 | `covia-claude-code` | Optional loadable Claude Code module — drives the Claude Code CLI in venue-authorised project directories (runs and resumable sessions) |
+| `covia-kubernetes` | Optional loadable Kubernetes module — lets agents inspect and run workloads on the clusters an operator declares |
 
 The standard venue and Docker image have no Python dependency. Java 21 builds
 the Java-21-safe `covia-python` facade and the optional adapter module with

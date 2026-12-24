@@ -89,6 +89,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** `agent:create`, `agent:from-skills` and `agent:fork` refuse a new agent id with anything but the letters `a-z` and `A-Z`, digits, `.`, `-` and `_`; agents with other ids keep working (#810).
 - **Breaking:** `covia:list` leaves out a `fields` value over 1,000 bytes, as `truncated` with its size, unless `maxSize`, now in its input schema, is raised; `GET /values/list` still allows 1 MB (#776).
 - `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
+- Logback 1.6.7.
 
 ### Fixed
 

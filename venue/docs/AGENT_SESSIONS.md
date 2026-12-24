@@ -751,8 +751,8 @@ Semantics and caveats:
   session starts empty.
 - **What deletion does not cover** — job records (see above) and content
   persisted elsewhere by the agent (workspace writes, timeline snapshots
-  referencing the response). Suppressing job-content persistence up-front
-  ("private" job variants) is tracked in #192.
+  referencing the response). A private run keeps no job record in the first
+  place ([CONFIG.md](CONFIG.md#explicit-private-runs)).
 
 ---
 
