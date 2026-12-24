@@ -23,23 +23,24 @@ and authorises a target before invoking the shared implementation.
 
 The `:dlfs` region maps each DLFS account key to a signed map of drive names
 to directory nodes or deletion markers. A registry signature must match the
-owner key. The region that receives replicas has no signer. An authorised
-writer opens the same region with the owner's key, the venue clock and the
-host's persister. No stored data needs conversion.
+owner key. The receiving region has no signer. After authorisation,
+`DLFSRegion.drives(owner, signer)` scopes signing to that owner's live
+registry. Independent lookups share the region's drive identity, verification
+rule, clock and persister. No stored data needs conversion.
 
 A `DLFSDrive` presents a complete unsigned record through `value()`.
 Its owner and name come from the registry slot. Only `root()`, the directory,
 occupies that slot. Resolve a path on the drive being edited. An entry from
 a live drive stays live even inside a transaction. The application transaction
-opens one private registry per owner and signs each changed registry once
-when the callback succeeds. [Embedding](EMBEDDING.md#user-data) covers the
+opens one private registry per owner with `draftDrives(owner, signer)` on
+the transaction root. It signs each changed registry once when the callback
+succeeds. [Embedding](EMBEDDING.md#user-data) covers the
 transaction boundary.
 
 The adapters share Java NIO operations for host paths, DLFS and archive
 entries. NIO and direct DLFS component edits use the same working directory,
 clock and blob persister. A transaction can therefore use both on its own
-drive. Metadata edits resolve the entry on the transaction draft. WebDAV
-uses live NIO mounts.
+drive. WebDAV uses live NIO mounts.
 
 Both `file` and `dlfs` capture one immutable DLFS entry per read. For `list`
 and `tree`, Convex mounts that directory as a read-only NIO view for the
@@ -99,9 +100,10 @@ to the entry:
 - deleting the entry removes it, so an entry that later takes its path,
   created there or moved there, has only its own.
 
-Setting it is one transaction on the drive that leaves the entry's content and
-modification time as they were, so a write to the entry made meanwhile is
-never lost. Host and temp files under `file` roots have no metadata, and
+Both adapters give the authorised path directly to the provider, including
+when its name contains literal URL escapes. The provider updates metadata
+atomically on the current entry, preserving its content and modification
+time. Host and temp files under `file` roots have no metadata, and
 `file:setMetadata` refuses them.
 
 ## DLFS addressing and authority
@@ -164,12 +166,11 @@ canonical DLFS resource. A `file://alias/...` grant cannot authorize DLFS data.
 
 File operations also accept canonical DLFS paths directly without a configured
 root. Omit `root` and pass the canonical path in `path`; `move` and `copy`
-accept the same forms in `from` and `to`. For transfers between aliases of
-one drive, the adapter authorises each endpoint under its own root and uses
-those absolute paths on one NIO handle. Convex identifies a working drive by
-its cursor and location. Independent authoring connections can see the same
-files through different cursors. Using one handle keeps a move between
-aliases on the provider's atomic same-drive path.
+accept the same forms in `from` and `to`. Each endpoint is authorised under
+its own root. The adapter uses `localPath` to check containment across NIO
+handles, then passes the original paths to the provider. Moves between aliases
+of one working drive are atomic. Different owners' drives stay distinct even
+when their names match. A directory copy is shallow.
 
 ## Vault adapter
 
@@ -193,10 +194,15 @@ changes. Resolving the same reference again sees the new file. Streams
 traverse blob chunks on demand.
 
 Whole-file writers persist completed chunks through the host as the upload
-arrives and check create and replace permissions at the final install. A
-cross-user write resolves a caller-supplied `contentRef` under the caller's
-authority, never the drive owner's authority. The historical `asset` input name remains
-an alias for compatibility.
+arrives. Convex checks the authorised create or replace condition in the
+update that installs the file. A create-only upload conflicts if another
+writer created the file first. A replace-only upload reports a missing file
+if it was deleted. Both outcomes describe the entry at that check, even if
+the path changes again.
+
+A cross-user write resolves a caller-supplied `contentRef` under the caller's
+authority, never the drive owner's authority. The historical `asset` input
+name remains an alias for compatibility.
 
 DLFS is not a replacement for immutable content-addressed assets and should not
 contain format-specific parsing logic. Those concerns belong to asset storage

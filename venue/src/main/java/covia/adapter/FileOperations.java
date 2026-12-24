@@ -39,7 +39,6 @@ import convex.core.util.JSON;
 import convex.lattice.fs.ConditionFailedException;
 import convex.lattice.fs.DLFS;
 import convex.lattice.fs.DLFSCondition;
-import convex.lattice.fs.DLFSNode;
 import convex.lattice.fs.DLFileSystem;
 import convex.lattice.fs.DLFileWriter;
 import convex.lattice.fs.DLPath;
@@ -80,6 +79,7 @@ final class FileOperations {
 
 	private static final String NOT_DIRECTORY = "Not a directory: ";
 	private static final String NOT_FILE = "Not a regular file: ";
+	private static final String NO_WRITE_MODE = "A file write must allow creation or replacement";
 	private static final String NO_DLFS_FILE = "No file at DLFS path: ";
 	private static final int MAX_DEPTH_CAP = 10;
 	private static final int MAX_ENTRIES_CAP = 5000;
@@ -567,6 +567,7 @@ final class FileOperations {
 	 */
 	static long writeFile(Path target, boolean create, boolean replace,
 			ContentWriter content) throws IOException {
+		if (!create && !replace) throw new IllegalArgumentException(NO_WRITE_MODE);
 		if (!(target instanceof DLPath file)) {
 			try (OutputStream out = openToWrite(target, replace
 					? writeOptions(target, StandardOpenOption.TRUNCATE_EXISTING, create)
@@ -575,9 +576,10 @@ final class FileOperations {
 			}
 		}
 		DLFileSystem fs = file.getFileSystem();
-		DLFSCondition allowed = entry -> (entry == null)
-			? create
-			: (replace && DLFSNode.isRegularFile(entry));
+		DLFSCondition allowed;
+		if (!replace) allowed = DLFSCondition.ABSENT;
+		else if (!create) allowed = DLFSCondition.REGULAR_FILE;
+		else allowed = DLFSCondition.ABSENT_OR_REGULAR_FILE;
 		try (DLFileWriter writer = fs.newWriter(file, allowed)) {
 			long written = content.write(new FilterOutputStream(writer) {
 				@Override public void write(byte[] b, int off, int len) throws IOException {
@@ -591,7 +593,7 @@ final class FileOperations {
 			writer.commit();
 			return written;
 		} catch (ConditionFailedException e) {
-			if (fs.entry(file) == null) throw new NoSuchFileException(target.toString());
+			if (e.wasAbsent()) throw new NoSuchFileException(target.toString());
 			throw new FileAlreadyExistsException(target.toString());
 		}
 	}
@@ -677,6 +679,13 @@ final class FileOperations {
 		ABlob data = fileData(path);
 		if (data == null) throw new NotFoundException(NO_DLFS_FILE + ref, ref.toString());
 		return BlobContent.of(data);
+	}
+
+	/** One atomic edit of the authorised entry, without resolving its display name again. */
+	static ACell setMetadata(Path target, ACell metadata) throws IOException {
+		if (!(target instanceof DLPath file)) throw new UnsupportedException(DLFSAdapter.NO_METADATA);
+		file.getFileSystem().setMetadata(file, metadata);
+		return Maps.of(Fields.METADATA, metadata);
 	}
 
 	static ACell stat(Path target, Boolean readOnly) throws IOException {

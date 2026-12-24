@@ -4408,7 +4408,10 @@ public class Engine {
 	 * Connects an owner's DLFS drives to the hosted lattice, enabling incremental blob
 	 * persistence when this engine has a store-backed application host.
 	 *
-	 * <p>Hosts without a store retain heap-backed behaviour.</p>
+	 * <p>Handles opened separately on this application for the same owner and
+	 * drive retain one working identity for atomic NIO moves. A draft, snapshot
+	 * or fork has a separate identity. Hosts without a store retain heap-backed
+	 * behaviour.</p>
 	 */
 	public convex.dlfs.DLFSDrives getDLFSDrives(AKeyPair ownerKey) {
 		return application.drives(ownerKey);

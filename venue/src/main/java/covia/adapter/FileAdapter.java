@@ -905,7 +905,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_DELETE, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = onSourceDrive(sourceTarget, destinationTarget);
 		requireWritable(sourceTarget);
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -938,7 +937,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_READ, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = onSourceDrive(sourceTarget, destinationTarget);
 		// A read-only source is valid for copy; only the destination is mutated.
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -963,6 +961,12 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (source.equals(sourceBase) || target.equals(targetBase)) {
 			throw new InvalidInputException("Refusing to move or copy the root itself");
 		}
+		// Compare names on one handle. The provider receives the original authorised
+		// paths and recognises the same working drive across independent lookups.
+		if (source instanceof DLPath from && target instanceof DLPath to) {
+			DLPath local = from.getFileSystem().localPath(to);
+			if (local != null) target = local;
+		}
 		if (source.equals(target)) {
 			throw new InvalidInputException("Source and destination are the same path: " + fromArg);
 		}
@@ -982,25 +986,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/** A parsed endpoint: configured root name plus path relative to that root. */
 	private record FileEndpoint(String rootName, String path) {}
-
-	/**
-	 * Two lookups of the same drive can return different NIO handles. Keep the
-	 * provider's same-drive operations and path comparisons on one handle.
-	 * Each alias has its own root, so carry the authorised absolute paths across.
-	 */
-	private static FileTarget onSourceDrive(FileTarget source, FileTarget target) {
-		if (!(source.path() instanceof DLPath from) || !(target.path() instanceof DLPath)) return target;
-		var left = DLFSAdapter.parseDlfsFileRef(source.resource());
-		var right = DLFSAdapter.parseDlfsFileRef(target.resource());
-		if (left == null || right == null || !left.drive().equals(right.drive())
-				|| !java.util.Objects.equals(left.ownerDID(), right.ownerDID())) return target;
-
-		Path root = from.getRoot();
-		Path other = target.path().getRoot();
-		return new FileTarget(root.resolve(other.relativize(target.base())),
-			root.resolve(other.relativize(target.path())), target.resource(),
-			target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-	}
 
 	/**
 	 * Parses a relative endpoint or {@code file://<root>/<path>} reference. The
@@ -1082,8 +1067,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		// It changes an entry that exists, so it creates nothing, a root's drive included
 		FileTarget target = resolveTarget(ctx, rootName, pathArg, Capability.CRUD_WRITE, true, false);
 		requireWritable(target);
-		requireDLFSAdapter().setMetadataAt(ctx, target.resource(), metadata);
-		return Maps.of(Fields.METADATA, metadata);
+		return FileOperations.setMetadata(target.path(), metadata);
 	}
 
 	// ==================== Helpers ====================

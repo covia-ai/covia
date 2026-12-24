@@ -1250,6 +1250,20 @@ public class FileAdapterTest {
 	}
 
 	@Test
+	public void copyRejectsADescendantAcrossAliasAndCanonicalHandles() throws IOException {
+		Engine eng = dlfsRoots;
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID("file-alias-containment"));
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"root", "reports", "path", "quarter"), ctx).awaitResult(5000);
+		Job copy = eng.jobs().callOperation("v/ops/file/copy", Maps.of(
+			"root", "reports", "from", "quarter", "to", "dlfs/work/out/reports/quarter/child"), ctx);
+		assertThrows(Exception.class, () -> copy.awaitResult(5000));
+		assertEquals(Status.FAILED, copy.getStatus());
+		var drive = ((DLFSAdapter) eng.getAdapter("dlfs")).getDrive(ctx, "work");
+		assertFalse(Files.exists(drive.getPath("/out/reports/quarter/child")));
+	}
+
+	@Test
 	public void transfersBetweenAliasesUseTheAuthorisedDestination() throws Exception {
 		Engine eng = dlfsRoots;
 		RequestContext owner = RequestContext.of(TestEngine.uniqueDID("file-alias-transfer"));

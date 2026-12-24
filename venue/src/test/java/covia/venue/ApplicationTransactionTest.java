@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -264,6 +265,37 @@ class ApplicationTransactionTest {
 			throw new ArithmeticException();
 		}));
 		assertEquals(1, owner.signatures, "neither a read nor rollback signs");
+	}
+
+	@Test
+	void independentlyOpenedLiveDrivesSupportAtomicMoves() throws IOException {
+		var engine = application.engine(VENUE.getAccountKey());
+		try (var first = engine.getDLFSDrives(USER_KEY).createDrive(DRIVE);
+				var second = engine.getDLFSDrives(USER_KEY).drive(DRIVE);
+				var other = engine.getDLFSDrives(OTHER_VENUE).createDrive(DRIVE);
+				var frozen = first.snapshot()) {
+			var source = first.fileSystem();
+			var destination = second.fileSystem();
+			assertNotSame(source, destination);
+			assertTrue(source.isSameDrive(destination));
+			assertFalse(source.isSameDrive(other.fileSystem()));
+			assertFalse(source.isSameDrive(frozen.fileSystem()));
+
+			var note = first.resolve("note");
+			note.setData(USER.toBlob());
+			Files.move(note.path(), destination.getPath("/moved"), StandardCopyOption.ATOMIC_MOVE);
+			assertFalse(note.exists());
+			assertEquals(USER.toBlob(), first.resolve("moved").data());
+			assertTrue(application.dlfs().get(USER_KEY.getAccountKey()).checkSignature(USER_KEY.getAccountKey()));
+
+			application.execute(draft -> {
+				var work = draft.drives(USER_KEY).drive(DRIVE);
+				assertFalse(source.isSameDrive(work.fileSystem()));
+				work.resolve("moved").setMetadata(USER);
+				assertNull(second.resolve("moved").metadata());
+			});
+			assertEquals(USER, second.resolve("moved").metadata());
+		}
 	}
 
 	@Test

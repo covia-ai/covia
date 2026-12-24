@@ -149,24 +149,20 @@ public final class CoviaApplication
 		this.venueContext = VenueContext.create(clock);
 		this.regions = new Regions(host.cursor());
 		this.venues = venueRecords(regions);
-		this.dlfs = dlfsRegion(regions, null);
+		this.dlfs = dlfsRegion(regions);
 		this.timer = new AutoUpdate(this, clock);
 		timer.failure().thenAccept(e -> log.error("Venue scheduler: the application's update timer failed", e));
 	}
 
-	/**
-	 * The receiving region has no signer. Live and transactional authors bind
-	 * the same owner rule, clock and persister to their respective roots.
-	 */
-	private DLFSRegion dlfsRegion(Regions regions, AKeyPair owner) {
+	/** One region per working root. Only an individual owner's view receives a signer. */
+	private DLFSRegion dlfsRegion(Regions regions) {
 		return regions.create(Covia.DLFS,
 			(AForkableCursor<AHashMap<ACell, SignedData<AHashMap<AString, AVector<ACell>>>>> cursor)
-				-> DLFSRegion.connect(cursor, host::persist, owner == null ? null : owner::signData,
-					venueContext::currentTimestamp));
+				-> DLFSRegion.connect(cursor, host::persist, null, venueContext::currentTimestamp));
 	}
 
 	DLFSDrives drives(AKeyPair owner) {
-		return dlfsRegion(new Regions(cursor()), owner).drives(owner.getAccountKey());
+		return dlfs.drives(owner.getAccountKey(), owner::signData);
 	}
 
 	/** Signed venue slots. Each VenueState owns publication of its unsigned working copy. */
@@ -359,6 +355,8 @@ public final class CoviaApplication
 		private final Map<AccountKey, VenueContext> claimed = new LinkedHashMap<>();
 		/** Each venue's state in this draft, opened on first use. */
 		private final Map<AccountKey, VenueState> opened = new LinkedHashMap<>();
+		/** Bound on first use to this transaction's private root. */
+		private DLFSRegion dlfs;
 		/** One unsigned working registry per owner until the callback succeeds. */
 		private final Map<AccountKey, SignedWrapper<?, DLFSDrives>> registries = new LinkedHashMap<>();
 		private boolean finished = false;
@@ -392,8 +390,9 @@ public final class CoviaApplication
 		 */
 		public DLFSDrives drives(AKeyPair owner) {
 			requireOpen();
+			if (dlfs == null) dlfs = application.dlfsRegion(new Regions(root));
 			return registries.computeIfAbsent(owner.getAccountKey(), key ->
-				application.dlfsRegion(new Regions(root), owner).draftDrives(key)).component();
+				dlfs.draftDrives(key, owner::signData)).component();
 		}
 
 		/** Signs each changed venue and drive registry once into the private root. */

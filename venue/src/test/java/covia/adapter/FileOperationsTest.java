@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -33,6 +34,36 @@ class FileOperationsTest {
 
 	@TempDir
 	Path tempDir;
+
+	@Test
+	void dlfsUploadChecksCreateAndReplaceAtCommit() throws Exception {
+		try (var fs = DLFS.create()) {
+			var file = fs.getPath("/upload");
+			assertThrows(IllegalArgumentException.class, () ->
+				FileOperations.writeFile(file, false, false, out -> 0));
+			assertFalse(Files.exists(file));
+			assertThrows(FileAlreadyExistsException.class, () ->
+				FileOperations.writeFile(file, true, false, out -> {
+					out.write(1);
+					Files.writeString(file, "concurrent");
+					return 1;
+				}));
+			assertEquals("concurrent", Files.readString(file));
+
+			assertThrows(NoSuchFileException.class, () ->
+				FileOperations.writeFile(file, false, true, out -> {
+					out.write(2);
+					Files.delete(file);
+					return 1;
+				}));
+			assertFalse(Files.exists(file));
+
+			Files.createDirectory(file);
+			assertThrows(FileAlreadyExistsException.class, () ->
+				FileOperations.writeFile(file, true, true, out -> 0));
+			assertTrue(Files.isDirectory(file));
+		}
+	}
 
 	@Test
 	void dlfsTraversalKeepsTheVersionItStartedWith() throws Exception {

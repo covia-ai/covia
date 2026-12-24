@@ -398,6 +398,13 @@ so the application decides who reaches them.
   `engine.flush()` before acknowledging it elsewhere. `CoviaApplication.transact`
   is the same transaction over every mounted venue and any owner's drives
   ([PERSISTENCE.md](PERSISTENCE.md#50-the-venues-working-copy-forks-are-transactions)).
+- **Using separate drive handles.** Two `engine.getDLFSDrives(owner)`
+  lookups on the same application can open separate NIO handles on the
+  same live drive. Use `fs.isSameDrive(other)` to compare working drives
+  and `fs.localPath(path)` to compare a path on another handle with paths
+  on this one. It returns null for a different working drive. Pass the
+  original paths to `Files.move` or `Files.copy`. A transaction draft, fork
+  or snapshot has its own identity.
 - **Reading a stable version.** `drive.snapshot()` fixes a component and
   its descendants at one point in time. `drive.resolve(path).entry()` returns
   an immutable filesystem entry or null if absent. Use `toNode()` only to

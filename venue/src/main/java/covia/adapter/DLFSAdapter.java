@@ -3,11 +3,9 @@ package covia.adapter;
 import static convex.dlfs.DLFSDriveManager.isValidDriveName;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
@@ -1047,45 +1045,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 		ACell metadata = metadataArg(input);
-		setMetadata(ctx, driveName, pathCell.toString(), metadata);
-		return Maps.of(Fields.METADATA, metadata);
-	}
-
-	// ==================== Metadata ====================
-
-	/**
-	 * Sets the metadata of the entry at {@code path} in the user's live drive
-	 * {@code driveName}, or clears it when {@code metadata} is null: one
-	 * transaction on the drive through DLFS's own entry calls, which leaves the
-	 * content and modification time as they were. It creates nothing. Callers
-	 * have authorised the write; {@code ctx} names whose drive it is.
-	 *
-	 * @throws NotFoundException If the drive is absent or deleted
-	 * @throws NoSuchFileException If there is no entry at {@code path}
-	 */
-	private void setMetadata(RequestContext ctx, String driveName, String path, ACell metadata)
-			throws IOException {
-		DLFSDrive drive = requireDrive(ctx, driveName);
-		String target = resolvePath(drive.fileSystem(), path).toString();
-		try {
-			drive.execute(draft -> draft.resolve(target).setMetadata(metadata));
-		} catch (UncheckedIOException e) {
-			throw e.getCause();
-		}
-	}
-
-	/**
-	 * Sets the metadata of the entry a canonical DLFS resource names, as
-	 * {@code dlfs:setMetadata} does, for {@code file:setMetadata}, which has
-	 * authorised the write.
-	 *
-	 * @throws UnsupportedException If {@code resource} is not in DLFS
-	 */
-	void setMetadataAt(RequestContext ctx, String resource, ACell metadata) throws IOException {
-		DlfsFileRef fr = parseDlfsFileRef(resource);
-		if (fr == null) throw new UnsupportedException(NO_METADATA);
-		RequestContext driveCtx = (fr.ownerDID() == null) ? ctx : RequestContext.of(fr.ownerDID());
-		setMetadata(driveCtx, fr.drive(), fr.path(), metadata);
+		var drive = requireDrive(ctx, driveName);
+		return FileOperations.setMetadata(resolvePath(drive.fileSystem(), pathCell.toString()), metadata);
 	}
 
 	/** The {@code metadata} a change names: required, with null to clear it. */
