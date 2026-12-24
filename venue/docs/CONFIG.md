@@ -2330,8 +2330,9 @@ URL and this knob instead of a bare ConnectException.
 Agent-side bounds: a level-3 LLM call may be silent for the agent's
 `llmTimeoutMs` (default 300s, minimum 1s), and is cancelled then, closing the
 connection to the provider; that fails the work the agent was doing, and the
-agent carries on with the rest. Anything the provider sends starts the count
-again, so the length of a reply is not limited. A model operation called without
+agent carries on with the rest. Provider bytes restart the count, including
+keep-alives. Downstream disconnect probes on a marked SSE relay are excluded
+(see [MODELS.md](MODELS.md), `Covia-Relay-Probe`). A model operation called without
 an agent has no limit of its own. A refused key or missing model suspends
 the agent with its queued work kept (`docs/AGENT_LOOP.md` §3.4). Each tool
 call is bounded by `toolCallTimeoutMs`
