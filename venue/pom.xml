@@ -150,7 +150,8 @@
 		<dependency>
 			<groupId>world.convex</groupId>
 			<artifactId>convex-peer</artifactId>
-			<version>${convex.version}</version>
+			<!-- Experimental until listener-free launch and explicit bind addresses ship. -->
+			<version>0.8.20-embedded-SNAPSHOT</version>
 		</dependency>
 		<dependency>
 			<groupId>world.convex</groupId>

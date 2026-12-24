@@ -152,6 +152,12 @@ public final class Abilities {
 	/** Connect the venue's P2P node to a peer (covia#587) — guarded on
 	 *  {@code <venue DID>/p2p}. */
 	public static final AString P2P_MANAGE = Strings.intern("p2p/manage");
+
+	/** Inspect the venue's embedded Convex consensus peer. */
+	public static final AString CONVEX_PEER_READ = Strings.intern("convex-peer/read");
+
+	/** Start or stop the venue's operator-configured test peer. */
+	public static final AString CONVEX_PEER_MANAGE = Strings.intern("convex-peer/manage");
 	/** Read the venue host's Tailscale daemon: its state, the tailnet's
 	 *  devices and who is behind an address — guarded on
 	 *  {@code <venue DID>/tailscale}. */

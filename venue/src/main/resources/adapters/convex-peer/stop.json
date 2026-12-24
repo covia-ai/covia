@@ -1,0 +1,35 @@
+{
+  "name": "Embedded Convex peer stop",
+  "description": "Stop the embedded peer and permanently discard its temporary ledger. First check convex-peer/status and confirm the network to discard. Requires convex-peer/manage on <venue DID>/convex-peer.",
+  "operation": {
+    "adapter": "convex-peer:stop",
+    "toolName": "convex_peer_stop",
+    "readOnly": false,
+    "activityLabel": "Stopping embedded Convex peer",
+    "input": {
+      "type": "object",
+      "properties": {
+        "discardNetwork": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The exact networkId from status. Stopping destroys this network."
+        }
+      },
+      "required": [
+        "discardNetwork"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "running"
+      ]
+    }
+  }
+}
