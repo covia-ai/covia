@@ -53,8 +53,11 @@ import covia.venue.Config;
 import covia.venue.RequestContext;
 
 /**
- * The venue's node on the Convex P2P network (covia#587): a thin wrapper over
- * {@link P2PNode} that lists the nodes it knows and connects it to a peer.
+ * Exposes Convex Lattice P2P to venues and embedding applications (covia#587).
+ * Use {@link P2PNode} and other Convex components for discovery, signed
+ * records, reachability and transport. Add missing general-purpose network
+ * features upstream in Convex. This adapter owns the venue's node lifecycle,
+ * permission checks, operations, peer snapshots and change events.
  *
  * <p>Off by default: the node runs only while {@code adapters.p2p.join} is
  * true. It uses the venue's key, so its identity on the network is the
@@ -88,9 +91,11 @@ import covia.venue.RequestContext;
  * without it, until {@code venue/adapter/restart}; on a runtime change the
  * change is refused and the previous settings are offered again.</p>
  *
- * <p>This is network infrastructure only. Social follows are a social graph
- * between DIDs, application data for the social layer; they do not belong
- * here, which is why the node serves no {@code :social} region.</p>
+ * <p>Discovery grants no authority. Covia defines what a venue or agent
+ * offers and who may invoke it. Embedders decide which peers to save
+ * privately and how to present them. Social follows belong to the social
+ * layer, so this node serves no {@code :social} region. See the P2P
+ * responsibilities in {@code venue/docs/CONFIG.md}.</p>
  */
 public class P2PAdapter extends AAdapter implements AutoCloseable {
 

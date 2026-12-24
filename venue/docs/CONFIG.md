@@ -3826,20 +3826,45 @@ no venue state is replicated.
   (default 1000). Changes to what nodes publish raise one as soon as they
   replicate.
 
-The node dials nodes it learns about from its peers, as Convex P2P does.
-`p2p/peers` (read-only) lists them with whether each is connected and how it
-is reached; `p2p/connect` connects to one more for the life of the node, not
-across restarts. Connection state is the venue's own and is never published:
-what a node shares is only its signed records. The adapter is network
-infrastructure; social follows belong to the social layer, not here. Both are venue-owned: they need `p2p/read` or `p2p/manage`
-on `<venue DID>/p2p`. An embedding host subscribes to peer changes with
-`engine.findAdapter(P2PAdapter.class).subscribe(listener)`; `findAdapter`
-returns null while the adapter is disabled or failed. Disabling the
+Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
+venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+`v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
+peer to dial for the life of the node. An embedding host subscribes to
+peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
+`findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node
 that cannot launch, such as on a port in use, leaves the adapter failed with
 the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
+
+### P2P responsibilities
+
+Use the Covia adapter as the normal interface to Convex Lattice P2P for
+both headless venues and embedded applications.
+
+| Layer | Responsibilities |
+|---|---|
+| Convex Lattice P2P | Discover nodes, validate and replicate signed records, maintain routes and transport messages. General-purpose peer directories, relay selection and future NAT traversal such as hole punching belong here. |
+| Covia | Manage the node with the venue's key and settings. Enforce permissions and expose operations, snapshots and change events. Covia defines the meaning of venue and agent offers, admission and job execution. |
+| Embedding application, such as [Tau](https://github.com/covia-ai/tau) | Keep personal interests, saved peers and local labels private. Choose which peers and routes to display and how to present them. |
+
+For a capability useful to any lattice node, reuse the Convex component
+or request it upstream, then expose it through the adapter as needed.
+For example, Convex should interpret advertised relay IDs so each host
+can use the same result without parsing raw lattice records.
+
+An application can save a `did:key` privately without dialling the node,
+publishing the key or creating a social follow. Adding a peer to bootstrap
+settings causes the venue to dial it. Publishing a directory requires
+explicit opt-in and a separate choice about what to share.
+
+The venue keeps connection state local. `connected: true` reports an
+authenticated connection to the node key. `relay: true` is an
+offer to forward messages. `reach: "relay"` means a disconnected node
+listed a point of presence. The snapshot exposes neither the relay IDs
+nor the path a message took. Discovery alone verifies no venue alias or
+agent identity and grants no permission to invoke a service.
 
 ## Tailscale (`adapters.tailscale`)
 
