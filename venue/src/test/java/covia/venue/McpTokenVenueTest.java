@@ -161,21 +161,12 @@ public class McpTokenVenueTest {
 		AMap<AString, ACell> tools = Maps.of(Fields.TOOLS, Vectors.of("v/ops/mcp/get-token", "v/ops/mcp/create-token"));
 		ACell manage = cap("x/token/", Abilities.MCP_TOKEN);
 		ACell admin = cap("x/token/", Abilities.ADMIN_TOKEN_MCP);
-		ACell receive = cap("x/token/", Abilities.TOKEN_BEARER);
-		String managing = bearer(complete(run("v/ops/mcp/create-token",
-			tools.assoc(Fields.NAME, Strings.create("managing")).assoc(Fields.CAPS, Vectors.of(manage, admin)), owner)));
 		String plain = bearer(complete(run("v/ops/mcp/create-token",
-			tools.assoc(Fields.NAME, Strings.create("plain")).assoc(Fields.CAPS, Vectors.of(manage, receive)), owner)));
+			tools.assoc(Fields.NAME, Strings.create("plain")).assoc(Fields.CAPS, Vectors.of(manage)), owner)));
 		String administrator = bearer(complete(run("v/ops/mcp/create-token",
-			tools.assoc(Fields.NAME, Strings.create("administrator")).assoc(Fields.CAPS, Vectors.of(manage, admin, receive)), owner)));
+			tools.assoc(Fields.NAME, Strings.create("administrator")).assoc(Fields.CAPS, Vectors.of(manage, admin)), owner)));
 
-		// Managing tokens is not receiving its user's bearers: its caps must name that too
-		assertTrue(failure(tool(managing, "v/ops/mcp/create-token", Maps.of(Fields.NAME, "unnamed", Fields.TOOLS, Vectors.of("v/ops/covia/read"))))
-			.contains(Abilities.TOKEN_BEARER.toString()));
-		complete(run("v/ops/mcp/create-token", Maps.of(Fields.NAME, "small", Fields.TOOLS, Vectors.of("v/ops/covia/read")), owner));
-		assertTrue(failure(tool(managing, "v/ops/mcp/get-token", Maps.of(Fields.NAME, "small"))).contains(Abilities.TOKEN_BEARER.toString()));
-
-		// Without the admin ability, not even a token it made
+		// Without the ability, not even a token it made
 		bearer(complete(tool(plain, "v/ops/mcp/create-token", Maps.of(Fields.NAME, "plain-child", Fields.TOOLS, Vectors.of("v/ops/covia/read")))));
 		failure(tool(plain, "v/ops/mcp/get-token", Maps.of(Fields.NAME, "plain-child")));
 
@@ -197,7 +188,7 @@ public class McpTokenVenueTest {
 			String source = bearer(complete(run("v/ops/mcp/create-token", Maps.of(
 				Fields.NAME, "source-" + i,
 				Fields.TOOLS, Vectors.of("v/ops/mcp/create-token", "v/ops/mcp/get-token"),
-				Fields.CAPS, Vectors.of(cap("x/token/", Abilities.MCP_TOKEN), cap("x/token/", Abilities.TOKEN_BEARER),
+				Fields.CAPS, Vectors.of(cap("x/token/", Abilities.MCP_TOKEN),
 					cap("x/token/", Strings.create(abilities[i])))), owner)));
 			String name = "child-" + i;
 			String child = bearer(complete(tool(source, "v/ops/mcp/create-token",

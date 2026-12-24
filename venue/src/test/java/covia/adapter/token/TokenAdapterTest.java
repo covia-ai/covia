@@ -22,14 +22,12 @@ import convex.core.lang.RT;
 import covia.adapter.AAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.TestAdapter;
-import covia.adapter.rule.RuleAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
-import covia.lattice.Cap;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -93,11 +91,11 @@ public class TokenAdapterTest {
 	 * A request through a user's token is that user in person, so to start
 	 * with only the user in person makes or rotates one: not a delegate acting
 	 * as the user under admin/sudo, nor work the venue carries on for the
-	 * user. That is a rule the account starts with, so the user may list who
-	 * else does. An agent's token is never in person, so an agent makes its own.
+	 * user, nor an agent of any caps. An agent's token is never in person, so
+	 * an agent makes its own.
 	 */
 	@Test
-	public void onlyTheUserInPersonMakesOrRotatesTheirTokenUntilTheySayWhoElse() {
+	public void onlyTheUserInPersonMakesRotatesOrChangesTheirToken() {
 		AKeyPair aliceKey = AKeyPair.generate(), bobKey = AKeyPair.generate();
 		AString alice = UCAN.toDIDKey(aliceKey.getAccountKey()), bob = UCAN.toDIDKey(bobKey.getAccountKey());
 		engine.getVenueState().users().ensure(alice);
@@ -105,7 +103,7 @@ public class TokenAdapterTest {
 		UCAN sudo = UCAN.create(aliceKey, bobKey.getAccountKey(), System.currentTimeMillis() / 1000 + 300,
 			Vectors.of(Capability.create(alice, Abilities.ADMIN_SUDO)), Vectors.empty());
 		RequestContext delegate = engine.sudoContext(RequestContext.of(bob).withProofs(Vectors.of(sudo.toMap())), alice);
-		String notHer = RuleAdapter.NOT_THE_OWNER.formatted(alice);
+		String notHer = Engine.NOT_IN_PERSON;
 		ACell rotate = Maps.of(Fields.NAME, "mine", Fields.ROTATE, true);
 
 		complete(create(RequestContext.of(alice), "mine", MCP));
@@ -130,13 +128,6 @@ public class TokenAdapterTest {
 		ACell widen = Maps.of(Fields.NAME, "mine", Fields.CAPS, "unrestricted");
 		assertTrue(failure(run("v/ops/token/update", widen, steward)).contains(notHer));
 		assertTrue(failure(run("v/ops/token/update", widen, delegate)).contains(notHer));
-
-		// She lists the agent on the rule: it now makes a token that acts as her, and nobody else does
-		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, TokenAdapter.BEARERS_RULE, Capability.NB,
-			Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE, Cap.ARGS, Maps.of(Fields.CALLERS, Vectors.of(steward.getAuthorityDID())))),
-			RequestContext.of(alice)));
-		assertEquals(alice, RT.getIn(complete(run("v/ops/token/create", hers, steward)), Fields.ISSUER));
-		assertTrue(failure(create(delegate, "theirs", MCP)).contains(notHer));
 	}
 
 	/**

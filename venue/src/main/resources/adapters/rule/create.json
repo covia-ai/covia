@@ -1,6 +1,6 @@
 {
 	"name": "Rule Create",
-	"description": "Places a rule on a resource of your own: whoever does can to with must satisfy the rule's caveats, whatever grant let the request in: your agents and access tokens are bound, you acting directly are not. A rule never grants anything. It applies to uses of the resource, of anything beneath it and of anything that contains it. Needs rule/manage on x/rule/<name>, and to satisfy the rule on your rules, which starts as you alone acting directly. A rule every account starts with has its name already: change it with rule:update.",
+	"description": "Places a rule on a resource of your own: whoever does can to with must satisfy the rule's caveats, whatever grant let the request in: your agents and access tokens are bound, you acting directly are not. A rule never grants anything. It applies to uses of the resource, of anything beneath it and of anything that contains it. Needs rule/manage on x/rule/<name>, from you acting directly: in person, through no access token or callable.",
 	"dateCreated": "2026-12-23T00:00:00Z",
 	"operation": {
 		"adapter": "rule:create",

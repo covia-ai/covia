@@ -1499,22 +1499,6 @@ public abstract class AAdapter {
     }
 
     /**
-     * The rules every account starts with on what this adapter guards
-     * (RULES.md, "Rules an account starts with"), by name: each a capability
-     * with a caveat, its {@code with} a path in the account, and a
-     * description. It binds every account from the start, and an owner
-     * changes what it lets through by changing the rule of that name. An
-     * act that only its owner may do by default is guarded this way, never
-     * by a check of its own, so that the owner can hand it over. The venue
-     * reads it when the adapter is registered, before it is installed, and
-     * holds what it read until the adapter is removed, so it must not depend
-     * on the adapter's state. Default: none.
-     */
-    public AMap<AString, ACell> startingRules() {
-    	return Maps.empty();
-    }
-
-    /**
      * Refuses, by throwing, a message {@code ctx} sends to {@code job} that
      * this adapter may not take from it, beyond the {@code job/message} its
      * sender needs. Default: nothing more. An adapter whose jobs speak to

@@ -1516,8 +1516,6 @@ public class Engine {
 	 */
 	public synchronized void registerAdapter(AAdapter adapter) {
 		if (venueState == null) throw new IllegalStateException(ADAPTER_BEFORE_PREPARE);
-		String clash = startingRuleClash(adapter);
-		if (clash != null) throw new ConfigurationException(clash);
 		// Adapters collected at start-up were migrated in the venue's start-up transaction.
 		if (!migratedAtStart.remove(adapter)) migrateAdapterState(adapter);
 		String name = adapter.getName();
@@ -1540,7 +1538,6 @@ public class Engine {
 		if (notInstalled != null && isStarted() && !disabled) throw notInstalled;
 		if (disabled || refused != null || notInstalled != null) {
 			park(adapter, previous);
-			declareRules(name, adapter);
 			if (refused != null) unconfiguredAdapters.add(name);
 			RuntimeException failure = (refused != null) ? refused : notInstalled;
 			if (failure != null && !disabled) adapterFailures.put(name, failure);
@@ -1551,7 +1548,6 @@ public class Engine {
 			return;
 		}
 		activate(adapter, previous, true);
-		declareRules(name, adapter);
 		unconfiguredAdapters.remove(name);
 	}
 
@@ -2196,7 +2192,6 @@ public class Engine {
 			removed = disabledAdapters.remove(name);
 		}
 		if (removed == null) return null;
-		declareRules(name, null);
 		installedAdapters.remove(removed);
 		runtimeAdapterConfig.remove(name);
 		adapterFailures.remove(name);
@@ -5962,26 +5957,23 @@ public class Engine {
 
 	/**
 	 * Whether {@code ctx} may set, change or lift a rule of {@code owner}'s:
-	 * it holds {@code rule/manage} on that account's rules and satisfies the
-	 * rule on them, which an account starts with letting only its owner
-	 * acting directly through ({@link RuleAdapter#startingRules}). So nothing
-	 * a rule binds lifts it unless the owner has said it may (RULES.md).
+	 * it is that owner acting directly ({@link #actsDirectlyAs}), whom no rule
+	 * of theirs binds. So nothing a rule binds lifts it, and the owner always
+	 * can (RULES.md).
 	 */
 	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
-		return ctx != null && owner != null
-			&& authorityCovers(ctx, Strings.create(owner + "/" + RuleAdapter.RULES_RESOURCE), Abilities.RULE_MANAGE);
+		return actsDirectlyAs(ctx, owner);
 	}
 
 	/** Refusal to make another way to act as an agent; the agent's DID follows, twice. */
-	public static final String NOT_ITS_OWN = "Only %s itself, its owner acting directly, or a caller its owner's rules let "
-		+ "change them, makes another way to act as %s";
+	public static final String NOT_ITS_OWN = "Only %s itself, or its owner acting directly, makes another way to act as %s";
 
 	/**
 	 * Why {@code ctx} may not make another way to act as {@code principal},
 	 * such as an access token that is it, an agent it controls or a change to
 	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
 	 * then let through too, so making such a way for an agent the request is
-	 * not itself is as much as changing its account's rules and asks the same
+	 * not itself is as much as changing its account's rules and needs the same
 	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal
 	 * a listed one (RULES.md). A user is listed by no rule that its agents and
 	 * tokens do not pass already, so this refuses none for one; what guards a
@@ -5994,37 +5986,6 @@ public class Engine {
 		return NOT_ITS_OWN.formatted(principal, principal);
 	}
 
-	/**
-	 * The starting rules each registered adapter declares, by the adapter's
-	 * name, from its registration until it is removed: stopping or restarting
-	 * an adapter changes nothing here. Written under the engine monitor.
-	 */
-	private final ConcurrentHashMap<String, AMap<AString, ACell>> declaredRules = new ConcurrentHashMap<>();
-
-	/** Every adapter's starting rules as one map, replaced whole when {@link #declaredRules} changes. */
-	private volatile AMap<AString, ACell> startingRules = Maps.empty();
-
-	/**
-	 * The rules every account starts with, by name: those each registered
-	 * adapter declares on what it guards ({@link AAdapter#startingRules}),
-	 * whether it is running or not, so that stopping one adapter lifts no
-	 * guard another relies on. An account holding a rule of one's name is
-	 * bound by its own instead ({@link #rulesOf}).
-	 */
-	public AMap<AString, ACell> startingRules() {
-		return startingRules;
-	}
-
-	/** Records the starting rules of {@code adapter}, now registered, or forgets those of a removed one. Caller holds the engine monitor. */
-	private void declareRules(String name, AAdapter adapter) {
-		AMap<AString, ACell> rules = (adapter == null) ? null : adapter.startingRules();
-		if (rules == null || rules.isEmpty()) declaredRules.remove(name);
-		else declaredRules.put(name, rules);
-		AMap<AString, ACell> all = Maps.empty();
-		for (AMap<AString, ACell> declared : declaredRules.values()) all = all.merge(declared);
-		startingRules = all;
-	}
-
 	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
 	private volatile AdapterState ruleState;
 
@@ -6034,53 +5995,16 @@ public class Engine {
 		return state;
 	}
 
-	/** Refusal to register an adapter whose starting rule another adapter declares already; the adapter, the rule and the other adapter follow. */
-	public static final String STARTING_RULE_TAKEN = "Adapter %s declares the starting rule %s, which adapter %s declares already";
-
-	/** Why {@code adapter} cannot be registered beside the others for the starting rules it declares, or null when it can. */
-	private String startingRuleClash(AAdapter adapter) {
-		AMap<AString, ACell> declared = adapter.startingRules();
-		for (var other : declaredRules.entrySet()) {
-			if (other.getKey().equals(adapter.getName())) continue;
-			for (var entry : other.getValue().entrySet()) {
-				if (declared.containsKey(entry.getKey())) {
-					return STARTING_RULE_TAKEN.formatted(adapter.getName(), entry.getKey(), other.getKey());
-				}
-			}
-		}
-		return null;
-	}
-
 	/**
-	 * The rules that bind uses of {@code owner}'s resources: those every
-	 * account starts with ({@link #startingRules}), each as the owner has
-	 * changed it ({@link #asStarted}), and those the owner has added. A stored
-	 * rule binds while it is stored, whatever state the rule adapter is in:
-	 * stopped, it changes none and its own gates cannot run, so a rule that
-	 * names one refuses all but the owner acting directly.
+	 * The rules that bind uses of {@code owner}'s resources: those the owner
+	 * has placed on them. A rule binds while it is stored, whatever state the
+	 * rule adapter is in: stopped, it changes none and its own gates cannot
+	 * run, so a rule that names one refuses all but the owner acting directly.
 	 */
 	public AVector<ACell> rulesOf(AString owner) {
-		AMap<AString, ACell> stored = RuleAdapter.stored(ruleState(), owner);
-		AMap<AString, ACell> starting = startingRules();
 		AVector<ACell> rules = Vectors.empty();
-		for (var entry : starting.entrySet()) {
-			if (!stored.containsKey(entry.getKey())) rules = rules.conj(entry.getValue());
-		}
-		for (var entry : stored.entrySet()) rules = rules.conj(asStarted(starting.get(entry.getKey()), entry.getValue()));
+		for (var entry : RuleAdapter.stored(ruleState(), owner).entrySet()) rules = rules.conj(entry.getValue());
 		return rules;
-	}
-
-	/**
-	 * An account's own rule {@code own} as it binds, given the rule
-	 * {@code starting} every account starts with under its name, or null for
-	 * none. An account changes what a starting rule lets through, never what
-	 * it guards: the resource and ability stay the starting rule's, so no
-	 * change leaves the act unguarded.
-	 */
-	public static ACell asStarted(ACell starting, ACell own) {
-		AMap<AString, ACell> rule = RT.ensureMap(own);
-		if (starting == null || rule == null) return own;
-		return rule.assoc(Capability.WITH, RT.getIn(starting, Capability.WITH)).assoc(Capability.CAN, RT.getIn(starting, Capability.CAN));
 	}
 
 	/**

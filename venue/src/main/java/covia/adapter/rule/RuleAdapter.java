@@ -55,10 +55,8 @@ public class RuleAdapter extends AAdapter {
 	public static final String WITH_NOT_OWN = "with must name a resource of your own: %s is another principal's";
 	public static final String WITH_NOT_IN_ACCOUNT = "with must name a resource in your account: %s is in none";
 	public static final String DESCRIPTION_INVALID = "description must be a string";
-	/** Refusal to delete a rule every account starts with, which the account has not changed. */
-	public static final String STARTING_RULE = "%s is a rule every account starts with: update it to change what it lets through";
-	/** Refusal to move a rule every account starts with to another resource or ability. */
-	public static final String STARTING_RULE_GUARDS = "%s is a rule every account starts with: its with and can stay as they are, and nb changes what it lets through";
+	/** Refusal of a request that is not the rules' owner acting directly. */
+	public static final String NOT_PRESENT = "Rules are changed only by their owner acting directly, through no access token or callable";
 
 	public static final String NOT_THE_OWNER = "Only %s in person may do this, or a caller this gate lists";
 	public static final String NOT_DIRECT = "Only %s in person may do this, through no access token or callable, or a caller this gate lists";
@@ -80,8 +78,6 @@ public class RuleAdapter extends AAdapter {
 
 	/** What a rule's record takes from an operation's input as it is given. */
 	private static final AString[] CAPABILITY = {Capability.WITH, Capability.CAN, Capability.NB};
-	/** What a rule guards: the fields no change to a rule every account starts with may move. */
-	private static final AString[] GUARD = {Capability.WITH, Capability.CAN};
 
 	private static final Pattern RULE_NAME = Pattern.compile("[a-z0-9-]{1,64}");
 
@@ -130,11 +126,9 @@ public class RuleAdapter extends AAdapter {
 	}
 
 	/**
-	 * The rules {@code owner} holds, by name, each a capability with caveats:
-	 * those it has placed on its resources, and any rule every account
-	 * starts with as it has changed it. Empty when it holds none. The rules
-	 * that bind a use are these with the starting rules it has not changed
-	 * ({@link Engine#rulesOf}).
+	 * The rules {@code owner} has placed on its resources, by name, each a
+	 * capability with caveats, for a use to satisfy every one that applies
+	 * ({@link Engine#rulesOf}); empty when it has none.
 	 */
 	public AMap<AString, ACell> stored(AString owner) {
 		return records().list(owner);
@@ -145,43 +139,15 @@ public class RuleAdapter extends AAdapter {
 		return records(state).list(owner);
 	}
 
-	/** The name of the rule on changing an account's rules, which every account starts with. */
-	public static final AString RULES_RULE = Strings.intern("rules");
-
-	/**
-	 * Changing an account's rules is the owner's alone to start with: the
-	 * owner acting directly, whom no rule binds, and nobody else until the
-	 * owner lists them here.
-	 */
-	@Override
-	public AMap<AString, ACell> startingRules() {
-		return Maps.of(RULES_RULE, Maps.of(
-			Capability.WITH, RULES_RESOURCE,
-			Capability.CAN, Abilities.RULE_MANAGE,
-			Capability.NB, Maps.of(Cap.GATE, OWNER_GATE, Cap.ARGS, Maps.of(PRESENT, DIRECT)),
-			Fields.DESCRIPTION, Strings.create("Guards changes to this account's rules. It starts as the owner alone, "
-				+ "acting directly; a principal listed in callers may change them too.")));
-	}
-
-	/** Every rule that binds {@code owner}'s account, by name: its own, and the starting rules it has not changed, each marked {@code starting}. */
+	/** {@code owner}'s rules, by name, each as {@link #view} shows it. */
 	private AMap<AString, ACell> shown(AString owner) {
-		AMap<AString, ACell> stored = stored(owner);
 		AMap<AString, ACell> shown = Maps.empty();
-		for (var starting : engine.startingRules().entrySet()) {
-			AMap<AString, ACell> rule = RT.ensureMap(starting.getValue());
-			if (rule != null && !stored.containsKey(starting.getKey())) {
-				shown = shown.assoc(starting.getKey(), view(starting.getKey(), rule).assoc(STARTING, CVMBool.TRUE));
-			}
-		}
-		for (var entry : stored.entrySet()) {
-			AMap<AString, ACell> record = RT.ensureMap(Engine.asStarted(engine.startingRules().get(entry.getKey()), entry.getValue()));
+		for (var entry : stored(owner).entrySet()) {
+			AMap<AString, ACell> record = RT.ensureMap(entry.getValue());
 			if (record != null) shown = shown.assoc(entry.getKey(), view(entry.getKey(), record));
 		}
 		return shown;
 	}
-
-	/** On a rule as shown: true for one every account starts with that this account has not changed. */
-	static final AString STARTING = Strings.intern("starting");
 
 	/**
 	 * What a user sees of its rules at {@code x/rule}: each by name, as
@@ -218,9 +184,7 @@ public class RuleAdapter extends AAdapter {
 			Fields.ID, OwnedRecords.newId(),
 			Fields.CREATED, engine.currentTimestamp());
 		record = checked(ctx, owner, given(record, input));
-		if (engine.startingRules().containsKey(name) || !records().create(owner, name, record)) {
-			throw new ConflictException(RULE_EXISTS.formatted(name));
-		}
+		if (!records().create(owner, name, record)) throw new ConflictException(RULE_EXISTS.formatted(name));
 		return view(name, record);
 	}
 
@@ -229,31 +193,13 @@ public class RuleAdapter extends AAdapter {
 		AString owner = owner(ctx);
 		AString name = requireName(input);
 		requireManage(ctx, name);
-		AMap<AString, ACell> starting = RT.ensureMap(engine.startingRules().get(name));
-		if (starting != null) requireSameGuard(name, starting, input);
 		AMap<AString, ACell> current = RT.ensureMap(records().list(owner).get(name));
-		if (current == null) {
-			// A rule every account starts with is held by the account from its first change
-			if (starting == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
-			AMap<AString, ACell> first = checked(ctx, owner, given(starting.assoc(Fields.ID, OwnedRecords.newId())
-				.assoc(Fields.CREATED, engine.currentTimestamp()), input));
-			if (records().create(owner, name, first)) return view(name, first);
-			current = RT.ensureMap(records().list(owner).get(name));
-		}
+		if (current == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
 		checked(ctx, owner, given(current, input));
 		// Each change is checked again on the record as it then stands
-		AMap<AString, ACell> changed = records().update(owner, name,
-			record -> checked(ctx, owner, given(RT.ensureMap(Engine.asStarted(starting, record)), input)));
+		AMap<AString, ACell> changed = records().update(owner, name, record -> checked(ctx, owner, given(record, input)));
 		if (changed == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
 		return view(name, changed);
-	}
-
-	/** Refuses a change that would move the rule {@code starting}, which every account starts with, to another resource or ability. */
-	private static void requireSameGuard(AString name, AMap<AString, ACell> starting, ACell input) {
-		for (AString field : GUARD) {
-			ACell value = RT.getIn(input, field);
-			if (value != null && !value.equals(starting.get(field))) throw new InvalidInputException(STARTING_RULE_GUARDS.formatted(name));
-		}
 	}
 
 	/**
@@ -264,10 +210,7 @@ public class RuleAdapter extends AAdapter {
 	private AString delete(RequestContext ctx, AString name) {
 		AString owner = owner(ctx);
 		requireManage(ctx, name);
-		if (records().delete(owner, name) == null) {
-			if (engine.startingRules().containsKey(name)) throw new InvalidInputException(STARTING_RULE.formatted(name));
-			throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
-		}
+		if (records().delete(owner, name) == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
 		return name;
 	}
 
@@ -282,15 +225,14 @@ public class RuleAdapter extends AAdapter {
 
 	/**
 	 * Requires that {@code ctx} may set the rule {@code name}: it holds
-	 * {@code rule/manage} on it and satisfies the rule on an account's rules,
-	 * which starts as the owner acting directly alone
-	 * ({@link #startingRules}), so that nothing a rule binds can lift it
-	 * until the owner says it may. The owner acting directly is bound by none
-	 * of their rules ({@link Engine#actsDirectlyAs}), so can always read and
-	 * change one.
+	 * {@code rule/manage} on it and is the rules' owner acting directly
+	 * ({@link Engine#mayChangeRulesOf}), so that nothing a rule binds can lift
+	 * it. The owner acting directly is bound by none of their rules
+	 * ({@link Engine#actsDirectlyAs}), so can always read and remove one.
 	 */
 	private void requireManage(RequestContext ctx, AString name) {
 		engine.requireAuthority(ctx, resource(name), Abilities.RULE_MANAGE);
+		if (!engine.mayChangeRulesOf(ctx, owner(ctx))) throw new AuthException(NOT_PRESENT);
 	}
 
 	// ========== Standard gates ==========
