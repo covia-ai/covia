@@ -27,7 +27,7 @@ owner key. The region that receives replicas has no signer. An authorised
 writer opens the same region with the owner's key, the venue clock and the
 host's persister. No stored data needs conversion.
 
-A mounted `DLFSDrive` presents a complete unsigned record through `value()`.
+A `DLFSDrive` presents a complete unsigned record through `value()`.
 Its owner and name come from the registry slot. Only `root()`, the directory,
 occupies that slot. Resolve a path on the drive being edited. An entry from
 a live drive stays live even inside a transaction. The application transaction
@@ -35,9 +35,18 @@ opens one private registry per owner and signs each changed registry once
 when the callback succeeds. [Embedding](EMBEDDING.md#user-data) covers the
 transaction boundary.
 
-`dlfs:list`, `dlfs:tree` and `dlfs:read` use a fixed drive snapshot for
-the duration of the operation. Each DLFS `stat` takes attributes and metadata
-from one immutable entry. WebDAV and mutations keep their live NIO mounts.
+The adapters share Java NIO operations for host paths, DLFS and archive
+entries. NIO and direct DLFS component edits use the same working directory,
+clock and blob persister. A transaction can therefore use both on its own
+drive. Metadata edits resolve the entry on the transaction draft. WebDAV
+uses live NIO mounts.
+
+Both `file` and `dlfs` capture one immutable DLFS entry per read. For `list`
+and `tree`, Convex mounts that directory as a read-only NIO view for the
+traversal. Names, attributes and descendants come from the same version,
+even during concurrent edits. Only the requested entries are visited.
+A `stat` reads attributes and metadata together. An inline `read` decodes
+the captured file blob. [Content references](#content-references) stream it.
 
 ## Common file contract
 
@@ -155,7 +164,12 @@ canonical DLFS resource. A `file://alias/...` grant cannot authorize DLFS data.
 
 File operations also accept canonical DLFS paths directly without a configured
 root. Omit `root` and pass the canonical path in `path`; `move` and `copy`
-accept the same forms in `from` and `to`.
+accept the same forms in `from` and `to`. For transfers between aliases of
+one drive, the adapter authorises each endpoint under its own root and uses
+those absolute paths on one NIO handle. Convex identifies a working drive by
+its cursor and location. Independent authoring connections can see the same
+files through different cursors. Using one handle keeps a move between
+aliases on the provider's atomic same-drive path.
 
 ## Vault adapter
 

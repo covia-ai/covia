@@ -24,6 +24,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.zip.ZipException;
 
+import convex.core.data.ABlob;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -36,6 +37,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import convex.lattice.fs.ConditionFailedException;
+import convex.lattice.fs.DLFS;
 import convex.lattice.fs.DLFSCondition;
 import convex.lattice.fs.DLFSNode;
 import convex.lattice.fs.DLFileSystem;
@@ -76,6 +78,8 @@ final class FileOperations {
 		"Directory changed during traversal; one or more entries disappeared and were omitted,"
 		+ " so this result is not a complete snapshot.");
 
+	private static final String NOT_DIRECTORY = "Not a directory: ";
+	private static final String NOT_FILE = "Not a regular file: ";
 	private static final String NO_DLFS_FILE = "No file at DLFS path: ";
 	private static final int MAX_DEPTH_CAP = 10;
 	private static final int MAX_ENTRIES_CAP = 5000;
@@ -170,7 +174,29 @@ final class FileOperations {
 	}
 
 	static ACell list(Path dir, AttributeReader attributeReader) throws IOException {
-		if (!Files.isDirectory(dir)) throw new InvalidInputException("Not a directory: " + dir);
+		return withDirectory(dir, root -> listEntries(root, attributeReader));
+	}
+
+	@FunctionalInterface
+	private interface DirectoryRead {
+		ACell read(Path root) throws IOException;
+	}
+
+	/** A DLFS traversal must see the same directory version for names, attributes and descendants. */
+	private static ACell withDirectory(Path dir, DirectoryRead read) throws IOException {
+		if (dir instanceof DLPath path) {
+			var directory = path.getFileSystem().entry(path);
+			if (directory == null || !directory.isDirectory()) throw new InvalidInputException(NOT_DIRECTORY + dir);
+			// The upstream NIO view walks just this immutable subtree on demand.
+			try (var view = DLFS.mount(() -> directory)) {
+				return read.read(view.getRoot());
+			}
+		}
+		if (!Files.isDirectory(dir)) throw new InvalidInputException(NOT_DIRECTORY + dir);
+		return read.read(dir);
+	}
+
+	private static ACell listEntries(Path dir, AttributeReader attributeReader) throws IOException {
 		AVector<ACell> entries = Vectors.empty();
 		boolean changed = false;
 		try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
@@ -206,7 +232,11 @@ final class FileOperations {
 
 	static ACell tree(Path dir, AMap<AString, ACell> input,
 			AttributeReader attributeReader) throws IOException {
-		if (!Files.isDirectory(dir)) throw new InvalidInputException("Not a directory: " + dir);
+		return withDirectory(dir, root -> treeEntries(root, input, attributeReader));
+	}
+
+	private static ACell treeEntries(Path dir, AMap<AString, ACell> input,
+			AttributeReader attributeReader) throws IOException {
 		int maxDepth = boundedInt(input, "maxDepth", 3, 1, MAX_DEPTH_CAP);
 		int maxEntries = boundedInt(input, "maxEntries", 500, 1, MAX_ENTRIES_CAP);
 		AString infoCell = RT.ensureString(input.get(Strings.create("info")));
@@ -283,8 +313,16 @@ final class FileOperations {
 	 *  {@link TextExtractor} and the read's {@code pages} / {@code maxChars} options. */
 	static ACell read(Path file, String mode, String binaryUrl, Engine engine,
 			AMap<AString, ACell> input) throws IOException {
-		if (!Files.isRegularFile(file)) throw new InvalidInputException("Not a regular file: " + file);
-		byte[] bytes = Files.readAllBytes(file);
+		// Inline responses need the bytes. Content references retain the blob and stream it instead.
+		byte[] bytes;
+		if (file instanceof DLPath path) {
+			ABlob data = fileData(path);
+			if (data == null) throw new InvalidInputException(NOT_FILE + file);
+			bytes = data.getBytes();
+		} else {
+			if (!Files.isRegularFile(file)) throw new InvalidInputException(NOT_FILE + file);
+			bytes = Files.readAllBytes(file);
+		}
 		String mime = MimeUtils.guess(displayName(file), bytes);
 		CVMLong size = CVMLong.create(bytes.length);
 		String effectiveMode = (mode == null || mode.isEmpty()) ? "auto" : mode;
@@ -628,13 +666,17 @@ final class FileOperations {
 		return Maps.of("deleted", CVMBool.TRUE, "existed", CVMBool.TRUE);
 	}
 
-	/** Capture just the file blob. Size, bytes and later streams all refer to this version. */
-	static BlobContent dlfsContent(DLPath path, AString ref) throws IOException {
+	/** One version of a file, or null if missing or a directory. */
+	private static ABlob fileData(DLPath path) throws IOException {
 		var entry = path.getFileSystem().entry(path);
-		if (entry == null || entry.isDirectory()) {
-			throw new NotFoundException(NO_DLFS_FILE + ref, ref.toString());
-		}
-		return BlobContent.of(entry.data());
+		return entry == null ? null : entry.data();
+	}
+
+	/** Size, bytes and later streams all refer to the captured version. */
+	static BlobContent dlfsContent(DLPath path, AString ref) throws IOException {
+		ABlob data = fileData(path);
+		if (data == null) throw new NotFoundException(NO_DLFS_FILE + ref, ref.toString());
+		return BlobContent.of(data);
 	}
 
 	static ACell stat(Path target, Boolean readOnly) throws IOException {

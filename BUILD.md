@@ -12,9 +12,9 @@ host setup and store backups.
 - Maven 3.7+ and Git. Publishing to Maven Central needs Maven 3.9 or 3.10: the
   Central plugin does not yet work with Maven 4.
 - The root POM pins dependencies. This branch needs unpublished Convex
-  `0.8.21-SNAPSHOT` (tested at `874f0390d`, including `c2f328cec` and
-  `4b3e88764`). Before integration, pin a published version with these APIs
-  and verify again against that release.
+  `0.8.21-SNAPSHOT` (tested at `87832af49`, including shared DLFS directory
+  operations for NIO and components). Before integration, pin a published
+  version with these APIs and verify again against that release.
 
 The optional CPython bridge needs Java 22+ for its FFM implementation. Java 21
 builds retain the facade, report Python unavailable and skip native tests.

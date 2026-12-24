@@ -905,8 +905,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_DELETE, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = rebindDestinationIfSameFilesystem(
-			sourceRef, targetRef, sourceTarget, destinationTarget);
+		destinationTarget = onSourceDrive(sourceTarget, destinationTarget);
 		requireWritable(sourceTarget);
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -939,8 +938,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_READ, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = rebindDestinationIfSameFilesystem(
-			sourceRef, targetRef, sourceTarget, destinationTarget);
+		destinationTarget = onSourceDrive(sourceTarget, destinationTarget);
 		// A read-only source is valid for copy; only the destination is mutated.
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -985,27 +983,23 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	/** A parsed endpoint: configured root name plus path relative to that root. */
 	private record FileEndpoint(String rootName, String path) {}
 
-	/** Keep same-root DLFS moves/copies on one connected provider view. */
-	private static FileTarget rebindDestinationIfSameFilesystem(FileEndpoint sourceRef,
-			FileEndpoint targetRef, FileTarget source, FileTarget target) throws IOException {
-		if (sourceRef.rootName() != null
-				&& sourceRef.rootName().equals(targetRef.rootName())) {
-			Path rebound = FileOperations.resolve(source.base(), targetRef.path(),
-				"root '" + sourceRef.rootName() + "'", false);
-			return new FileTarget(source.base(), rebound, target.resource(),
-				target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-		}
-		DLFSAdapter.DlfsFileRef sourceDlfs = DLFSAdapter.parseDlfsFileRef(source.resource());
-		DLFSAdapter.DlfsFileRef targetDlfs = DLFSAdapter.parseDlfsFileRef(target.resource());
-		if (sourceDlfs != null && targetDlfs != null
-				&& java.util.Objects.equals(sourceDlfs.ownerDID(), targetDlfs.ownerDID())
-				&& sourceDlfs.drive().equals(targetDlfs.drive())) {
-			Path rebound = FileOperations.resolve(source.base(), targetDlfs.path(),
-				"DLFS drive '" + sourceDlfs.drive() + "'", false);
-			return new FileTarget(source.base(), rebound, target.resource(),
-				target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-		}
-		return target;
+	/**
+	 * Two lookups of the same drive can return different NIO handles. Keep the
+	 * provider's same-drive operations and path comparisons on one handle.
+	 * Each alias has its own root, so carry the authorised absolute paths across.
+	 */
+	private static FileTarget onSourceDrive(FileTarget source, FileTarget target) {
+		if (!(source.path() instanceof DLPath from) || !(target.path() instanceof DLPath)) return target;
+		var left = DLFSAdapter.parseDlfsFileRef(source.resource());
+		var right = DLFSAdapter.parseDlfsFileRef(target.resource());
+		if (left == null || right == null || !left.drive().equals(right.drive())
+				|| !java.util.Objects.equals(left.ownerDID(), right.ownerDID())) return target;
+
+		Path root = from.getRoot();
+		Path other = target.path().getRoot();
+		return new FileTarget(root.resolve(other.relativize(target.base())),
+			root.resolve(other.relativize(target.path())), target.resource(),
+			target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
 	}
 
 	/**

@@ -958,37 +958,33 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		return requireDrive(ctx, requireDriveName(input));
 	}
 
+	private Path directoryPath(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
+		var drive = requireDrive(ctx, input);
+		AString path = RT.ensureString(input.get(FIELD_PATH));
+		return resolvePath(drive.fileSystem(), path == null ? null : path.toString());
+	}
+
 	private ACell handleList(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
-		try (var snapshot = requireDrive(ctx, input).snapshot()) {
-			AString pathCell = RT.ensureString(input.get(FIELD_PATH));
-			Path dir = resolvePath(snapshot.fileSystem(), pathCell != null ? pathCell.toString() : null);
-			return FileOperations.list(dir);
-		}
+		return FileOperations.list(directoryPath(ctx, input));
 	}
 
 	private ACell handleTree(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
-		try (var snapshot = requireDrive(ctx, input).snapshot()) {
-			AString pathCell = RT.ensureString(input.get(FIELD_PATH));
-			Path dir = resolvePath(snapshot.fileSystem(), pathCell != null ? pathCell.toString() : null);
-
-			return FileOperations.tree(dir, input);
-		}
+		return FileOperations.tree(directoryPath(ctx, input), input);
 	}
 
 	private ACell handleRead(RequestContext ctx, AMap<AString, ACell> input,
 			boolean crossUser) throws IOException {
 		String driveName = requireDriveName(input);
-		try (var snapshot = requireDrive(ctx, driveName).snapshot()) {
-			AString pathCell = RT.ensureString(input.get(FIELD_PATH));
-			if (pathCell == null) throw new InvalidInputException("'path' is required");
+		var drive = requireDrive(ctx, driveName);
+		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
+		if (pathCell == null) throw new InvalidInputException("'path' is required");
 
-			AString modeCell = RT.ensureString(input.get(FIELD_MODE));
-			String mode = modeCell != null ? modeCell.toString() : "auto";
+		AString modeCell = RT.ensureString(input.get(FIELD_MODE));
+		String mode = modeCell != null ? modeCell.toString() : "auto";
 
-			Path path = resolvePath(snapshot.fileSystem(), pathCell.toString());
-			return FileOperations.read(path, mode,
-				crossUser ? null : buildWebDAVUrl(driveName, pathCell.toString()), engine, input);
-		}
+		Path path = resolvePath(drive.fileSystem(), pathCell.toString());
+		return FileOperations.read(path, mode,
+			crossUser ? null : buildWebDAVUrl(driveName, pathCell.toString()), engine, input);
 	}
 
 	/**

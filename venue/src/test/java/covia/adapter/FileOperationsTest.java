@@ -22,6 +22,7 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import convex.lattice.fs.DLFS;
 import covia.api.Fields;
 import covia.exception.UnsupportedException;
 
@@ -32,6 +33,28 @@ class FileOperationsTest {
 
 	@TempDir
 	Path tempDir;
+
+	@Test
+	void dlfsTraversalKeepsTheVersionItStartedWith() throws Exception {
+		try (var fs = DLFS.create()) {
+			var dir = Files.createDirectory(fs.getPath("/docs"));
+			var note = Files.writeString(dir.resolve("note"), "first");
+			var listing = result(FileOperations.list(dir, child -> {
+				Files.writeString(note, "replacement");
+				return Files.readAttributes(child, BasicFileAttributes.class);
+			}));
+			AVector<ACell> entries = RT.ensureVector(listing.get(ENTRIES));
+			assertEquals(5, RT.ensureLong(RT.getIn(entries.get(0), "size")).longValue());
+
+			var nested = Files.createDirectory(dir.resolve("nested"));
+			var tree = result(FileOperations.tree(dir, Maps.empty(), child -> {
+				if (child.getFileName().toString().equals("nested")) Files.createFile(nested.resolve("later"));
+				return Files.readAttributes(child, BasicFileAttributes.class);
+			}));
+			assertFalse(tree.get(TREE).toString().contains("later"));
+			assertTrue(result(FileOperations.tree(dir, Maps.empty())).get(TREE).toString().contains("later"));
+		}
+	}
 
 	@Test
 	void listSkipsEntriesThatDisappearDuringTraversal() throws Exception {
