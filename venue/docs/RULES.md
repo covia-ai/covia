@@ -7,9 +7,9 @@ callable's caps narrow it; a rule does neither. It is Covia's form of a Convex
 trust monitor on the object, where `nb.gate` is one on a grant and a
 callable's gate is one on a function.
 
-Rules and the standard `owner` gate are built. The rules an account starts
-with and asking the owner are a design: [What is built](#what-is-built)
-says which parts this build has.
+Rules and the standard `owner` gate are built. Asking the owner is a design,
+and several questions are open: [What is built](#what-is-built) and
+[Open questions](#open-questions) say which.
 
 ## Why
 
@@ -26,13 +26,13 @@ says which parts this build has.
   token), acts that need a grant naming them even from an unrestricted agent
   (`requireExplicitCapability`: `skill/load`, `tool/load`), and acts that need
   the whole of a principal's authority (`Engine.holdsAuthorityOf`). A fourth,
-  how the user proved who they are, is designed in [AUTH.md](AUTH.md) §9. An
-  owner can neither see these as data nor change them, so a user who wants an
-  agent to answer approval requests cannot have it.
+  how the user proved who they are, is designed in [AUTH.md](AUTH.md) §9.
+  These stay checks of their own
+  ([Acts that are the owner's alone](#acts-that-are-the-owners-alone)).
 - **An application that needs one more has nowhere in Covia to declare it.**
 
-Rules make the requirement one thing, declared as data and checked in one
-place, and the fixed checks become the rules an account starts with.
+Rules make a requirement an owner adds one thing, declared as data and
+checked in one place.
 
 ## What the model governs
 
@@ -145,29 +145,23 @@ nothing subtracts" stays true of grants.
     question asked before an invocation's input exists
     (`Engine.authorityMayCover`) counts a rule's gate as passing, as it does
     a grant's; the use itself runs it.
-13. **Changing a rule needs its owner, until the owner says otherwise.** It
-    needs `rule/manage` on the rule and must satisfy the rule on the
-    account's rules, [`rules`](#rules-an-account-starts-with), which every
-    account starts with letting through only its owner acting directly. So
-    nothing a rule binds can lift it, and a user who trusts an agent with
-    their rules lists it there. A rule may cover the rules themselves, as it
-    may anything in the account: it binds an agent or a token that reads
-    them, never the owner acting directly.
+13. **Changing a rule needs its owner acting directly.** It needs
+    `rule/manage` on the rule and the owner acting directly
+    (`Engine.mayChangeRulesOf`), so nothing a rule binds can lift it: not an
+    agent of any caps, nor a request through the owner's own access token.
+    A rule may cover the rules themselves, as it may anything in the
+    account: it binds an agent or a token that reads them, never the owner
+    acting directly.
 14. **A rule may cover any ability, reading included.** A rule with only
     `nb.url` costs a comparison; one with a gate costs a gate evaluation for
     each use it touches, which is its owner's choice. A use may be checked
     more than once, so a gate must give the same answer each time.
-15. **An account that has made no rules behaves as it did.** It holds only
-    the rules every account starts with, each with the effect of the fixed
-    check it replaces.
-16. **Anything an owner alone may do, the owner may hand over, and never by
-    default.** No check stays fixed for everyone. Each is a rule an account
-    starts with that lets only its owner through, and handing it over is a
-    deliberate change to that rule by the owner. A grant, however broad,
-    never does it: an unrestricted agent is still not listed. An access
-    token that stands for the user's whole identity is the user's own
-    choice to make and is not the recommended way: a rule that lists one
-    agent for one act is.
+15. **An account that has made no rules behaves as it did.** It holds none.
+16. **Covia's own owner-only checks are not rules.** They stay in the
+    operations that need them
+    ([Acts that are the owner's alone](#acts-that-are-the-owners-alone)). A
+    rule is what an owner adds; whether an owner may loosen one of those
+    checks, and how, is an [open question](#open-questions).
 
 ## Data shapes
 
@@ -207,9 +201,9 @@ record: {
 
 | Operation | Input | Result | Needs |
 |-----------|-------|--------|-------|
-| `v/ops/rule/create` | `name`, `with?`, `can`, `nb`, `description?` | the rule's view | `rule/manage`, the owner present |
-| `v/ops/rule/update` | `name`, `with?`, `can?`, `nb?`, `description?` | the rule's view | `rule/manage`, the owner present |
-| `v/ops/rule/delete` | `name` | `{name, deleted}` | `rule/manage`, the owner present |
+| `v/ops/rule/create` | `name`, `with?`, `can`, `nb`, `description?` | the rule's view | `rule/manage`, the owner acting directly |
+| `v/ops/rule/update` | `name`, `with?`, `can?`, `nb?`, `description?` | the rule's view | `rule/manage`, the owner acting directly |
+| `v/ops/rule/delete` | `name` | `{name, deleted}` | `rule/manage`, the owner acting directly |
 | `v/ops/rule/list` | none | `{rules, total}` | `crud/read` on `x/rule` |
 
 In `update`, what is left out stays as it is, and `nb` replaces the caveats
@@ -259,7 +253,7 @@ settings:
 - **`callers`** lists principals that pass as well, each with whatever acts
   for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
   say. Nothing else in the account makes itself one of them
-  ([Listing an agent](#rules-an-account-starts-with)).
+  ([Listing an agent](#listing-an-agent)).
 
 A third, letting anyone through whose exact call the owner has approved, is
 [a design](#asking-the-owner).
@@ -338,82 +332,66 @@ already: an agent that accepts `[bob]` still takes its owner's agents and a
 grant's holder. Whether a list should close the agent to everyone it does not
 name is an open question.
 
-## Rules an account starts with
+## Listing an agent
 
-An act that only its owner may do by default is guarded by a rule every
-account starts with, never by a check of its own, so that the owner can see
-it and hand it over. Each adapter declares the starting rules on what it
-guards (`AAdapter.startingRules`), by name, and the venue asks them of every
-account beside the rules its owner has added (`Engine.rulesOf`).
-
-A starting rule is shown with the account's own, marked `starting: true`
-(`rule:list`, `x/rule`). The owner changes one with `rule:update` under its
-name: the account then holds the rule as its own, starting from what it was,
-and what the change leaves out stays. A change is to what the rule lets
-through, its `nb`, and to its description: its `with` and `can` stay the
-starting rule's, so no change leaves the act unguarded. `rule:delete` removes
-the account's
-change, which gives back the rule the account started with; a starting rule
-the account has not changed cannot be deleted, and its name cannot be taken
-by `rule:create`. Handing an act over is therefore always explicit: the owner
-lists a principal in the rule's `callers`, and that principal still needs a
-grant that covers the act.
-
-| Rule | On | Lets through to start with | State |
-|------|----|----------------------------|-------|
-| `rules` | `rule/manage` at `x/rule` | Only the owner acting directly, whom no rule binds | Built |
-| `token-bearers` | `token/bearer` at `x/token` | Only the owner in person, which a request through one of their own access tokens is | Built |
-
-A starting rule's name belongs to one adapter: a second adapter that declares
-it is refused at registration. A starting rule binds from its adapter's
-registration until the adapter is removed from the venue, whether the
-adapter is running, stopped, failed or refused its configuration, so
-stopping an adapter lifts no guard another relies on. An account's own rules
-bind while they are stored, read from the venue's state and not through the
-`rule` adapter, so they bind whatever state that adapter is in. While it is
-not running no rule can be changed and its gates cannot run, so a rule that
-names one refuses all but the owner acting directly
-([decision 12](#decisions)).
-
-**Listing an agent lists that agent alone.** A rule that lists an agent lets
-through whatever acts as it: a request through an access token that is the
-agent, a call of a callable it issued, and an agent it controls. Making or
-changing such a way to act as an agent is therefore as much as changing the
-rules that list it, and asks the same (`Engine.standInDenial`): the agent
-itself may, and otherwise only a request that may change the account's
-rules, which to start with is the owner acting directly. So an unrestricted
-agent or access token of the same account does not become a listed agent by
-making a token with that `issuer`, by changing, rotating or reading back a
-token the agent has, by changing a callable it issued, or by naming it as an
-agent's `controller`.
+A rule that lists an agent, as the `owner` gate's `callers` do, lets through
+whatever acts as it: a request through an access token that is the agent, a
+call of a callable it issued, and an agent it controls. **Listing an agent
+lists that agent alone.** Making or changing such a way to act as an agent
+is as much as changing the rules that list it, and needs the same
+(`Engine.standInDenial`): the agent itself may, and otherwise only its owner
+acting directly. So an unrestricted agent or access token of the same
+account does not become a listed agent by making a token with that `issuer`,
+by changing, rotating or reading back a token the agent has, by changing a
+callable it issued, or by naming it as an agent's `controller`.
 
 Whoever may configure a listed agent still chooses what it is asked to do,
 and whoever may delete it and create another under its id has an agent of
 the same DID, so one the rule still lists. An owner who lists an agent for
 something that matters keeps all three to themselves with a rule on the
 agent, `g/<id>`, that covers `agent/write` (configuring and deleting it) and
-`agent/create`.
+`agent/create`. Whether that should hold without the owner's rule is an
+[open question](#open-questions).
 
-**Handing over the owner's identity.** A token that acts as the owner is the
-owner in person wherever it is presented, so `token-bearers` is the rule
-that guards the owner's identity, and `token/bearer` is an ability of its
-own: a token or agent whose caps are a list makes no token that acts as the
-owner unless they name it. Listing an agent there is the owner's
-choice to make and is not the recommended one. The alternative is a token
-that acts as an agent of the owner's ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
-`issuer`): it is bounded by that agent's caps, is never the owner in person,
-and passes exactly the rules that list the agent. Only that agent, or a
-request that may change the account's rules, makes one (above).
+## While the rule adapter is stopped
 
-The fixed checks still in code, each to become a starting rule with the same
-effect as today:
+An account's rules bind while they are stored. The venue reads them from its
+state and not through the `rule` adapter (`Engine.rulesOf`), so they bind
+whatever state that adapter is in: running, stopped, failed or refused its
+configuration. While it is not running no rule can be changed and its gates
+cannot run, so a rule that names one refuses all but the owner acting
+directly ([decision 12](#decisions)).
 
-| Today, in code | As a rule |
-|----------------|-----------|
-| Only the user in person answers their approval requests | `owner`, on answering a request, which has no ability of its own yet |
-| Only the user in person exports or clones their account, or mints their identity token | `owner`, on each |
-| Only the user in person reads a secret back | `owner`, on `secret/extract` at `s/` |
-| Only a grant that names it loads a skill or a tool | A gate that passes a caller whose own caps name the act |
+## Acts that are the owner's alone
+
+Some acts are their owner's alone whatever a caller was granted. Each is a
+check in the operation that needs it, as it was before rules, and no rule or
+grant lifts one:
+
+| Act | Needs |
+|-----|-------|
+| Changing a rule | The owner acting directly (`Engine.mayChangeRulesOf`) |
+| Replacing or clearing an agent's or session's `accepts: "owner"` | The owner in person ([An agent's accepts](#an-agents-accepts)) |
+| Making, rotating, changing or reading back an access token that acts as the user | The user in person ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)) |
+| Answering an approval request | The user in person |
+| Exporting or cloning an account, its sign-in keys, minting its identity token | The user in person |
+| Reading a secret back | The user in person, in a direct run |
+| Making another way to act as an agent | That agent, or its owner acting directly ([Listing an agent](#listing-an-agent)) |
+| Loading a skill or a tool | A grant that names it (`Engine.requireExplicitAuthority`) |
+
+The user in person is as `Engine.inPersonDenial` decides it, which a request
+through an access token of their own is; the owner acting directly is as
+`Engine.actsDirectlyAs` decides it, which such a request is not. Each
+operation's own document says what else it needs.
+
+A user who wants something else to do one of these has two ways, neither a
+rule. An access token that acts as the user is the user in person wherever
+it is presented: making one is the user's own choice and is not the
+recommended way to hand anything to another program, where a token that
+acts as one of their agents is ([ACCESS_TOKENS.md](ACCESS_TOKENS.md),
+`issuer`). And the application that runs the venue is trusted code
+([What the model governs](#what-the-model-governs)): it may do the act for
+its user under its own settings.
 
 ## Asking the owner
 
@@ -439,24 +417,33 @@ Until then a gate that needs the owner refuses and says so.
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | An agent's or session's `accepts: "owner"` as a rule | Built |
-| Rules an account starts with, declared by adapters: `rules` on changing rules, `token-bearers` on a token that acts as its owner | Built |
-| The other fixed checks as starting rules: answering approvals, reading a secret back, exporting an account, the identity token | Design |
+| Making a way to act as a listed agent needs that agent or its owner acting directly | Built |
 | Asking the owner | Design |
 
 ## Open questions
 
-1. Which other acts need an ability of their own, as `token/bearer` is, so
-   that limited caps hold them only by name, as each remaining fixed check
-   becomes a starting rule.
-2. Rules on the venue's own `v/` namespace, and rules a venue sets over every
-   user it hosts.
-3. How a waiting call carries on after an approval.
-4. Every guarded act needs one resource and one ability. Answering a request
-   has none, and one access token is reached through two
-   (`mcp/token`, `admin/token/mcp`).
-5. Whether an `accepts` that names others should also close the agent to
+1. Whether an owner may hand one of
+   [the acts that are theirs alone](#acts-that-are-the-owners-alone) to a
+   named agent, and by what mechanism (covia#848). An earlier build made
+   each a rule every account started with, loosened by listing a principal;
+   it was taken out before release as more machinery than its use justified.
+2. Which of an owner's own requests their rules bind, and which may change
+   them: their unrestricted access token, work they scheduled, their call
+   into a callable of their own (covia#849).
+3. Who may configure or replace an agent that a rule lists
+   ([Listing an agent](#listing-an-agent); covia#850).
+4. Whether an `accepts` that names others should also close the agent to
    everyone it leaves out, the owner's agents and a grant's holder included,
-   as `"owner"` does ([An agent's accepts](#an-agents-accepts)).
+   as `"owner"` does ([An agent's accepts](#an-agents-accepts); covia#851).
+5. Rules on the venue's own `v/` namespace, and rules a venue sets over every
+   user it hosts (covia#852).
+6. Adapters declaring the capabilities their operations ask for, so that
+   agents, owners and tests can read them (covia#853).
+7. Every guarded act needs one resource and one ability. Answering a request
+   has none, and one access token is reached through two (`mcp/token`,
+   `admin/token/mcp`) (covia#854).
+8. [Asking the owner](#asking-the-owner): the gate, and how a waiting call
+   carries on after an approval (covia#855, covia#592).
 
 ## Related documents
 
@@ -464,6 +451,6 @@ Until then a gate that needs the owner refuses and says so.
 - [AUTHORITY.md](AUTHORITY.md): whose authority applies to a request
 - [CALLABLES.md](CALLABLES.md): callables and their gates
 - [VENUE_AUTHORITY.md](VENUE_AUTHORITY.md): raising authority above a
-  principal's base, and the acts that need the user in person today
+  principal's base, and the acts that need the user in person
 - [AUTH.md](AUTH.md) §9: assurance policy, which becomes a setting of the
   `owner` gate

@@ -1,6 +1,6 @@
 {
 	"name": "Rule Update",
-	"description": "Changes a rule in your namespace: its resource, ability, caveats or description. What is left out stays as it is, and nb replaces the caveats whole. Uses already running meet the changed rule at their next action. Needs rule/manage on x/rule/<name>, and to satisfy the rule on your rules, which starts as you alone acting directly. Updating a rule every account starts with makes it your own from what it was: list a principal in its callers to hand the act over. Its with and can cannot change.",
+	"description": "Changes a rule in your namespace: its resource, ability, caveats or description. What is left out stays as it is, and nb replaces the caveats whole. Uses already running meet the changed rule at their next action. Needs rule/manage on x/rule/<name>, from you acting directly: in person, through no access token or callable.",
 	"dateCreated": "2026-12-23T00:00:00Z",
 	"operation": {
 		"adapter": "rule:update",

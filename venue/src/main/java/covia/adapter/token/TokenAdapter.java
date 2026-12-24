@@ -25,7 +25,6 @@ import convex.core.lang.RT;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
 import covia.adapter.AAdapter;
-import covia.adapter.rule.RuleAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -35,7 +34,6 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.NotFoundException;
 import covia.exception.UnsupportedException;
-import covia.lattice.Cap;
 import covia.lattice.Caps;
 import covia.venue.AdapterState;
 import covia.venue.Engine;
@@ -245,9 +243,8 @@ public class TokenAdapter extends AAdapter {
 	 * {@code issuer} names another in the account: one of its agents, so that
 	 * the token is that agent and never the user in person, or its user. The
 	 * request must act with the issuer's authority either way. Its caps lie
-	 * within what the request may do itself ({@link Engine#capsDenial}), and a
-	 * token a user issues must satisfy the account's rule on its bearers
-	 * ({@link #requireMayHold}).
+	 * within what the request may do itself ({@link Engine#capsDenial}), and the
+	 * request must be who the token acts as ({@link #requireActsAs}).
 	 *
 	 * @param issuer the DID of the principal the token acts as, or null for the request's own
 	 * @param access what the caller asks of each access point, by name
@@ -263,7 +260,7 @@ public class TokenAdapter extends AAdapter {
 		AMap<AString, ACell> asked = askedAccess(access);
 		gate.check(ctx, name, Set.of(), AccessToken.accessPoints(asked));
 		if (!engine.actsWithAuthorityOf(ctx, principal)) throw new AuthException(ISSUER_MAY_NOT_CREATE.formatted(principal));
-		requireMayHold(ctx, owner, name, principal);
+		requireActsAs(ctx, owner, principal);
 		AMap<AString, ACell> entries = entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? Vectors.empty() : engine.expandCaps(Caps.parse(caps));
 		requireGivable(ctx, stored);
@@ -287,8 +284,8 @@ public class TokenAdapter extends AAdapter {
 	 * ({@code rotate}); what is null stays as it is, and {@code access} replaces
 	 * all of its entries. Each needs a request acting with its issuer's
 	 * authority that covers its caps as they are and as they become, so no
-	 * request widens it beyond what it may do itself, and one that could be
-	 * handed its bearer for who it is ({@link #requireMayChange}).
+	 * request widens it beyond what it may do itself, and one that is who the
+	 * token acts as ({@link #requireActsAs}).
 	 */
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
@@ -299,8 +296,7 @@ public class TokenAdapter extends AAdapter {
 		AString id = token.id();
 		if (id == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
-		if (rotate) requireMayHold(ctx, owner, name, token.issuer());
-		else requireMayChange(ctx, owner, name, token.issuer());
+		requireActsAs(ctx, owner, token.issuer());
 		AMap<AString, ACell> entries = (asked == null) ? null : entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? null : engine.expandCaps(Caps.parse(caps));
 		if (caps != null) requireGivable(ctx, stored);
@@ -333,61 +329,19 @@ public class TokenAdapter extends AAdapter {
 		return named;
 	}
 
-	/** The name of the rule on the bearers of a user's own tokens, which every account starts with. */
-	public static final AString BEARERS_RULE = Strings.intern("token-bearers");
-
 	/**
-	 * A request through a token a user issued is that user in person, so its
-	 * bearer stands for the user's identity: to start with only the user in
-	 * person receives one, and nobody else until the user lists them here.
+	 * Refuses making, rotating, changing or reading back a token that
+	 * {@code issuer} issued in {@code owner}'s account to a request that is
+	 * not who the token acts as. A request through a user's token is that
+	 * user in person, so its bearer stands for the user's identity, and a
+	 * change gives whoever holds the bearer what it adds: only the user in
+	 * person may ({@link Engine#inPersonDenial}). An agent's is never the
+	 * user in person, but it is that agent wherever a rule lists it, so only
+	 * that agent may, or its owner acting directly
+	 * ({@link Engine#standInDenial}).
 	 */
-	@Override
-	public AMap<AString, ACell> startingRules() {
-		return Maps.of(BEARERS_RULE, Maps.of(
-			Capability.WITH, TOKENS_RESOURCE,
-			Capability.CAN, Abilities.TOKEN_BEARER,
-			Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE),
-			Fields.DESCRIPTION, Strings.create("Guards the bearer of an access token that acts as this account's owner: making "
-				+ "the token, rotating it or reading it back. It starts as the owner in person alone; a principal listed "
-				+ "in callers may receive one too.")));
-	}
-
-	/**
-	 * Refuses handing out the bearer of token {@code name}, which
-	 * {@code issuer} issued in {@code owner}'s account, by making, rotating or
-	 * reading it. A user's goes to a request that holds {@code token/bearer}
-	 * on it and that the account's rules let through ({@link #startingRules});
-	 * the ability is no part of token administration, so a request whose caps
-	 * are a list holds it only when they name it. An agent's is never the
-	 * user in person, but it is that agent wherever a rule lists it, so it
-	 * goes to that agent itself and otherwise only where the account's rules
-	 * could be changed ({@link Engine#standInDenial}).
-	 */
-	private void requireMayHold(RequestContext ctx, AString owner, AString name, AString issuer) {
-		if (Engine.agentIdIn(owner, issuer) == null) {
-			engine.requireAuthority(ctx, resource(name), Abilities.TOKEN_BEARER);
-			return;
-		}
-		String denial = engine.standInDenial(ctx, issuer);
-		if (denial != null) throw new AuthException(denial);
-	}
-
-	/**
-	 * Refuses a change to token {@code name}, which {@code issuer} issued in
-	 * {@code owner}'s account, by a request that could not be handed its
-	 * bearer for who it is: whoever holds the bearer already is given what
-	 * the change gives. So a user's is changed by a request the account's
-	 * rule on its bearers lets through ({@link #startingRules}), and an
-	 * agent's by that agent or where the account's rules could be changed
-	 * ({@link Engine#standInDenial}). The change hands out no bearer, so it
-	 * needs no {@code token/bearer}.
-	 */
-	private void requireMayChange(RequestContext ctx, AString owner, AString name, AString issuer) {
-		if (Engine.agentIdIn(owner, issuer) == null) {
-			engine.requireRules(ctx, resource(name), Abilities.TOKEN_BEARER, null);
-			return;
-		}
-		String denial = engine.standInDenial(ctx, issuer);
+	private void requireActsAs(RequestContext ctx, AString owner, AString issuer) {
+		String denial = (Engine.agentIdIn(owner, issuer) == null) ? engine.inPersonDenial(ctx) : engine.standInDenial(ctx, issuer);
 		if (denial != null) throw new AuthException(denial);
 	}
 
@@ -435,7 +389,7 @@ public class TokenAdapter extends AAdapter {
 		if (!keepRawTokens()) throw new UnsupportedException(RAW_NOT_KEPT);
 		if (token.record() == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
-		requireMayHold(ctx, owner, name, token.issuer());
+		requireActsAs(ctx, owner, token.issuer());
 		ACell sealed = token.sealedBearer();
 		if (sealed == null) throw new InvalidStateException(RAW_NOT_HELD.formatted(name));
 		return SecretStore.unseal(sealed, sealingKeys());
