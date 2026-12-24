@@ -16,8 +16,44 @@ authorise the operations used by agents.
 3. **Adapters** — `file`, `dlfs`, and `vault`, all using the same
    backend-neutral `FileOperations` implementation for shared file behavior.
 
-Authorization is intentionally outside `FileOperations`. Each adapter resolves
-and authorises a target before invoking the shared implementation.
+## Authority boundary
+
+Venue code, installed adapters and embedders are trusted to operate on the
+lattice. When acting on a request, the adapter must first establish what the
+caller may do. Convex verifies who signed the drive registry. Only Covia
+knows which caller, grants, restrictions and resource rules apply to an
+operation. A valid owner signature says nothing about the caller's permission.
+
+Keep the original request context for every permission check. Resolve each
+endpoint to its canonical resource and check the required ability before
+using the owner's drive. For a cross-user operation the owner's context
+selects the storage and signing key. Resolve any caller-supplied content
+reference under the original request context, even when the destination
+belongs to someone else.
+
+| Action | Authority required on the canonical resource |
+|---|---|
+| List drives | `crud/read` on the owner's `dlfs` namespace |
+| List, tree, read, stat or open content | `crud/read` on the requested path |
+| Write or append | `crud/write` on the file |
+| Set or clear metadata | `crud/write` on the existing entry |
+| Create a file or directory | `crud/write` on the entry and the nearest existing directory above it |
+| Create a new drive | `crud/write` on the drive and the owner's `dlfs` namespace |
+| Delete an entry | `crud/delete` on the entry |
+| Delete a drive | `crud/delete` on the drive itself |
+| Copy | Read the source and create the destination |
+| Move | Read and delete the source and create the destination |
+
+For example, a grant to write `<ownerDID>/dlfs/docs/report.md` lets its
+holder replace an existing report. If the report disappears during upload,
+the replace-only condition fails at commit. Creating it again requires
+write access to the directory. The adapter passes that decision to
+`FileOperations` and Convex enforces the file condition atomically.
+
+A mounted drive, NIO path or snapshot carries no Covia grant checks. Keep
+these handles inside trusted code and use them only for the authorised work.
+The same applies to [embedded transactions](EMBEDDING.md#user-data).
+[WebDAV](CONFIG.md#dlfs-webdav) has a separate access boundary.
 
 ## Drive storage and editing
 
@@ -115,10 +151,20 @@ dlfs/<drive>/<path>                    # caller's own drive
 <ownerDID>/dlfs/<drive>/<path>         # another user's drive
 ```
 
-The own-drive shorthand is canonicalised to the caller DID by capability
-checking. Cross-user access requires presented proofs covering the owner-scoped
-resource and requested ability. Opening an owner's drive and signing mutations
-under its custodial key occurs only after that check.
+The own-drive shorthand is canonicalised in the request's user namespace.
+An unrestricted scope alone gives no access to another hosted user's private
+drives. A presented grant can add access to the named resource. Access tokens
+and callables can narrow that access, and the owner's applicable rules must
+pass. The venue's public identity follows its configured public scope.
+See [Covia authority](UCAN.md) and [resource rules](RULES.md).
+
+**Current implementation limits.** Own-drive operations call
+`Engine.requireAuthority`. Cross-user DLFS operations and file references
+call `Engine.authorityCovers`, which checks grants and rules but does not
+itself check account standing. It treats a DID the venue does not host as a
+remote resource for scope matching. That result alone cannot establish
+permission to create local state for such a DID. The distinction matters
+when a drive operation can create a user's first local record.
 
 Paths are normalised and jailed at the drive root before filesystem access.
 Drive names are one non-empty segment and cannot contain `/`, `\`, or `:`.
@@ -170,7 +216,10 @@ accept the same forms in `from` and `to`. Each endpoint is authorised under
 its own root. The adapter uses `localPath` to check containment across NIO
 handles, then passes the original paths to the provider. Moves between aliases
 of one working drive are atomic. Different owners' drives stay distinct even
-when their names match. A directory copy is shallow.
+when their names match. A directory copy is shallow. A read-only alias can
+supply a copy source. A move requires writable roots at both ends. The
+alias's read-only flag applies to access through that alias. Use a resource
+rule to restrict the underlying path across adapters.
 
 ## Vault adapter
 

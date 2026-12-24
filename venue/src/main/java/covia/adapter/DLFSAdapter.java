@@ -60,6 +60,12 @@ import covia.venue.User;
  * <p>DLFS is an independent lattice region with its own CRDT merge semantics
  * (rsync-like, timestamp-wins) and can sync independently from venue state.</p>
  *
+ * <p>Covia authorises the request before acting on a drive. Check each
+ * canonical resource under the caller's authority. The owner's identity
+ * selects the mount and signer only. Keep the caller's context for any
+ * supplied content reference. Neither a drive nor its NIO paths enforce
+ * Covia grants. See venue/docs/DLFS_ADAPTER.md.</p>
+ *
  * <h3>Operations</h3>
  * <ul>
  *   <li>{@code dlfs:listDrives} — list drives for caller</li>
@@ -264,7 +270,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Opens an existing drive for the given DID, or returns null if it is
 	 * absent or deleted: the {@code DLFSDriveManager.getDrive} contract WebDAV
-	 * relies on. Public so WebDAV can access drives by identity string.
+	 * relies on. Trusted WebDAV access by identity.
+	 * The operator controls access in front of the public WebDAV mount.
 	 */
 	public DLFSLocal getDriveForIdentity(String didString, String driveName) {
 		DLFSDrive drive = liveDrive(RequestContext.of(Strings.create(didString)), driveName);
@@ -274,7 +281,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Creates a drive for the given DID: true if it is new, false if it
 	 * already exists. This is the {@code DLFSDriveManager.createDrive}
-	 * contract WebDAV relies on.
+	 * contract WebDAV relies on. As with {@link #getDriveForIdentity}, this
+	 * lookup uses the identity directly, outside the adapter's grant checks.
 	 */
 	public boolean createDriveForIdentity(String didString, String driveName) {
 		requireValidDriveName(driveName);
@@ -288,12 +296,12 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * and keys as they were: only {@code dlfs:createDrive}, WebDAV
 	 * {@code MKCOL} and a component that names its own drive
 	 * (Vault, a DLFS-backed file root, {@link #ensureDrive}) create one. Cheap — just a cursor view, no
-	 * caching. The view keeps the caller's signing key isolated while reading
+	 * caching. The view keeps the owner's signing key isolated while reading
 	 * the shared venue write clock for every mutation.
 	 *
-	 * <p>Public so other adapters (e.g. {@code FileAdapter} routing a
-	 * {@code dlfs}-backed root) can obtain the same drive view the DLFS
-	 * adapter operations themselves use.</p>
+	 * <p>Trusted storage access. The context selects the owner. No path
+	 * permissions are checked here. For caller-supplied references use
+	 * {@link #resolveAuthorisedPath(RequestContext, String, AString)}.</p>
 	 */
 	public DLFSLocal getDrive(RequestContext ctx, String driveName) {
 		return (DLFSLocal) requireDrive(ctx, driveName).fileSystem();
@@ -612,12 +620,9 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/**
 	 * Resolves a DID-scoped DLFS file reference to a drive {@link Path},
-	 * enforcing exactly the checks the corresponding op enforces for
-	 * {@code ability}: the caller's own grant scope for an own drive; the
-	 * cross-user proof gate ({@link CapabilityChecker#proofsCover} on
-	 * {@code <owner>/dlfs/<drive>/<path>}) for another user's drive. Returns
-	 * null when {@code ref} is not DLFS-shaped; throws (never degrades) on
-	 * denial.
+	 * checking the requested ability on the canonical resource under the
+	 * original request. Returns null for a reference outside DLFS. A denial
+	 * throws and must never fall through to another provider.
 	 */
 	AuthorisedPath resolveAuthorisedPath(RequestContext ctx, String ref, AString ability)
 			throws IOException {
@@ -674,10 +679,9 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	/**
-	 * Authorises {@code ability} on a DLFS file reference and returns the
-	 * context its drive opens under: the caller's for an own drive, checked
-	 * against the caller's grant scope; the owner's for another user's drive,
-	 * once the caller's proofs cover {@code <owner>/dlfs/<drive>/<path>}.
+	 * Checks the caller's authority over this entry. Use the returned context
+	 * only to open the drive. Directory creation and source reads each need
+	 * their own check under the original caller's context.
 	 */
 	private RequestContext authorise(RequestContext ctx, DlfsFileRef fr, AString ability) {
 		if (isCrossUser(ctx, fr)) {
@@ -808,9 +812,11 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * ({@code crud/read} for reads, {@code crud/write} for writes,
 	 * {@code crud/delete} for deletes) — a presented grant for another user's
 	 * drive, or its own scope where the drive is the authority's own. A mutation
-	 * is applied to the owner's drive under the owner's key (custodial; caller
-	 * identity is recorded on the job). Mirrors {@code CoviaAdapter.resolveDIDURL}
-	 * for {@code /w/}: Engine's authority seam is the single gate.
+	 * is signed under the owner's key. The job records the caller.
+	 *
+	 * <p>{@code authorityCovers} checks grants and rules. It treats unhosted
+	 * DIDs as remote and does not itself check account standing. See the
+	 * implementation limits in venue/docs/DLFS_ADAPTER.md.</p>
 	 */
 	private void authoriseCrossUser(RequestContext ctx, String subOp, DriveTarget target,
 			AMap<AString, ACell> input) {
@@ -865,8 +871,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 			// drive name for the handlers, then authorise.
 			input = input.assoc(FIELD_DRIVE, Strings.create(target.driveName()));
 			if (target.crossUser()) {
-				// Another user's drive: authorise via presented UCAN proofs against
-				// the owner-scoped resource, then open it under the owner's identity.
+				// Check the caller against the owner-scoped resource before switching
+				// to the owner's identity for storage access.
 				authoriseCrossUser(ctx, subOp, target, input);
 				driveCtx = RequestContext.of(target.ownerDID());
 			} else {

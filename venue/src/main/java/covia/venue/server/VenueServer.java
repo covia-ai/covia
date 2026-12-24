@@ -949,7 +949,8 @@ public class VenueServer {
 	private void mountDLFSWebDAV(RoutesConfig routes) {
 		if (!config.isWebDAVEnabled()) return;
 
-		// Wrap the adapter's lattice drives as a DLFSDriveManager for WebDAV.
+		// WebDAV opens trusted storage handles directly. The venue mounts no
+		// request grant checks here. Operators control access in front of /dlfs/.
 		// Unauthenticated requests use the venue's public DID (must match
 		// AuthMiddleware's ":public" suffix so WebDAV and REST share a drive).
 		String publicDID = engine.publicPrincipal().toString();

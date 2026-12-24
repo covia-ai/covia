@@ -346,8 +346,16 @@ file when you repackage the jar.
 ## User data
 
 Find a user with `engine.getVenueState().users().ensure(did)`, or with
-`user(did)`, which is null for a user who is unknown or deleted. These components check no authority: they act for whatever code calls them,
-so the application decides who reaches them.
+`user(did)`, which is null for a user who is unknown or deleted.
+These components give trusted application code direct access to the lattice.
+
+**Authorise caller-directed work first.** The context in `engine.transact`
+selects a registered user. The callback can change that user's workspace
+and open or create drives. Neither the transaction nor a drive opened with
+`engine.getDLFSDrives` checks the caller's grants on each path. For an
+operation requested by a user or agent, use the venue adapters or enforce
+the same [authority checks](DLFS_ADAPTER.md#authority-boundary) before
+accessing the data. Keep raw drive handles within trusted code.
 
 - **Workspace.** `user.workspace()` is the user's workspace (`w`). Its
   `read`, `write`, `append`, `update` and `delete` take a path (a Convex

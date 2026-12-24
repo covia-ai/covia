@@ -4407,6 +4407,8 @@ public class Engine {
 	/**
 	 * Connects an owner's DLFS drives to the hosted lattice, enabling incremental blob
 	 * persistence when this engine has a store-backed application host.
+	 * Trusted storage access. The key selects the owner and signs changes.
+	 * Callers must enforce any request's authority before accessing the data.
 	 *
 	 * <p>Handles opened separately on this application for the same owner and
 	 * drive retain one working identity for atomic NIO moves. A draft, snapshot
@@ -4428,6 +4430,10 @@ public class Engine {
 	 * transaction: everything the callback changes through its
 	 * {@link UserTransaction} commits together, or none of it does. The
 	 * transaction acts for the context's user, on their own workspace and drives.
+	 *
+	 * <p>This is a trusted embedding API. The context selects the user. The
+	 * callback has direct access to that user's data, with no per-path grant
+	 * checks. Authorise caller-directed work before entering the transaction.</p>
 	 *
 	 * <p>Before the transaction starts, a user with no DLFS key is given one,
 	 * since creating it writes the venue. The callback then runs once on the

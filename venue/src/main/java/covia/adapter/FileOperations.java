@@ -63,6 +63,11 @@ import covia.venue.RequestContext;
  * the resulting {@link Path}. This keeps host-root policy, DLFS DID ownership,
  * and the Vault drive binding at their proper adapter boundaries while making
  * the observable file semantics identical.</p>
+ *
+ * <p>Keep the caller's context for any input content lookup. The destination
+ * may be mounted with another user's signing key. For writes, preserve the
+ * adapter's create and replace permissions through to the provider's check
+ * at commit, even if the file changes during streaming.</p>
  */
 final class FileOperations {
 

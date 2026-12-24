@@ -38,10 +38,15 @@ import covia.venue.Engine;
 import covia.venue.RequestContext;
 
 /**
- * Filesystem adapter — exposes the venue host's local filesystem to operations.
+ * Filesystem operations on configured roots and canonical DLFS references.
  *
- * <p>Access is restricted to a set of named roots configured by the venue
- * operator. Each root maps a name to a host path, temp directory, or DLFS view;
+ * <p>The adapter is trusted venue code. Authorise each endpoint with the
+ * original request before giving its path to NIO or {@link FileOperations}.
+ * A resolved path carries no Covia grants. A copy reads its source and
+ * creates its destination. A move also deletes its source. Apply each root's
+ * write restrictions wherever that operation mutates it.</p>
+ *
+ * <p>Each configured root maps a name to a host path, temp directory, or DLFS view;
  * agents reference files by {@code root} + relative {@code path}. A temp
  * root's directory exists from its configuration until the root is removed or
  * the adapter closes; without configured roots there are none. A DLFS root may
@@ -74,8 +79,8 @@ import covia.venue.RequestContext;
  *   <li>{@code file:create} — create a new file from a content descriptor</li>
  *   <li>{@code file:write}  — write a file (text/value/bytes)</li>
  *   <li>{@code file:append} — append text to a file</li>
- *   <li>{@code file:move}   — rename or relocate within one root</li>
- *   <li>{@code file:copy}   — copy within one root</li>
+ *   <li>{@code file:move}   — rename or relocate between authorised paths</li>
+ *   <li>{@code file:copy}   — copy between authorised paths</li>
  *   <li>{@code file:delete} — delete a file or empty directory</li>
  *   <li>{@code file:mkdir}  — create a directory</li>
  *   <li>{@code file:stat}   — an entry's type, size, times and, in DLFS, metadata</li>
@@ -415,7 +420,10 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	/**
-	 * A resolved and authorised operation target.
+	 * A target checked for one ability on one request. Resolve again for a
+	 * different action or caller. Check read-only policy before mutation and
+	 * pass the original path through to the provider. The resource string is
+	 * for capability checks and results, and parsing it again can change names.
 	 *
 	 * @param mayCreate whether a write was authorised to create the target. One
 	 *        that was not was authorised at the target because it existed, so it
@@ -674,7 +682,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Resolves and authorises a path in a configured root exactly as file
 	 * operations do. Throws on an unknown root, a path that escapes the root
-	 * (lexically or via a symlink), or a denied capability.
+	 * (lexically or via a symlink), or a denied capability. A sibling adapter
+	 * must also check {@link #requireWritableRoot} for mutations and honour
+	 * {@code mayCreate} when opening the target.
 	 *
 	 * @param mustExist require the resolved path to exist (else {@link NoSuchFileException})
 	 */
