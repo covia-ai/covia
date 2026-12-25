@@ -1580,18 +1580,22 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
-  (default `peer.convex.live:18888`; `host:port`, `tcp://host:port` or
-  `tls://host:port`). It is the operator's choice, so it does not pass the
-  outbound guard: a local peer such as `localhost:18888` works.
+  (default `peer.convex.live:18888`). Choose `local` for the
+  [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or
+  `host:port`, `tcp://host:port` or `tls://host:port` for a network client.
+  The operator's endpoint bypasses the outbound guard, so a separate
+  peer such as `localhost:18888` works.
 - `convex.anyPeer` — whether the venue relays to a peer a call names (default
   `false`). Off, a call that names any other peer, in its input or in its
   operation's metadata, is refused. On, the venue relays, and the peer's host
-  passes the outbound guard (see `http.allowedHosts`).
+  passes the outbound guard (see `http.allowedHosts`). Only the operator
+  can select `local`. A caller may repeat that selection.
 - `convex.timeoutMillis` — how long `convex:query` and `convex:transact` wait
   for the peer's result, in milliseconds (default `20000`, the Convex client's
   own default). A call with no result by then completes with Convex's
   `TIMEOUT` error code; a transaction that timed out may still be applied.
   The Convex client limits the time spent connecting on its own.
+  In-process queries execute synchronously within the CVM juice limit.
 - `hitl.maxGrantLifetimeSecs` — optional positive lifetime ceiling for grants
   minted after HITL approval. It is absent by default, so the venue imposes no
   maximum and permits an explicit `exp: null`. With a finite ceiling, null and
@@ -3789,6 +3793,69 @@ and HTTP-Bearer schemes. UCAN authority is not relayed over A2A; use native Grid
 operations for Covia-to-Covia authority and identity. All outbound URLs pass
 the HTTP adapter's SSRF checks and operator allow/block lists.
 
+## Embedded Convex peer (`adapters.convex-peer`)
+
+Run a temporary, single-peer consensus network inside this venue for
+testing. The peer is off by default. This example also selects it for
+the venue's ordinary Convex client operations.
+
+```json
+{
+  "adapters": {
+    "convex-peer": { "testNetwork": true },
+    "convex": { "peer": "local" }
+  }
+}
+```
+
+The experimental build uses `world.convex:convex-peer:0.8.20-embedded-SNAPSHOT`
+for listener-free launch and explicit loopback binding. Stock 0.8.20
+always opens a listener and ignores the bind address.
+
+- `testNetwork: true` starts a fresh network with an in-memory store and
+  a new peer key. There is no upstream sync, outbound peering or faucet.
+  Its genesis is independent of Protonet. Never use this ledger to
+  validate a Protonet account or infer trust in a lattice P2P node.
+- Omit `port` to open no network socket. An explicit integer from 0 to
+  65535 opens plaintext Convex TCP on `127.0.0.1` only. Zero requests an
+  available port. Other processes on this machine can then use the
+  Convex protocol directly, outside venue access checks.
+- Optional `genesisKey` is the 64-digit hexadecimal **public** account key
+  for the funded genesis account (`#11`). Use a dedicated test key.
+  Keep its seed in the signer's secret store. With no setting, the new
+  peer key controls genesis and the client has no access to that key.
+
+Starting the peer leaves the client's configured target unchanged.
+With `convex.peer: "local"`, call `v/ops/convex/query` with
+`{"source":"(+ 20 22)"}` to check that the peer answers. Transactions
+through `v/ops/convex/transact` still require the caller's signer. A
+stopped or disabled local peer fails the call without trying another
+network. To test TCP against the same ledger, configure the client with
+`127.0.0.1:<port>` using the actual port reported by status.
+
+### Agent controls
+
+The skill `v/skills/convex-peer/manage` provides three tools. Grant
+`invoke` on the relevant operations and the listed abilities on
+`<venue DID>/convex-peer`. Loading the skill grants no authority.
+
+| Operation | Ability | Behaviour |
+|---|---|---|
+| `v/ops/convex-peer/status` | `convex-peer/read` | Takes `{}`. Reports `configured` and `running`. A peer also reports `networkId` (full genesis hash), `peerKey` (public key), `statePosition` (executed transitions), `finalityPoint`, `stateTime` (consensus timestamp in epoch milliseconds), `inboundConnections` and, when listening, `port`. Both identifiers are lowercase hex. |
+| `v/ops/convex-peer/start` | `convex-peer/manage` | Takes `{}`. Starts only the configured test network. Leaves a running peer unchanged. Returns `{"running":true}`. |
+| `v/ops/convex-peer/stop` | `convex-peer/manage` | Pass `{"discardNetwork":"<networkId>"}` to **permanently discard** the ledger. A mismatched ID leaves the peer running. Returns `{"running":false}` when stopped. |
+
+Read status before stopping. If the network ID changed, review the new
+network before deciding whether to discard it. Management alone does
+not grant status access. Neither operation can choose keys, ports or a
+remote source. Stop before changing peer settings. Reapplying identical
+settings leaves the current lifecycle state alone.
+
+Venue shutdown, adapter disable, removal and administrative restart also
+discard the temporary ledger. A subsequent launch creates a new network
+ID even if the same genesis account key is configured. Keep venue-wide
+adapter administration separate from a peer manager's grants.
+
 ## P2P network (`adapters.p2p`)
 
 ```json
@@ -3844,20 +3911,45 @@ to venue operations. Routing metadata is visible to relays. Private messages
 encrypt the body for the destination node. The [venue request relay](RELAY.md)
 is configured separately.
 
-The node dials nodes it learns about from its peers, as Convex P2P does.
-`p2p/peers` (read-only) lists them with whether each is connected and how it
-is reached; `p2p/connect` connects to one more for the life of the node, not
-across restarts. Connection state is the venue's own and is never published:
-what a node shares is only its signed records. The adapter is network
-infrastructure; social follows belong to the social layer, not here. Both are venue-owned: they need `p2p/read` or `p2p/manage`
-on `<venue DID>/p2p`. An embedding host subscribes to peer changes with
-`engine.findAdapter(P2PAdapter.class).subscribe(listener)`; `findAdapter`
-returns null while the adapter is disabled or failed. Disabling the
+Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
+venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+`v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
+peer to dial for the life of the node. An embedding host subscribes to
+peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
+`findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node
 that cannot launch, such as on a port in use, leaves the adapter failed with
 the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
+
+### P2P responsibilities
+
+Use the Covia adapter as the normal interface to Convex Lattice P2P for
+both headless venues and embedded applications.
+
+| Layer | Responsibilities |
+|---|---|
+| Convex Lattice P2P | Discover nodes, validate and replicate signed records, maintain routes and transport messages. General-purpose peer directories, relay selection and future NAT traversal such as hole punching belong here. |
+| Covia | Manage the node with the venue's key and settings. Enforce permissions and expose operations, snapshots and change events. Covia defines the meaning of venue and agent offers, admission and job execution. |
+| Embedding application, such as [Tau](https://github.com/covia-ai/tau) | Keep personal interests, saved peers and local labels private. Choose which peers and routes to display and how to present them. |
+
+For a capability useful to any lattice node, reuse the Convex component
+or request it upstream, then expose it through the adapter as needed.
+For example, Convex should interpret advertised relay IDs so each host
+can use the same result without parsing raw lattice records.
+
+An application can save a `did:key` privately without dialling the node,
+publishing the key or creating a social follow. Adding a peer to bootstrap
+settings causes the venue to dial it. Publishing a directory requires
+explicit opt-in and a separate choice about what to share.
+
+The venue keeps connection state local. `connected: true` reports an
+authenticated connection to the node key. `relay: true` is an
+offer to forward messages. `reach: "relay"` means a disconnected node
+listed a point of presence. The snapshot exposes neither the relay IDs
+nor the path a message took. Discovery alone verifies no venue alias or
+agent identity and grants no permission to invoke a service.
 
 ## Tailscale (`adapters.tailscale`)
 

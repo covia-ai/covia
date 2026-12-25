@@ -334,6 +334,11 @@ back, and `registerAdapter` throws.
   revokes the user, fails with `Engine.USER_DELETION_PENDING`, and leaves the
   adapter's data until an adapter of that name is active again.
 
+For [Lattice P2P](CONFIG.md#p2p-responsibilities), use the venue's peer
+snapshot and change events. Match peers to locally saved entries by
+`did:key`. A discovered node can remain visible after its connection
+closes, and a saved peer can be absent from the snapshot.
+
 **The venue jar sets the JVM's name resolver.** It registers
 `covia.adapter.GuardedResolver` as an `InetAddressResolverProvider`, the
 outbound guard's connect-time half. It answers every lookup as the JDK's own
