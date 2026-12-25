@@ -439,7 +439,7 @@ public class HTTPAdapter extends AAdapter {
 	private String credentialValue(CredentialSource source, RequestContext ctx, String destination) {
 		String ref = source.reference();
 		return source.bearer() ? OutboundCredentials.bearer(engine, ctx, ref, destination)
-			: OutboundCredentials.secret(engine, ctx, ref, "secretHeaders", destination);
+			: OutboundCredentials.header(engine, ctx, ref, "secretHeaders", destination);
 	}
 
 	/** Re-authorise retained headers; URL-secret grants constrain the whole chain. */

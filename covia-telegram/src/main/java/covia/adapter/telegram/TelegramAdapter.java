@@ -29,6 +29,7 @@ import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
+import covia.venue.Credentials;
 import covia.venue.RequestContext;
 
 /**
@@ -259,7 +260,7 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 	}
 
 	String resolveToken(BotRunner runner) {
-		return resolveCredential(runner.spec().tokenRef(), runner);
+		return Credentials.sendable(resolveCredential(runner.spec().tokenRef(), runner), runner.spec().tokenRef());
 	}
 
 	/** Test hooks retain the provider tests' restart simulation. */

@@ -4,7 +4,8 @@
   "operation": {
     "adapter": "user:import",
     "readOnly": false,
-    "secretFields": ["export", "seed"],
+    "secretFields": ["export"],
+    "secretRefs": ["seed"],
     "input": {
       "type": "object",
       "properties": {

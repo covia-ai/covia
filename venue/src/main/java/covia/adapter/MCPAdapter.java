@@ -278,12 +278,12 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 		AString token = RT.ensureString(RT.getIn(input, Fields.TOKEN));
 		AString secret = RT.ensureString(RT.getIn(input, Fields.BEARER_SECRET));
 		if (token != null && secret != null) throw new InvalidInputException(BEARER_BOTH);
-		if (secret == null) return (token == null) ? null : token.toString();
+		if (secret == null) return (token == null) ? null : Credentials.sendable(token.toString(), null);
 		String ref = secret.toString();
 		if (!Engine.isSecretRef(ref)) throw new InvalidInputException(BEARER_SECRET_INVALID);
 		String value = engine.resolveSecret(ref, ctx, serverUrl.toString());
 		if (value == null) throw new NotFoundException(BEARER_SECRET_NOT_FOUND.formatted(Credentials.shown(ref)), ref);
-		return value;
+		return Credentials.sendable(value, ref);
 	}
 
 	/**
@@ -304,10 +304,10 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	String resolveAuthRef(RequestContext ctx, AString auth, AString serverUrl) {
 		if (auth == null) return null;
 		String ref = auth.toString();
-		if (!Engine.isSecretRef(ref)) return ref; // literal token
+		if (!Engine.isSecretRef(ref)) return Credentials.sendable(ref, null); // literal token
 		String value = engine.resolveSecret(ref, ctx, serverUrl != null ? serverUrl.toString() : null);
 		if (value == null) throw new NotFoundException("MCP server auth secret not found: " + ref, ref);
-		return value;
+		return Credentials.sendable(value, ref);
 	}
 	
 	/**

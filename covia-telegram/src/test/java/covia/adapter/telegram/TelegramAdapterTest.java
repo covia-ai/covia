@@ -43,6 +43,7 @@ import covia.exception.InvalidInputException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.Credentials;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -1517,8 +1518,12 @@ public class TelegramAdapterTest {
 		ACell status = run(RequestContext.of(owner), "v/ops/telegram/bots", Maps.empty());
 		assertTrue(status.toString().contains("PENDING"), status.toString());
 
+		run(RequestContext.of(owner), "v/ops/secret/set", Maps.of("name", "TG_LATE_TOKEN", "value", "two\nlines"));
+		await(() -> adapter.runner("late").error().contains(Credentials.NOT_SENDABLE.formatted("'s/TG_LATE_TOKEN'")),
+			10_000, () -> adapter.runner("late").error());
+
 		// Provisioning the secret in the bot user's store brings it up on the next retry.
-		run(RequestContext.of(owner), "v/ops/secret/set", Maps.of("name", "TG_LATE_TOKEN", "value", token));
+		run(RequestContext.of(owner), "v/ops/secret/set", Maps.of("name", "TG_LATE_TOKEN", "value", token, "overwrite", true));
 		awaitState("late", BotRunner.State.RUNNING, 10_000);
 		assertEquals("late_bot", adapter.runner("late").username());
 		assertNull(adapter.runner("late").error());

@@ -31,8 +31,10 @@ import covia.utils.SettingPaths;
 import covia.api.Fields;
 import covia.adapter.agent.Skills;
 import covia.exception.ConfigurationException;
+import covia.exception.JobFailedException;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.venue.Credentials;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -136,6 +138,11 @@ class SonnyLabsAdapterTest {
 				String durable = job.getData().toString();
 				assertFalse(durable.contains("caller-token"), durable);
 				assertFalse(durable.contains("MY_SONNY_KEY"), durable);
+
+				storeSecret(engine, CALLER, "BROKEN", "two\nlines");
+				Job refused = invoke(engine, Maps.of("text", "test me", "apiKey", "s/BROKEN"));
+				assertThrows(JobFailedException.class, () -> refused.awaitResult(5_000));
+				assertEquals(Credentials.NOT_SENDABLE.formatted("'s/BROKEN'"), refused.getErrorMessage());
 			} finally {
 				engine.close();
 			}

@@ -4,6 +4,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import covia.exception.InvalidInputException;
+
 /**
  * How credentials are told apart by name and form: the names of headers and
  * settings that hold one, and references to stored credentials, which are no
@@ -27,6 +29,9 @@ public final class Credentials {
 		"(?:/|(?:did|u):[^/\\s]+/)?s/[A-Za-z0-9_.-]+|oauth/[A-Za-z0-9_-]+"
 		+ "|did:key:z[A-Za-z0-9]+|(?:did|u):[^/\\s]+/x/crypto/mnemonics/[A-Za-z0-9:]+");
 
+	/** Refuses a credential that can't be a header's value; takes what {@link #shown} says of it. */
+	public static final String NOT_SENDABLE = "The credential %s cannot be sent: it holds a line break or another character no HTTP header can. Store it again without it";
+
 	/** Stands in a message for what was given where a reference belongs. */
 	static final String NOT_SHOWN = "(not shown: it is not an s/<name> reference)";
 
@@ -40,6 +45,24 @@ public final class Credentials {
 	/** Whether {@code value} has the form of a reference to a stored credential, whether or not it names one. */
 	public static boolean isReference(String value) {
 		return REFERENCE.matcher(value).matches();
+	}
+
+	/** Whether an HTTP header can have this value: Latin-1 text without control characters but tabs. */
+	public static boolean isHeaderValue(String value) {
+		return value.chars().allMatch(c -> c == '\t' || (c >= ' ' && c != 0x7F && c <= 0xFF));
+	}
+
+	/**
+	 * {@code value}, about to be sent in a header. HTTP clients refuse one that no
+	 * header can have in words that repeat it, so it is refused here first.
+	 *
+	 * @param value the credential, or null for none
+	 * @param reference what it was read from, or null when it was given itself
+	 * @throws InvalidInputException naming the reference, never the value
+	 */
+	public static String sendable(String value, String reference) {
+		if (value != null && !isHeaderValue(value)) throw new InvalidInputException(NOT_SENDABLE.formatted(shown(reference)));
+		return value;
 	}
 
 	/** {@code reference} as a message may show it. Anything but a reference may be the secret itself, given by mistake. */

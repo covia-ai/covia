@@ -146,6 +146,8 @@ public class SecretFieldsTest {
 			"v/ops/a2a/raw/agent-card", Maps.of("url", url, "bearerSecret", "%s"),
 			"v/ops/a2a/import-agent", Maps.of(Fields.NAME, "made-up", "url", url, "auth", Maps.of("kind", "bearer", "secret", "%s")),
 			"v/ops/mcp/tools-list", Maps.of(Fields.SERVER, url, "bearerSecret", "%s"),
+			"v/ops/mcp/add-server", Maps.of(Fields.NAME, "made-up", Fields.SERVER, url, "auth", "%s"),
+			"v/ops/convex/sign", Maps.of(Fields.SEED, "%s", Fields.VALUE, "0x00"),
 			"v/ops/crypto/public-key", Maps.of(Fields.SEED, "%s"),
 			"v/ops/crypto/derive-key", Maps.of("mnemonic", "%s", "passphraseSecret", "%s", Fields.NAME, "made-up"),
 			"v/ops/crypto/jwt-verify", Maps.of("tokenSecret", "%s"));

@@ -35,6 +35,7 @@ import covia.exception.UnavailableException;
 import covia.grid.Principals;
 import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.migration.MigrationStep;
@@ -297,6 +298,11 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 	 * reference is its creator's, and never resolves as the venue.</p>
 	 */
 	public final String resolveCredential(String reference, MessagingBot<?> bot, String destination) {
+		String value = credential(reference, bot, destination);
+		return (destination == null) ? value : Credentials.sendable(value, reference);
+	}
+
+	private String credential(String reference, MessagingBot<?> bot, String destination) {
 		if (!isSecretReference(reference)) return reference;
 		String value = engine.resolveSecret(reference, bindingContext(bot), destination);
 		if (value != null || bot.managed() != Managed.CONFIG) return value;
