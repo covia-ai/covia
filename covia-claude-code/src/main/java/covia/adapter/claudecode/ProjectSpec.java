@@ -14,6 +14,7 @@ import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.lattice.CapabilityChecker;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 
 /**
@@ -82,6 +83,7 @@ public record ProjectSpec(
 	/**
 	 * Parses and validates one project entry.
 	 *
+	 * @param where       Where the entry is, for refusals, which never repeat what was given
 	 * @param name        Config/registry key
 	 * @param cell        Entry value: an object, or a plain string taken as {@code path}
 	 * @param strict      Reject unknown keys
@@ -89,8 +91,7 @@ public record ProjectSpec(
 	 * @param defaultUser {@code user} when the entry has none ({@code "venue"} for config)
 	 * @throws IllegalArgumentException with an actionable message on any defect
 	 */
-	static ProjectSpec parse(String name, ACell cell, boolean strict, Managed managed, String defaultUser) {
-		String where = (managed == Managed.CONFIG ? "adapters.claudecode.projects." : "project ") + name;
+	static ProjectSpec parse(String where, String name, ACell cell, boolean strict, Managed managed, String defaultUser) {
 		if (name == null || !name.matches("[A-Za-z0-9_-]+")) {
 			throw new IllegalArgumentException(where + ": project name must match [A-Za-z0-9_-]+");
 		}
@@ -102,13 +103,8 @@ public record ProjectSpec(
 			if (m == null) throw new IllegalArgumentException(where + " must be an object ({path, user?, description?, options?}) or a path string");
 		}
 		if (strict) {
-			for (long i = 0; i < m.count(); i++) {
-				ACell k = m.entryAt(i).getKey();
-				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
-					throw new IllegalArgumentException(where + ": unknown setting " + k
-						+ " (known: path, user, description, options)");
-				}
-			}
+			String unknown = SettingPaths.unknown(where, m, KNOWN_KEYS);
+			if (unknown != null) throw new IllegalArgumentException(unknown);
 		}
 		String pathStr = optString(m, K_PATH, where);
 		if (pathStr == null || pathStr.isBlank()) {
@@ -118,16 +114,16 @@ public record ProjectSpec(
 		try {
 			path = Path.of(pathStr).toAbsolutePath().normalize();
 		} catch (InvalidPathException e) {
-			throw new IllegalArgumentException(where + ".path is not a valid path: " + pathStr);
+			throw new IllegalArgumentException(where + ".path is not a valid path");
 		}
 		if (!Files.isDirectory(path)) {
-			throw new IllegalArgumentException(where + ".path is not an existing directory: " + path);
+			throw new IllegalArgumentException(where + ".path is not an existing directory");
 		}
 		String user = optString(m, K_USER, where);
 		if (user == null || user.isBlank()) user = defaultUser;
 		if (!PUBLIC_USER.equals(user) && !VENUE_USER.equals(user) && !CapabilityChecker.namesPrincipal(user)) {
 			throw new IllegalArgumentException(where + ".user must be a DID, u:<user> for a user of this venue, "
-				+ "\"public\" or \"venue\": " + user);
+				+ "\"public\" or \"venue\"");
 		}
 		String description = optString(m, K_DESCRIPTION, where);
 		RunOptions options = RunOptions.parse(m.get(K_OPTIONS), RunOptions.ALL_KEYS, where + ".options", strict);

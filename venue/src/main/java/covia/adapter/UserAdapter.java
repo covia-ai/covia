@@ -23,6 +23,7 @@ import covia.api.Fields;
 import covia.venue.Audit;
 import covia.exception.AuthException;
 import covia.exception.ConflictException;
+import covia.exception.CoviaException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnsupportedException;
@@ -185,6 +186,18 @@ public class UserAdapter extends AAdapter {
 			return engine.jobs().runOperation(operation, RT.getIn(input, Fields.INPUT), sudo, false);
 		} catch (Exception e) {
 			return CompletableFuture.failedFuture(e);
+		}
+	}
+
+	/** A sudo passes on its {@code input}, to an operation resolved as the user it runs as. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		if (!"sudo".equals(getSubOperation(meta))) return null;
+		try {
+			RequestContext sudo = engine.sudoContext(ctx, RT.ensureString(RT.getIn(expandedUsers(input), Fields.DID)));
+			return new PassedInput(Fields.INPUT, RT.ensureString(RT.getIn(input, Fields.OPERATION)), sudo, true);
+		} catch (CoviaException refused) {
+			return PassedInput.unknown(Fields.INPUT);
 		}
 	}
 

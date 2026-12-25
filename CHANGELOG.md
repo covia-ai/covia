@@ -8,8 +8,15 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ## [Unreleased]
 
+### Migration
+
+- The first start on a 0.12 store upgrades it (venue version 5), and 0.12 then refuses to open it. Back up the store and its keys, with the venue stopped, before upgrading: restoring that backup is the only way back.
+
 ### Added
 
+- Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
+- `mcp:tools-list` includes each tool's `annotations` (#772).
+- A call a remote MCP server refuses for its credential fails with `errorCode` `mcp:credential-refused` and `info` `{server, httpStatus}` (#771).
 - Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
@@ -59,6 +66,12 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
+- An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
+- `adapters.p2p.peers` naming one node twice is refused: P2P stays off on such a venue until the list is corrected.
+- A `remoteagent` call to an agent on the same venue follows its task by the task's updates, so it hears of them at once and no longer asks repeatedly (#847).
+- The job record of `venue:adapter-configure` shows `config` as hidden; the caller still gets it in the result.
+- A refused adapter setting is named by its path and the rule it breaks, without the value given; an entry the operator named, such as a bot, is named by its place among the others in alphabetical order (#887).
 - DLFS listings, trees, file reads, stats and content streams each read a consistent version during concurrent edits, including through file roots.
 - File moves and copies between aliases of one DLFS drive respect each root's configured subpath.
 - Moves between independently opened handles on one live DLFS drive are atomic.
@@ -98,6 +111,17 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.
+- More operations declare their secret fields, which their job records then show as `HIDDEN`: `seed` in `convex:sign` and `user:import`; the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `auth` in `mcp:add-server` and `mcp:add-tool`; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`; and the credentials of a new Discord, Slack, Telegram or WhatsApp bot. A caller that starts `crypto:jwt-sign` as a job and reads the job (`POST /api/v1/invoke`, or `grid:run` with another venue) gets `HIDDEN` in place of the token: use `POST /api/v1/run`, which returns the result directly.
+- Where an operation takes a reference to a secret (`bearerSecret`, `secretHeaders`, A2A `auth.secret`, the `seed` and `mnemonic` of `crypto` operations), its job record keeps a reference and shows anything else as `HIDDEN`, and an error quotes only a reference. An operation declares such fields in `secretRefs`.
+- Job records of `http:get`, `http:post` and `websocket:connect` show headers whose names suggest a credential, such as `Authorization` or `Set-Cookie`, as `HIDDEN`. A caller given the result directly (`POST /api/v1/run`, a tool call) still receives the real response; one that reads the job does not.
+- `http` operations refuse a header that cannot be sent, such as one with a line break in its value, as invalid input naming the header.
+- The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
+- Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
+- A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.
+- The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
+- The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
+- An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
 - A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
 - A Mistral model with reasoning on can be used: its reply is read, and its thinking goes back to it unchanged (#826).

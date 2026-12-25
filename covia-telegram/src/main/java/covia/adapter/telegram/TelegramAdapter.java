@@ -27,6 +27,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.RequestContext;
 
@@ -128,9 +129,8 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 
 	/** Refusals of the {@code adapters.telegram} settings. */
 	public static final String STATE_PATH_FIXED = "adapters.telegram.statePath is fixed at :adapters/telegram";
-	public static final String UNKNOWN_SETTING = "adapters.telegram: unknown setting %s (known: bots, apiUrl, enabled)";
 	public static final String API_URL_NOT_STRING = "adapters.telegram.apiUrl must be a non-empty string";
-	public static final String API_URL_NOT_HTTP = "adapters.telegram.apiUrl must be an http(s) URL: %s";
+	public static final String API_URL_NOT_HTTP = "adapters.telegram.apiUrl must be an http(s) URL";
 	public static final String BOTS_NOT_OBJECT = "adapters.telegram.bots must be an object of bot name -> settings";
 
 	@Override
@@ -176,12 +176,8 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 		if (config == null) config = Maps.empty();
 		if (config.containsKey(K_STATE_PATH)) throw new ConfigurationException(STATE_PATH_FIXED);
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				ACell k = config.entryAt(i).getKey();
-				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(k));
-				}
-			}
+			String unknown = SettingPaths.unknown(settingsPath(), config, KNOWN_KEYS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		String url = DEFAULT_API_URL;
 		ACell urlCell = config.get(K_API_URL);
@@ -189,7 +185,7 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 			if (!(urlCell instanceof AString s) || s.isEmpty()) throw new ConfigurationException(API_URL_NOT_STRING);
 			url = s.toString();
 			if (!url.startsWith("http://") && !url.startsWith("https://")) {
-				throw new ConfigurationException(API_URL_NOT_HTTP.formatted(url));
+				throw new ConfigurationException(API_URL_NOT_HTTP);
 			}
 		}
 		Map<String, BotSpec> parsed = new LinkedHashMap<>();
@@ -201,7 +197,7 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 				var e = bots.entryAt(i);
 				String name = String.valueOf(e.getKey());
 				try {
-					parsed.put(name, BotSpec.parse(name, e.getValue(), strict));
+					parsed.put(name, BotSpec.parse(botPath(bots.keySet(), name), name, e.getValue(), strict));
 				} catch (IllegalArgumentException refused) {
 					// The bot parser also reads a create call's input; here it read the settings
 					throw new ConfigurationException(refused.getMessage(), refused);
@@ -226,7 +222,7 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 
 	@Override
 	protected BotSpec parseBot(String name, ACell settings, boolean strict) {
-		return BotSpec.parse(name, settings, strict);
+		return BotSpec.parse("bot '" + name + "'", name, settings, strict);
 	}
 
 	@Override

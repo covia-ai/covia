@@ -2,6 +2,7 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -23,13 +24,18 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.node.LatticeGroupPolicy;
+import convex.node.LatticePropagator;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
+import covia.utils.SettingPaths;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.UnavailableException;
+import covia.exception.JobFailedException;
+import covia.grid.Job;
 import covia.test.IntegrationTest;
 import covia.utils.NearestNames;
 import covia.venue.Config;
@@ -153,22 +159,22 @@ public class P2PAdapterTest {
 		assertEquals("peer.example", on.peers().get(0).host());
 		assertEquals(18888, on.peers().get(0).port());
 
-		assertEquals(P2PAdapter.UNKNOWN_SETTING.formatted("listen", ""), assertThrows(ConfigurationException.class,
+		assertEquals("adapters.p2p: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "allowPrivateURL, enabled, join, peers, pollMs, port, relay, url"), assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("listen", true), true)).getMessage(), "strict mode rejects unknown settings");
-		assertEquals(P2PAdapter.UNKNOWN_SETTING.formatted("peer", NearestNames.DID_YOU_MEAN.formatted("peers")),
+		assertEquals("adapters.p2p: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", NearestNames.DID_YOU_MEAN.formatted("peers"), "allowPrivateURL, enabled, join, peers, pollMs, port, relay, url"),
 			assertThrows(ConfigurationException.class,
 				() -> P2PAdapter.parse(Maps.of("peer", Vectors.empty()), true)).getMessage(), "a near miss names the setting meant");
 		P2PAdapter.parse(Maps.of("listen", true), false);
 		assertEquals(P2PAdapter.NOT_BOOLEAN.formatted("join"), assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("join", "yes"), false)).getMessage());
-		assertEquals(P2PAdapter.BAD_PORT.formatted(70000), assertThrows(ConfigurationException.class,
+		assertEquals(P2PAdapter.BAD_PORT, assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("port", 70000), false)).getMessage());
 		assertEquals(P2PAdapter.URL_WITHOUT_PORT, assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("url", "tcp://peer.example:1"), false)).getMessage(),
 			"a URL advertises a listener, so it needs a port");
 		assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("port", 0, "url", "tcp://localhost:0"), false),
 			"loopback URLs need allowPrivateURL");
-		assertEquals(P2PAdapter.BAD_POLL.formatted(1), assertThrows(ConfigurationException.class,
+		assertEquals(P2PAdapter.BAD_POLL, assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("pollMs", 1), false)).getMessage());
 		// The peer parser also reads a connect call's input, so its refusal is rethrown here as configuration
 		ConfigurationException notDidKey = assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
@@ -176,6 +182,17 @@ public class P2PAdapterTest {
 		assertInstanceOf(IllegalArgumentException.class, notDidKey.getCause());
 		assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
 			Maps.of("did", UCAN.toDIDKey(AKeyPair.generate().getAccountKey()), "address", "peer.example"))), false));
+
+		// One node twice, at another address or the same, however many nodes lie between
+		AString twice = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		AString other = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		for (String again : new String[] {"peer.example:2", "peer.example:1"}) {
+			assertEquals(P2PAdapter.PEER_TWICE.formatted(0, 2), assertThrows(ConfigurationException.class,
+				() -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
+					Maps.of("did", twice, "address", "peer.example:1"),
+					Maps.of("did", other, "address", "peer.example:1"),
+					Maps.of("did", twice, "address", again))), false)).getMessage());
+		}
 	}
 
 	/**
@@ -387,6 +404,9 @@ public class P2PAdapterTest {
 			assertEquals(P2PAdapter.INBOUND, entry(a, didB).get(P2PAdapter.K_REACH));
 			assertEquals(0, RT.ensureVector(entry(a, didB).get(P2PAdapter.K_TRANSPORTS)).count(),
 				"B advertises no address");
+			// A takes only complete values from B until it has checked B's key, so an update B sent before
+			// that was refused, and B's next announcement can be 30 seconds away: have B announce now
+			propagator(b).announceRoot();
 			changed.await("the venues to learn each other's names",
 				() -> Strings.create("Venue A").equals(entry(venueB, didA).get(Fields.NAME))
 					&& Strings.create("Venue B").equals(entry(a, didB).get(Fields.NAME)));
@@ -402,6 +422,139 @@ public class P2PAdapterTest {
 		} finally {
 			if (b != null) b.close();
 			a.close();
+		}
+	}
+
+	/** What sends the venue's records to other nodes. */
+	private static LatticePropagator propagator(Engine engine) {
+		return engine.findAdapter(P2PAdapter.class).node().getNodeServer().getPropagators().get(0);
+	}
+
+	/** Where the venue's node means to reach {@code did}, or null if it doesn't. */
+	private static AVector<AString> dials(Engine engine, AString did) {
+		var peer = propagator(engine).getConnectionManager().getDesiredPeers().get(UCAN.fromDIDKey(did));
+		return (peer == null) ? null : peer.transports;
+	}
+
+	/** Takes the call and never says anything, as a server that is no node would. */
+	private static ServerSocket silent() throws Exception {
+		ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+		socket.setSoTimeout((int) WAIT_MS);
+		return socket;
+	}
+
+	private static AMap<AString, ACell> at(AString did, ServerSocket socket) {
+		return Maps.of("did", did, "address", "localhost:" + socket.getLocalPort());
+	}
+
+	/** A connect cancelled before the node answered leaves nothing behind that dials it. */
+	@Test
+	public void aCancelledConnectStopsDialling() throws Exception {
+		Engine engine = joined("Venue", false);
+		try (ServerSocket silent = silent()) {
+			AString did = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+			Job first = engine.jobs().invokeOperation(CONNECT, at(did, silent), engine.venueContext());
+			silent.accept().close();
+			assertNotNull(dials(engine, did));
+			// May be cancelled before it dials at all
+			Job second = engine.jobs().invokeOperation(CONNECT, at(did, silent), engine.venueContext());
+			first.cancel();
+			second.cancel();
+			// A cancel that overtakes the dial releases the peer just after it returns
+			long deadline = System.currentTimeMillis() + WAIT_MS;
+			while (dials(engine, did) != null && System.currentTimeMillis() < deadline) Thread.sleep(1);
+			assertNull(dials(engine, did), "nobody wants the node any more");
+		} finally {
+			engine.close();
+		}
+	}
+
+	/** Cancelling a connect to a bootstrap peer at another address leaves it dialled where the settings say. */
+	@Test
+	public void aCancelledConnectLeavesABootstrapPeer() throws Exception {
+		AString did = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		try (ServerSocket configured = silent(); ServerSocket other = silent()) {
+			Engine engine = joined("Venue", Maps.of("join", true, "peers", Vectors.of(at(did, configured))));
+			try {
+				configured.accept().close();
+				AVector<AString> before = dials(engine, did);
+				Job job = engine.jobs().invokeOperation(CONNECT, at(did, other), engine.venueContext());
+				other.accept().close();
+				assertNotEquals(before, dials(engine, did));
+				job.cancel();
+				assertEquals(before, dials(engine, did));
+			} finally {
+				engine.close();
+			}
+		}
+	}
+
+	/** A venue whose node proves its key to whoever dials it, then refuses to exchange anything. */
+	private static Engine refusing() {
+		Engine engine = joined("Refusing", true);
+		propagator(engine).setPolicy(LatticeGroupPolicy.CLOSED);
+		return engine;
+	}
+
+	/** The address {@code engine}'s node listens at, as input for a connect. */
+	private static AMap<AString, ACell> at(Engine engine) throws Exception {
+		return Maps.of("did", UCAN.toDIDKey(engine.getAccountKey()),
+			"address", RT.getIn(peers(engine), P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS, 0));
+	}
+
+	/** Connects to a node that refuses the exchange, and waits for that to fail. */
+	private static void failsToConnect(Engine engine, Engine refusing) throws Exception {
+		Job job = engine.jobs().invokeOperation(CONNECT, at(refusing), engine.venueContext());
+		assertThrows(JobFailedException.class, () -> job.awaitResult(WAIT_MS));
+		assertEquals(P2PAdapter.CONNECT_FAILED.formatted(UCAN.toDIDKey(refusing.getAccountKey())), job.getErrorMessage());
+	}
+
+	/** Waits for the venue's node to mean to reach {@code did} at {@code expected}; null for nowhere. */
+	private static void awaitDials(AVector<AString> expected, Engine engine, AString did) throws Exception {
+		AVector<AString> wanted = (expected == null) ? Vectors.empty() : expected;
+		long deadline = System.currentTimeMillis() + WAIT_MS;
+		AVector<AString> now;
+		// The job can end just before the peer is handed back
+		do {
+			now = dials(engine, did);
+			if (now == null) now = Vectors.empty();
+			if (now.equals(wanted)) return;
+			Thread.sleep(1);
+		} while (System.currentTimeMillis() < deadline);
+		assertEquals(wanted, now);
+	}
+
+	/** A connect that fails after the node proved its key leaves nothing behind that dials it. */
+	@Test
+	public void aFailedConnectStopsDialling() throws Exception {
+		Engine refusing = refusing();
+		Engine engine = joined("Venue", false);
+		try {
+			failsToConnect(engine, refusing);
+			awaitDials(null, engine, UCAN.toDIDKey(refusing.getAccountKey()));
+		} finally {
+			engine.close();
+			refusing.close();
+		}
+	}
+
+	/** A failed connect to a bootstrap peer at another address leaves it dialled where the settings say. */
+	@Test
+	public void aFailedConnectLeavesABootstrapPeer() throws Exception {
+		Engine refusing = refusing();
+		AString did = UCAN.toDIDKey(refusing.getAccountKey());
+		try (ServerSocket configured = silent()) {
+			Engine engine = joined("Venue", Maps.of("join", true, "peers", Vectors.of(at(did, configured))));
+			try {
+				configured.accept().close();
+				AVector<AString> before = dials(engine, did);
+				failsToConnect(engine, refusing);
+				awaitDials(before, engine, did);
+			} finally {
+				engine.close();
+			}
+		} finally {
+			refusing.close();
 		}
 	}
 }

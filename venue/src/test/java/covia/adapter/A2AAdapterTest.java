@@ -242,6 +242,34 @@ class A2AAdapterTest {
 		}
 	}
 
+	/** What is wrong with an address that gives no Agent Card is said in words, never the remote's own (#630). */
+	@Test
+	void agentCardFailures_sayWhatWentWrong() throws Exception {
+		HttpServer remote = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		remote.createContext("/", exchange -> {
+			boolean broken = exchange.getRequestURI().getPath().startsWith("/broken");
+			byte[] body = (broken ? "{\"name\": \"Broken\", not json" : "<!DOCTYPE HTML> not here").getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(broken ? 200 : 404, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+		});
+		remote.start();
+		String origin = "http://localhost:" + remote.getAddress().getPort();
+		try {
+			assertImportFails(origin, A2AAdapter.CARD_REFUSED.formatted(origin, 404));
+			assertImportFails(origin + "/broken", A2AAdapter.CARD_NOT_JSON.formatted(origin));
+		} finally {
+			remote.stop(0);
+		}
+		assertImportFails(origin, A2AAdapter.CARD_UNREACHABLE.formatted(origin));
+	}
+
+	private static void assertImportFails(String url, String reason) throws Exception {
+		Job job = TestServer.COVIA.invokeSync("v/ops/a2a/import-agent", Maps.of(Fields.NAME, "no-agent", Fields.URL, url));
+		assertEquals(Status.FAILED, job.getStatus());
+		assertEquals(reason, job.getErrorMessage());
+	}
+
 	@Test
 	void bearerSecret_resolvesFromCallingUsersSecretStore() {
 		AString caller = Strings.create("did:test:a2a:bearer:" + System.nanoTime());

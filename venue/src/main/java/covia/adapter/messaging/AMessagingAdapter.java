@@ -1,6 +1,7 @@
 package covia.adapter.messaging;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,12 +26,14 @@ import covia.adapter.AAdapter;
 import covia.adapter.messaging.MessagingBot.Managed;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConfigurationException;
 import covia.exception.ConflictException;
 import covia.exception.ForbiddenException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.grid.Principals;
+import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -92,6 +95,14 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 	public volatile long retryMillis = 30_000;
 
 	protected abstract S parseBot(String name, ACell settings, boolean strict);
+
+	/** Where this adapter's settings are, for a refusal of one. */
+	protected final String settingsPath() { return "adapters." + getName(); }
+
+	/** Where a configured bot's settings are, for a refusal of one: its name is the operator's, so it is given by its place. */
+	protected final String botPath(Collection<?> names, Object name) {
+		return SettingPaths.entry(settingsPath() + ".bots", names, name);
+	}
 
 	/** Every messaging adapter's state migrates alike: its steps are those of the shared bot registry, conversations and receipts. */
 	@Override
@@ -187,8 +198,8 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 		for (String name : stale) runners.remove(name).stop();
 		for (S spec : specs.values()) {
 			if (runners.containsKey(spec.name())) continue;
-			if (engine.getVenueState().users().isDeleted(spec.userDID(engine))) continue;
 			try {
+				if (engine.getVenueState().users().isDeleted(spec.userDID(engine))) continue;
 				AdapterState state = state(spec.userDID(engine));
 				R runner = newBot(spec, Managed.CONFIG);
 				state.write("config/" + spec.name() + "/user", spec.userDID(engine));
@@ -197,6 +208,8 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 			} catch (AuthException e) {
 				// Deletion may commit between admission and the owner-bound write.
 				if (!engine.getVenueState().users().isDeleted(spec.userDID(engine))) throw e;
+			} catch (ConfigurationException e) {
+				throw new ConfigurationException(botPath(specs.keySet(), spec.name()) + ": " + e.getMessage(), e);
 			}
 		}
 	}

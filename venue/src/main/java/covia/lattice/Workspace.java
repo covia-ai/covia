@@ -1,6 +1,7 @@
 package covia.lattice;
 
 import java.util.Arrays;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import convex.core.data.ACell;
@@ -77,6 +78,34 @@ public final class Workspace extends ALatticeComponent<ACell>
 	/** The entry at {@code path} in this area, its keys fixed now by the values the path meets. */
 	public Entry entry(Path path) {
 		return new Entry(this, path, ValuePath.keys(cursor().getOrDefault(null), path));
+	}
+
+	/**
+	 * An application's own component on the value at {@code path}, such as a map
+	 * or an {@code Index}, in this area live or in a transaction's draft. The
+	 * component's transactions conflict only with changes at its path.
+	 *
+	 * <p>Making it changes nothing and needs nothing at the path. While no value
+	 * is there the component reads as absent, a write is refused with
+	 * {@link convex.lattice.PathWriteException} and a transaction with
+	 * {@link convex.lattice.cursor.MissingValueException}. {@link #createPath} or
+	 * {@link #write} creates the value, which a component made earlier then sees;
+	 * one held after its value is deleted never brings it back.</p>
+	 *
+	 * <p>The path's keys are fixed now, as an {@link Entry}'s are, and a level
+	 * that does not exist yet is taken for a map. So a component for an item
+	 * inside a list, or inside an {@code Index} with Blob keys, is made once that
+	 * container exists.</p>
+	 *
+	 * @param <V> Type of the value the component holds, which is not checked
+	 * @param <C> Component type
+	 * @param path The value's path in this area
+	 * @param factory Makes the component on its cursor, such as {@code Notes::new}
+	 * @return The component the factory made
+	 */
+	public <V extends ACell, C extends ALatticeComponent<V>> C component(Path path,
+			Function<AForkableCursor<V>, C> factory) {
+		return factory.apply(cursor().path(ValuePath.keys(cursor().getOrDefault(null), path).keys()));
 	}
 
 	/** The value at {@code path} in this area, or null when absent, as its {@link Entry}'s cursor holds it. */

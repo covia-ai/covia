@@ -1386,10 +1386,9 @@ public class LangChainAdapter extends AAdapter {
 			response = answer(provider, modelName, () -> model.chat(chatMessages));
 		}
 
-		log.debug("LLM response: text='{}', toolCalls={}",
-			response.aiMessage().text(),
-			response.aiMessage().hasToolExecutionRequests()
-				? response.aiMessage().toolExecutionRequests() : "none");
+		if (log.isDebugEnabled()) {
+			log.debug("LLM response: {}, finish={}", loggable(response.aiMessage()), response.finishReason());
+		}
 
 		ProviderStop stop = ProviderStop.of(response);
 		ACell reply = toAssistantMessage(response, provider, modelName, stop);
@@ -1398,10 +1397,33 @@ public class LangChainAdapter extends AAdapter {
 		return reply;
 	}
 
-	/** A message as the log shows it: without what its provider gave to be handed back, such as its reasoning. */
-	private static Object loggable(ChatMessage message) {
-		if (!(message instanceof AiMessage ai)) return message;
-		return AiMessage.builder().text(ai.text()).toolExecutionRequests(ai.toolExecutionRequests()).build();
+	/**
+	 * A message as the log shows it: its role, how long its text is, and the
+	 * tools it names. Never what was said, the arguments of a call or a tool's
+	 * result, any of which may be personal or confidential (#863).
+	 */
+	static String loggable(ChatMessage message) {
+		return switch (message) {
+			case SystemMessage m -> "system, " + chars(m.text());
+			case UserMessage m -> {
+				long text = 0;
+				int other = 0;
+				for (Content part : m.contents()) {
+					if (part instanceof TextContent t) text += t.text().length();
+					else other++;
+				}
+				yield "user, " + text + " chars" + ((other == 0) ? "" : ", " + other + " other parts");
+			}
+			case AiMessage m -> "assistant, " + chars(m.text()) + ", tools="
+				+ (m.hasToolExecutionRequests()
+					? m.toolExecutionRequests().stream().map(ToolExecutionRequest::name).toList() : "none");
+			case ToolExecutionResultMessage m -> "result of tool " + m.toolName();
+			default -> String.valueOf(message.type());
+		};
+	}
+
+	private static String chars(String text) {
+		return ((text == null) ? 0 : text.length()) + " chars";
 	}
 
 	// ========== Response conversion ==========

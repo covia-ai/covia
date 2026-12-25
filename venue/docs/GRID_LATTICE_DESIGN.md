@@ -501,7 +501,10 @@ resolved against; otherwise it is refused and nothing is written. Only
 `createLevels` creates missing levels, and an absent workspace root counts as
 an empty map. The workspace's own operations, for its owner's code, take a
 path and act through the entry it resolves to; only `createPath` among them
-creates a level. A workspace inside a record (`n`, `c`, and a job's scratch
+creates a level. `Workspace.component(path, factory)` puts an application's own
+component on a path cursor at the same keys: its cursor stays the workspace's
+own, and the component's transactions cover its path alone
+([EMBEDDING.md](EMBEDDING.md)). A workspace inside a record (`n`, `c`, and a job's scratch
 in the venue's entry for the job) refuses a change while the record does not
 exist. `Entry.of` gives the entry to change
 where a path ends (a workspace's root for the workspace itself); anything else

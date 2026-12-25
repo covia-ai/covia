@@ -1,5 +1,7 @@
 package covia.adapter.whatsapp;
 
+import static covia.adapter.SettingRefusals.assertNothingTyped;
+import static covia.adapter.SettingRefusals.TYPED;
 import static org.junit.jupiter.api.Assertions.*;
 import static covia.adapter.whatsapp.TestSupport.*;
 
@@ -18,6 +20,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.*;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.core.data.ACell;
 import covia.adapter.messaging.*;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
@@ -47,6 +50,14 @@ class WhatsAppAdapterTest {
 		return Maps.of("object", "whatsapp_business_account", "entry", Vectors.of(Maps.of("id", "67890", "changes",
 			Vectors.of(Maps.of("field", "messages", "value", value)))));
 	}
+	@Test void aRefusalNeverRepeatsWhatWasTyped() {
+		assertNothingTyped(WhatsAppAdapter::new, Maps.of(TYPED, TYPED), Maps.of("apiUrl", "ftp://" + TYPED), Maps.of("bots", TYPED));
+		for (ACell bot : new ACell[] {Strings.create(TYPED), Maps.empty(), spec().assoc(Strings.create("user"), Strings.create(TYPED)), spec().assoc(Strings.create(TYPED), Strings.create(TYPED)), spec().assoc(Strings.create("token"), Strings.create(TYPED)), spec().assoc(Strings.create("allow"), Vectors.of(TYPED + " x")), spec().assoc(Strings.create("reply"), Maps.of(TYPED, 1)), spec().dissoc(Strings.create("operation")).assoc(Strings.create("agent"), Strings.create("w/" + TYPED)), spec().dissoc(Strings.create("operation")).assoc(Strings.create("relay"), Maps.of(TYPED, TYPED))}) {
+			assertNothingTyped(WhatsAppAdapter::new, Maps.of("bots", Maps.of(TYPED, bot)));
+		}
+		assertNothingTyped(WhatsAppAdapter::new, Maps.of("bots", Maps.of(TYPED + " x", spec())));
+	}
+
 	@Test void validatesConfigurationAndKeepsSecretsPrivate() throws Exception {
 		assertEquals(MessagingSettings.CREDENTIAL.formatted("token"), assertThrows(IllegalArgumentException.class,
 			() -> BotSpec.parse("main", spec().assoc(Strings.intern("token"), Strings.create(TOKEN)), false)).getMessage());
@@ -61,9 +72,9 @@ class WhatsAppAdapterTest {
 			String status = f.run("bots", Maps.empty()).toString();
 			assertFalse(status.contains(TOKEN)); assertFalse(status.contains("s/SIGNING"));
 			assertTrue(status.contains("/webhooks/whatsapp/c-main"));
-			assertEquals(MessagingSettings.UNKNOWN.formatted("statePath", ""),assertThrows(ConfigurationException.class,
+			assertEquals("adapters.whatsapp." + MessagingSettings.STATE_PATH_FIXED, assertThrows(ConfigurationException.class,
 				() -> f.engine.configureAdapter(NAME, Maps.of("statePath", "w/other"))).getMessage());
-			assertEquals(MessagingHttp.INVALID_URL, assertThrows(ConfigurationException.class,
+			assertEquals("adapters.whatsapp: " + MessagingHttp.INVALID_URL, assertThrows(ConfigurationException.class,
 				() -> f.engine.configureAdapter(NAME, Maps.of("apiUrl", "https://token@example.com"))).getMessage());
 			assertEquals(200, f.webhook(payload(message("still-live"))).status());
 			assertEquals("Bearer " + TOKEN, f.api.take().authorization());

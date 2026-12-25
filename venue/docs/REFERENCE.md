@@ -30,7 +30,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `json` | JSON value utilities | `merge`, `cond`, `assoc`, `select` |
 | `orchestrator` | Multi-step workflows | Custom orchestration |
 | `covia` | Lattice CRUD | `read`, `write`, `copy`, `delete`, `append`, `slice`, `list`, `inspect`, `aggregate` |
-| `asset` | Content-addressed assets | `store`, `get`, `content`, `getContent`, `list`, `pin` |
+| `asset` | Content-addressed assets | `store`, `get`, `content`, `list`, `pin` |
 | `agent` | Agent lifecycle, conversations, sessions and tasks | `create`, `fromSkills`, `fork`, `update`, `delete`, `suspend`, `resume`, `list`, `info`, `query`; `chat`, `request`, `message`, `trigger`; `sessions`, `history`, `updateSession`, `renameSession`, `compactSession`, `summarise`, `reloadContext`, `deleteSession`; `cancelTurn`, `cancelTask`, `parkTask`, `completeTask`, `failTask`; `context` and `step` for inspecting what a model would see; legacy `sessionRead` (use `history`) |
 | `llmagent` | LLM agent transitions | `chat` |
 | `goaltree` | Goal-tree agent planning | `chat` |

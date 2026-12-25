@@ -2253,6 +2253,11 @@ entity**; the server is just where it lives. Two management styles:
   best-effort per server; one that is down logs a warning and the last-known
   catalog persists.
 
+The venue keeps its connection to a server, one for each credential, for later
+calls. It closes one that has gone unused for five minutes, and all of a
+mirrored server's when it is removed or refreshed, once the calls running over
+them have finished; the next call connects again.
+
 `v/ops/mcp/refresh` follows the same split: `{name}` reconciles a mirror
 fully (vanished tools deleted); `{path}` refreshes curated tools in place —
 schemas/annotations update, name/description untouched, vanished tools
@@ -3629,7 +3634,7 @@ above is intentionally outside this administrative group:
 | `v/ops/venue/adapters` | Registry view: every registered adapter (active **and** disabled) with `enabled`, `status` (`running`, `failed` or `disabled`), a failed adapter's `reason`, `kernel`, owning `module`, effective `config` and `operations`, plus loaded `modules` |
 | `v/ops/venue/adapter/disable {name}` | Remove an adapter from live dispatch and `v/info/adapters/<name>`, and stop its workers: a messaging adapter's bots close their polls and connections. Durable catalog metadata remains; the instance is retained and in-flight jobs finish |
 | `v/ops/venue/adapter/enable {name}` | Restore it and start its workers again (offering its settings and installing it first if it never was, having refused them). Its jobs are already its own: enabling does not recover them again. If it refuses its settings or fails to start, it stays enabled but failed and the call fails with the reason |
-| `v/ops/venue/adapter/configure {name, config, merge?}` | Apply a new effective configuration (`adapters.<name>` shape). The adapter may refuse it with an error, and it is offered its previous configuration again; if it refuses that too, it is stopped and left failed |
+| `v/ops/venue/adapter/configure {name, config, merge?}` | Apply a new effective configuration (`adapters.<name>` shape). The adapter may refuse it with an error, and it is offered its previous configuration again; if it refuses that too, it is stopped and left failed. The caller gets the configuration now in force; the job's record shows `config` as hidden |
 | `v/ops/venue/adapter/restart {name}` | Stop an enabled adapter, running or failed, offer it its effective configuration again and start it. If it fails again, it stays failed and the call fails with the reason |
 | `v/ops/venue/module/load {module, sha256?}` | Load a module jar; its adapters and declarations overwrite existing names and paths, and each adapter takes its settings from `adapters.<name>` as they stand, so `adapter/configure` can set them before a reload. A setting an adapter refuses fails the load with a configuration error and leaves nothing of the module loaded |
 | `v/ops/venue/module/unload {name}` | Remove a module's live adapters and introspection, close resources and its classloader; catalog metadata remains |
@@ -3887,7 +3892,8 @@ no venue state is replicated.
   It opens no additional port. The bootstrap list does not restrict whose
   messages the node may forward.
 - `peers` — bootstrap nodes dialled at start, each `{did, address}` with a
-  `did:key` and `host:port`. Convex keeps redialling them.
+  `did:key` and `host:port`. Convex keeps redialling them. A list that names
+  one node twice is refused.
 - `port` — listen for inbound connections. Without it the node only dials
   out, which suits a venue behind NAT; peers then reach it over its own
   connection. `0` takes any free port. The listener binds every interface,
@@ -3912,7 +3918,8 @@ is configured separately.
 Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
 venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
-peer to dial for the life of the node. An embedding host subscribes to
+peer to dial for the life of the node, unless its job is cancelled before it
+connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
 peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
 `findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node

@@ -7,9 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.jupiter.api.Test;
 
 import convex.core.data.ACell;
+import convex.core.data.AHashMap;
 import convex.core.data.AString;
 import convex.core.data.Blob;
 import convex.core.data.Index;
@@ -19,8 +22,13 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.lattice.ALatticeComponent;
+import convex.lattice.IndexComponent;
+import convex.lattice.MapComponent;
+import convex.lattice.PathWriteException;
+import convex.lattice.TransactionalComponent;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
+import convex.lattice.cursor.MissingValueException;
 import convex.lattice.cursor.ReadOnlyCursorException;
 import covia.exception.AuthException;
 import covia.exception.InvalidInputException;
@@ -257,5 +265,135 @@ public class WorkspaceTest {
 			draft.write(path("a/b/c"), CVMLong.ONE);
 		});
 		assertEquals(CVMLong.ONE, area.read(path("a/b/c")));
+	}
+
+	/** An application's own component over a map. */
+	private static final class Notes extends MapComponent<AString, ACell>
+			implements TransactionalComponent<AHashMap<AString, ACell>, Notes> {
+		Notes(AForkableCursor<AHashMap<AString, ACell>> cursor) { super(cursor); }
+		@Override public Notes rebind(AForkableCursor<AHashMap<AString, ACell>> cursor) { return new Notes(cursor); }
+	}
+
+	/** An application's own component over an Index. */
+	private static final class Items extends IndexComponent<Blob, ACell>
+			implements TransactionalComponent<Index<Blob, ACell>, Items> {
+		Items(AForkableCursor<Index<Blob, ACell>> cursor) { super(cursor); }
+		@Override public Items rebind(AForkableCursor<Index<Blob, ACell>> cursor) { return new Items(cursor); }
+	}
+
+	private static final AString KEY = Strings.create("k");
+	private static final Blob ID = Blob.fromHex("0a0b");
+
+	@Test
+	public void testAComponentChangesTheValueAtItsPath() {
+		Workspace area = empty();
+		area.createPath(path("app/notes"));
+		area.write(path("app/items"), Index.none());
+
+		area.component(path("app/notes"), Notes::new).put(KEY, CVMLong.ONE);
+		assertEquals(CVMLong.ONE, area.read(path("app/notes/k")));
+
+		Items items = area.component(path("app/items"), Items::new);
+		items.put(ID, CVMLong.ONE);
+		items.execute(draft -> draft.put(Blob.fromHex("0c"), CVMLong.create(2)));
+		assertEquals(Index.of(ID, CVMLong.ONE, Blob.fromHex("0c"), CVMLong.create(2)), area.read(path("app/items")));
+
+		Workspace nested = area.component(path("app/notes"), Workspace::new);
+		nested.write(path("x"), CVMLong.create(3));
+		assertEquals(CVMLong.create(3), area.read(path("app/notes/x")));
+	}
+
+	@Test
+	public void testAComponentInADraftLandsWithItsTransaction() {
+		Workspace area = empty();
+		area.createPath(path("app/notes"));
+
+		assertThrows(IllegalStateException.class, () -> area.execute(draft -> {
+			draft.component(path("app/notes"), Notes::new).execute(notes -> notes.put(KEY, CVMLong.ONE));
+			throw new IllegalStateException("test");
+		}));
+		assertNull(area.read(path("app/notes/k")));
+
+		area.execute(draft -> {
+			draft.component(path("app/notes"), Notes::new).execute(notes -> notes.put(KEY, CVMLong.ONE));
+			draft.write(path("app/count"), CVMLong.ONE);
+			assertNull(area.read(path("app/notes/k")), "nothing lands before the commit");
+		});
+		assertEquals(Maps.of("notes", Maps.of(KEY, CVMLong.ONE), "count", CVMLong.ONE), area.read(path("app")));
+	}
+
+	@Test
+	public void testAComponentWithNothingAtItsPathReadsAsAbsentAndRefusesChanges() {
+		Workspace area = empty();
+		for (ACell root : new ACell[] {null, Maps.empty(), Maps.of("app", Maps.empty()), Maps.of("app", CVMLong.ONE)}) {
+			area.cursor().set(root);
+			Notes notes = area.component(path("app/notes"), Notes::new);
+			Items items = area.component(path("app/notes"), Items::new);
+
+			assertFalse(notes.exists());
+			assertNull(notes.get());
+			assertNull(notes.get(KEY));
+			assertEquals(0, notes.size());
+			assertNull(items.get());
+			assertNull(items.get(ID));
+
+			assertThrows(PathWriteException.class, () -> notes.put(KEY, CVMLong.ONE));
+			assertThrows(PathWriteException.class, () -> items.put(ID, CVMLong.ONE));
+			assertThrows(MissingValueException.class, () -> notes.execute(draft -> draft.put(KEY, CVMLong.ONE)));
+			assertSame(root, area.cursor().getOrDefault(null), "neither reads nor refused changes write anything");
+		}
+	}
+
+	@Test
+	public void testAComponentMadeEarlySeesItsValueComeAndGo() {
+		Workspace area = empty();
+		Notes notes = area.component(path("app/notes"), Notes::new);
+
+		area.createPath(path("app/notes"));
+		notes.put(KEY, CVMLong.ONE);
+		assertEquals(CVMLong.ONE, area.read(path("app/notes/k")));
+
+		area.delete(path("app/notes"));
+		assertFalse(notes.exists());
+		assertThrows(PathWriteException.class, () -> notes.put(KEY, CVMLong.ONE));
+		assertFalse(area.contains(path("app/notes")), "a held component never brings its value back");
+
+		area.createPath(path("app/notes"));
+		notes.execute(draft -> draft.put(KEY, CVMLong.create(2)));
+		assertEquals(CVMLong.create(2), area.read(path("app/notes/k")));
+	}
+
+	@Test
+	public void testAComponentsKeysAreFixedByTheValuesItsPathMeets() {
+		Workspace area = empty();
+		Notes early = area.component(path("items/0a0b"), Notes::new);
+		area.write(path("items"), Index.of(ID, Maps.empty()));
+		area.write(path("list"), Vectors.of(Maps.empty(), Maps.empty()));
+
+		area.component(path("items/0a0b"), Notes::new).put(KEY, CVMLong.ONE);
+		area.component(path("list/1"), Notes::new).put(KEY, CVMLong.ONE);
+		assertEquals(Index.of(ID, Maps.of(KEY, CVMLong.ONE)), area.read(path("items")));
+		assertEquals(Vectors.of(Maps.empty(), Maps.of(KEY, CVMLong.ONE)), area.read(path("list")));
+		assertFalse(early.exists(), "made before the Index, it looks for a map's key");
+	}
+
+	@Test
+	public void testAComponentsTransactionConflictsOnlyAtItsPath() {
+		assertEquals(1, runsWhen("app/other"));
+		assertEquals(2, runsWhen("app/notes/k"));
+	}
+
+	/** How often a component's transaction runs when a write at {@code other} lands during its first run. */
+	private static int runsWhen(String other) {
+		Workspace area = empty();
+		area.createPath(path("app/notes"));
+		AtomicInteger runs = new AtomicInteger();
+		area.component(path("app/notes"), Notes::new).execute(draft -> {
+			if (runs.incrementAndGet() == 1) area.write(path(other), CVMLong.create(2));
+			draft.put(KEY, CVMLong.ONE);
+		});
+		assertEquals(CVMLong.ONE, area.read(path("app/notes/k")));
+		assertTrue(area.contains(path(other)), "the other write is kept");
+		return runs.get();
 	}
 }

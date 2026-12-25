@@ -43,7 +43,9 @@ import covia.exception.AuthException;
 import covia.exception.CapabilityDeniedException;
 import covia.exception.InvalidInputException;
 import covia.exception.ResponseException;
+import covia.grid.client.HttpClients;
 import covia.utils.HTTPURLs;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -97,15 +99,13 @@ public class HTTPAdapter extends AAdapter {
 
 	private static final String USER_AGENT_HEADER = "User-Agent";
 	private static final String CONTENT_TYPE_HEADER = "Content-Type";
-	/** Header names that never cross an origin change, whoever set them. */
-	private static final Set<String> CREDENTIAL_HEADERS = Set.of("authorization", "proxy-authorization", "cookie");
 	private static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH");
 
 	// One HttpClient shared by every venue in the process: each client holds a
 	// selector thread for its lifetime, so one per adapter accumulates them.
 	// Redirects are followed by the adapter, never by the client, so every hop
 	// is guarded.
-	private static final HttpClient httpClient = HttpClient.newBuilder()
+	private static final HttpClient httpClient = HttpClients.newBuilder()
 		.connectTimeout(Duration.ofSeconds(10))
 		.followRedirects(HttpClient.Redirect.NEVER)
 		.build();
@@ -152,7 +152,7 @@ public class HTTPAdapter extends AAdapter {
 				CVMLong n = RT.ensureLong(max);
 				if (n == null || n.longValue() < 0 || n.longValue() > MAX_REDIRECTS_CEILING) {
 					throw new ConfigurationException("adapters.http.maxRedirects must be an integer from 0 to "
-						+ MAX_REDIRECTS_CEILING + ", got: " + max);
+						+ MAX_REDIRECTS_CEILING);
 				}
 				hops = (int) n.longValue();
 			}
@@ -175,7 +175,7 @@ public class HTTPAdapter extends AAdapter {
 			AString host = RT.ensureString(values.get(i));
 			if (host == null || !host.toString().matches("\\S+")) {
 				throw new ConfigurationException("adapters.http." + key
-					+ " entries must be host names, got: " + values.get(i));
+					+ "[" + i + "] must be a host name");
 			}
 			out.add(GuardedResolver.hostKey(host.toString()));
 		}
@@ -243,6 +243,9 @@ public class HTTPAdapter extends AAdapter {
 
 	/** Opening of the refusal for a host that resolves to a private or internal address. */
 	public static final String PRIVATE_ADDRESS = GuardedResolver.PRIVATE_ADDRESS;
+
+	/** A header the client refuses; takes its name. */
+	public static final String HEADER_NOT_SENDABLE = "Header %s cannot be sent: its name is reserved or malformed, or its value holds a line break or another character no header can";
 
 	/** Opening of the refusal for a host on a block list. */
 	public static final String BLOCKED_HOST = "Host is blocked: ";
@@ -390,7 +393,14 @@ public class HTTPAdapter extends AAdapter {
 				case "PATCH" -> b.method("PATCH", HttpRequest.BodyPublishers.ofString(body));
 				default -> throw new IllegalArgumentException("Unsupported HTTP method: " + method);
 			}
-			for (Map.Entry<String, String> h : headers.entrySet()) b.header(h.getKey(), h.getValue());
+			for (Map.Entry<String, String> h : headers.entrySet()) {
+				try {
+					b.header(h.getKey(), h.getValue());
+				} catch (IllegalArgumentException e) {
+					// Its message holds the value, which may be a credential, so it isn't passed on
+					throw new InvalidInputException(HEADER_NOT_SENDABLE.formatted(h.getKey()));
+				}
+			}
 			return b.build();
 		}
 
@@ -566,7 +576,8 @@ public class HTTPAdapter extends AAdapter {
 			// literal of the same name, then the bearer, then the venue's
 			// User-Agent when the caller set none (#422).
 			LinkedHashMap<String, String> outHeaders = new LinkedHashMap<>();
-			Set<String> credentials = new HashSet<>(CREDENTIAL_HEADERS);
+			// These never cross an origin change, whoever set them
+			Set<String> credentials = new HashSet<>(Credentials.HEADERS);
 			Map<String, CredentialSource> sources = new LinkedHashMap<>();
 			if (headers != null) {
 				for (MapEntry<AString, ACell> me : headers.entryVector()) {
@@ -720,7 +731,8 @@ public class HTTPAdapter extends AAdapter {
 	/**
 	 * A header or query value as text: a string as-is, a number or boolean
 	 * printed — so {@code count: 10} works as a caller would expect — and
-	 * anything structured refused with a message naming the field.
+	 * anything structured refused with a message naming the field, not its
+	 * value, which may be a credential.
 	 */
 	private static String scalar(ACell value, AString field, ACell key) {
 		if (value instanceof AString s) return s.toString();
@@ -728,7 +740,7 @@ public class HTTPAdapter extends AAdapter {
 			return value.toString();
 		}
 		throw new InvalidInputException(field + "." + key
-			+ " must be a string, number or boolean, got: " + value);
+			+ " must be a string, number or boolean");
 	}
 
 	@SuppressWarnings("unchecked")

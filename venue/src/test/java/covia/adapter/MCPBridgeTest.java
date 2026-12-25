@@ -225,6 +225,63 @@ public class MCPBridgeTest {
 			"removed server's ops must leave the catalog");
 	}
 
+	/** The pool lets go of a session nothing uses, and of a server's when the server is removed (#770). */
+	@Test
+	public void testPooledSessionsEnd() {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		MCPAdapter adapter = (MCPAdapter) engine.getAdapter("mcp");
+		// An endpoint url of this test's own, so that no other test's sessions count
+		String url = TestServer.BASE_URL + "/mcp?test=" + TestEngine.uniqueName("pooled");
+		for (String token : new String[] {null, "one", "two"}) {
+			McpClientSession session = adapter.getOrConnect(url, token);
+			assertSame(session, adapter.getOrConnect(url, token), "the same server and token share a session");
+		}
+		assertEquals(3, adapter.sessionCount(url));
+		adapter.evictIdleSessions(System.currentTimeMillis());
+		assertEquals(3, adapter.sessionCount(url), "a session just used is kept");
+
+		adapter.evictIdleSessions(System.currentTimeMillis() + MCPAdapter.SESSION_IDLE_MS);
+		assertEquals(0, adapter.sessionCount(url), "an unused one is not");
+
+		Job add = addServer("pooled", url, null, ctx);
+		add.awaitResult(15000);
+		assertEquals(1, adapter.sessionCount(url));
+		McpClientSession session = adapter.getOrConnect(url, null);
+		assertTrue(session.isConnected());
+		engine.jobs().invokeOperation("v/ops/mcp/remove-server", Maps.of(Fields.NAME, "pooled"), ctx).awaitResult(15000);
+		assertEquals(0, adapter.sessionCount(url));
+		assertFalse(session.isConnected(), "removing a server closes the connections to it");
+	}
+
+	/** A session the pool has let go of finishes the request running over it, and closes then. */
+	@Test
+	public void testARetiredSessionFinishesItsRequest() {
+		McpClientSession session = new McpClientSession(TestServer.BASE_URL, null);
+		int tools = session.request(McpClientSession.TOOLS_LIST, client -> {
+			session.retire();
+			assertFalse(session.idleSince(Long.MAX_VALUE), "a session in use is not idle");
+			return client.listTools().tools().size();
+		});
+		assertTrue(tools > 0);
+		assertFalse(session.isConnected());
+	}
+
+	/** tools-list shows what a server says of a tool, as a bridged operation does (#772). */
+	@Test
+	public void testToolsListCarriesAnnotations() {
+		Job job = engine.jobs().invokeOperation("v/ops/mcp/tools-list",
+			Maps.of(Fields.SERVER, TestServer.BASE_URL), RequestContext.of(ALICE_DID));
+		AVector<ACell> tools = RT.ensureVector(RT.getIn(job.awaitResult(15000), "tools"));
+		boolean said = false;
+		for (long i = 0; i < tools.count(); i++) {
+			said |= convex.core.data.prim.CVMBool.TRUE.equals(RT.getIn(tools.get(i), "annotations", "readOnlyHint"));
+		}
+		assertTrue(said, "the venue marks its read-only tools");
+
+		assertNull(MCPAdapter.mcpAnnotations(io.modelcontextprotocol.spec.McpSchema.Tool
+			.builder("quiet", Map.of("type", "object")).build()));
+	}
+
 	@Test
 	public void testRefreshIsIdempotent() {
 		RequestContext ctx = RequestContext.of(ALICE_DID);
@@ -430,6 +487,8 @@ public class MCPBridgeTest {
 			// the url's query may carry a credential.
 			assertEquals(McpClientSession.CREDENTIAL_REFUSED.formatted(origin, McpClientSession.TOOLS_LIST,
 				" (HTTP 401)"), job.getErrorMessage());
+			assertEquals(McpClientSession.CREDENTIAL_REFUSED_CODE, job.getErrorCode());
+			assertEquals(Maps.of(Fields.SERVER, origin, Fields.HTTP_STATUS, 401), job.getData().get(Fields.INFO));
 			assertEquals("/mcp", requestedPath.get(),
 				"a trailing slash on an explicit MCP endpoint must not append another /mcp");
 		} finally {

@@ -2,6 +2,7 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -690,6 +691,36 @@ public class AgentConcurrencyTest {
 		assertEquals(Agent.SLEEPING, agent.getStatus());
 		assertEquals(0, agent.getTasks().count(), "All tasks should be processed");
 		assertTrue(agent.getTimeline().count() >= 1, "At least one run loop should have executed");
+	}
+
+	/**
+	 * A request's record says which agent and session it asked however soon it
+	 * is answered: a loop already running may take the task, and finish the
+	 * job, the moment the task is queued.
+	 */
+	@Test
+	public void testARequestAnsweredAtOnceStillNamesItsSession() {
+		engine.jobs().invokeOperation("v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, "at-once",
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true)),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+		List<CompletableFuture<List<Job>>> callers = new ArrayList<>();
+		for (int c = 0; c < 4; c++) {
+			callers.add(CompletableFuture.supplyAsync(() -> {
+				List<Job> asked = new ArrayList<>();
+				for (int i = 0; i < 100; i++) {
+					Job job = engine.jobs().invokeOperation("v/ops/agent/request",
+						Maps.of(Fields.AGENT_ID, "at-once", Fields.INPUT, Maps.of("task", i)), RequestContext.of(ALICE_DID));
+					job.awaitResult(10000);
+					asked.add(job);
+				}
+				return asked;
+			}));
+		}
+		for (var caller : callers) for (Job job : caller.join()) {
+			assertNotNull(job.getData().get(Fields.SESSION_ID), () -> "no session in " + job.getData());
+			assertEquals(Strings.create("at-once"), job.getData().get(Fields.AGENT_ID));
+		}
 	}
 
 	// ========== Integration: resume auto-wake ==========

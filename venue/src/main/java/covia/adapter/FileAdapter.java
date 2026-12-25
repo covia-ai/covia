@@ -6,6 +6,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -33,6 +34,7 @@ import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.utils.MimeUtils;
+import covia.utils.SettingPaths;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -162,6 +164,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	public static final String ROOTS_NOT_A_MAP = "adapters.file.roots must be an object of root names to roots";
+	/** Logged for a root that cannot be used: where it is, then why. */
+	private static final String ROOT_SKIPPED = "FileAdapter: {} skipped: {}";
 
 	/**
 	 * Resolved roots, replaced whole on install and on each reconfiguration, so
@@ -229,7 +233,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	private void loadRoots() {
 		AMap<AString, ACell> rootsCfg = adapterRoots;
+		String path = "adapters.file.roots";
 		if (rootsCfg == null) {
+			path = "file.roots";
 			AMap<AString, ACell> fileCfg = engine.config().getFileConfig();
 			rootsCfg = (fileCfg != null) ? RT.ensureMap(fileCfg.get(Config.ROOTS)) : null;
 		}
@@ -239,7 +245,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (rootsCfg != null) {
 			for (var entry : rootsCfg.entrySet()) {
 				String name = entry.getKey().toString();
-				Root root = keepOrLoad(previous, name, entry.getValue());
+				String at = SettingPaths.entry(path, rootsCfg.keySet(), name);
+				Root root = keepOrLoad(previous, at, name, entry.getValue());
 				if (root != null) next.put(name, root);
 			}
 		}
@@ -274,14 +281,18 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	/** The previous root of this name if its configuration is unchanged, else a new one; null if it is skipped. */
-	private Root keepOrLoad(Map<String, Root> previous, String name, ACell spec) {
+	private Root keepOrLoad(Map<String, Root> previous, String at, String name, ACell spec) {
 		Root old = previous.get(name);
-		return (old != null && old.spec.equals(spec)) ? old : loadRoot(name, spec);
+		return (old != null && old.spec.equals(spec)) ? old : loadRoot(at, name, spec);
 	}
 
-	/** A root built from its configuration, or null when the configuration is unusable and the root skipped. */
+	/**
+	 * A root built from its configuration, or null when the configuration is
+	 * unusable and the root skipped. The log says where the root is and what is
+	 * wrong, never what was given.
+	 */
 	@SuppressWarnings("unchecked")
-	private Root loadRoot(String name, ACell raw) {
+	private Root loadRoot(String at, String name, ACell raw) {
 		try {
 			if (raw instanceof AString s) {
 				return addPathRoot(raw, name, s.toString(), false, null);
@@ -303,8 +314,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 				int variants = (isTemp ? 1 : 0) + (dlfsCell != null ? 1 : 0)
 					+ (rm.containsKey(FIELD_PATH) && !isTemp ? 1 : 0);
 				if (variants > 1) {
-					log.warn("FileAdapter: root '{}' specifies more than one of 'path'/'temp'/'dlfs' — skipped", name);
-					return null;
+					throw new ConfigurationException("only one of 'path', 'temp' and 'dlfs' may be set");
 				}
 				if (isTemp) {
 					AString prefixCell = RT.ensureString(rm.get(FIELD_PREFIX));
@@ -319,16 +329,19 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 				} else {
 					AString p = RT.ensureString(rm.get(FIELD_PATH));
 					if (p == null) {
-						log.warn("FileAdapter: root '{}' missing 'path', 'temp', or 'dlfs' — skipped", name);
-						return null;
+						throw new ConfigurationException("one of 'path', 'temp' and 'dlfs' must be set");
 					}
 					return addPathRoot(raw, name, p.toString(), readOnly, description);
 				}
-			} else {
-				log.warn("FileAdapter: root '{}' must be string or map — skipped", name);
 			}
-		} catch (IOException | ConfigurationException | IllegalArgumentException e) {
-			log.warn("FileAdapter: root '{}' failed: {}", name, e.getMessage());
+			throw new ConfigurationException("a root must be a string or an object");
+		} catch (ConfigurationException e) {
+			log.warn(ROOT_SKIPPED, at, e.getMessage());
+		} catch (InvalidPathException e) {
+			log.warn(ROOT_SKIPPED, at, "its path is not valid on this system");
+		} catch (IOException | IllegalArgumentException e) {
+			// Their messages repeat the path
+			log.warn(ROOT_SKIPPED, at, "its directory cannot be opened (" + e.getClass().getSimpleName() + ")");
 		}
 		return null;
 	}
@@ -340,14 +353,13 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		}
 		String portable = configured.replace('\\', '/');
 		if (portable.startsWith("/") || portable.matches("^[A-Za-z]:.*")) {
-			throw new ConfigurationException("'subpath' must be relative: " + configured);
+			throw new ConfigurationException("'subpath' must be relative");
 		}
 		java.util.ArrayList<String> segments = new java.util.ArrayList<>();
 		for (String segment : portable.split("/")) {
 			if (segment.isEmpty() || ".".equals(segment)) continue;
 			if ("..".equals(segment)) {
-				throw new ConfigurationException(
-					"'subpath' must not contain '..': " + configured);
+				throw new ConfigurationException("'subpath' must not contain '..'");
 			}
 			segments.add(segment);
 		}
@@ -360,9 +372,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	private Root addPathRoot(ACell spec, String name, String pathStr, boolean readOnly, AString description) throws IOException {
 		Path canonical = Path.of(pathStr).toAbsolutePath().normalize();
 		if (!Files.isDirectory(canonical)) {
-			log.warn("FileAdapter: root '{}' path '{}' is not an existing directory — skipped",
-				name, canonical);
-			return null;
+			throw new ConfigurationException("'path' is not an existing directory");
 		}
 		// Real path so symlink-rooted configs are normalised once.
 		Path real = canonical.toRealPath();

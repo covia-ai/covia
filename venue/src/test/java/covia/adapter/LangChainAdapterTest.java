@@ -3000,4 +3000,17 @@ public class LangChainAdapterTest {
 			proxy.stop(0);
 		}
 	}
+
+	/** The DEBUG log follows a call without holding what was said in it (#863). */
+	@Test
+	public void theLogShowsAMessagesShapeOnly() {
+		ToolExecutionRequest call = ToolExecutionRequest.builder().id("1").name("crm_lookup").arguments("{\"who\":\"PRIVATE\"}").build();
+		assertEquals("system, 7 chars", LangChainAdapter.loggable(SystemMessage.from("PRIVATE")));
+		assertEquals("user, 7 chars, 1 other parts", LangChainAdapter.loggable(
+			UserMessage.from(TextContent.from("PRIVATE"), ImageContent.from("https://example.com/PRIVATE"))));
+		assertEquals("assistant, 7 chars, tools=[crm_lookup]", LangChainAdapter.loggable(
+			AiMessage.builder().text("PRIVATE").thinking("PRIVATE").toolExecutionRequests(List.of(call)).build()));
+		assertEquals("assistant, 0 chars, tools=none", LangChainAdapter.loggable(AiMessage.builder().build()));
+		assertEquals("result of tool crm_lookup", LangChainAdapter.loggable(ToolExecutionResultMessage.from(call, "PRIVATE")));
+	}
 }

@@ -33,6 +33,7 @@ import covia.exception.JobFailedException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.storage.ContentProvider;
@@ -105,7 +106,6 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 	/** The private drive synthesised speech goes to when no destination is named. */
 	public static final String DRIVE = "speech";
 
-	public static final String UNKNOWN_SETTING = "adapters.speech: unknown setting %s (known: %s)";
 	public static final String INVALID_BASE_URL = "adapters.speech.baseUrl must be HTTPS (HTTP is allowed only on loopback), without credentials, query or fragment";
 	public static final String INVALID_SECRET_REF = "%s must be an s/NAME secret reference, never a raw key";
 	public static final String INVALID_KEY_NAME = "adapters.speech.keyName must be a secret name such as OPENAI_API_KEY";
@@ -152,7 +152,6 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 		K_FETCH_NATIVES, K_CACHE_DIR, K_PREFETCH, K_THREADS);
 	public static final String INVALID_ENGINE = "adapters.speech.engine must be openai or local";
 	public static final String INVALID_SPEAK_ENGINE = "adapters.speech.speakEngine must be openai or local";
-	public static final String UNKNOWN_LOCAL_SETTING = "adapters.speech.local: unknown setting %s (known: %s)";
 	public static final String UNKNOWN_MODEL = "adapters.speech.local.transcribeModel must be one of %s";
 	public static final String UNKNOWN_VOICE_MODEL = "adapters.speech.local.speakModel must be one of %s";
 	public static final String INVALID_LOCAL_VOICE = "adapters.speech.local.voice must be a voice number, such as 0";
@@ -161,7 +160,7 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 	static final String DEFAULT_LOCAL_VOICE = "0";
 	public static final String INVALID_THREADS = "adapters.speech.local.threads must be an integer from 1 to 16";
 	public static final String INVALID_FLAG = "adapters.speech.local.%s must be true or false";
-	public static final String INVALID_NATIVE_PATH = "adapters.speech.local.nativePath is not a valid path: %s";
+	public static final String INVALID_NATIVE_PATH = "adapters.speech.local.nativePath is not a valid path";
 
 	/** Messaging attachment kinds that are speech. */
 	private static final Set<String> AUDIO_KINDS = Set.of("audio", "voice");
@@ -212,11 +211,8 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 	@Override public void configure(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (var entry : config.entrySet()) {
-				if (!CONFIG_KEYS.contains(entry.getKey())) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(entry.getKey(), CONFIG_KEYS));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.speech", config, CONFIG_KEYS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		Settings previous = settings;
 		settings = settings(config);
@@ -281,9 +277,8 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 		ACell localCell = config.get(K_LOCAL);
 		AMap<AString, ACell> local = localCell instanceof AMap<?, ?> m ? RT.castMap(m) : Maps.empty();
 		if (localCell != null && !(localCell instanceof AMap<?, ?>)) throw new ConfigurationException(INVALID_STRING.formatted("adapters.speech.local"));
-		for (var entry : local.entrySet()) {
-			if (!LOCAL_KEYS.contains(entry.getKey())) throw new ConfigurationException(UNKNOWN_LOCAL_SETTING.formatted(entry.getKey(), LOCAL_KEYS));
-		}
+		String unknown = SettingPaths.unknown("adapters.speech.local", local, LOCAL_KEYS);
+		if (unknown != null) throw new ConfigurationException(unknown);
 		LocalSpeechEngine engine = local(local, localTranscribes, localSpeaks);
 		String voice = setting(local, K_VOICE, DEFAULT_LOCAL_VOICE);
 		if (!voice.matches("[0-9]{1,4}")) throw new ConfigurationException(INVALID_LOCAL_VOICE);
@@ -308,7 +303,7 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 				throw new ConfigurationException(INVALID_BASE_URL);
 			}
 		} catch (IllegalArgumentException e) {
-			throw new ConfigurationException(INVALID_BASE_URL, e);
+			throw new ConfigurationException(INVALID_BASE_URL);
 		}
 		baseUrl = baseUrl.replaceAll("/+$", "");
 		String apiKeyRef = setting(config, K_API_KEY, null);
@@ -350,7 +345,7 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 		try {
 			nativeDir = nativePath == null ? null : java.nio.file.Path.of(nativePath);
 		} catch (java.nio.file.InvalidPathException e) {
-			throw new ConfigurationException(INVALID_NATIVE_PATH.formatted(nativePath), e);
+			throw new ConfigurationException(INVALID_NATIVE_PATH);
 		}
 		return new LocalSpeechEngine(model, voice, nativeDir,
 			flag(local, K_FETCH_NATIVES), () -> cacheDirectory(cacheDir), (int) threads, natives, LocalSpeechEngine.Sherpa::new,

@@ -66,6 +66,15 @@ the current data separately: restoring the backup loses changes since it was
 taken. Prefer fixing forward when possible. See
 [agent context migration](../venue/docs/AGENT_CONTEXT.md#13-append-only-history-and-active-context-597).
 
+### Store upgrades
+
+A new version may upgrade the store on its first start, and an older version then
+refuses to open it: 0.13 does this to a store from 0.12. Before upgrading, stop
+the venue and back up its data directory with its identity and encryption keys.
+To roll back, stop the venue, restore that backup and start the old version;
+what was written since the upgrade is lost. See
+[Venue Migration](../venue/docs/MIGRATE.md).
+
 ### Host prerequisites
 
 Have a VM instance with a supported Linux distribution, such as Ubuntu 24.04 LTS, from any

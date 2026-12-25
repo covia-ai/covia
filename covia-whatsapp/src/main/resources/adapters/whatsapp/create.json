@@ -1,6 +1,7 @@
 {
   "operation": {
     "adapter": "whatsapp:create",
+    "secretFields": ["token", "appSecret", "verifyToken"],
     "output": {
       "type": "object"
     },

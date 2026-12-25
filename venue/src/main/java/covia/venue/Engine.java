@@ -3910,8 +3910,9 @@ public class Engine {
 		return Strings.create(base + ":" + principal);
 	}
 
-	/** Refusal of a principal the venue's configuration names that is no principal here; the setting and the reason follow. */
-	public static final String CONFIGURED_PRINCIPAL = "%s names no principal of this venue: %s";
+	/** Refusal of a short form the venue's configuration gives that names no principal here; the setting comes first. */
+	public static final String CONFIGURED_PRINCIPAL = "%s names no principal of this venue: give a full DID, "
+		+ "or on a venue with a public hostname u:<user> or u:<user>:g:<agentId>";
 
 	/**
 	 * A principal the venue's configuration names at {@code setting}, with a
@@ -3925,7 +3926,7 @@ public class Engine {
 		try {
 			return expandPrincipal(principal);
 		} catch (InvalidInputException e) {
-			throw new ConfigurationException(CONFIGURED_PRINCIPAL.formatted(setting, e.getMessage()), e);
+			throw new ConfigurationException(CONFIGURED_PRINCIPAL.formatted(setting));
 		}
 	}
 

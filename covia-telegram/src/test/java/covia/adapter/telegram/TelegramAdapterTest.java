@@ -142,7 +142,7 @@ public class TelegramAdapterTest {
 	@Test
 	public void aBotThatIsNotRunningSaysWhetherItIsStillStarting() {
 		// A runner not yet started is STARTING: callers may simply retry shortly.
-		BotRunner idle = new BotRunner(adapter, BotSpec.parse("idle", botConfig(echoToken,
+		BotRunner idle = new BotRunner(adapter, BotSpec.parse("at", "idle", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
 			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		assertThrows(covia.exception.StillStartingException.class, () -> idle.call("getMe", java.util.Map.of()));
@@ -162,7 +162,7 @@ public class TelegramAdapterTest {
 		// One batch: the stranger's message, whose refusal notice the fake holds, then an allowed user's.
 		telegram.push(echoToken, strangerChat, "private", STRANGER_ID, "mallory", "let me in");
 		telegram.push(echoToken, allowedChat, "private", ALLOWED_ID, "alice", "next in the batch");
-		BotRunner midUpdate = new BotRunner(adapter, BotSpec.parse("mid-update", botConfig(echoToken,
+		BotRunner midUpdate = new BotRunner(adapter, BotSpec.parse("at", "mid-update", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
 			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		try {
@@ -184,7 +184,7 @@ public class TelegramAdapterTest {
 	public void stoppingABotWhileItConnectsCancelsTheConnection() throws Exception {
 		var arrived = new java.util.concurrent.CountDownLatch(1);
 		var release = telegram.holdGetMe(echoToken, arrived);
-		BotRunner connecting = new BotRunner(adapter, BotSpec.parse("connecting", botConfig(echoToken,
+		BotRunner connecting = new BotRunner(adapter, BotSpec.parse("at", "connecting", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
 			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		try {

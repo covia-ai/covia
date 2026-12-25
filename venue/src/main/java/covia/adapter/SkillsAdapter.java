@@ -113,7 +113,7 @@ public class SkillsAdapter extends AAdapter {
 		for (long i = 0; i < refs.count(); i++) {
 			if (RT.ensureString(refs.get(i)) == null) {
 				throw new ConfigurationException("adapters.skills." + key
-					+ " entries must be ref strings, got: " + refs.get(i));
+					+ "[" + i + "] must be a ref string");
 			}
 		}
 	}

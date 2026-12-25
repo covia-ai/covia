@@ -4,6 +4,7 @@
 	"dateCreated": "2025-01-27T00:00:00Z",
 	"operation": {
 		"adapter": "mcp:tools:list",
+		"secretRefs": ["bearerSecret"],
 		"secretFields": ["token"],
 		"readOnly": true,
 		"info":{
@@ -51,6 +52,10 @@
 							"inputSchema": {
 								"type": "object",
 								"description": "Tool input schema"
+							},
+							"annotations": {
+								"type": "object",
+								"description": "What the server says of the tool: title, readOnlyHint, destructiveHint, idempotentHint, openWorldHint. Absent when it says nothing. The server's own claims, for display: they grant nothing"
 							}
 						}
 					}

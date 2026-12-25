@@ -1,6 +1,7 @@
 {
   "operation": {
     "adapter": "slack:create",
+    "secretFields": ["token", "signingSecret", "appToken"],
     "output": {
       "type": "object"
     },

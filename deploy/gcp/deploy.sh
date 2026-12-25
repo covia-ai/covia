@@ -39,6 +39,21 @@ for v in "$@"; do
   venue_info "$v" > /dev/null || { echo "::error::unknown venue '$v'"; exit 1; }
 done
 
+# Remove the Covia images no container uses, before the pull so that a full
+# disk can't stop the deploy that would clear it. Docker refuses, without
+# --force, to remove an image a container uses, so the one running now stays
+# until the next deploy, to go back to. (`docker image prune -f` removes none of
+# them where Docker uses the containerd image store.) Nothing else is removed:
+# no other image, no container, no volume, no venue's store or its backups.
+# What it can't remove never stops the deploy.
+for image in $(docker image ls -aq --no-trunc ghcr.io/covia-ai/covia | sort -u); do
+  if docker image rm "$image" > /dev/null 2>&1; then
+    echo "removed unused image $image"
+  else
+    echo "kept image $image"
+  fi
+done
+
 # Pull the selected image (public on GHCR: no login needed). Pull with an
 # empty client config so a stale registry login on the host can't turn an
 # anonymous pull into a denied one. Stop here if the pull fails, or the old
@@ -223,5 +238,4 @@ PY
   fi
 done
 
-docker image prune -f > /dev/null
 echo "deployed $DEPLOY_IMAGE: $*"

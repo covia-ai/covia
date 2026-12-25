@@ -47,22 +47,22 @@
 		<convex.version>0.8.21-SNAPSHOT</convex.version>
 		<!-- The Convex commit that provides a SNAPSHOT convex.version, built by
 		     .github/scripts/install-convex.sh. Unused with a released version. -->
-		<convex.commit>61c655e18326e73d46357f5698e4613d0e7a63d1</convex.commit>
+		<convex.commit>eeb62e9e0338b9e47cc757345f58585c41dae12e</convex.commit>
 		<maven.compiler.target>21</maven.compiler.target>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		
-		<logback.version>1.6.7</logback.version>
+		<logback.version>1.6.10</logback.version>
 		<slf4j.version>2.0.20</slf4j.version>
 		<javalin.version>7.3.0</javalin.version>
-		<langchain.version>1.23.0</langchain.version>
+		<langchain.version>1.25.0</langchain.version>
 		<mcp.version>2.2.1</mcp.version>
-		<a2a.version>1.5.1.Final</a2a.version>
+		<a2a.version>1.6.0.Final</a2a.version>
 		<jackson.version>2.23.1</jackson.version>
 		<!-- Jackson 3, which the MCP SDK uses. Keep to the SDK's 3.x line. -->
 		<jackson3.version>3.1.10</jackson3.version>
 		<!-- CommonMark: the workbench's Markdown renderer and the Telegram
 		     module's Markdown to Telegram HTML conversion. -->
-		<commonmark.version>0.32.0</commonmark.version>
+		<commonmark.version>0.33.0</commonmark.version>
 		<!-- The official Kubernetes Java client (kubernetes-client/java), for
 		     the covia-kubernetes module. -->
 		<kubernetes.client.version>28.0.0</kubernetes.client.version>

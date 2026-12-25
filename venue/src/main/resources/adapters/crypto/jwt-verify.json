@@ -3,6 +3,7 @@
   "description": "Verify an EdDSA JWT using an explicit trusted accountKey, optional expected issuer/audience, and exp/nbf when present. Returns valid:false and a reason on signature, algorithm or claim rejection, without releasing claims. Malformed input fails. This is JWT validation, not venue authentication or UCAN authorization.",
   "operation": {
     "adapter": "crypto:jwt-verify",
+    "secretRefs": ["tokenSecret"],
     "readOnly": true,
     "activityLabel": "Verify JWT",
     "input": {
