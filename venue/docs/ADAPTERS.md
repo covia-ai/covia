@@ -1430,8 +1430,8 @@ it.
 
 `operation.secretFields` names the inputs and outputs that are secret values, for
 job-record redaction. A field named for the secret itself, such as `seed` or
-`token`, is declared even when only a reference to a stored secret is accepted
-there, here or in `secretRefs`.
+`token`, is declared too, but in `secretRefs` when a reference to a stored secret
+is what it takes.
 
 `operation.secretRefs` names the inputs and outputs that take a reference to a
 secret. The record keeps a reference there, so that it says which secret was

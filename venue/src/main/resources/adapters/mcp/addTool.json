@@ -4,7 +4,7 @@
 	"dateCreated": "2026-07-16T00:00:00Z",
 	"operation": {
 		"adapter": "mcp:tool:add",
-		"secretFields": ["auth"],
+		"secretRefs": ["auth"],
 		"readOnly": false,
 		"input": {
 			"type": "object",
