@@ -61,6 +61,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- `adapters.p2p.peers` naming one node twice is refused: P2P stays off on such a venue until the list is corrected.
 - DLFS listings, trees, file reads, stats and content streams each read a consistent version during concurrent edits, including through file roots.
 - File moves and copies between aliases of one DLFS drive respect each root's configured subpath.
 - Moves between independently opened handles on one live DLFS drive are atomic.

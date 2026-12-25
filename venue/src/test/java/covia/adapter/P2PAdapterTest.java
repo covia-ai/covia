@@ -178,6 +178,17 @@ public class P2PAdapterTest {
 		assertInstanceOf(IllegalArgumentException.class, notDidKey.getCause());
 		assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
 			Maps.of("did", UCAN.toDIDKey(AKeyPair.generate().getAccountKey()), "address", "peer.example"))), false));
+
+		// One node twice, at another address or the same, however many nodes lie between
+		AString twice = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		AString other = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		for (String again : new String[] {"peer.example:2", "peer.example:1"}) {
+			assertEquals(P2PAdapter.PEER_TWICE.formatted(0, 2, twice), assertThrows(ConfigurationException.class,
+				() -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
+					Maps.of("did", twice, "address", "peer.example:1"),
+					Maps.of("did", other, "address", "peer.example:1"),
+					Maps.of("did", twice, "address", again))), false)).getMessage());
+		}
 	}
 
 	/**

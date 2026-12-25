@@ -3892,7 +3892,8 @@ no venue state is replicated.
   It opens no additional port. The bootstrap list does not restrict whose
   messages the node may forward.
 - `peers` — bootstrap nodes dialled at start, each `{did, address}` with a
-  `did:key` and `host:port`. Convex keeps redialling them.
+  `did:key` and `host:port`. Convex keeps redialling them. A list that names
+  one node twice is refused.
 - `port` — listen for inbound connections. Without it the node only dials
   out, which suits a venue behind NAT; peers then reach it over its own
   connection. `0` takes any free port. The listener binds every interface,
