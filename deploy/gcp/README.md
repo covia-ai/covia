@@ -42,7 +42,7 @@ On each host:
 
 - **Containers:** `covia-<venue>` (`covia-venue-1`, `covia-venue-2`,
   `covia-venue-test`), one JVM per venue: `-Xmx1g` for venue-1 and venue-2,
-  `-Xmx768m` for venue-test. Ports are published on `127.0.0.1` only, so the
+  `-Xmx768m` for venue-test. HTTP ports are published on `127.0.0.1` only, so the
   plain-HTTP ports are reachable just through Caddy. `--restart unless-stopped`
   with a Docker health check; json-file log rotated at 5 x 50 MB.
 - **Venue directory:** `/srv/covia/<venue>/` (owned by uid 1001, mode 0750),
@@ -129,6 +129,37 @@ An account outside the project's Google Cloud organization also needs
 `roles/compute.osLoginExternalUser` granted at organization level; until it
 has that, it can sign in by impersonating a service account in the project
 that holds the roles above (`--impersonate-service-account`).
+
+## Restricted P2P bootstrap on the dev venue
+
+Only `covia-venue-test` supports this opt-in. Its normal Docker image
+serves lattice discovery and relays signed point messages. Forwarding does
+not dispatch venue jobs or grant access to the web API. Clients must pin
+the venue's independently checked DID at `venue-test.covia.ai:18888`.
+
+1. Before opting in, check the VM's `covia-dev-p2p-18888` network tag and
+   effective GCP ingress rules. `covia-dev-p2p-tau` permits one approved
+   client IPv4 /32 on TCP 18888 at priority 850 with connection logging.
+   `covia-dev-p2p-deny` denies other IPv4 sources at 851. Check for
+   higher-priority overrides. Docker publishes on all IPv4 interfaces
+   and can bypass host firewall rules. Keep the source address out of Git.
+2. As root on the dev host, create an empty `/etc/covia/venue-test-p2p`
+   in a root-owned directory outside the venue mount. The next normal
+   deployment sets `adapters.p2p` to
+   `{"join":true,"relay":true,"port":18888,"url":"tcp://venue-test.covia.ai:18888"}`.
+   A conflicting block stops deployment before the old container stops.
+   Stable venues ignore the marker.
+3. Check the unchanged DID, Docker health, restart count, memory and
+   firewall logs. The deploy and container health checks probe the TCP
+   listener locally. From the approved network, verify the signed identity
+   and exchange private messages between two outbound-only clients using
+   this venue as their sole route. Repeat after a source IP change.
+
+To retire the relay, revoke the /32 allowance first. Remove the marker
+and the persisted `adapters.p2p` block from the dev venue config, then
+redeploy. Check that Docker no longer publishes TCP 18888 before
+retiring the deny rule and tag. Removing just the marker stops publishing
+the port on the next deployment but leaves the saved adapter settings.
 
 ## Manual Deploy
 

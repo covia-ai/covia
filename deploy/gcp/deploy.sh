@@ -60,6 +60,17 @@ for v in "$@"; do
   container=covia-$v
   echo "== $v (port $port, -Xmx$heap)"
 
+  # Only the dev operator can opt in, after restricting TCP 18888 at the
+  # VPC firewall. The marker is outside the venue's writable mount.
+  p2p=off
+  publish=()
+  health="curl -f --max-time 3 http://localhost:$port/"
+  if [[ $v == venue-test && -f /etc/covia/venue-test-p2p ]]; then
+    p2p=on
+    publish=(-p 0.0.0.0:18888:18888/tcp)
+    health+=" && nc -z -w 1 127.0.0.1 18888"
+  fi
+
   install -d -o 1001 -g 1001 -m 0750 "$dir" "$dir/data"
 
   # First install only: a single-venue config (the server config format
@@ -85,7 +96,7 @@ PY
   # - logging: keep the security audit trail and per-request access log, as
   #   JSON lines a log shipper can route on (security#10, CONFIG.md "Logging").
   # - venue-test is deliberately open to any authenticated DID on first use.
-  python3 - "$config" "$v" <<'PY'
+  python3 - "$config" "$v" "$p2p" <<'PY'
 import json, sys
 from pathlib import Path
 
@@ -111,6 +122,13 @@ if venue_name == "venue-test":
     if not isinstance(users, dict):
         raise SystemExit("venue-test users config must be an object")
     users["autoCreate"] = True
+    if sys.argv[3] == "on":
+        expected = {"join": True, "relay": True, "port": 18888,
+                    "url": "tcp://venue-test.covia.ai:18888"}
+        adapters = venue.setdefault("adapters", {})
+        if "p2p" in adapters and json.dumps(adapters["p2p"], sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise SystemExit("venue-test P2P config conflicts with /etc/covia/venue-test-p2p")
+        adapters["p2p"] = expected
 temporary = path.with_suffix(".json.tmp")
 temporary.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 temporary.replace(path)
@@ -145,19 +163,20 @@ PY
   fi
   docker rm "$container" 2>/dev/null || true
 
-  # Publish on loopback only: Caddy terminates TLS on this host. A bare
+  # Publish HTTP on loopback only: Caddy terminates TLS on this host. A bare
   # -p 8080:8080 binds 0.0.0.0, and Docker's iptables rules bypass host
   # firewalls. The json-file log is rotated at 5 x 50 MB.
   docker run -d \
     --name "$container" \
     --stop-timeout 30 \
     -p "127.0.0.1:$port:$port" \
+    "${publish[@]}" \
     -v "$dir:/data" \
     -e JAVA_OPTS="-Xmx$heap -XX:+UseContainerSupport -XX:+UseG1GC -XX:+UseStringDeduplication -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom -Dfile.encoding=UTF-8" \
     --log-opt max-size=50m \
     --log-opt max-file=5 \
     --restart unless-stopped \
-    --health-cmd="curl -f --max-time 3 http://localhost:$port/" \
+    --health-cmd="$health" \
     --health-interval=30s \
     --health-timeout=5s \
     --health-start-period=15s \
@@ -184,6 +203,12 @@ PY
     exit 1
   fi
   echo "$v up: $after"
+
+  if [[ $p2p == on ]]; then
+    timeout 15 bash -c 'until docker exec covia-venue-test nc -z -w 1 127.0.0.1 18888; do sleep 1; done' \
+      || { echo "::error::venue-test P2P listener unavailable"; exit 1; }
+    echo "$v P2P listener up on TCP 18888"
+  fi
 
   # HTTPS through Caddy on this host, pinned to the local interface. A host
   # may not serve a venue's public site yet (venue-test while its DNS still
