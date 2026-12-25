@@ -2253,6 +2253,11 @@ entity**; the server is just where it lives. Two management styles:
   best-effort per server; one that is down logs a warning and the last-known
   catalog persists.
 
+The venue keeps its connection to a server, one for each credential, for later
+calls. It closes one that has gone unused for five minutes, and all of a
+mirrored server's when it is removed or refreshed, once the calls running over
+them have finished; the next call connects again.
+
 `v/ops/mcp/refresh` follows the same split: `{name}` reconciles a mirror
 fully (vanished tools deleted); `{path}` refreshes curated tools in place —
 schemas/annotations update, name/description untouched, vanished tools

@@ -295,7 +295,10 @@ It also supplies `agent:suspended` for a request or chat to a suspended agent
 model's provider declined to answer, and `model:not-sent`, `model:no-response`
 or `model:provider-error` when the call failed
 ([MODELS.md §5.3](./MODELS.md#53-inference-options-and-upstream-support)), and
-so do the agent task, chat, query or summary that made the call. Other agent
+so do the agent task, chat, query or summary that made the call. An MCP
+operation, bridged ones included, supplies `mcp:credential-refused`, with
+`info: {server, httpStatus}`, when the remote server refused the credential it
+was sent; `server` is the server's origin. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that
 basis.
 

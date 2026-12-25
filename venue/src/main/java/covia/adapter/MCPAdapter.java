@@ -4,6 +4,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +47,11 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 
 	/** Persistent client sessions keyed by "serverUrl|token" */
 	private final ConcurrentHashMap<String, McpClientSession> clientSessions = new ConcurrentHashMap<>();
+
+	/** How long a pooled session may go unused before it is closed. */
+	static final long SESSION_IDLE_MS = 5 * 60_000L;
+	/** Whether a sweep of idle sessions is due: one is, for as long as any session is pooled. */
+	private final AtomicBoolean sweepDue = new AtomicBoolean();
 
 	public  Hash TOOL_CALL;
 	public  Hash TOOLS_LIST;
@@ -303,11 +311,66 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	
 	/**
 	 * Get or create a persistent session for the given server URL and token.
+	 * It is pooled until it goes unused for {@link #SESSION_IDLE_MS}, or its
+	 * server is removed or refreshed.
 	 */
-	private McpClientSession getOrConnect(String serverUrl, String accessToken) {
+	McpClientSession getOrConnect(String serverUrl, String accessToken) {
 		String endpointUrl = McpClientSession.endpointUrl(serverUrl);
 		String key = endpointUrl + "|" + (accessToken != null ? accessToken : "");
-		return clientSessions.computeIfAbsent(key, k -> new McpClientSession(endpointUrl, accessToken, engine));
+		McpClientSession session = clientSessions.compute(key, (k, pooled) -> {
+			McpClientSession s = (pooled != null) ? pooled : new McpClientSession(endpointUrl, accessToken, engine);
+			s.touch();
+			return s;
+		});
+		scheduleSweep();
+		return session;
+	}
+
+	private void scheduleSweep() {
+		if (!sweepDue.compareAndSet(false, true)) return;
+		CompletableFuture.delayedExecutor(SESSION_IDLE_MS, TimeUnit.MILLISECONDS, VIRTUAL_EXECUTOR).execute(() -> {
+			sweepDue.set(false);
+			evictIdleSessions(System.currentTimeMillis());
+			if (!clientSessions.isEmpty()) scheduleSweep();
+		});
+	}
+
+	/** Closes the pooled sessions that nothing has used for {@link #SESSION_IDLE_MS} at {@code now}. */
+	void evictIdleSessions(long now) {
+		evictSessions(session -> session.idleSince(now - SESSION_IDLE_MS));
+	}
+
+	/**
+	 * Closes the pooled sessions with one server, whoever's token they hold: a
+	 * request in flight finishes first, and the next one connects again.
+	 */
+	private void evictServerSessions(AString serverUrl) {
+		String endpointUrl;
+		try {
+			endpointUrl = McpClientSession.endpointUrl(serverUrl.toString());
+		} catch (IllegalArgumentException e) {
+			return; // no session could have been opened with it
+		}
+		evictSessions(session -> endpointUrl.equals(session.getEndpointUrl()));
+	}
+
+	private void evictSessions(Predicate<McpClientSession> which) {
+		for (String key : clientSessions.keySet()) {
+			McpClientSession[] evicted = new McpClientSession[1];
+			clientSessions.computeIfPresent(key, (k, session) -> {
+				if (!which.test(session)) return session;
+				evicted[0] = session;
+				return null;
+			});
+			// Closing talks to the server, so it is done outside the map's lock
+			if (evicted[0] != null) evicted[0].retire();
+		}
+	}
+
+	/** The number of pooled sessions with one server. */
+	long sessionCount(String serverUrl) {
+		String endpointUrl = McpClientSession.endpointUrl(serverUrl);
+		return clientSessions.values().stream().filter(s -> endpointUrl.equals(s.getEndpointUrl())).count();
 	}
 
 	/**
@@ -483,6 +546,8 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 				Fields.DESCRIPTION, Strings.create(tool.description()),
 				Fields.INPUT_SCHEMA, RT.cvm(inputSchema)
 			);
+			AMap<AString, ACell> annotations = mcpAnnotations(tool);
+			if (annotations != null) toolMap = toolMap.assoc(K_ANNOTATIONS, annotations);
 			toolsVector = toolsVector.conj(toolMap);
 		}
 
@@ -497,6 +562,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	private static final AString K_AUTH  = Strings.intern("auth");
 	private static final AString K_URL   = Strings.intern("url");
 	private static final AString K_SCOPE = Strings.intern("scope");
+	private static final AString K_ANNOTATIONS = Strings.intern("annotations");
 	private static final AString SCOPE_VENUE = Strings.intern("venue");
 
 	/**
@@ -676,14 +742,16 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	}
 
 	/** Removes a bridged server: deletes its catalog subtree and registry
-	 *  entry — nothing else (deletion scope is minimal). In-flight calls fail
-	 *  at the point of use. */
+	 *  entry — nothing else (deletion scope is minimal) — and closes the
+	 *  pooled sessions with it. In-flight calls fail at the point of use. */
 	ACell handleRemoveServer(RequestContext ctx, ACell input) {
 		String name = requireServerName(input);
 		boolean venueScope = isVenueScope(ctx, input);
 		RequestContext writeCtx = venueScope ? engine.venueContext() : ctx;
+		AString url = RT.ensureString(RT.getIn(readLattice(writeCtx, registryPath(venueScope, name)), K_URL));
 		deleteLattice(writeCtx, opsRoot(venueScope, name));
 		deleteLattice(writeCtx, registryPath(venueScope, name));
+		if (url != null) evictServerSessions(url);
 		return Maps.of(Fields.NAME, Strings.create(name),
 			Strings.intern("removed"), convex.core.data.prim.CVMBool.TRUE);
 	}
@@ -721,6 +789,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 		checkedUrl(url, InvalidDefinitionException::new);
 		AString auth = RT.ensureString(RT.getIn(reg, K_AUTH));
 
+		evictServerSessions(url); // any that hold a token since replaced
 		String token = resolveAuthRef(ctx, auth, url);
 		List<Tool> tools = listRemoteTools(ctx, url, token);
 
@@ -961,7 +1030,14 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	 *  When the tool carries none, the metadata is left untouched — on
 	 *  refresh this preserves owner edits rather than stripping them. */
 	private static AMap<AString, ACell> withMcpAnnotations(AMap<AString, ACell> meta, Tool tool) {
-		if (tool.annotations() == null) return meta;
+		AMap<AString, ACell> annotations = mcpAnnotations(tool);
+		if (annotations == null) return meta;
+		return meta.assoc(Strings.intern("mcp"), Maps.of(K_ANNOTATIONS, annotations));
+	}
+
+	/** The annotations a server gives a tool, by their MCP names; null when it gives none. */
+	static AMap<AString, ACell> mcpAnnotations(Tool tool) {
+		if (tool.annotations() == null) return null;
 		AMap<AString, ACell> ann = Maps.empty();
 		var a = tool.annotations();
 		if (a.title() != null) ann = ann.assoc(Strings.intern("title"), Strings.create(a.title()));
@@ -969,8 +1045,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 		if (a.destructiveHint() != null) ann = ann.assoc(Strings.intern("destructiveHint"), convex.core.data.prim.CVMBool.of(a.destructiveHint()));
 		if (a.idempotentHint() != null) ann = ann.assoc(Strings.intern("idempotentHint"), convex.core.data.prim.CVMBool.of(a.idempotentHint()));
 		if (a.openWorldHint() != null) ann = ann.assoc(Strings.intern("openWorldHint"), convex.core.data.prim.CVMBool.of(a.openWorldHint()));
-		if (ann.count() == 0) return meta;
-		return meta.assoc(Strings.intern("mcp"), Maps.of(Strings.intern("annotations"), ann));
+		return (ann.count() == 0) ? null : ann;
 	}
 
 	/** Lists a remote server's tools over a pooled session. */
