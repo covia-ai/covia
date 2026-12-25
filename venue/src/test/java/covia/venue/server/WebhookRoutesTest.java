@@ -2,6 +2,7 @@ package covia.venue.server;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,6 +25,7 @@ import covia.adapter.webhook.WebhookRequest;
 import covia.adapter.webhook.WebhookResponse;
 import covia.venue.Config;
 import covia.venue.RequestContext;
+import covia.venue.TestServer;
 
 class WebhookRoutesTest {
 	private static final byte[] SIGNED_BODY = " {\"event\":\"héllo\"}\n".getBytes(StandardCharsets.UTF_8);
@@ -63,6 +65,19 @@ class WebhookRoutesTest {
 			assertEquals(1, replacement.accepted.get());
 			assertEquals(404, send(client, URI.create(endpoint.toString().replace("test-webhook", "test")), SIGNED_BODY, true).statusCode());
 		} finally { server.close(); }
+	}
+
+	/** A refusal sent before the request's body arrives says that it closes the connection, so no client reuses it (#733). */
+	@Test void aRefusalThatLeavesTheBodyUnreadSaysTheConnectionCloses() throws Exception {
+		try (Socket socket = new Socket("localhost", TestServer.PORT)) {
+			socket.setSoTimeout(10_000);
+			socket.getOutputStream().write(("POST /webhooks/no-such-adapter/x HTTP/1.1\r\nHost: localhost:" + TestServer.PORT
+				+ "\r\nContent-Length: 2\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+			// Read to the end: the server closes the connection
+			String answer = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+			assertTrue(answer.startsWith("HTTP/1.1 404") && answer.endsWith(WebhookRoutes.UNAVAILABLE), answer);
+			assertTrue(answer.contains("\r\nConnection: close\r\n"), answer);
+		}
 	}
 
 	private static HttpResponse<String> send(HttpClient client, URI endpoint, byte[] body, boolean signed) throws Exception {

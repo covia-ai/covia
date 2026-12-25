@@ -4,12 +4,20 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.data.prim.CVMLong;
+import covia.api.Fields;
 import covia.exception.CoviaException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
@@ -57,6 +65,8 @@ public class McpClientSession implements AutoCloseable {
 	/** Takes a status note, " (HTTP 401)", or nothing when there is none. */
 	public static final String CREDENTIAL_REFUSED = "MCP server %s refused the credential for %s%s;"
 		+ " check the token or the secret it comes from";
+	/** The {@code errorCode} of a request whose credential the server refused; {@code info} has its {@code server} and {@code httpStatus}. */
+	public static final String CREDENTIAL_REFUSED_CODE = "mcp:credential-refused";
 	public static final String BAD_ANSWER = "MCP server %s answered %s with an HTTP error or a malformed"
 		+ " response; check the url names the exact MCP endpoint (end it with / for a root endpoint)"
 		+ " and that the server speaks a supported protocol version";
@@ -72,6 +82,10 @@ public class McpClientSession implements AutoCloseable {
 	private McpSyncClient client;
 	private volatile boolean connected = false;
 	private volatile long lastActivity = System.currentTimeMillis();
+	/** Requests now running over this session. */
+	private final AtomicInteger inFlight = new AtomicInteger();
+	/** Whether the pool has let this session go: it closes once nothing is in flight. */
+	private volatile boolean retired = false;
 
 	public McpClientSession(String serverUrl, String accessToken) {
 		this(serverUrl, accessToken, null);
@@ -158,12 +172,18 @@ public class McpClientSession implements AutoCloseable {
 	 *        {@link #TOOL_CALL} with the tool's name
 	 */
 	public <T> T request(String what, Function<McpSyncClient, T> request) {
-		McpSyncClient connectedClient = connected(what);
+		inFlight.incrementAndGet();
 		try {
-			return request.apply(connectedClient);
-		} catch (RuntimeException e) {
-			if (find(e, CoviaException.class) == null) invalidate();
-			throw failure(serverUrl, what, e);
+			McpSyncClient connectedClient = connected(what);
+			try {
+				return request.apply(connectedClient);
+			} catch (RuntimeException e) {
+				if (find(e, CoviaException.class) == null) invalidate();
+				throw failure(serverUrl, what, e);
+			}
+		} finally {
+			touch();
+			if (inFlight.decrementAndGet() == 0 && retired) close();
 		}
 	}
 
@@ -217,7 +237,12 @@ public class McpClientSession implements AutoCloseable {
 		} else if (refused != null) {
 			String status = (refused.getResponseInfo() != null)
 				? " (HTTP " + refused.getResponseInfo().statusCode() + ")" : "";
-			failure = new ResponseException(CREDENTIAL_REFUSED.formatted(at, what, status));
+			AMap<AString, ACell> info = Maps.of(Fields.SERVER, Strings.create(at));
+			if (refused.getResponseInfo() != null) {
+				info = info.assoc(Fields.HTTP_STATUS, CVMLong.create(refused.getResponseInfo().statusCode()));
+			}
+			failure = new ResponseException(CREDENTIAL_REFUSED.formatted(at, what, status))
+				.recording(CREDENTIAL_REFUSED_CODE, info);
 		} else if (find(e, McpTransportSessionNotFoundException.class) != null
 				|| find(e, McpTransportSessionClosedException.class) != null) {
 			failure = new UnavailableException(SESSION_LOST.formatted(at, what));
@@ -302,6 +327,32 @@ public class McpClientSession implements AutoCloseable {
 	 */
 	public long getLastActivity() {
 		return lastActivity;
+	}
+
+	/** Notes a use of this session now. */
+	void touch() {
+		lastActivity = System.currentTimeMillis();
+	}
+
+	/** Whether nothing has used this session since {@code time}, and nothing is using it now. */
+	boolean idleSince(long time) {
+		return inFlight.get() == 0 && lastActivity <= time;
+	}
+
+	/** The endpoint this session is with, as {@link #endpointUrl(String)} gives it. */
+	String getEndpointUrl() {
+		return endpointUrl;
+	}
+
+	/** Closes this session once no request is running over it. */
+	void retire() {
+		retired = true;
+		if (inFlight.get() == 0) close();
+	}
+
+	/** Whether this session holds a connection. */
+	boolean isConnected() {
+		return connected;
 	}
 
 	private void closeQuietly() {

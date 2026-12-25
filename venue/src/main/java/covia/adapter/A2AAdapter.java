@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.A2AMethods;
@@ -28,6 +29,7 @@ import convex.core.data.AVector;
 import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.exceptions.ParseException;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.remote.ARemoteAgentAdapter;
@@ -589,18 +591,55 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		applyAuth(builder, auth);
 		HttpRequest req = builder.build();
 		engine.requireOutboundHttp(ctx, req.method(), req.uri().toString());
-		return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+		String at = remoteName(url);
+		return reached(httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString()), CARD_UNREACHABLE.formatted(at))
 				.thenApply(resp -> {
 					int sc = resp.statusCode();
 					if (sc < 200 || sc >= 300) {
-						throw new ResponseException("Agent card fetch failed: HTTP " + sc, resp);
+						throw new ResponseException(CARD_REFUSED.formatted(at, sc), resp);
 					}
-					// Round-trip through the SDK mapper so the response is parsed
-					// (and any drift in upstream card format is flagged loudly).
-					// The returned value is a plain JSON map on the Covia side.
-					String body = resp.body();
-					return JSON.parse(body);
+					return parsed(resp, CARD_NOT_JSON.formatted(at));
 				});
+	}
+
+	// ==================== What a failed exchange says (ERRORS.md) ====================
+	// A remote is named by its origin only, and never quoted. Each takes that origin.
+
+	/** The remote did not answer the request for its Agent Card. */
+	public static final String CARD_UNREACHABLE = "Could not reach %s for its Agent Card, or it did not answer in time;"
+		+ " check the url and that the agent is running";
+	/** Takes the HTTP status too. */
+	public static final String CARD_REFUSED = "No Agent Card from %s: it answered HTTP %d; check the url names an A2A agent";
+	public static final String CARD_NOT_JSON = "The Agent Card from %s is not valid JSON; check the url names an A2A agent";
+	/** The remote did not answer a call. */
+	public static final String RPC_UNREACHABLE = "Could not reach the A2A agent at %s, or it did not answer in time;"
+		+ " check that it is running and retry";
+	public static final String RPC_NOT_JSON = "The A2A agent at %s answered with something that is not valid JSON";
+
+	private static String remoteName(String url) {
+		String origin = origin(url);
+		return (origin != null) ? origin : "(no host)";
+	}
+
+	/** {@code exchange}, failing with {@code unreachable} when no answer came back. */
+	private static CompletableFuture<HttpResponse<String>> reached(
+			CompletableFuture<HttpResponse<String>> exchange, String unreachable) {
+		return exchange.exceptionallyCompose(e -> {
+			Throwable cause = (e instanceof CompletionException && e.getCause() != null) ? e.getCause() : e;
+			return CompletableFuture.failedFuture((cause instanceof IOException)
+				? new UnavailableException(unreachable, cause) : cause);
+		});
+	}
+
+	/** An answer's body as JSON, failing with {@code malformed} when it is not. */
+	private static ACell parsed(HttpResponse<String> resp, String malformed) {
+		try {
+			return JSON.parse(resp.body());
+		} catch (ParseException e) {
+			ResponseException failure = new ResponseException(malformed, resp);
+			failure.initCause(e);
+			throw failure;
+		}
 	}
 
 
@@ -663,7 +702,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		HttpRequest req = postEnvelope(target.rpcUrl(), envelope, target.auth());
 
 		engine.requireOutboundHttp(ctx, req.method(), req.uri().toString());
-		return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+		String at = remoteName(target.rpcUrl());
+		return reached(httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString()), RPC_UNREACHABLE.formatted(at))
 				.thenApply(resp -> {
 					int sc = resp.statusCode();
 					// Per spec §9, JSON-RPC errors still arrive with HTTP 200;
@@ -671,7 +711,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 					if (sc < 200 || sc >= 300) {
 						throw new ResponseException("A2A RPC failed: HTTP " + sc, resp);
 					}
-					ACell parsed = JSON.parse(resp.body());
+					ACell parsed = parsed(resp, RPC_NOT_JSON.formatted(at));
 					if (!(parsed instanceof AMap)) {
 						throw new ResponseException("A2A response is not a JSON object", resp);
 					}
