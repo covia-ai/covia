@@ -322,18 +322,19 @@ public class Scheduler {
 
 	/**
 	 * An event's input as a job record for its operation would hold it: the
-	 * fields the operation declares in {@code secretFields} are hidden, by the
-	 * same code and the same resolution of the recorded {@code op} that job
-	 * records use (#228, #499). The stored input is untouched, since firing
-	 * replays it. Null when there is no input, or when the operation does not
-	 * resolve: its secret fields are then unknown, so nothing is shown rather
-	 * than everything.
+	 * fields the operation declares in {@code secretFields}, and those declared
+	 * by an operation it passes its input on to, are hidden, by the same code
+	 * and the same resolution of the recorded {@code op} that job records use
+	 * (#228, #499). The stored input is untouched, since firing replays it.
+	 * Null when there is no input, or when the operation does not resolve: its
+	 * secret fields are then unknown, so nothing is shown rather than everything.
 	 */
 	private ACell listedInput(AMap<AString, ACell> rec) {
 		ACell input = rec.get(K_INPUT);
 		if (input == null) return null;
-		Asset op = engine.jobs().resolveRecordedOp(RT.ensureString(rec.get(K_OP)), accountOf(rec));
-		return (op == null) ? null : OutputRules.of(op.meta()).redact(input);
+		AString account = accountOf(rec);
+		Asset op = engine.jobs().resolveRecordedOp(RT.ensureString(rec.get(K_OP)), account);
+		return (op == null) ? null : OutputRules.of(engine, op.meta(), input, RequestContext.of(account)).redactInput(input);
 	}
 
 	/**

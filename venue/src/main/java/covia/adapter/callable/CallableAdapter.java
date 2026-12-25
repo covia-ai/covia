@@ -21,6 +21,7 @@ import convex.core.lang.RT;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
 import covia.adapter.AAdapter;
+import covia.adapter.PassedInput;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -127,6 +128,29 @@ public class CallableAdapter extends AAdapter {
 			case "gates/callers" -> callers(input);
 			default -> throw new UnsupportedException("Unsupported callable operation: " + op);
 		}, VIRTUAL_EXECUTOR);
+	}
+
+	/**
+	 * A call passes on its {@code input}, and a callable invoked by its path
+	 * its whole input, to the operation the callable runs. A callable the
+	 * request may not reach is not known to it, whether it exists or not.
+	 */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		String op = getSubOperation(meta);
+		boolean call = "call".equals(op);
+		if (!call && !"invoke".equals(op)) return null;
+		AString field = call ? Fields.INPUT : null;
+		Callable callable;
+		try {
+			AString path = RT.ensureString(RT.getIn(meta, Fields.OPERATION, Fields.CALLABLE));
+			callable = call ? named(ctx, RT.ensureString(RT.getIn(input, Fields.CALLABLE)))
+				: (path == null) ? null : atPath(path, ctx);
+		} catch (InvalidInputException | NotFoundException e) {
+			callable = null;
+		}
+		if (callable == null || !reaches(ctx, callable)) return PassedInput.unknown(field);
+		return new PassedInput(field, callable.operation(), engine.context(callable.owner(), callable.issuer()), true);
 	}
 
 	// ========== The store ==========

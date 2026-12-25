@@ -32,6 +32,7 @@ import convex.lattice.cursor.Cursors;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
 import covia.adapter.OutboundCredentials;
+import covia.adapter.PassedInput;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -263,6 +264,13 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 				default -> throw new UnsupportedException("Unsupported websocket operation: " + op);
 			};
 		}, VIRTUAL_EXECUTOR).thenCompose(result -> result);
+	}
+
+	/** A connect passes on its {@code input}, which the socket keeps for each message it hands its operation. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		if (!"connect".equals(getSubOperation(meta))) return null;
+		return new PassedInput(Fields.INPUT, RT.ensureString(RT.getIn(input, Fields.OPERATION)), ctx, false);
 	}
 
 	private CompletableFuture<ACell> connect(RequestContext ctx, ACell input) {

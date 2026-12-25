@@ -316,7 +316,7 @@ public class JobManager {
 	 */
 	Prepared prepareRefused(AString ref, ACell input, AString ownerDID, AString callerDID, Blob schedule,
 			RuntimeException reason) {
-		Admission admission = jobAdmission(engine.currentTimestamp().longValue(), ref, Maps.empty(), input,
+		Admission admission = jobAdmission(engine.currentTimestamp().longValue(), ref, Maps.empty(), OutputRules.NONE, input,
 			ownerDID, callerDID, null, false, true, false, null);
 		return new Prepared(admission, FaultException.within(STARTING_JOB, FaultException.VENUE, reason))
 			.startedBy(schedule);
@@ -603,7 +603,7 @@ public class JobManager {
 		if (opID == null) opID = Strings.create(meta.getHash().toHexString());
 		Blob parentID = parentJobID(ctx);
 		long ts = engine.currentTimestamp().longValue();
-		Admission admission = jobAdmission(ts, opID, meta, input, ownerDID, ctx.getAuthorityDID(),
+		Admission admission = jobAdmission(ts, opID, meta, OutputRules.of(engine, meta, input, ctx), input, ownerDID, ctx.getAuthorityDID(),
 			parentID, memoryOnly, resultOriented,
 			(invocation == Invocation.RUN || invocation == Invocation.CALL_RUN) && ctx.getJob() == null && ctx.getJobId() == null,
 			adapter);
@@ -1128,6 +1128,7 @@ public class JobManager {
 	 * The admission of a Job for an operation: its record, still without its
 	 * id, and how its live handle is made.
 	 *
+	 * @param rules what the record hides of the job's data, and what its output is checked against
 	 * @param ownerDID the account the job is kept in, and what access control
 	 *        keys on
 	 * @param callerDID the authority of the request that made the call: the
@@ -1138,19 +1139,17 @@ public class JobManager {
 	 *        recorded grandchild dispatched through a transient layer still
 	 *        links to its nearest recorded ancestor.
 	 */
-	private Admission jobAdmission(long ts, AString opID, AMap<AString, ACell> meta, ACell input, AString ownerDID,
+	private Admission jobAdmission(long ts, AString opID, AMap<AString, ACell> meta, OutputRules rules, ACell input, AString ownerDID,
 			AString callerDID, Blob parentID, boolean memoryOnly, boolean resultOriented, boolean directRun,
 			AAdapter adapter) {
 		if (ownerDID == null || callerDID == null) throw new AuthException("Authentication required");
-
-		OutputRules rules = OutputRules.of(meta);
 
 		AMap<AString, ACell> status = Maps.of(
 				Fields.OP, opID,
 				Fields.STATUS, Status.PENDING,
 				Fields.UPDATED, CVMLong.create(ts),
 				Fields.CREATED, CVMLong.create(ts),
-				Fields.INPUT, rules.redact(input));
+				Fields.INPUT, rules.redactInput(input));
 		status = Attribution.attribute(status, callerDID, ownerDID);
 		if (parentID != null) {
 			status = status.assoc(Fields.PARENT, parentID);
@@ -1634,6 +1633,15 @@ public class JobManager {
 		CompletableFuture<Void> acceptance = accepting.get(jobID);
 		if (acceptance != null) acceptance.join();
 		return activeJobs.get(jobID);
+	}
+
+	/**
+	 * What the record of the job {@code jobID} hides, while it is live;
+	 * {@link OutputRules#NONE} once it is not, when its output is read from the
+	 * record, where it is hidden already.
+	 */
+	OutputRules rulesOf(Blob jobID) {
+		return (liveJob(jobID) instanceof VenueJob job) ? job.rules() : OutputRules.NONE;
 	}
 
 	/**

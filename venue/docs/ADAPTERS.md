@@ -1412,7 +1412,17 @@ the asset's top-level `name`, then to the raw tool name when the metadata omits
 it.
 
 `operation.secretFields` marks inputs containing secret values for job-record
-redaction. Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders`
+redaction. An operation that runs another its caller names, with input its
+caller gives, cannot declare the other's secret fields, so its adapter
+overrides `passesOn` to say which field holds that input, which operation it
+is for, and whether its output is the other's; the venue then hides in the job
+record what the other declares ([JOBS.md](JOBS.md#persistence-redaction-validation)).
+The answer comes from the input alone, may be asked of a call that is then
+refused, and is `PassedInput.unknown(field)` when another venue runs the
+operation. An adapter whose operation returns the output of a job it waited for
+names that job with `returnsOutputOf`.
+
+Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders`
 retain their references; resolving credentials must not replace those inputs
 with plaintext. The recorded operation and inputs identify the credential used
 without a separate provenance field.
