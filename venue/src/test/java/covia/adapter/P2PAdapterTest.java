@@ -449,6 +449,9 @@ public class P2PAdapterTest {
 			Job second = engine.jobs().invokeOperation(CONNECT, at(did, silent), engine.venueContext());
 			first.cancel();
 			second.cancel();
+			// A cancel that overtakes the dial releases the peer just after it returns
+			long deadline = System.currentTimeMillis() + WAIT_MS;
+			while (dials(engine, did) != null && System.currentTimeMillis() < deadline) Thread.sleep(1);
 			assertNull(dials(engine, did), "nobody wants the node any more");
 		} finally {
 			engine.close();

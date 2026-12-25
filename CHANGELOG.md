@@ -108,6 +108,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
 - Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
