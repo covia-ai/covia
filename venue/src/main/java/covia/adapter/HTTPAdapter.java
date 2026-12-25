@@ -43,6 +43,7 @@ import covia.exception.AuthException;
 import covia.exception.CapabilityDeniedException;
 import covia.exception.InvalidInputException;
 import covia.exception.ResponseException;
+import covia.grid.client.HttpClients;
 import covia.utils.HTTPURLs;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -105,7 +106,7 @@ public class HTTPAdapter extends AAdapter {
 	// selector thread for its lifetime, so one per adapter accumulates them.
 	// Redirects are followed by the adapter, never by the client, so every hop
 	// is guarded.
-	private static final HttpClient httpClient = HttpClient.newBuilder()
+	private static final HttpClient httpClient = HttpClients.newBuilder()
 		.connectTimeout(Duration.ofSeconds(10))
 		.followRedirects(HttpClient.Redirect.NEVER)
 		.build();

@@ -25,6 +25,12 @@ suspendable job override the job-aware `invoke` method instead. Blocking I/O
 should run on `AAdapter.VIRTUAL_EXECUTOR`; Covia Jobs have no framework-level
 timeout.
 
+Nothing should wait on Java's shared thread pool, which any code in the process
+can fill: give `supplyAsync`, `runAsync`, the `*Async` methods and
+`delayedExecutor` an executor, and make a client that calls `sendAsync` with
+`HttpClients.newBuilder()`, since the JDK's own completes on that pool whatever
+executor it is given.
+
 Persisting a Job preserves its record, not its running execution. Adapters are
 not required to continue work after restart. `recoverJob` reconciles the saved
 record with what that adapter can actually recover; it may report failure
