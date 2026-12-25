@@ -407,6 +407,23 @@ class RemoteAgentAdapterTest {
 		return Job.parseID(RemoteJobs.descriptor(call).get(RemoteJobs.REMOTE_ID));
 	}
 
+	/** A call to an agent here hears of its task from the task itself. */
+	@Test void aLocalCallFollowsItsTasksUpdates(TestInfo info) throws Exception {
+		Engine engine = TestEngine.ENGINE;
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));
+		RemoteAgentAdapter adapter = (RemoteAgentAdapter) engine.getAdapter("remoteagent");
+		agent(engine, ctx, "waiting", "v/test/ops/never");
+		Job call = engine.jobs().invokeOperation(OP, Maps.of(Fields.AGENT_ID, "waiting", Fields.INPUT, Maps.of("task", "wait")), ctx);
+		await(call, RemoteAgentAdapterTest::following);
+		Job task = engine.jobs().getJob(taskOf(call), ctx);
+		task.setProgress(Strings.create("halfway"));
+		await(call, j -> Strings.create("halfway").equals(j.getData().get(Strings.create("progress"))));
+		assertTrue(adapter.follows(call), "told of it, not found by asking");
+
+		task.completeWith(Maps.of("reply", "done"));
+		assertEquals(Maps.of("reply", "done"), call.future().get(10, TimeUnit.SECONDS));
+	}
+
 	@Test void localCancellationHasReachedTheChildWhenItReturns(TestInfo info) throws Exception {
 		Engine engine = TestEngine.ENGINE;
 		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));

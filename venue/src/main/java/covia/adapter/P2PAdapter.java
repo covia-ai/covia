@@ -127,6 +127,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public static final String BAD_URL = "adapters.p2p.url: %s";
 	public static final String BAD_POLL = "adapters.p2p.pollMs must be at least " + MIN_POLL_MS + ", got: %s";
 	public static final String PEERS_NOT_ARRAY = "adapters.p2p.peers must be an array of {did, address}";
+	/** Two entries name one node, so which address to dial would be a guess; takes both indexes and the DID. */
+	public static final String PEER_TWICE = "adapters.p2p.peers[%d] and [%d] name the same node, %s; give each node once";
 	public static final String NOT_BOOLEAN = "adapters.p2p.%s must be true or false";
 	/** The node could not launch with the settings; the reason follows. */
 	public static final String LAUNCH_FAILED = "P2P node failed to launch: %s";
@@ -648,13 +650,18 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (rawPeers != null) {
 			AVector<ACell> entries = RT.ensureVector(rawPeers);
 			if (entries == null) throw new ConfigurationException(PEERS_NOT_ARRAY);
+			Map<AccountKey, Long> seen = new HashMap<>();
 			for (long i = 0; i < entries.count(); i++) {
+				Peer peer;
 				try {
-					peers.add(peer(entries.get(i), "adapters.p2p.peers[" + i + "]"));
+					peer = peer(entries.get(i), "adapters.p2p.peers[" + i + "]");
 				} catch (IllegalArgumentException e) {
 					// The peer parser also reads a connect call's input; here it read the settings
 					throw new ConfigurationException(e.getMessage(), e);
 				}
+				Long first = seen.putIfAbsent(peer.key(), i);
+				if (first != null) throw new ConfigurationException(PEER_TWICE.formatted(first, i, UCAN.toDIDKey(peer.key())));
+				peers.add(peer);
 			}
 		}
 		return new Settings(join, relay, listens, NodeConfig.create(node), List.copyOf(peers), pollMs);

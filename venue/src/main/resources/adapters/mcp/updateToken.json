@@ -40,7 +40,8 @@
 				"tools": { "type": "array" },
 				"caps": {},
 				"expires": { "type": "integer" },
-				"created": { "type": "integer" }
+				"created": { "type": "integer" },
+				"lastUsed": { "type": "integer" }
 			}
 		}
 	}

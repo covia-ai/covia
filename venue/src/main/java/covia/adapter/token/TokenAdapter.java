@@ -162,7 +162,7 @@ public class TokenAdapter extends AAdapter {
 
 	/**
 	 * What a user sees of its tokens at {@code x/token}: each by name, with what
-	 * {@link #summary} shows (issuer, access, caps, creation and expiry), never
+	 * {@link #summary} shows (issuer, access, caps, creation, last use and expiry), never
 	 * a bearer, its hash or the token's id. A snapshot, so read-only.
 	 */
 	@Override
@@ -416,8 +416,15 @@ public class TokenAdapter extends AAdapter {
 			Fields.NAME, token.name(),
 			Fields.ISSUER, token.issuer(),
 			Fields.ACCESS, token.access(),
-			Fields.CAPS, shownCaps(token),
-			Fields.CREATED, token.record().get(Fields.CREATED));
+			Fields.CAPS, shownCaps(token));
+		return withTimes(shown, token);
+	}
+
+	/** {@code shown} with when the token was created, was last used if it was, and expires if it does. */
+	public static AMap<AString, ACell> withTimes(AMap<AString, ACell> shown, AccessToken token) {
+		shown = shown.assoc(Fields.CREATED, token.record().get(Fields.CREATED));
+		CVMLong lastUsed = token.lastUsed();
+		if (lastUsed != null) shown = shown.assoc(AccessTokens.LAST_USED, lastUsed);
 		Long expires = token.expires();
 		return (expires == null) ? shown : shown.assoc(Fields.EXPIRES, CVMLong.create(expires));
 	}

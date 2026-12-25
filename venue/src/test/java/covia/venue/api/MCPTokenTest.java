@@ -23,10 +23,12 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
+import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.MCPAdapter;
 import covia.adapter.agent.GoalTreeContext;
+import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
 import covia.venue.server.AuthMiddleware;
 import covia.api.Abilities;
@@ -131,6 +133,58 @@ public class MCPTokenTest {
 		assertEquals(401, post(INITIALIZE, AccessTokens.BEARER_PREFIX + "1".repeat(40), null).statusCode(), "a token never issued");
 		run("v/ops/mcp/delete-token", Maps.of(Fields.NAME, "short-lived"), RequestContext.of(alice));
 		assertEquals(401, post(INITIALIZE, bearer, null).statusCode(), "a deleted token");
+	}
+
+	private static final AString LAST_USED = Strings.create("lastUsed");
+
+	private ACell listed(String op, AString owner) {
+		return RT.getIn(run(op, Maps.empty(), RequestContext.of(owner)).getOutput(), "tokens", 0);
+	}
+
+	@Test
+	public void aTokenShowsWhenItWasLastUsed(TestInfo info) throws Exception {
+		AString alice = TestEngine.uniqueDID(info);
+		String bearer = createToken(alice, "tool", Vectors.of("v/ops/covia/read"));
+		assertNull(RT.getIn(listed("v/ops/mcp/list-tokens", alice), LAST_USED), "never used");
+
+		long before = engine.currentTimestamp().longValue();
+		assertEquals(200, post(INITIALIZE, bearer, null).statusCode());
+		CVMLong used = RT.ensureLong(RT.getIn(listed("v/ops/mcp/list-tokens", alice), LAST_USED));
+		assertTrue(used.longValue() >= before, "at the request or after: " + used);
+		assertEquals(used, RT.getIn(listed("v/ops/token/list", alice), LAST_USED));
+
+		// A new bearer is still the same token, and the old one's refusal is no use of it
+		ACell rotated = run("v/ops/mcp/update-token", Maps.of(Fields.NAME, "tool", Fields.ROTATE, true),
+			RequestContext.of(alice)).getOutput();
+		assertEquals(used, RT.getIn(rotated, LAST_USED));
+		assertEquals(401, post(INITIALIZE, bearer, null).statusCode());
+
+		// Nor is a request at an access point it has no entry for
+		String elsewhere = RT.getIn(run("v/ops/token/create", Maps.of(Fields.NAME, "elsewhere",
+			Fields.ACCESS, Maps.of("test", Maps.empty())), RequestContext.of(alice)).getOutput(), Fields.TOKEN).toString();
+		assertEquals(401, post(INITIALIZE, elsewhere, null).statusCode());
+		assertNull(engine.tokens().token(alice, Strings.create("elsewhere")).lastUsed());
+	}
+
+	/** A busy token is not a write each request, and a use is noted again once the interval has passed. */
+	@Test
+	public void aTokensUseIsNotedOncePerInterval(TestInfo info) {
+		AString alice = TestEngine.uniqueDID(info);
+		createToken(alice, "busy", Vectors.of("v/ops/covia/read"));
+		AccessTokens tokens = engine.tokens();
+		AccessToken token = tokens.token(alice, Strings.create("busy"));
+		long start = engine.currentTimestamp().longValue();
+		tokens.used(token, start);
+		AMap<AString, ACell> noted = token.record();
+		for (int i = 1; i < 1000; i++) tokens.used(token, start + i);
+		tokens.used(token, start + AccessTokens.USE_INTERVAL_MS - 1);
+		assertSame(noted, token.record(), "nothing written");
+		tokens.used(token, start + AccessTokens.USE_INTERVAL_MS);
+		assertEquals(start + AccessTokens.USE_INTERVAL_MS, token.lastUsed().longValue());
+
+		run("v/ops/mcp/delete-token", Maps.of(Fields.NAME, "busy"), RequestContext.of(alice));
+		tokens.used(token, start + 3 * AccessTokens.USE_INTERVAL_MS);
+		assertNull(token.record(), "a request in flight never brings a deleted token back");
 	}
 
 	@Test

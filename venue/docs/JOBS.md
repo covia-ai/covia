@@ -858,7 +858,9 @@ trying either way. The failure's type is kept as `observationErrorType` and,
 for an expected failure, its reason as `observationError`; both clear when
 observation is healthy again. None of this reaches the record. Requests are bounded and
 back off with jitter (including HTTP Retry-After), with at most 32 requests
-globally and four per target. There is no job lifetime deadline. Interrupted
+globally and four per target. A `remoteagent` call to an agent on this venue
+makes no such requests while its caller can read the agent's task: it follows
+the task's updates as they are made. There is no job lifetime deadline. Interrupted
 A2A tasks remain observed, including when resumed directly at the remote peer.
 
 An interrupted A2A mirror is waiting on its caller. A message delivered to the

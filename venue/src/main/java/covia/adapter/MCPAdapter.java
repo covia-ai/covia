@@ -1196,10 +1196,8 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 			Fields.NAME, token.name(),
 			Fields.ISSUER, token.issuer(),
 			Fields.TOOLS, (access == null) ? Vectors.empty() : access.tools(),
-			Fields.CAPS, TokenAdapter.shownCaps(token),
-			Fields.CREATED, token.record().get(Fields.CREATED));
-		Long expires = token.expires();
-		return (expires == null) ? shown : shown.assoc(Fields.EXPIRES, convex.core.data.prim.CVMLong.create(expires));
+			Fields.CAPS, TokenAdapter.shownCaps(token));
+		return TokenAdapter.withTimes(shown, token);
 	}
 
 	private static AMap<AString, ACell> mcpResult(TokenAdapter.Issued issued) {
