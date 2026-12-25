@@ -4116,6 +4116,18 @@ public class Engine {
 			+ "public test venues may enable users.autoCreate.");
 	}
 
+	/**
+	 * Resolves the account a request's change lands in, once its authority over
+	 * that account's resource is checked: its own user's, or another's that a
+	 * grant reaches. A DID with no account yet is admitted only as its own first
+	 * request would be ({@link #admitUser}), so a grant its key signs is no way
+	 * round the venue's registration, and a deleted account stays deleted.
+	 */
+	public User admitOwner(AString owner) {
+		venueState.users().requireNotDeleted(owner);
+		return admitUser(owner);
+	}
+
 	public static final String PROTECTED_USER = "The venue and public principals cannot be deleted";
 	public static final String USER_DELETION_PENDING = "User access revoked; cleanup is pending unavailable adapters";
 
@@ -4636,7 +4648,9 @@ public class Engine {
 	 *       covers it. Consulted for that one resource shape and those
 	 *       abilities only. See {@link Admission}.</li>
 	 *   <li><b>Presented UCAN proofs</b> — the pure fail-closed delegation
-	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}).</li>
+	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}), used
+	 *       only where what narrows the request covers it
+	 *       ({@link #narrowingsCover}).</li>
 	 * </ol>
 	 */
 	public boolean crossUserAllows(RequestContext ctx, AString resource, AString ability) {
@@ -4667,7 +4681,8 @@ public class Engine {
 			}
 		}
 		if (admissionAllows(ctx, resource, ability)) return true;
-		return proofsCover(ctx, resource, ability, currentTimestamp().longValue() / 1000, destination);
+		return narrowingsCover(ctx, resource, ability, destination)
+			&& proofsCover(ctx, resource, ability, currentTimestamp().longValue() / 1000, destination);
 	}
 
 	/** The abilities that mean "talk to this agent": submit a request or a message. */

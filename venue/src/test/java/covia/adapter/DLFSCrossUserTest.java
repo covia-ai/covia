@@ -17,6 +17,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.exception.AuthException;
 import covia.grid.Job;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -339,6 +340,38 @@ public class DLFSCrossUserTest {
 			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/inbox/", "crud/delete", 3600));
 		run("v/ops/dlfs/delete-drive", Maps.of("drive", ALICE_DID + "/inbox"), remover);
 		assertEquals(Vectors.of("docs"), aliceDrives());
+	}
+
+	@Test
+	public void testUnrestrictedScopeReachesNoOtherUsersDrives() {
+		// Bob's own scope is unrestricted, and reaches no other user's drives,
+		// known here or not
+		for (String owner : new String[] { ALICE_DID.toString(), CAROL_DID.toString() }) {
+			for (var call : java.util.Map.<String, ACell>of(
+					"v/ops/dlfs/create-drive", Maps.of("drive", owner + "/inbox"),
+					"v/ops/dlfs/delete-drive", Maps.of("drive", owner + "/docs"),
+					"v/ops/dlfs/list", Maps.of("drive", owner + "/docs"),
+					"v/ops/dlfs/write", Maps.of("drive", owner + "/docs", "path", "a.txt", "content", "x"),
+					"v/ops/file/write", Maps.of("path", owner + "/dlfs/docs/a.txt", "content", "x")).entrySet()) {
+				var job = engine.jobs().invokeInternal(call.getKey(), call.getValue(), BOB);
+				var refused = assertThrows(java.util.concurrent.ExecutionException.class,
+					() -> job.get(5, java.util.concurrent.TimeUnit.SECONDS), call.getKey());
+				assertInstanceOf(AuthException.class, refused.getCause(), call.getKey());
+			}
+		}
+		assertEquals(Vectors.of("docs"), aliceDrives());
+
+		assertNull(engine.getVenueState().users().user(CAROL_DID));
+
+		// Carol's grant creates one, and admits her as her own request would here
+		run("v/ops/dlfs/create-drive", Maps.of("drive", CAROL_DID + "/inbox"), withProofs(BOB,
+			ownerToken(CAROL_KP, BOB_DID, CAROL_DID + "/dlfs", "crud/write", 3600)));
+		assertNotNull(engine.getVenueState().users().user(CAROL_DID));
+
+		// An agent is not a user: it works in its owner's drives and has none itself
+		String agent = ALICE_DID + ":g:helper";
+		failure("v/ops/dlfs/create-drive", Maps.of("drive", agent + "/inbox"), ALICE);
+		assertNull(engine.getVenueState().users().user(Strings.create(agent)));
 	}
 
 	@Test

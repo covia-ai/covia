@@ -105,9 +105,12 @@ nearest one that exists when several levels are missing, as well as on the
 entry. A grant over an existing file changes it but creates nothing. Likewise,
 creating a drive adds it to its owner's drives, so `createDrive` needs
 `crud/write` over `[<owner>/]dlfs`; a grant over the drive alone does not
-create it. Operations name the drive in `drive`: a bare name, or
-`<ownerDID>/<drive>` for another user's drive under their grant. `createDrive`
-and `deleteDrive` also accept `name` as an alias for a bare name.
+create it. An owner with no account yet is admitted as on their own first
+request ([`users.autoCreate`](CONFIG.md)).
+
+Operations name the drive in `drive`: a bare name, or `<ownerDID>/<drive>` for
+another user's drive under their grant. `createDrive` and `deleteDrive` also
+accept `name` as an alias for a bare name.
 
 A component that names its own drive creates it, as the drive's owner, with
 its first write there. These drives are Vault's configured drive, a DLFS-backed

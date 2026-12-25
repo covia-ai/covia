@@ -3,6 +3,7 @@ package covia.venue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,12 +22,17 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import convex.auth.ucan.Capability;
 import convex.auth.ucan.UCAN;
 import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
+import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
+import convex.core.util.JSON;
+import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ResponseException;
 import covia.grid.Principals;
@@ -124,6 +130,50 @@ class UserAdmissionTest {
 		assertInstanceOf(AuthException.class, failure.getCause());
 		assertTrue(failure.getCause().getMessage().contains("user:create"));
 		assertNull(engine.getVenueState().users().user(did));
+	}
+
+	@Test
+	void signedInUserRegistersNobodyElse() throws Exception {
+		VenueServer server = VenueServer.launch(Maps.of(Config.PORT, 0, Config.STORE, "memory",
+			Config.USERS, Maps.of(Config.AUTO_CREATE, false)));
+		try {
+			Users users = server.getEngine().getVenueState().users();
+			AKeyPair member = AKeyPair.generate(), stranger = AKeyPair.generate();
+			AString memberDID = UCAN.toDIDKey(member.getAccountKey()), strangerDID = UCAN.toDIDKey(stranger.getAccountKey());
+			users.create(memberDID);
+			String bearer = VenueAuth.keyPair(member, 300).mintToken(server.getEngine().getDIDString().toString());
+			// Even with everything the stranger's own key can grant
+			String grant = UCAN.createJWT(stranger, member.getAccountKey(), System.currentTimeMillis() / 1000 + 300,
+				Vectors.of(Capability.create(strangerDID, Strings.create("*"))), null).toString();
+
+			for (boolean granted : new boolean[] { false, true }) {
+				for (var call : java.util.Map.<String, ACell>of(
+						"v/ops/dlfs/create-drive", Maps.of("drive", strangerDID + "/docs"),
+						"v/ops/agent/create", Maps.of(Fields.AGENT_ID, strangerDID + "/g/helper"),
+						"v/ops/covia/write", Maps.of(Fields.PATH, strangerDID + "/w/x", Fields.VALUE, "y")).entrySet()) {
+					AMap<AString, ACell> body = Maps.of(Fields.OPERATION, call.getKey(), Fields.INPUT, call.getValue());
+					if (granted) body = body.assoc(Fields.UCANS, Vectors.of(grant));
+					HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + "/api/v1/run"))
+						.timeout(Duration.ofSeconds(5))
+						.header("Authorization", "Bearer " + bearer)
+						.header("Content-Type", "application/json")
+						.POST(HttpRequest.BodyPublishers.ofString(JSON.toString(body))).build();
+					HttpResponse<String> response = TestHTTP.CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+					assertNotEquals(200, response.statusCode(), call + " granted: " + granted);
+				}
+			}
+			assertNull(users.user(strangerDID));
+
+			// The grant does its work once the venue registers the stranger
+			users.create(strangerDID);
+			RequestContext granted = server.getEngine().withTransportGrants(RequestContext.of(memberDID), Vectors.of(Strings.create(grant)));
+			server.getEngine().jobs().invokeOperation("v/ops/dlfs/create-drive",
+				Maps.of("drive", strangerDID + "/docs"), granted).awaitResult(5000);
+			server.getEngine().jobs().invokeOperation("v/ops/agent/create",
+				Maps.of(Fields.AGENT_ID, strangerDID + "/g/helper"), granted).awaitResult(5000);
+		} finally {
+			server.close();
+		}
 	}
 
 	@Test

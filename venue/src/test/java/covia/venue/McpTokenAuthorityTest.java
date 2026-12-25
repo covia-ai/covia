@@ -203,6 +203,29 @@ public class McpTokenAuthorityTest {
 	}
 
 	@Test
+	public void presentedGrantReachesOnlyAsFarAsTokenCaps(TestInfo info) {
+		AString alice = TestEngine.uniqueDID(info);
+		AString other = TestEngine.uniqueDID("token-sharing-owner");
+		complete(run("v/ops/covia/write", Maps.of(Fields.PATH, "w/shared", Fields.VALUE, "x"), RequestContext.of(other)));
+		AString shared = Strings.create(other + "/w/shared");
+		AString jwt = RT.ensureString(RT.getIn(complete(run("v/ops/ucan/issue",
+			Maps.of("aud", alice, "att", Vectors.of(cap(shared.toString(), Capability.CRUD_READ))),
+			RequestContext.of(other))), Fields.TOKEN));
+		AVector<ACell> proofs = Vectors.of(convex.auth.ucan.UCAN.fromJWT(jwt).toMap());
+		String read = "v/ops/covia/read";
+		ACell input = Maps.of(Fields.PATH, shared);
+
+		Issued narrow = issue(RequestContext.of(alice), "own-data", Vectors.of(read), Vectors.of(cap("w/", Capability.CRUD_READ)));
+		RequestContext narrowed = engine.tokenContext(narrow.ref()).withProofs(proofs);
+		assertThrows(AuthException.class, () -> engine.requireLocalAccess(narrowed, shared, Capability.CRUD_READ));
+		refused(engine.jobs().runToolOperation(Strings.create(read), input, narrowed));
+
+		Issued allowed = issue(RequestContext.of(alice), "shared-data", Vectors.of(read),
+			Vectors.of(cap(shared.toString(), Capability.CRUD_READ)));
+		done(engine.jobs().runToolOperation(Strings.create(read), input, engine.tokenContext(allowed.ref()).withProofs(proofs)));
+	}
+
+	@Test
 	public void aTokenNeitherWidensItselfNorMakesAWiderOne(TestInfo info) {
 		AString alice = TestEngine.uniqueDID(info);
 		AVector<ACell> manage = Vectors.of("v/ops/mcp/create-token", "v/ops/mcp/update-token");
