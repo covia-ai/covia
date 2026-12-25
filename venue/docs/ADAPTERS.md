@@ -1428,12 +1428,17 @@ never sent in the model provider's tool definition. The runtime falls back to
 the asset's top-level `name`, then to the raw tool name when the metadata omits
 it.
 
-`operation.secretFields` marks inputs containing secret values for job-record
-redaction. An operation that runs another its caller names, with input its
-caller gives, cannot declare the other's secret fields, so its adapter
-overrides `passesOn` to say which field holds that input, which operation it
-is for, and whether its output is the other's; the venue then hides in the job
-record what the other declares ([JOBS.md](JOBS.md#persistence-redaction-validation)).
+`operation.secretFields` names the inputs and outputs that are secret values, for
+job-record redaction. A field named for the secret itself, such as `seed` or
+`token`, is declared even when only a reference to a stored secret is accepted
+there, unless its adapter keeps references so that a record names the secret
+used, as `crypto` does.
+
+An operation that runs another its caller names, with input its caller gives,
+cannot declare the other's secret fields, so its adapter overrides `passesOn` to
+say which field holds that input, which operation it is for, and whether its
+output is the other's; the venue then hides in the job record what the other
+declares ([JOBS.md](JOBS.md#persistence-redaction-validation)).
 The answer comes from the input alone, may be asked of a call that is then
 refused. It is `PassedInput.elsewhere(field)` when another venue runs the
 operation, and `PassedInput.unknown(field)` when this one would but the adapter
