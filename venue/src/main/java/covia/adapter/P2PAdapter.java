@@ -118,6 +118,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_JOINED =
 		"This venue has not joined the P2P network (adapters.p2p.join is not true)";
 	public static final String SELF_CONNECT = "That is this venue's own node";
+	/** The node named was reached, but refused the first exchange of records, answered late or went away. */
+	public static final String CONNECT_FAILED = "%s proved its key but did not complete the first exchange of records";
 
 	/** Refusals of the {@code adapters.p2p} settings. */
 	public static final String BAD_PORT = "adapters.p2p.port must be 0 (any free port) to 65535";
@@ -321,10 +323,17 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		}
 		CompletableFuture<ACell> answer = new CompletableFuture<>();
 		resolve(peer).thenCompose(address -> ask(r, peer.key(), address, answer)).whenComplete((connection, failure) -> {
-			if (failure != null) answer.completeExceptionally(failure);
+			if (failure != null) answer.completeExceptionally(connectFailure(peer.key(), failure));
 			else answer.complete(Maps.of(Fields.DID, UCAN.toDIDKey(peer.key()), K_CONNECTED, CVMBool.TRUE));
 		});
 		return answer;
+	}
+
+	/** What a connect's failure means to its caller: a peer failing it is expected, anything else is as it came. */
+	private static Throwable connectFailure(AccountKey key, Throwable failure) {
+		Throwable cause = unwrap(failure);
+		if (cause instanceof RuntimeException || cause instanceof Error) return failure;
+		return new UnavailableException(CONNECT_FAILED.formatted(UCAN.toDIDKey(key)), cause);
 	}
 
 	private static CompletableFuture<InetSocketAddress> resolve(Peer peer) {
@@ -340,22 +349,23 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			r.asked.computeIfAbsent(key, k -> new ArrayList<>()).add(address);
 			connection = r.node.connect(key, address);
 		}
-		answer.whenComplete((result, failure) -> settle(r, key, address, failure == null, answer.isCancelled()));
+		answer.whenComplete((result, failure) -> settle(r, key, address, failure == null));
 		return connection;
 	}
 
 	/**
 	 * Ends one connect's ask. Convex redials whatever address it was last given
-	 * for a peer, so a connect that was cancelled hands the peer back to whoever
-	 * else wants it, at the address they gave, or has it dropped.
+	 * for a peer, so a connect that was cancelled or failed hands the peer back to
+	 * whoever else wants it, at the address they gave, or has it dropped.
 	 */
-	private static void settle(Running r, AccountKey key, InetSocketAddress address, boolean reached, boolean cancelled) {
+	private static void settle(Running r, AccountKey key, InetSocketAddress address, boolean reached) {
 		synchronized (r) {
 			List<InetSocketAddress> waiting = r.asked.get(key);
 			waiting.remove(address);
 			if (waiting.isEmpty()) r.asked.remove(key);
 			if (reached) r.kept.put(key, address);
-			if (!cancelled) return;
+			// A node being stopped forgets its peers itself
+			if (reached || r.closed) return;
 			InetSocketAddress next = waiting.isEmpty() ? r.kept.get(key) : waiting.getLast();
 			// A route there already is, such as one discovery made, is not this connect's to close
 			if (next == null) r.links().releasePeer(key, true);

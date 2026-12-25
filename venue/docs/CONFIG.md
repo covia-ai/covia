@@ -3919,7 +3919,7 @@ Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
 venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
 peer to dial for the life of the node, unless its job is cancelled before it
-connects. An embedding host subscribes to
+connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
 peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
 `findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node

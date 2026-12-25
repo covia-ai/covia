@@ -115,6 +115,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - More operations declare their secret fields, which their job records then show as `HIDDEN`: `seed` in `convex:sign` and `user:import`; the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `auth` in `mcp:add-server` and `mcp:add-tool`; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`; and the credentials of a new Discord, Slack, Telegram or WhatsApp bot.
 - The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
 - Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
+- A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
 - An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
