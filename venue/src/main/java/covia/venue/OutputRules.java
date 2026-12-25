@@ -32,7 +32,7 @@ import covia.grid.Operation;
  * @param secretFields Names of the fields to hide in both, or null when none
  * @param passedInput Paths to hide in the input as well, each a vector of
  *        field names, empty for the whole input; or null when none
- * @param passedOutput Names of the fields to hide in the output as well, or null when none
+ * @param passedOutput Paths to hide in the output as well, as {@code passedInput} is
  * @param outputSchema The output's JSON Schema, or null when none
  */
 public record OutputRules(AVector<ACell> secretFields, AVector<ACell> passedInput, AVector<ACell> passedOutput,
@@ -85,17 +85,18 @@ public record OutputRules(AVector<ACell> secretFields, AVector<ACell> passedInpu
 			Blob job = adapter.returnsOutputOf(meta, input);
 			if (job != null) returned = engine.jobs().rulesOf(job);
 		} catch (RuntimeException e) {
-			// What it passes on is not known, so none of the input is shown
+			// What it passes on and returns is not known, so none of either is shown
 			log.error("Adapter {} failed to say what {} passes on", adapter.getName(), AAdapter.getSubOperation(meta), e);
-			return create(own.secretFields, Vectors.of(WHOLE), null, own.outputSchema);
+			return create(own.secretFields, Vectors.of(WHOLE), Vectors.of(WHOLE), own.outputSchema);
 		}
-		if (passed == null) return create(own.secretFields, null, returned.outputFields(), own.outputSchema);
+		if (passed == null) return create(own.secretFields, null, returned.outputPaths(), own.outputSchema);
 
 		AVector<ACell> at = (passed.field() == null) ? WHOLE : Vectors.of(passed.field());
 		// Text in place of an object may hold the object it was meant to be
 		if (passed.field() != null && !(input instanceof AMap)) at = WHOLE;
 		AMap<AString, ACell> inner = (depth < MAX_DEPTH) ? definition(engine, passed) : null;
-		if (inner == null) return create(own.secretFields, Vectors.of(at), null, own.outputSchema);
+		// The call may still run it, as when a gate admits the caller to it, or its definition is fetched
+		if (inner == null) return create(own.secretFields, Vectors.of(at), passed.output() ? Vectors.of(WHOLE) : null, own.outputSchema);
 
 		ACell innerInput = JobManager.applyDefaults(inner, (passed.field() == null) ? input : RT.getIn(input, passed.field()));
 		OutputRules rules = of(engine, inner, innerInput, passed.ctx(), depth + 1);
@@ -110,13 +111,14 @@ public record OutputRules(AVector<ACell> secretFields, AVector<ACell> passedInpu
 		if (rules.passedInput != null) for (ACell path : rules.passedInput) {
 			hiddenInput = hiddenInput.conj(at.concat(RT.ensureVector(path)));
 		}
-		return create(own.secretFields, hiddenInput, passed.output() ? rules.outputFields() : null, own.outputSchema);
+		return create(own.secretFields, hiddenInput, passed.output() ? rules.outputPaths() : null, own.outputSchema);
 	}
 
-	/** Names of all the fields hidden in the output. */
-	private AVector<ACell> outputFields() {
-		if (secretFields == null) return (passedOutput == null) ? Vectors.empty() : passedOutput;
-		return (passedOutput == null) ? secretFields : secretFields.concat(passedOutput);
+	/** The paths of all that is hidden in the output. */
+	private AVector<ACell> outputPaths() {
+		AVector<ACell> paths = (passedOutput == null) ? Vectors.empty() : passedOutput;
+		if (secretFields != null) for (ACell name : secretFields) paths = paths.conj(Vectors.of(name));
+		return paths;
 	}
 
 	/** The definition of the operation {@code passed} names, or null when it is not known here. */
@@ -161,14 +163,12 @@ public record OutputRules(AVector<ACell> secretFields, AVector<ACell> passedInpu
 
 	/** A job's {@code input} with what is secret in it replaced by {@link Fields#HIDDEN}. */
 	public ACell redactInput(ACell input) {
-		ACell safe = hideFields(input, secretFields);
-		if (passedInput != null) for (ACell path : passedInput) safe = hide(safe, RT.ensureVector(path), 0);
-		return safe;
+		return hidePaths(hideFields(input, secretFields), passedInput);
 	}
 
 	/** A job's {@code output} with what is secret in it replaced by {@link Fields#HIDDEN}. */
 	public ACell redactOutput(ACell output) {
-		return hideFields(hideFields(output, secretFields), passedOutput);
+		return hidePaths(hideFields(output, secretFields), passedOutput);
 	}
 
 	/** {@code value} with the named fields hidden; as it is when it is not a map, or holds none of them. */
@@ -181,6 +181,11 @@ public record OutputRules(AVector<ACell> secretFields, AVector<ACell> passedInpu
 			if (field != null && map.containsKey(field)) map = map.assoc(field, Fields.HIDDEN);
 		}
 		return map;
+	}
+
+	private static ACell hidePaths(ACell value, AVector<ACell> paths) {
+		if (paths != null) for (ACell path : paths) value = hide(value, RT.ensureVector(path), 0);
+		return value;
 	}
 
 	/** {@code value} with what lies at {@code path} from {@code i} on hidden, when there is something there. */

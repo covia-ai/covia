@@ -1418,9 +1418,10 @@ overrides `passesOn` to say which field holds that input, which operation it
 is for, and whether its output is the other's; the venue then hides in the job
 record what the other declares ([JOBS.md](JOBS.md#persistence-redaction-validation)).
 The answer comes from the input alone, may be asked of a call that is then
-refused, and is `PassedInput.unknown(field)` when another venue runs the
-operation. An adapter whose operation returns the output of a job it waited for
-names that job with `returnsOutputOf`.
+refused. It is `PassedInput.elsewhere(field)` when another venue runs the
+operation, and `PassedInput.unknown(field)` when this one would but the adapter
+can't tell yet which it is. An adapter whose operation returns the output of a
+job it waited for names that job with `returnsOutputOf`.
 
 Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders`
 retain their references; resolving credentials must not replace those inputs

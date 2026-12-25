@@ -111,7 +111,7 @@ public class GridAdapter extends AAdapter {
 		boolean run = "run".equals(operation);
 		if (!run && !"invoke".equals(operation)) return null;
 		try {
-			if (resolveVenue(meta, input) != null) return PassedInput.unknown(Fields.INPUT);
+			if (resolveVenue(meta, input) != null) return PassedInput.elsewhere(Fields.INPUT);
 		} catch (InvalidInputException | InvalidDefinitionException e) {
 			return PassedInput.unknown(Fields.INPUT);
 		}

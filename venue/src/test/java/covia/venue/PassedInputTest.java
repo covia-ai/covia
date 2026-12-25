@@ -288,6 +288,43 @@ public class PassedInputTest {
 		assertEquals(OutputRules.of(meta), OutputRules.of(engine, meta, echo, owner), "nothing is added for an operation that declares nothing");
 	}
 
+	/**
+	 * What a gate, or the depth followed, keeps unknown when the job is
+	 * recorded may still run here: its output is hidden, and its caller gets it.
+	 */
+	@Test void whatRunsUnknownKeepsNoOutput() {
+		AKeyPair key = AKeyPair.generate(), other = AKeyPair.generate();
+		AString user = UCAN.toDIDKey(key.getAccountKey()), friend = UCAN.toDIDKey(other.getAccountKey());
+		engine.getVenueState().users().ensure(user);
+		engine.getVenueState().users().ensure(friend);
+		ended("v/ops/covia/write", Maps.of(Fields.PATH, "w/op", VALUE, Maps.of(Fields.NAME, "secretive",
+			Fields.OPERATION, Maps.of(Fields.ADAPTER, "test:echo", Fields.SECRET_FIELDS, Vectors.of(VALUE)))), RequestContext.of(user));
+		AString shared = Strings.create(user + "/w/op");
+		AMap<AString, ACell> run = passing(shared, secret());
+		AMap<AString, ACell> sudo = passing(Strings.create("w/op"), secret()).assoc(Fields.DID, user);
+		for (boolean gated : new boolean[] {false, true}) {
+			AVector<ACell> caps = Vectors.empty();
+			for (AMap<AString, ACell> cap : List.of(Capability.create(shared, Capability.CRUD_READ), Capability.create(user, Abilities.ADMIN_SUDO))) {
+				caps = caps.conj(gated ? cap.assoc(Capability.NB, Maps.of("gate", "v/ops/callable/gates/anyone")) : cap);
+			}
+			RequestContext plain = RequestContext.of(friend), allowed = plain.withProofs(Vectors.of(
+				UCAN.create(key, other.getAccountKey(), System.currentTimeMillis() / 1000 + 300, caps, Vectors.empty()).toMap()));
+			ACell shown = gated ? Fields.HIDDEN : secret().assoc(VALUE, Fields.HIDDEN);
+			for (Job job : List.of(ended("v/ops/grid/run", run, allowed), ended("v/ops/user/sudo", sudo, allowed))) {
+				assertEquals(secret(), job.awaitResult(10_000), "the caller gets the output");
+				assertEquals(shown, RT.getIn(recorded(job, plain), Fields.INPUT));
+				assertEquals(shown, job.getData().get(Fields.OUTPUT));
+			}
+		}
+
+		ACell deep = passing(Strings.create("w/op"), secret());
+		for (int i = 0; i < OutputRules.MAX_DEPTH + 2; i++) deep = passing(Strings.create("v/ops/grid/run"), deep);
+		Job job = ended("v/ops/grid/run", deep, RequestContext.of(user));
+		assertEquals(secret(), job.awaitResult(10_000));
+		recorded(job, RequestContext.of(user));
+		assertEquals(Fields.HIDDEN, job.getData().get(Fields.OUTPUT));
+	}
+
 	/** Asking what is passed on runs no gate: one may ask a person, who is asked once, by the call itself. */
 	@Test void noGateRunsToFindWhatIsPassedOn() {
 		AKeyPair key = AKeyPair.generate(), other = AKeyPair.generate();
@@ -309,10 +346,13 @@ public class PassedInputTest {
 		assertEquals(1, ran.get(), "the call itself asks the gate");
 	}
 
-	/** An adapter that cannot say what it passes on is taken to pass on everything. */
-	@Test void aFailureToSayHidesTheWholeInput() throws Exception {
-		TestLogs.quiet(OutputRules.class, () ->
-			assertEquals(Fields.HIDDEN, RT.getIn(engine.jobs().invokeOperation("v/ops/wrap-test/run", secret(), owner).getData(), Fields.INPUT)));
+	/** An adapter that cannot say what it passes on is taken to pass on, and return, everything. */
+	@Test void aFailureToSayHidesAll() throws Exception {
+		TestLogs.quiet(OutputRules.class, () -> {
+			Job job = ended("v/ops/wrap-test/run", secret(), owner);
+			assertEquals(Fields.HIDDEN, recorded(job, owner));
+			assertEquals(Fields.HIDDEN, job.getData().get(Fields.OUTPUT));
+		});
 	}
 
 	/**

@@ -688,10 +688,13 @@ current state, refuses one with 409 (COG-21) where that model would hold it.
   hides in its own record what the other declares in `secretFields`: in the
   input it passes on, and in its output where that is the other's. Operations
   within operations are followed too. When the other operation is not known
-  here, because its reference does not resolve for the caller or another venue
-  runs it, everything passed on is hidden, and the rest of the input is kept.
-  Another venue's output is recorded as it arrives: its own record hides what
-  its operation declares.
+  here when the job is admitted, everything passed on is hidden, and the rest
+  of the input is kept. That is so when another venue runs it, or its reference
+  does not resolve yet: it doesn't exist, a capability gate has still to admit
+  the caller, or its definition is held by another venue. If this venue then
+  runs it, its output is hidden whole in the wrapping operation's record, and as
+  its `secretFields` say in its own. An output from another venue is recorded as
+  it arrives: that venue's record hides what its operation declares.
 - An operation that waits for a job and returns its output (`job:result`,
   `grid:job-result`) hides in its own record what that job's record hides.
 - An orchestration's steps have jobs of their own, which hide their secret
