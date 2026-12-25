@@ -185,6 +185,11 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 	/** Calls to an agent on this venue followed by their task's updates, by job id. */
 	private final ConcurrentHashMap<Blob, Following> following = new ConcurrentHashMap<>();
 
+	/** Test hook: whether {@code job} follows its task by its updates. */
+	boolean follows(Job job) {
+		return following.containsKey(job.getID());
+	}
+
 	/** A call following its task's updates ({@link #follow}). */
 	private final class Following implements Consumer<Job> {
 		private final Job job;
