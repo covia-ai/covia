@@ -30,7 +30,7 @@ Every inference is one call with one input:
 }
 ```
 
-`messages` is a **flat array of messages** in four roles — `system`, `user`, `assistant`, `tool`. Most carry text in `content`; a tool result may instead carry its typed map/vector in `structuredContent`. An assistant message may carry `toolCalls`, a `tool` message carries its matching call id and result, and a user message may carry an array of content blocks for vision.
+`messages` is a **flat array of messages** in four roles — `system`, `user`, `assistant`, `tool`. Most carry text in `content`; a tool result may instead carry its typed map/vector in `structuredContent`. An assistant message may carry `toolCalls`, a `tool` message carries its matching call id and result, and a user message may carry an array of content blocks, for images and PDFs ([MODELS.md §5.5](MODELS.md)).
 
 `tools` is part of the prompt too — section 0 of the sequence (§3.2.3): every provider serialises the definitions ahead of the messages, so they are the first bytes of the cached prefix.
 

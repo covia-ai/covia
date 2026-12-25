@@ -643,6 +643,37 @@ forms above is called through that provider's operation, with its `url`.
 The rules for DeepSeek, Gemini and Mistral follow their documentation and have
 been tested against local servers that answer as it describes.
 
+### 5.5 Images and PDFs in a message
+
+A user message's `content` is a string or a list of blocks:
+
+| Block | Form |
+|---|---|
+| Text | `{type: "text", text}` |
+| Image | `{type: "image", source}` |
+| PDF | `{type: "document", source}` |
+
+`source` is `{type: "asset", ref, mediaType?}`, naming stored content (an asset
+hash, a workspace, file or DLFS path, or a DID URL) that is read when the call
+is made, under the caller's authority; or `{type: "base64", mediaType, data}`,
+holding it. A reference is preferred: the job record keeps the input, and an
+inline file with it. A `document` is a PDF and nothing else.
+
+Each provider gets a PDF in its own form, or the call fails before anything is
+sent:
+
+| Provider | PDF | What its model reads |
+|---|---|---|
+| `anthropic` | `document` | Each page's text and an image of the page |
+| `openai` | `file` | The same, on a model that takes images |
+| `gemini` | `image_url` with a PDF data URI. Google doesn't document this; its endpoint is reported to refuse a `file` | Not documented for this endpoint |
+| `mistral` | `document_url` | The text Mistral's OCR finds |
+| `openrouter` | `file` | The PDF where the model can read one; else the text of OpenRouter's parser, which may charge for each page |
+| `xai`, `deepseek`, `ollama` | Refused | xAI and DeepSeek take a file only by an upload made beforehand or, for xAI, a public URL in another API; Ollama takes images only |
+
+Limits on size and pages are the provider's own. These forms have been tested
+against local servers, not yet the providers themselves.
+
 ## 6. Discovery
 
 `llm:models` enumerates the catalog instead of a Java table. It accepts the

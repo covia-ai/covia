@@ -14,7 +14,7 @@
 			"properties": {
 				"messages": {
 					"type": "array",
-					"description": "Conversation messages array [{role, content}]. Used by the agent tool call loop."
+					"description": "Conversation messages array [{role, content}]. Used by the agent tool call loop. A user message's content may be a string, or an array of blocks: {type:'text', text}, {type:'image', source} or {type:'document', source} for a PDF, with source {type:'asset', ref} for stored content or {type:'base64', mediaType, data}."
 				},
 				"prompt": {
 					"type": "string",

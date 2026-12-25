@@ -705,7 +705,7 @@ public class LangChainAdapterTest {
 				Maps.of("type", "text", "text", "what is this?"))));
 
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		var resolved = adapter.resolveImageRefs(messages, ctx);
+		var resolved = adapter.resolveContentRefs(messages, ctx);
 		var block = convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("base64"),
 			convex.core.lang.RT.getIn(((convex.core.data.AVector<?>) block).get(0), "source", "type"));
@@ -741,7 +741,7 @@ public class LangChainAdapterTest {
 			Maps.of("role", "user", "content", Vectors.of(
 				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "w/pics/one")))));
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		var resolved = adapter.resolveImageRefs(messages, ctx);
+		var resolved = adapter.resolveContentRefs(messages, ctx);
 		var blocks = (convex.core.data.AVector<?>) convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("image/jpeg"),
 			convex.core.lang.RT.getIn(blocks.get(0), "source", "mediaType"));
@@ -767,7 +767,7 @@ public class LangChainAdapterTest {
 			Maps.of("role", "user", "content", Vectors.of(
 				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "dlfs/vault/scan.png")))));
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		var resolved = adapter.resolveImageRefs(messages, ctx);
+		var resolved = adapter.resolveContentRefs(messages, ctx);
 		var blocks = (convex.core.data.AVector<?>) convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("image/png"),
 			convex.core.lang.RT.getIn(blocks.get(0), "source", "mediaType"), "sniffed from filename/bytes");
@@ -800,7 +800,7 @@ public class LangChainAdapterTest {
 
 		// Without a proof: denied.
 		var bobNoProof = covia.venue.RequestContext.of(bobDID);
-		assertThrows(Exception.class, () -> adapter.resolveImageRefs(messages, bobNoProof));
+		assertThrows(Exception.class, () -> adapter.resolveContentRefs(messages, bobNoProof));
 
 		// Alice signs Bob a self-sovereign read grant over the drive.
 		long exp = (System.currentTimeMillis() / 1000) + 3600;
@@ -812,7 +812,7 @@ public class LangChainAdapterTest {
 			Vectors.empty());
 		var bob = covia.venue.RequestContext.of(bobDID)
 			.withProofs(Vectors.of(grant.toMap()));
-		var resolved = adapter.resolveImageRefs(messages, bob);
+		var resolved = adapter.resolveContentRefs(messages, bob);
 		var blocks = (convex.core.data.AVector<?>) convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("image/jpeg"),
 			convex.core.lang.RT.getIn(blocks.get(0), "source", "mediaType"));
@@ -827,7 +827,7 @@ public class LangChainAdapterTest {
 				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "w/nothing/here")))));
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
 		Exception e = assertThrows(NotFoundException.class,
-			() -> adapter.resolveImageRefs(messages, ctx));
+			() -> adapter.resolveContentRefs(messages, ctx));
 		assertTrue(e.getMessage().contains("w/nothing/here"), e.getMessage());
 	}
 
@@ -860,8 +860,8 @@ public class LangChainAdapterTest {
 				Maps.of("role", "user", "content", Vectors.of(
 					Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "down/photo.png")))));
 			InvalidInputException e = assertThrows(InvalidInputException.class,
-				() -> adapter.resolveImageRefs(messages, RequestContext.of(Strings.create("did:key:zImgDown"))));
-			assertEquals(LangChainAdapter.IMAGE_UNREADABLE.formatted("down/photo.png", DownStore.STORE_DOWN),
+				() -> adapter.resolveContentRefs(messages, RequestContext.of(Strings.create("did:key:zImgDown"))));
+			assertEquals(LangChainAdapter.CONTENT_UNREADABLE.formatted("image", "down/photo.png", DownStore.STORE_DOWN),
 				e.getMessage());
 			assertInstanceOf(UnavailableException.class, e.getCause());
 		} finally {

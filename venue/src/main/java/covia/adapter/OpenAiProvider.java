@@ -14,6 +14,8 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 		super("openai", "https://api.openai.com/v1");
 	}
 
+	@Override boolean takesPdf() { return true; }
+
 	@Override
 	ChatRequestParameters parameters(String model, AVector<ACell> messages, Set<Long> cacheMarks, boolean hasTools) {
 		if (!hasTools || !isReasoningModel(model)) return null;

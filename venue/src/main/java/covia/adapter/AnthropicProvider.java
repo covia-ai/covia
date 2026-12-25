@@ -65,6 +65,8 @@ final class AnthropicProvider extends ChatProvider {
 
 	// ========== The model ==========
 
+	@Override boolean takesPdf() { return true; }
+
 	@Override boolean responseFormatOnModel() { return true; }
 
 	/**
