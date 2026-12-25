@@ -12,7 +12,6 @@ import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
-import covia.venue.AgentAddress;
 
 /** A binding's agent setting names one agent, in any form an agent reference takes. */
 class MessagingAgentSettingTest {
@@ -34,7 +33,7 @@ class MessagingAgentSettingTest {
 	@Test void aReferenceToAnythingButOneAgentIsRefusedWhenTheBindingIsMade() {
 		for (String agent : new String[] {"w/notes", "g/helper/n", OWNER, "a:b"}) {
 			IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> validate(agent), agent);
-			assertEquals(MessagingSettings.INVALID_AGENT.formatted("agent", AgentAddress.NOT_AN_AGENT + agent),
+			assertEquals(MessagingSettings.INVALID_AGENT.formatted("agent"),
 				refused.getMessage(), agent);
 		}
 	}

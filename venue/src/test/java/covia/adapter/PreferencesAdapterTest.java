@@ -24,6 +24,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.adapter.agent.ContextLoader;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
@@ -364,8 +365,7 @@ public class PreferencesAdapterTest {
 	public void testConfigurationIsValidated() {
 		PreferencesAdapter adapter = new PreferencesAdapter();
 		adapter.configure(Maps.of("maxBytes", 8192L, "users", Maps.of("did:key:z6MkA", Maps.of("maxBytes", 100L))), true);
-		assertEquals(PreferencesAdapter.UNKNOWN_SETTING.formatted("adapters.preferences", "maxBites",
-				NearestNames.DID_YOU_MEAN.formatted("maxBytes")),
+		assertEquals("adapters.preferences: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", NearestNames.DID_YOU_MEAN.formatted("maxBytes"), "maxBytes, users"),
 			assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxBites", 1L), true)).getMessage(),
 			"a near miss names the setting meant");
 		assertDoesNotThrow(() -> adapter.configure(Maps.of("maxBites", 1L), false), "unknown settings pass when not strict");
@@ -373,7 +373,7 @@ public class PreferencesAdapterTest {
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxBytes", "big"), false));
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("users", Vectors.empty()), false));
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("users", Maps.of("bob", Maps.empty())), false));
-		assertEquals(PreferencesAdapter.UNKNOWN_SETTING.formatted("adapters.preferences.users.did:key:z6MkA", "limit", ""),
+		assertEquals("adapters.preferences.users[1 of 1 by name]: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "maxBytes"),
 			assertThrows(ConfigurationException.class,
 				() -> adapter.configure(Maps.of("users", Maps.of("did:key:z6MkA", Maps.of("limit", 1L))), true)).getMessage(),
 			"nothing is named when nothing is close");

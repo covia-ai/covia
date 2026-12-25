@@ -42,7 +42,7 @@ import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Principals;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.Agent;
 import covia.venue.Engine;
@@ -116,9 +116,7 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOTIFY_OR_OPERATION = "Give either notify or operation, not both";
 	public static final String SESSION_BUSY = "The session that opened the WebSocket has %d messages waiting, so this one was not added: it can still be read with receive";
 	public static final String SESSION_GONE = "The session that opened the WebSocket no longer takes messages: they can still be read with receive";
-	/** A setting not known here: the setting, then {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "adapters.websocket: unknown setting '%s'%s";
-	public static final String BAD_LIMIT = "adapters.websocket.maxPerUser must be a positive integer, got: %s";
+	public static final String BAD_LIMIT = "adapters.websocket.maxPerUser must be a positive integer";
 
 	private record Key(AString owner, AString name) {}
 
@@ -156,15 +154,13 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	public void configure(AMap<AString, ACell> config, boolean strict) {
 		long limit = DEFAULT_MAX_PER_USER;
 		if (config != null) {
-			if (strict) for (var entry : config.entrySet()) {
-				if (!K_MAX_PER_USER.equals(entry.getKey())) {
-					String key = String.valueOf(entry.getKey());
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key, NearestNames.hint(key, List.of(K_MAX_PER_USER.toString()))));
-				}
+			if (strict) {
+				String unknown = SettingPaths.unknown("adapters.websocket", config, List.of(K_MAX_PER_USER));
+				if (unknown != null) throw new ConfigurationException(unknown);
 			}
 			ACell given = config.get(K_MAX_PER_USER);
 			if (given != null) {
-				if (!(given instanceof CVMLong l) || l.longValue() < 1) throw new ConfigurationException(BAD_LIMIT.formatted(given));
+				if (!(given instanceof CVMLong l) || l.longValue() < 1) throw new ConfigurationException(BAD_LIMIT);
 				limit = l.longValue();
 			}
 		}

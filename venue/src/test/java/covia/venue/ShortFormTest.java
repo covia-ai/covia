@@ -284,7 +284,7 @@ public class ShortFormTest {
 
 		// Configuration naming no principal here is a configuration error, on a venue with no hostname too
 		ConfigurationException refused = assertThrows(ConfigurationException.class, () -> spec.userDID(TestServer.ENGINE));
-		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("bot 'main' user", Engine.NO_SHORT_FORM + bob.shortForm()),
+		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("the bot's user"),
 			refused.getMessage());
 	}
 
@@ -296,7 +296,7 @@ public class ShortFormTest {
 		assertSame(other, engine.configuredPrincipal("setting", other), "a full DID is kept as given");
 		ConfigurationException malformed = assertThrows(ConfigurationException.class,
 			() -> engine.configuredPrincipal("setting", s("u:b@d")));
-		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("setting", Engine.NOT_A_SHORT_FORM + "u:b@d"), malformed.getMessage());
+		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("setting"), malformed.getMessage());
 	}
 
 	// ========== REST and MCP ==========

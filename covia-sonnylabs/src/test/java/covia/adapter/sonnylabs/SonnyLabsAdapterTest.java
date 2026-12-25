@@ -26,6 +26,8 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import java.util.List;
+import covia.utils.SettingPaths;
 import covia.api.Fields;
 import covia.adapter.agent.Skills;
 import covia.exception.ConfigurationException;
@@ -40,6 +42,18 @@ import covia.venue.User;
 class SonnyLabsAdapterTest {
 
 	private static final AString CALLER = Strings.create("did:key:zSonnyLabsCaller");
+
+	@Test
+	void aRefusalNeverRepeatsWhatWasTyped() {
+		String typed = "xq7typed";
+		for (AMap<AString, ACell> config : List.<AMap<AString, ACell>>of(Maps.of(typed, typed), Maps.of("baseUrl", "ftp://" + typed),
+				Maps.of("baseUrl", typed + " x"), Maps.of("apiKey", Maps.of(typed, 1)), Maps.of("timeoutMillis", typed))) {
+			ConfigurationException refused = assertThrows(ConfigurationException.class, () -> new SonnyLabsAdapter().configure(config, true), config::toString);
+			for (Throwable t = refused; t != null; t = t.getCause()) {
+				assertFalse(String.valueOf(t.getMessage()).contains(typed), config + ": " + t.getMessage());
+			}
+		}
+	}
 
 	@Test
 	void configurationIsStrictAndNeverAcceptsRawCredentials() {
@@ -61,7 +75,7 @@ class SonnyLabsAdapterTest {
 			() -> adapter.configure(Maps.of("timeoutMillis", 0L), true)).getMessage());
 		assertEquals(SonnyLabsAdapter.NOT_INTEGER.formatted("timeoutMillis"), assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("timeoutMillis", "soon"), true)).getMessage());
-		assertEquals(SonnyLabsAdapter.UNKNOWN_SETTING.formatted("typo"), assertThrows(ConfigurationException.class,
+		assertEquals("adapters.sonnylabs: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "apiKey, apiVersion, baseUrl, enabled, timeoutMillis"), assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("typo", true), true)).getMessage());
 		assertDoesNotThrow(() -> adapter.configure(Maps.of("typo", true), false),
 			"lenient mode ignores unknown adapter settings");

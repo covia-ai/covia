@@ -48,6 +48,7 @@ import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.lattice.Namespace;
+import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -293,10 +294,13 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 				if (map == null) throw new ConfigurationException("adapters.oauth.providers must be a map of provider name to settings");
 				for (var entry : map.entrySet()) {
 					String name = RT.ensureString(entry.getKey()) != null ? entry.getKey().toString() : null;
+					// A preset's name is this adapter's own; any other is the operator's
+					String at = (name != null && preset(name) != null) ? "adapters.oauth.providers." + name
+						: SettingPaths.entry("adapters.oauth.providers", map.keySet(), entry.getKey());
 					if (name == null || !PROVIDER_NAME.matcher(name).matches()) {
-						throw new ConfigurationException("adapters.oauth.providers: provider names are lowercase letters, digits and dashes, got: " + entry.getKey());
+						throw new ConfigurationException(at + ": provider names are lowercase letters, digits and dashes");
 					}
-					parsed.put(name, provider(name, RT.ensureMap(entry.getValue())));
+					parsed.put(name, provider(name, at, RT.ensureMap(entry.getValue())));
 				}
 			}
 			ACell rt = config.get(K_RETURN_TO);
@@ -306,7 +310,7 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 				List<String> prefixes = new ArrayList<>();
 				for (long i = 0; i < v.count(); i++) {
 					AString s = RT.ensureString(v.get(i));
-					if (s == null || s.toString().isBlank()) throw new ConfigurationException("adapters.oauth.returnTo entries must be URL prefixes");
+					if (s == null || s.toString().isBlank()) throw new ConfigurationException("adapters.oauth.returnTo[" + i + "] must be a URL prefix");
 					prefixes.add(s.toString());
 				}
 				allow = List.copyOf(prefixes);
@@ -325,34 +329,35 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 		pendingTtlMillis = ttl;
 	}
 
-	private static Provider provider(String name, AMap<AString, ACell> settings) {
-		if (settings == null) throw new ConfigurationException("adapters.oauth.providers." + name + " must be a settings object");
+	/** One provider's settings, refused by their path {@code at}. */
+	private static Provider provider(String name, String at, AMap<AString, ACell> settings) {
+		if (settings == null) throw new ConfigurationException(at + " must be a settings object");
 		Provider base = preset(name);
 		String clientId = text(settings, K_CLIENT_ID);
-		if (clientId == null) throw new ConfigurationException("adapters.oauth.providers." + name + ".clientId is required");
+		if (clientId == null) throw new ConfigurationException(at + ".clientId is required");
 		String secretRef = text(settings, K_CLIENT_SECRET);
 		if (secretRef != null && !Engine.isSecretRef(secretRef)) {
-			throw new ConfigurationException("adapters.oauth.providers." + name
+			throw new ConfigurationException(at
 				+ ".clientSecret must be an s/NAME reference to a venue secret, never the literal secret");
 		}
 		String authz = or(text(settings, K_AUTHORIZATION_ENDPOINT), base != null ? base.authorizationEndpoint() : null);
 		String token = or(text(settings, K_TOKEN_ENDPOINT), base != null ? base.tokenEndpoint() : null);
 		String revoke = or(text(settings, K_REVOCATION_ENDPOINT), base != null ? base.revocationEndpoint() : null);
 		if (authz == null || token == null) {
-			throw new ConfigurationException("adapters.oauth.providers." + name
+			throw new ConfigurationException(at
 				+ " needs authorizationEndpoint and tokenEndpoint (only google, microsoft and github are presets)");
 		}
-		requireHttps(name, K_AUTHORIZATION_ENDPOINT, authz);
-		requireHttps(name, K_TOKEN_ENDPOINT, token);
+		requireHttps(at, K_AUTHORIZATION_ENDPOINT, authz);
+		requireHttps(at, K_TOKEN_ENDPOINT, token);
 		List<String> scopes = base != null ? base.scopes() : List.of();
 		ACell scopesCell = settings.get(K_SCOPES);
 		if (scopesCell != null) {
 			AVector<ACell> v = RT.ensureVector(scopesCell);
-			if (v == null) throw new ConfigurationException("adapters.oauth.providers." + name + ".scopes must be an array of strings");
+			if (v == null) throw new ConfigurationException(at + ".scopes must be an array of strings");
 			List<String> list = new ArrayList<>();
 			for (long i = 0; i < v.count(); i++) {
 				AString s = RT.ensureString(v.get(i));
-				if (s == null || s.toString().isBlank()) throw new ConfigurationException("adapters.oauth.providers." + name + ".scopes entries must be strings");
+				if (s == null || s.toString().isBlank()) throw new ConfigurationException(at + ".scopes[" + i + "] must be a string");
 				list.add(s.toString());
 			}
 			scopes = List.copyOf(list);
@@ -360,17 +365,17 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 		boolean pkce = (base != null) ? base.pkce() : true;
 		ACell pkceCell = settings.get(K_PKCE);
 		if (pkceCell != null) {
-			if (!(pkceCell instanceof CVMBool b)) throw new ConfigurationException("adapters.oauth.providers." + name + ".pkce must be a boolean");
+			if (!(pkceCell instanceof CVMBool b)) throw new ConfigurationException(at + ".pkce must be a boolean");
 			pkce = b.booleanValue();
 		}
 		Map<String, String> params = new LinkedHashMap<>(base != null ? base.params() : Map.of());
 		ACell paramsCell = settings.get(K_PARAMS);
 		if (paramsCell != null) {
 			AMap<AString, ACell> pm = RT.ensureMap(paramsCell);
-			if (pm == null) throw new ConfigurationException("adapters.oauth.providers." + name + ".params must be a map of strings");
+			if (pm == null) throw new ConfigurationException(at + ".params must be a map of strings");
 			for (var e : pm.entrySet()) {
 				AString v = RT.ensureString(e.getValue());
-				if (v == null) throw new ConfigurationException("adapters.oauth.providers." + name + ".params values must be strings");
+				if (v == null) throw new ConfigurationException(at + ".params values must be strings");
 				params.put(e.getKey().toString(), v.toString());
 			}
 		}
@@ -378,17 +383,17 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 			text(settings, K_REDIRECT_URI));
 	}
 
-	private static void requireHttps(String name, AString key, String url) {
+	private static void requireHttps(String at, AString key, String url) {
 		URI uri;
 		try {
 			uri = URI.create(url);
 		} catch (Exception e) {
-			throw new ConfigurationException("adapters.oauth.providers." + name + "." + key + " is not a URL: " + url);
+			throw new ConfigurationException(at + "." + key + " is not a URL");
 		}
 		String scheme = uri.getScheme();
 		boolean loopback = uri.getHost() != null && (uri.getHost().equals("localhost") || uri.getHost().equals("127.0.0.1"));
 		if (!"https".equalsIgnoreCase(scheme) && !("http".equalsIgnoreCase(scheme) && loopback)) {
-			throw new ConfigurationException("adapters.oauth.providers." + name + "." + key + " must be https (http only for loopback): " + url);
+			throw new ConfigurationException(at + "." + key + " must be https (http only for loopback)");
 		}
 	}
 

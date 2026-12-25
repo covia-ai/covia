@@ -26,6 +26,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
+import covia.utils.SettingPaths;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -155,22 +156,22 @@ public class P2PAdapterTest {
 		assertEquals("peer.example", on.peers().get(0).host());
 		assertEquals(18888, on.peers().get(0).port());
 
-		assertEquals(P2PAdapter.UNKNOWN_SETTING.formatted("listen", ""), assertThrows(ConfigurationException.class,
+		assertEquals("adapters.p2p: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "allowPrivateURL, enabled, join, peers, pollMs, port, relay, url"), assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("listen", true), true)).getMessage(), "strict mode rejects unknown settings");
-		assertEquals(P2PAdapter.UNKNOWN_SETTING.formatted("peer", NearestNames.DID_YOU_MEAN.formatted("peers")),
+		assertEquals("adapters.p2p: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", NearestNames.DID_YOU_MEAN.formatted("peers"), "allowPrivateURL, enabled, join, peers, pollMs, port, relay, url"),
 			assertThrows(ConfigurationException.class,
 				() -> P2PAdapter.parse(Maps.of("peer", Vectors.empty()), true)).getMessage(), "a near miss names the setting meant");
 		P2PAdapter.parse(Maps.of("listen", true), false);
 		assertEquals(P2PAdapter.NOT_BOOLEAN.formatted("join"), assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("join", "yes"), false)).getMessage());
-		assertEquals(P2PAdapter.BAD_PORT.formatted(70000), assertThrows(ConfigurationException.class,
+		assertEquals(P2PAdapter.BAD_PORT, assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("port", 70000), false)).getMessage());
 		assertEquals(P2PAdapter.URL_WITHOUT_PORT, assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("url", "tcp://peer.example:1"), false)).getMessage(),
 			"a URL advertises a listener, so it needs a port");
 		assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("port", 0, "url", "tcp://localhost:0"), false),
 			"loopback URLs need allowPrivateURL");
-		assertEquals(P2PAdapter.BAD_POLL.formatted(1), assertThrows(ConfigurationException.class,
+		assertEquals(P2PAdapter.BAD_POLL, assertThrows(ConfigurationException.class,
 			() -> P2PAdapter.parse(Maps.of("pollMs", 1), false)).getMessage());
 		// The peer parser also reads a connect call's input, so its refusal is rethrown here as configuration
 		ConfigurationException notDidKey = assertThrows(ConfigurationException.class, () -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
@@ -183,7 +184,7 @@ public class P2PAdapterTest {
 		AString twice = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
 		AString other = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
 		for (String again : new String[] {"peer.example:2", "peer.example:1"}) {
-			assertEquals(P2PAdapter.PEER_TWICE.formatted(0, 2, twice), assertThrows(ConfigurationException.class,
+			assertEquals(P2PAdapter.PEER_TWICE.formatted(0, 2), assertThrows(ConfigurationException.class,
 				() -> P2PAdapter.parse(Maps.of("peers", Vectors.of(
 					Maps.of("did", twice, "address", "peer.example:1"),
 					Maps.of("did", other, "address", "peer.example:1"),

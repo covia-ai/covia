@@ -15,6 +15,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.exception.ConfigurationException;
 import covia.lattice.CapabilityChecker;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 import covia.adapter.messaging.MessagingBotSpec;
 import covia.adapter.messaging.MessagingSettings;
@@ -102,9 +103,9 @@ public record BotSpec(
 	 *         names no principal here
 	 */
 	public AString userDID(Engine engine) {
-		if (!PUBLIC_USER.equals(userRef)) return engine.configuredPrincipal("bot '" + name + "' user", Strings.create(userRef));
-		if (engine == null || !engine.config().isPublicAccess()) {
-			throw new ConfigurationException("bot '" + name + "' acts as \"public\" but public access "
+		if (!PUBLIC_USER.equals(userRef)) return engine.configuredPrincipal("the bot's user", Strings.create(userRef));
+		if (!engine.config().isPublicAccess()) {
+			throw new ConfigurationException("the bot acts as \"public\" but public access "
 				+ "is disabled on this venue (auth.public.enabled) — name an explicit DID");
 		}
 		return engine.publicPrincipal();
@@ -148,28 +149,24 @@ public record BotSpec(
 	}
 
 	/**
-	 * Parses and validates one {@code bots.<name>} entry.
+	 * Parses and validates one bot's settings. A refusal names the setting under
+	 * {@code where} and never repeats what was given.
 	 *
-	 * @param name   Config key
+	 * @param where  Where the settings are, for refusals
+	 * @param name   The bot's name
 	 * @param cell   Entry value (must be a map)
 	 * @param strict Reject unknown keys
 	 * @throws IllegalArgumentException with an actionable message on any defect
 	 */
-	static BotSpec parse(String name, ACell cell, boolean strict) {
-		String where = "adapters.telegram.bots." + name;
+	static BotSpec parse(String where, String name, ACell cell, boolean strict) {
 		if (!name.matches("[A-Za-z0-9_-]+")) {
 			throw new IllegalArgumentException(where + ": bot name must match [A-Za-z0-9_-]+");
 		}
 		AMap<AString, ACell> m = RT.castMap(cell);
 		if (m == null) throw new IllegalArgumentException(where + " must be an object");
 		if (strict) {
-			for (long i = 0; i < m.count(); i++) {
-				ACell k = m.entryAt(i).getKey();
-				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
-					throw new IllegalArgumentException(where + ": unknown setting " + k
-						+ " (known: token, user, agent, operation, reply, allow, open, parseMode, greeting, mediaOperation, replyOperation)");
-				}
-			}
+			String unknown = SettingPaths.unknown(where, m, KNOWN_KEYS);
+			if (unknown != null) throw new IllegalArgumentException(unknown);
 		}
 
 		String token = optString(m, K_TOKEN, where);
@@ -184,7 +181,7 @@ public record BotSpec(
 				+ "(the owner of the agent it routes to), or \"public\" for the venue's public principal");
 		}
 		if (!PUBLIC_USER.equals(userStr) && !CapabilityChecker.namesPrincipal(userStr)) {
-			throw new IllegalArgumentException(where + ".user must be a DID, u:<user> for a user of this venue, or \"public\": " + userStr);
+			throw new IllegalArgumentException(where + ".user must be a DID, u:<user> for a user of this venue, or \"public\"");
 		}
 
 		// Handler: exactly one of agent (conversation) or operation (any op fed the
@@ -232,12 +229,11 @@ public record BotSpec(
 						ids.add(Long.parseLong(v));
 					} else {
 						if (v.startsWith("@")) v = v.substring(1);
-						if (v.isEmpty()) throw new IllegalArgumentException(where + ".allow: empty username");
+						if (v.isEmpty()) throw new IllegalArgumentException(where + ".allow[" + i + "] is an empty username");
 						names.add(v.toLowerCase(Locale.ROOT));
 					}
 				} else {
-					throw new IllegalArgumentException(where + ".allow entries must be Telegram user ids "
-						+ "or @usernames, got " + e);
+					throw new IllegalArgumentException(where + ".allow[" + i + "] must be a Telegram user id or @username");
 				}
 			}
 		}
@@ -252,7 +248,7 @@ public record BotSpec(
 		String parseMode = optString(m, K_PARSE_MODE, where);
 		if (parseMode != null && !PARSE_MODES.contains(parseMode)) {
 			throw new IllegalArgumentException(where + ".parseMode must be one of Markdown, MarkdownV2, HTML"
-				+ " (omit for plain text): " + parseMode);
+				+ " (omit for plain text)");
 		}
 
 		String greeting = optString(m, K_GREETING, where);

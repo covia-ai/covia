@@ -28,7 +28,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.Config;
 import covia.venue.RequestContext;
 
@@ -67,8 +67,7 @@ public class TailscaleAdapter extends AAdapter {
 	public static final String BAD_ADDRESS = "tailscaled refused the address %s: %s";
 	public static final String ADDRESS_REQUIRED = "address is required: a tailnet IP address, optionally with a port";
 	public static final String UNKNOWN_OPERATION = "Unknown tailscale operation: %s";
-	/** Refusals of the {@code adapters.tailscale} settings; an unknown one's name is followed by {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "adapters.tailscale: unknown setting '%s'%s";
+	/** Refusals of the {@code adapters.tailscale} settings. */
 	public static final String BAD_SOCKET = "adapters.tailscale.socket must be a non-empty string";
 
 	// Settings and answers
@@ -117,8 +116,6 @@ public class TailscaleAdapter extends AAdapter {
 	private static final AString T_HOSTINFO = Strings.intern("Hostinfo");
 
 	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_SOCKET);
-	/** {@link #SETTINGS} in name order, for {@link NearestNames}. */
-	private static final List<String> SETTING_NAMES = SETTINGS.stream().map(AString::toString).sorted().toList();
 
 	private volatile LocalApi api = new LocalApi(LocalApi.defaultAddress(), TIMEOUT_MS);
 
@@ -186,12 +183,8 @@ public class TailscaleAdapter extends AAdapter {
 	static String socket(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				AString key = config.entryAt(i).getKey();
-				if (!SETTINGS.contains(key)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key, NearestNames.hint(key.toString(), SETTING_NAMES)));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.tailscale", config, SETTINGS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		ACell raw = config.get(K_SOCKET);
 		if (raw == null) return LocalApi.defaultAddress();

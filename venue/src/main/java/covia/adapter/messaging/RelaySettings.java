@@ -46,7 +46,7 @@ public record RelaySettings(int holdSeconds, int maxParts, String admit, String 
 		if (CVMBool.TRUE.equals(value)) return new RelaySettings(60, 10, null, null, DEFAULT_NOTICES);
 		if (!(value instanceof AMap<?, ?>)) throw new IllegalArgumentException(INVALID);
 		AMap<AString, ACell> map = RT.castMap(value);
-		if (strict) MessagingSettings.known(map, FIELDS);
+		if (strict) MessagingSettings.known("relay", map, FIELDS);
 		int hold = bounded(map.get(MessagingSettings.key("holdSeconds")), 60, 0, 86_400, HOLD);
 		int maxParts = bounded(map.get(MessagingSettings.key("maxParts")), 10, 1, 100, MAX_PARTS);
 		Map<String, String> notices = new HashMap<>(DEFAULT_NOTICES);

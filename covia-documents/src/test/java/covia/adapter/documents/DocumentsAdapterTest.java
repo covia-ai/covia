@@ -22,6 +22,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import java.util.List;
 import covia.adapter.TextExtractor;
 import covia.adapter.TextExtractor.Extraction;
 import covia.adapter.TextExtractor.Request;
@@ -50,6 +51,17 @@ public class DocumentsAdapterTest {
 	}
 
 	// ========== PDF ==========
+
+	@Test
+	void aRefusalNeverRepeatsWhatWasTyped() {
+		String typed = "xq7typed";
+		for (AMap<AString, ACell> config : List.<AMap<AString, ACell>>of(Maps.of("maxChars", typed))) {
+			ConfigurationException refused = assertThrows(ConfigurationException.class, () -> new DocumentsAdapter().configure(config, true), config::toString);
+			for (Throwable t = refused; t != null; t = t.getCause()) {
+				assertFalse(String.valueOf(t.getMessage()).contains(typed), config + ": " + t.getMessage());
+			}
+		}
+	}
 
 	@Test
 	public void testPdfPagesMarkersMetadataAndRange() throws Exception {
@@ -152,9 +164,9 @@ public class DocumentsAdapterTest {
 		assertEquals(DocumentsAdapter.DEFAULT_MAX_CHARS, adapter.getMaxChars());
 		adapter.configure(Maps.of("maxChars", 500), false);
 		assertEquals(500, adapter.getMaxChars());
-		assertEquals(DocumentsAdapter.BAD_MAX_CHARS.formatted(0), assertThrows(ConfigurationException.class,
+		assertEquals(DocumentsAdapter.BAD_MAX_CHARS, assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("maxChars", 0), false)).getMessage());
-		assertEquals(DocumentsAdapter.BAD_MAX_CHARS.formatted("lots"), assertThrows(ConfigurationException.class,
+		assertEquals(DocumentsAdapter.BAD_MAX_CHARS, assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("maxChars", "lots"), false)).getMessage());
 		adapter.configure(Maps.empty(), false);
 		assertEquals(DocumentsAdapter.DEFAULT_MAX_CHARS, adapter.getMaxChars());

@@ -40,7 +40,7 @@ import covia.venue.AgentEvents;
 import covia.venue.RequestContext;
 import covia.venue.VenueState;
 import covia.venue.migration.MigrationStep;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 
 /** Shared event history with an independent active index for each reader. */
 public final class NotificationAdapter extends AAdapter {
@@ -82,10 +82,8 @@ public final class NotificationAdapter extends AAdapter {
 	/** Refusal of one more notification from an agent whose owner has not read the last {@code %d}. */
 	public static final String TOO_MANY_UNREAD = "Your owner has not read your last %d notifications, the most you may have waiting. "
 		+ "Withdraw or replace one that no longer matters, or say more in fewer";
-	/** Refusal of a {@code maxUnread} setting; {@code %s} is what was given. */
-	public static final String BAD_MAX_UNREAD = "adapters.notify.maxUnread must be a positive integer, got: %s";
-	/** Refusal of a setting this adapter does not have, named first. */
-	public static final String UNKNOWN_SETTING = "adapters.notify has no setting '%s'.%s";
+	/** Refusal of a {@code maxUnread} setting. */
+	public static final String BAD_MAX_UNREAD = "adapters.notify.maxUnread must be a positive integer";
 	private static final String BAD_SOURCE = "Expected a source with principal and optional instance";
 	private static final String BAD_TARGET = "Choose self or the presenting token as target";
 	private static final String BAD_ID = "A notification id is 32 lowercase hexadecimal digits";
@@ -103,13 +101,13 @@ public final class NotificationAdapter extends AAdapter {
 	@Override public void configure(AMap<AString, ACell> config, boolean strict) {
 		long limit = DEFAULT_MAX_UNREAD;
 		if (config != null) {
-			if (strict) for (ACell key : config.keySet()) {
-				if (!K_MAX_UNREAD.equals(key)) throw new ConfigurationException(UNKNOWN_SETTING.formatted(key,
-					NearestNames.hint(String.valueOf(key), List.of(K_MAX_UNREAD.toString()))));
+			if (strict) {
+				String unknown = SettingPaths.unknown("adapters.notify", config, List.of(K_MAX_UNREAD));
+				if (unknown != null) throw new ConfigurationException(unknown);
 			}
 			ACell given = config.get(K_MAX_UNREAD);
 			if (given != null) {
-				if (!(given instanceof CVMLong n) || n.longValue() < 1) throw new ConfigurationException(BAD_MAX_UNREAD.formatted(given));
+				if (!(given instanceof CVMLong n) || n.longValue() < 1) throw new ConfigurationException(BAD_MAX_UNREAD);
 				limit = n.longValue();
 			}
 		}

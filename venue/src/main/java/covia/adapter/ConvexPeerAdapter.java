@@ -28,7 +28,7 @@ import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.Config;
 import covia.venue.RequestContext;
 
@@ -51,9 +51,7 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	static final AString INBOUND = Strings.intern("inboundConnections");
 	static final AString DISCARD_NETWORK = Strings.intern("discardNetwork");
 	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, TEST_NETWORK, GENESIS_KEY, Fields.PORT);
-	private static final List<String> NAMES = SETTINGS.stream().map(AString::toString).sorted().toList();
 
-	static final String UNKNOWN_SETTING = "adapters.convex-peer: unknown setting '%s'%s";
 	static final String BAD_MODE = "adapters.convex-peer.testNetwork must be a boolean";
 	static final String BAD_PORT = "adapters.convex-peer.port must be an integer from 0 to 65535";
 	static final String BAD_KEY = "adapters.convex-peer.genesisKey must be a 64-digit hexadecimal public key";
@@ -88,12 +86,8 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	private static Settings parse(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				AString key = config.entryAt(i).getKey();
-				if (!SETTINGS.contains(key)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key, NearestNames.hint(key.toString(), NAMES)));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.convex-peer", config, SETTINGS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		ACell test = config.get(TEST_NETWORK);
 		if (config.containsKey(TEST_NETWORK) && !(test instanceof CVMBool)) throw new ConfigurationException(BAD_MODE);

@@ -1,5 +1,7 @@
 package covia.adapter.slack;
 
+import static covia.adapter.SettingRefusals.assertNothingTyped;
+import static covia.adapter.SettingRefusals.TYPED;
 import static org.junit.jupiter.api.Assertions.*;
 import static covia.adapter.slack.TestSupport.*;
 
@@ -17,6 +19,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.*;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.core.data.ACell;
 import covia.adapter.AAdapter;
 import covia.adapter.messaging.*;
 import covia.adapter.webhook.*;
@@ -41,6 +44,14 @@ class SlackAdapterTest {
 		return Maps.of("type", "event_callback", "event_id", id, "api_app_id", "A123", "team_id", "T123", "token", "legacy-do-not-store",
 			"authorizations", Vectors.of(Maps.of("team_id", "T123", "user_id", "UBOT", "is_bot", true, "is_enterprise_install", false)), "event", event);
 	}
+	@Test void aRefusalNeverRepeatsWhatWasTyped() {
+		assertNothingTyped(SlackAdapter::new, Maps.of(TYPED, TYPED), Maps.of("apiUrl", "ftp://" + TYPED), Maps.of("bots", TYPED));
+		for (ACell bot : new ACell[] {Strings.create(TYPED), Maps.empty(), spec().assoc(Strings.create("user"), Strings.create(TYPED)), spec().assoc(Strings.create(TYPED), Strings.create(TYPED)), spec().assoc(Strings.create("token"), Strings.create(TYPED)), spec().assoc(Strings.create("allow"), Vectors.of(TYPED + " x")), spec().assoc(Strings.create("reply"), Maps.of(TYPED, 1)), spec().dissoc(Strings.create("operation")).assoc(Strings.create("agent"), Strings.create("w/" + TYPED)), spec().dissoc(Strings.create("operation")).assoc(Strings.create("relay"), Maps.of(TYPED, TYPED))}) {
+			assertNothingTyped(SlackAdapter::new, Maps.of("bots", Maps.of(TYPED, bot)));
+		}
+		assertNothingTyped(SlackAdapter::new, Maps.of("bots", Maps.of(TYPED + " x", spec())));
+	}
+
 	@Test void rejectsMalformedConfigAndProtectsPrivateFields() throws Exception {
 		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("../bad", spec(), false));
 		assertEquals(MessagingSettings.CREDENTIAL.formatted("signingSecret"), assertThrows(IllegalArgumentException.class,
@@ -55,9 +66,9 @@ class SlackAdapterTest {
 			assertTrue(status.contains("/webhooks/slack/c-main"));
 			assertNotNull(f.engine.resolvePath(Strings.create("v/ops/slack/send"), f.engine.venueContext()));
 			assertNull(f.engine.resolvePath(Strings.create("v/ops/slack/download"), f.engine.venueContext()), "Slack ships no download operation");
-			assertEquals(MessagingSettings.UNKNOWN.formatted("statePath", ""),assertThrows(ConfigurationException.class,
+			assertEquals("adapters.slack." + MessagingSettings.STATE_PATH_FIXED, assertThrows(ConfigurationException.class,
 				() -> f.engine.configureAdapter(NAME, Maps.of("statePath", "w/other"))).getMessage());
-			assertEquals(MessagingHttp.INVALID_URL, assertThrows(ConfigurationException.class,
+			assertEquals("adapters.slack: " + MessagingHttp.INVALID_URL, assertThrows(ConfigurationException.class,
 				() -> f.engine.configureAdapter(NAME, Maps.of("apiUrl", "http://remote.example"))).getMessage());
 		}
 	}
