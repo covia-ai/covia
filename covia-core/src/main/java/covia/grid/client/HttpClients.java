@@ -9,13 +9,18 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandler;
+import java.net.http.HttpResponse.BodySubscriber;
 import java.net.http.HttpResponse.PushPromiseHandler;
 import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Flow;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -33,10 +38,18 @@ import convex.core.util.ThreadUtils;
  * clients run it on a virtual thread for each request. What depends on the
  * answer runs there too, and may block.</p>
  *
- * <p>Everything else is the JDK's, with two exceptions. Closing a client does not
- * wait for a request handed to {@code sendAsync} that has yet to start. And
- * opening a WebSocket still depends on the shared pool, since the JDK offers
- * no blocking way to do it.</p>
+ * <p>Everything else is the JDK's, with these exceptions:</p>
+ * <ul>
+ * <li>Closing a client does not wait for a request handed to {@code sendAsync}
+ * that has yet to start.</li>
+ * <li>Cancelling ends an answer whose body is still arriving only when that body
+ * can be closed, as those of {@code BodyHandlers.ofInputStream()} and
+ * {@code ofLines()} can.</li>
+ * <li>A body subscriber's own subclass of {@link IOException} arrives as the
+ * cause of a plain one.</li>
+ * <li>Opening a WebSocket still depends on the shared pool, since the JDK offers
+ * no blocking way to do it.</li>
+ * </ul>
  */
 public final class HttpClients {
 
@@ -49,28 +62,63 @@ public final class HttpClients {
 		return new Builder(HttpClient.newBuilder());
 	}
 
-	/** One request, which can be interrupted only while its thread is sending it. */
+	/** One request. Cancelling it interrupts its thread while that is sending it, and closes a body still open after. */
 	private static final class Exchange {
 		private Thread sender;
-		private boolean over;
+		private CompletionStage<?> body;
+		private boolean cancelled;
 
 		/** Whether it may be sent, by this thread. */
 		synchronized boolean begin() {
-			if (!over) sender = Thread.currentThread();
-			return !over;
+			if (!cancelled) sender = Thread.currentThread();
+			return !cancelled;
 		}
 
 		/** Leaves this thread to what depends on the answer, clear of a late interrupt. */
 		synchronized void end() {
-			over = true;
 			sender = null;
 			Thread.interrupted();
 		}
 
-		synchronized void cancel() {
-			over = true;
-			if (sender != null) sender.interrupt();
+		/** Takes note of the answer's body as soon as it has one: an interrupted {@code send} may lose it. */
+		<T> CompletionStage<T> body(CompletionStage<T> body) {
+			boolean unwanted;
+			synchronized (this) {
+				this.body = body;
+				unwanted = cancelled;
+			}
+			if (unwanted) close(body);
+			return body;
 		}
+
+		void cancel() {
+			CompletionStage<?> open;
+			synchronized (this) {
+				cancelled = true;
+				if (sender != null) sender.interrupt();
+				open = body;
+			}
+			if (open != null) close(open);
+		}
+
+		private static void close(CompletionStage<?> body) {
+			body.thenAccept(open -> {
+				if (open instanceof AutoCloseable closeable) try {
+					closeable.close();
+				} catch (Exception e) {
+					// Nobody wants the answer any more
+				}
+			});
+		}
+	}
+
+	/** Reads an answer's body as {@code subscriber} does, telling the exchange of it. */
+	private record Body<T>(BodySubscriber<T> subscriber, Exchange exchange) implements BodySubscriber<T> {
+		@Override public CompletionStage<T> getBody() { return exchange.body(subscriber.getBody()); }
+		@Override public void onSubscribe(Flow.Subscription subscription) { subscriber.onSubscribe(subscription); }
+		@Override public void onNext(List<ByteBuffer> item) { subscriber.onNext(item); }
+		@Override public void onError(Throwable e) { subscriber.onError(e); }
+		@Override public void onComplete() { subscriber.onComplete(); }
 	}
 
 	/** The answer to a request, or what is made of it. As with the JDK's, cancelling any of them ends the request. */
@@ -94,12 +142,7 @@ public final class HttpClients {
 
 		Client(HttpClient client) { this.client = client; }
 
-		@FunctionalInterface
-		private interface Send<T> {
-			HttpResponse<T> send() throws IOException, InterruptedException;
-		}
-
-		private static <T> CompletableFuture<HttpResponse<T>> async(Send<T> request) {
+		@Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, BodyHandler<T> handler) {
 			Exchange exchange = new Exchange();
 			Answer<HttpResponse<T>> answer = new Answer<>(exchange);
 			THREADS.execute(() -> {
@@ -110,7 +153,7 @@ public final class HttpClients {
 				HttpResponse<T> response = null;
 				Throwable failure = null;
 				try {
-					response = request.send();
+					response = client.send(request, info -> new Body<>(handler.apply(info), exchange));
 				} catch (InterruptedException e) {
 					failure = new CancellationException();
 				} catch (Throwable e) {
@@ -127,10 +170,6 @@ public final class HttpClients {
 		private static Throwable original(Throwable e) {
 			Throwable cause = e.getCause();
 			return (e.getClass() == IOException.class && cause != null && !(cause instanceof IOException)) ? cause : e;
-		}
-
-		@Override public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest request, BodyHandler<T> handler) {
-			return async(() -> client.send(request, handler));
 		}
 
 		/** A server's pushes need the JDK's own {@code sendAsync}, and so the shared pool. */

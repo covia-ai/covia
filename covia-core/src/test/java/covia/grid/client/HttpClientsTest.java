@@ -11,9 +11,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -23,10 +25,12 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -112,6 +116,49 @@ public class HttpClientsTest {
 				}
 				assertTrue(answer.handle((r, e) -> e != null).get(WAIT_S, TimeUnit.SECONDS));
 			}
+		}
+	}
+
+	/** Cancelling closes the connection of a body still arriving, whether or not anything has begun to read it. */
+	@Test void cancellingEndsABodyStillArriving() throws Exception {
+		HttpClient client = HttpClients.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+		try (ServerSocket server = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+			HttpRequest request = get("http://127.0.0.1:" + server.getLocalPort() + "/");
+			for (boolean reading : new boolean[] {true, false}) {
+				CompletableFuture<Throwable> readEnd = new CompletableFuture<>();
+				CountDownLatch begun = new CountDownLatch(1);
+				assertBodyEnds(server, client.sendAsync(request, BodyHandlers.ofInputStream()), reading, begun, body -> {
+					try {
+						begun.countDown();
+						body.readAllBytes();
+						readEnd.complete(null);
+					} catch (IOException e) {
+						readEnd.complete(e);
+					}
+				});
+				if (reading) assertInstanceOf(IOException.class, readEnd.get(WAIT_S, TimeUnit.SECONDS));
+				CountDownLatch line = new CountDownLatch(1);
+				assertBodyEnds(server, client.sendAsync(request, BodyHandlers.ofLines()), reading, line,
+					body -> body.forEach(l -> line.countDown()));
+			}
+		}
+	}
+
+	/** Answers with the start of a body, cancels what {@code reader} makes of it, and expects the connection to close. */
+	private static <T> void assertBodyEnds(ServerSocket server, CompletableFuture<HttpResponse<T>> answer, boolean reading,
+			CountDownLatch begun, Consumer<T> reader) throws Exception {
+		// What never runs has not begun to read
+		Executor executor = reading ? Thread::startVirtualThread : task -> { };
+		CompletableFuture<?> read = answer.thenAcceptAsync(r -> reader.accept(r.body()), executor);
+		try (Socket socket = server.accept()) {
+			socket.setSoTimeout(WAIT_S * 1000);
+			socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nfirst\n".getBytes(StandardCharsets.UTF_8));
+			answer.get(WAIT_S, TimeUnit.SECONDS);
+			if (reading) assertTrue(begun.await(WAIT_S, TimeUnit.SECONDS));
+			assertTrue(read.cancel(true));
+			while (socket.getInputStream().read() >= 0) { /* the request, then the end of the connection */ }
+		} catch (SocketException e) {
+			// Closed with part of the answer unread
 		}
 	}
 
