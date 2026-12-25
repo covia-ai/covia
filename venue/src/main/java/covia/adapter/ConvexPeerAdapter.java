@@ -79,7 +79,7 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	@Override protected void installAssets() {
-		installSkill("convex-peer/manage", "/skills/convex-peer.json");
+		installSkill("convex/convex-peer", "/skills/convex-peer.json");
 		installAsset("convex-peer/status", "/adapters/convex-peer/status.json");
 		installAsset("convex-peer/start", "/adapters/convex-peer/start.json");
 		installAsset("convex-peer/stop", "/adapters/convex-peer/stop.json");

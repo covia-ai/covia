@@ -65,7 +65,7 @@ class ConvexPeerAdapterTest {
 		Engine engine = TestEngine.ENGINE;
 		RequestContext reader = agent(engine, Abilities.CONVEX_PEER_READ);
 		RequestContext manager = agent(engine, Abilities.CONVEX_PEER_MANAGE);
-		var skill = Skills.resolveRef(engine, engine.venueContext(), Strings.create("v/skills/convex-peer/manage"));
+		var skill = Skills.resolveRef(engine, engine.venueContext(), Strings.create("v/skills/convex/convex-peer"));
 		assertNotNull(skill);
 		assertEquals(Vectors.of("v/ops/" + STATUS, "v/ops/" + START, "v/ops/" + STOP), skill.toolOps());
 		assertEquals(Maps.of(CONFIGURED, false, RUNNING, false), status(engine));

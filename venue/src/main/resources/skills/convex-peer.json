@@ -3,7 +3,7 @@
   "description": "Inspect and manage the venue’s temporary Convex consensus peer.",
   "content": {
     "contentType": "text/markdown",
-    "inline": "## Embedded Convex peer\nUse convex_peer_status first. If configured is false, the operator needs to opt in. The temporary ledger is independent of Protonet and the venue's P2P node.\n- convex_peer_start keeps an existing ledger. Starting a stopped peer creates a fresh network. Read status again to obtain its networkId and check progress.\n- convex_peer_stop permanently destroys the ledger. Only when asked to discard that network, pass its exact networkId as discardNetwork. If the ID changes, report the change and stop. Never retry with a replacement ID.\n- Use the separate Convex client tools for queries and transactions. Confirm the operator selected the embedded peer before sending a transaction. Never request the peer's private key."
+    "inline": "## Embedded Convex peer\nUse `v/ops/convex-peer/status` first. If configured is false, the operator needs to opt in. The temporary ledger is independent of Protonet and the venue's P2P node.\n- `v/ops/convex-peer/start` keeps an existing ledger. Starting a stopped peer creates a fresh network. Read status again to obtain its networkId and check progress.\n- `v/ops/convex-peer/stop` permanently destroys the ledger. Only when asked to discard that network, pass its exact networkId as discardNetwork. If the ID changes, report the change and stop. Never retry with a replacement ID.\n- Use the separate Convex client tools for queries and transactions. Confirm the operator selected the embedded peer before sending a transaction. Never request the peer's private key."
   },
   "skill": {
     "tools": [
