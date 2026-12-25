@@ -3,12 +3,9 @@ package covia.adapter;
 import static convex.dlfs.DLFSDriveManager.isValidDriveName;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.FileSystem;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
@@ -28,11 +25,9 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
-import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.dlfs.DLFSDrive;
 import convex.dlfs.DLFSDrives;
-import convex.lattice.fs.DLFSNode;
 import convex.lattice.fs.DLFileSystem;
 import convex.lattice.fs.DLPath;
 import convex.lattice.fs.impl.DLFSLocal;
@@ -64,6 +59,12 @@ import covia.venue.User;
  *
  * <p>DLFS is an independent lattice region with its own CRDT merge semantics
  * (rsync-like, timestamp-wins) and can sync independently from venue state.</p>
+ *
+ * <p>Covia authorises the request before acting on a drive. Check each
+ * canonical resource under the caller's authority. The owner's identity
+ * selects the mount and signer only. Keep the caller's context for any
+ * supplied content reference. Neither a drive nor its NIO paths enforce
+ * Covia grants. See venue/docs/DLFS_ADAPTER.md.</p>
  *
  * <h3>Operations</h3>
  * <ul>
@@ -269,7 +270,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Opens an existing drive for the given DID, or returns null if it is
 	 * absent or deleted: the {@code DLFSDriveManager.getDrive} contract WebDAV
-	 * relies on. Public so WebDAV can access drives by identity string.
+	 * relies on. Trusted WebDAV access by identity.
+	 * The operator controls access in front of the public WebDAV mount.
 	 */
 	public DLFSLocal getDriveForIdentity(String didString, String driveName) {
 		DLFSDrive drive = liveDrive(RequestContext.of(Strings.create(didString)), driveName);
@@ -279,7 +281,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Creates a drive for the given DID: true if it is new, false if it
 	 * already exists. This is the {@code DLFSDriveManager.createDrive}
-	 * contract WebDAV relies on.
+	 * contract WebDAV relies on. As with {@link #getDriveForIdentity}, this
+	 * lookup uses the identity directly, outside the adapter's grant checks.
 	 */
 	public boolean createDriveForIdentity(String didString, String driveName) {
 		requireValidDriveName(driveName);
@@ -293,17 +296,21 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * and keys as they were: only {@code dlfs:createDrive}, WebDAV
 	 * {@code MKCOL} and a component that names its own drive
 	 * (Vault, a DLFS-backed file root, {@link #ensureDrive}) create one. Cheap — just a cursor view, no
-	 * caching. The view keeps the caller's signing key isolated while reading
+	 * caching. The view keeps the owner's signing key isolated while reading
 	 * the shared venue write clock for every mutation.
 	 *
-	 * <p>Public so other adapters (e.g. {@code FileAdapter} routing a
-	 * {@code dlfs}-backed root) can obtain the same drive view the DLFS
-	 * adapter operations themselves use.</p>
+	 * <p>Trusted storage access. The context selects the owner. No path
+	 * permissions are checked here. For caller-supplied references use
+	 * {@link #resolveAuthorisedPath(RequestContext, String, AString)}.</p>
 	 */
 	public DLFSLocal getDrive(RequestContext ctx, String driveName) {
+		return (DLFSLocal) requireDrive(ctx, driveName).fileSystem();
+	}
+
+	private DLFSDrive requireDrive(RequestContext ctx, String driveName) {
 		DLFSDrive drive = liveDrive(ctx, driveName);
 		if (drive == null) throw new NotFoundException(DRIVE_NOT_FOUND + driveName, driveName);
-		return (DLFSLocal) drive.fileSystem();
+		return drive;
 	}
 
 	/**
@@ -341,8 +348,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		DLFSDrive drive = liveDrive(driveCtx, fr.drive());
 		String at = root;
 		if (drive != null) {
-			FileSystem fs = drive.fileSystem();
-			Path driveRoot = fs.getRootDirectories().iterator().next();
+			DLFileSystem fs = drive.fileSystem();
+			Path driveRoot = fs.getRoot();
 			Path nearest = FileOperations.writeAuthority(
 				resolvePath(fs, root == null ? "" : root), resolvePath(fs, fr.path()));
 			at = driveRoot.relativize(nearest).toString();
@@ -361,7 +368,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 */
 	private void materialise(RequestContext driveCtx, DlfsFileRef root) throws IOException {
 		DLFSDrive drive = liveDrive(driveCtx, root.drive());
-		FileSystem fs = (drive != null) ? drive.fileSystem() : getOrCreateDrive(driveCtx, root.drive());
+		DLFileSystem fs = (drive != null) ? drive.fileSystem() : getOrCreateDrive(driveCtx, root.drive());
 		Path base = resolvePath(fs, root.path());
 		if (!Files.exists(base)) Files.createDirectories(base);
 	}
@@ -386,11 +393,11 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * Opens the user's drive, creating it if absent or deleted. Callers have
 	 * authorised crud/write over the drive.
 	 */
-	private DLFSLocal getOrCreateDrive(RequestContext ctx, String driveName) {
+	private DLFileSystem getOrCreateDrive(RequestContext ctx, String driveName) {
 		requireValidDriveName(driveName);
 		DLFSDrive drive = engine.getDLFSDrives(ensureUserKeyPair(ctx)).getOrCreateDrive(driveName);
 		if (drive == null) throw new UnavailableException(DRIVE_UNAVAILABLE + driveName);
-		return (DLFSLocal) drive.fileSystem();
+		return drive.fileSystem();
 	}
 
 	/**
@@ -403,7 +410,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	public long storageSize(AString userDID) {
 		AKeyPair dlfsKey = existingUserKeyPair(RequestContext.of(userDID));
 		if (dlfsKey == null) return 0;
-		ACell drives = engine.getDLFSDrives(dlfsKey).cursor().getOrDefault(null);
+		var signed = engine.application().dlfs().get(dlfsKey.getAccountKey());
+		ACell drives = signed == null ? null : signed.getValue();
 		return (drives == null) ? 0 : Cells.storageSize(drives);
 	}
 
@@ -434,9 +442,9 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Resolves a path within a drive's filesystem.
 	 */
-	private Path resolvePath(FileSystem fs, String filePath) throws IOException {
-		Path root = fs.getRootDirectories().iterator().next();
-		return FileOperations.resolve(root, filePath, "DLFS drive", false);
+	private DLPath resolvePath(DLFileSystem fs, String filePath) throws IOException {
+		Path root = fs.getRoot();
+		return (DLPath) FileOperations.resolve(root, filePath, "DLFS drive", false);
 	}
 
 	// ==================== Invocation ====================
@@ -556,7 +564,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * @param mayCreate whether a write was authorised to create the path; one
 	 *        that was not may only change it
 	 */
-	record AuthorisedPath(Path root, Path path, String resource, String binaryUrl,
+	record AuthorisedPath(DLPath root, DLPath path, String resource, String binaryUrl,
 			boolean mayCreate) {}
 
 	/**
@@ -612,12 +620,9 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/**
 	 * Resolves a DID-scoped DLFS file reference to a drive {@link Path},
-	 * enforcing exactly the checks the corresponding op enforces for
-	 * {@code ability}: the caller's own grant scope for an own drive; the
-	 * cross-user proof gate ({@link CapabilityChecker#proofsCover} on
-	 * {@code <owner>/dlfs/<drive>/<path>}) for another user's drive. Returns
-	 * null when {@code ref} is not DLFS-shaped; throws (never degrades) on
-	 * denial.
+	 * checking the requested ability on the canonical resource under the
+	 * original request. Returns null for a reference outside DLFS. A denial
+	 * throws and must never fall through to another provider.
 	 */
 	AuthorisedPath resolveAuthorisedPath(RequestContext ctx, String ref, AString ability)
 			throws IOException {
@@ -653,13 +658,12 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 			mayCreate = authoriseCreate(ctx, driveCtx, fr, root == null ? null : root.path());
 			if (root != null) materialise(driveCtx, root);
 		}
-		FileSystem fs = getDrive(driveCtx, fr.drive());
-		Path root = fs.getRootDirectories().iterator().next();
-		Path path = resolvePath(fs, fr.path());
+		DLFSDrive drive = requireDrive(driveCtx, fr.drive());
+		DLPath path = resolvePath(drive.fileSystem(), fr.path());
 		String resource = dlfsResource(fr.ownerDID(), Strings.create(fr.drive()),
 			fr.path().isEmpty() ? null : Strings.create(fr.path()));
 		String binaryUrl = isCrossUser(ctx, fr) ? null : buildWebDAVUrl(fr.drive(), fr.path());
-		return new AuthorisedPath(root, path, resource, binaryUrl, mayCreate);
+		return new AuthorisedPath(drive.path(), path, resource, binaryUrl, mayCreate);
 	}
 
 	/** The component root {@code fr} lies under, or null if there is none or it lies outside. */
@@ -675,10 +679,9 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	/**
-	 * Authorises {@code ability} on a DLFS file reference and returns the
-	 * context its drive opens under: the caller's for an own drive, checked
-	 * against the caller's grant scope; the owner's for another user's drive,
-	 * once the caller's proofs cover {@code <owner>/dlfs/<drive>/<path>}.
+	 * Checks the caller's authority over this entry. Use the returned context
+	 * only to open the drive. Directory creation and source reads each need
+	 * their own check under the original caller's context.
 	 */
 	private RequestContext authorise(RequestContext ctx, DlfsFileRef fr, AString ability) {
 		if (isCrossUser(ctx, fr)) {
@@ -703,8 +706,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/**
 	 * {@link covia.venue.storage.ContentProvider} read: a DID-scoped DLFS path
-	 * resolves to <b>lazy</b> content over the drive file (streamed on demand,
-	 * never materialised here — see {@link covia.grid.impl.PathContent}), under
+	 * resolves to the current file blob, streamed on demand under
 	 * the same checks as {@code dlfs:read}. Content type comes from the file
 	 * name (no I/O); consumers that need byte-sniffing do it after choosing to
 	 * materialise. Null for non-DLFS reference shapes; throws on denial or a
@@ -716,12 +718,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		if (ref == null) return null;
 		AuthorisedPath target = resolveAuthorisedPath(ctx, ref.toString(), Capability.CRUD_READ);
 		if (target == null) return null;
-		Path path = target.path();
-		if (!Files.exists(path) || Files.isDirectory(path)) {
-			throw new NotFoundException("No file at DLFS path: " + ref, ref.toString());
-		}
 		return new covia.venue.storage.ContentProvider.Resolved(
-			covia.grid.impl.PathContent.of(path), MimeUtils.guessByName(ref.toString()));
+			FileOperations.dlfsContent(target.path(), ref), MimeUtils.guessByName(ref.toString()));
 	}
 
 	/**
@@ -814,9 +812,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * ({@code crud/read} for reads, {@code crud/write} for writes,
 	 * {@code crud/delete} for deletes) — a presented grant for another user's
 	 * drive, or its own scope where the drive is the authority's own. A mutation
-	 * is applied to the owner's drive under the owner's key (custodial; caller
-	 * identity is recorded on the job). Mirrors {@code CoviaAdapter.resolveDIDURL}
-	 * for {@code /w/}: Engine's authority seam is the single gate.
+	 * is signed under the owner's key. The job records the caller.
 	 */
 	private void authoriseCrossUser(RequestContext ctx, String subOp, DriveTarget target,
 			AMap<AString, ACell> input) {
@@ -871,8 +867,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 			// drive name for the handlers, then authorise.
 			input = input.assoc(FIELD_DRIVE, Strings.create(target.driveName()));
 			if (target.crossUser()) {
-				// Another user's drive: authorise via presented UCAN proofs against
-				// the owner-scoped resource, then open it under the owner's identity.
+				// Check the caller against the owner-scoped resource before switching
+				// to the owner's identity for storage access.
 				authoriseCrossUser(ctx, subOp, target, input);
 				driveCtx = RequestContext.of(target.ownerDID());
 			} else {
@@ -958,37 +954,35 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	// ==================== File Operations ====================
 
-	private DLFSLocal requireDrive(RequestContext ctx, AMap<AString, ACell> input) {
-		return getDrive(ctx, requireDriveName(input));
+	private DLFSDrive requireDrive(RequestContext ctx, AMap<AString, ACell> input) {
+		return requireDrive(ctx, requireDriveName(input));
+	}
+
+	private Path directoryPath(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
+		var drive = requireDrive(ctx, input);
+		AString path = RT.ensureString(input.get(FIELD_PATH));
+		return resolvePath(drive.fileSystem(), path == null ? null : path.toString());
 	}
 
 	private ACell handleList(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
-		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
-		Path dir = resolvePath(fs, pathCell != null ? pathCell.toString() : null);
-		return FileOperations.list(dir);
+		return FileOperations.list(directoryPath(ctx, input));
 	}
 
 	private ACell handleTree(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
-		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
-		Path dir = resolvePath(fs, pathCell != null ? pathCell.toString() : null);
-
-		return FileOperations.tree(dir, input);
+		return FileOperations.tree(directoryPath(ctx, input), input);
 	}
 
 	private ACell handleRead(RequestContext ctx, AMap<AString, ACell> input,
 			boolean crossUser) throws IOException {
 		String driveName = requireDriveName(input);
-		FileSystem fs = getDrive(ctx, driveName);
-
+		var drive = requireDrive(ctx, driveName);
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 
 		AString modeCell = RT.ensureString(input.get(FIELD_MODE));
 		String mode = modeCell != null ? modeCell.toString() : "auto";
 
-		Path path = resolvePath(fs, pathCell.toString());
+		Path path = resolvePath(drive.fileSystem(), pathCell.toString());
 		return FileOperations.read(path, mode,
 			crossUser ? null : buildWebDAVUrl(driveName, pathCell.toString()), engine, input);
 	}
@@ -1001,7 +995,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 */
 	private ACell handleWrite(RequestContext ctx, RequestContext assetCtx,
 			AMap<AString, ACell> input, boolean append, boolean mayCreate) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
+		DLFileSystem fs = requireDrive(ctx, input).fileSystem();
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 
@@ -1011,7 +1005,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	private ACell handleCreate(RequestContext ctx, RequestContext contentCtx,
 			AMap<AString, ACell> input, DriveTarget target, boolean mayCreate) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
+		DLFileSystem fs = requireDrive(ctx, input).fileSystem();
 		String pathArg = FileOperations.createPath(input);
 		Path path = resolvePath(fs, pathArg);
 		AMap<AString, ACell> result = RT.ensureMap(
@@ -1023,7 +1017,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	private ACell handleMkdir(RequestContext ctx, AMap<AString, ACell> input,
 			boolean mayCreate) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
+		DLFileSystem fs = requireDrive(ctx, input).fileSystem();
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 		Path path = resolvePath(fs, pathCell.toString());
@@ -1031,21 +1025,21 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	private ACell handleDelete(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
+		DLFileSystem fs = requireDrive(ctx, input).fileSystem();
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 		Path path = resolvePath(fs, pathCell.toString());
-		Path root = fs.getRootDirectories().iterator().next();
+		Path root = fs.getRoot();
 		return FileOperations.delete(path, root, input);
 	}
 
 	private ACell handleStat(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
-		FileSystem fs = requireDrive(ctx, input);
+		DLFileSystem fs = requireDrive(ctx, input).fileSystem();
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 
 		Path path = resolvePath(fs, pathCell.toString());
-		return stat(path, null);
+		return FileOperations.stat(path, null);
 	}
 
 	private ACell handleSetMetadata(RequestContext ctx, AMap<AString, ACell> input) throws IOException {
@@ -1053,79 +1047,14 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		AString pathCell = RT.ensureString(input.get(FIELD_PATH));
 		if (pathCell == null) throw new InvalidInputException("'path' is required");
 		ACell metadata = metadataArg(input);
-		setMetadata(ctx, driveName, pathCell.toString(), metadata);
-		return Maps.of(Fields.METADATA, metadata);
-	}
-
-	// ==================== Metadata ====================
-
-	/**
-	 * {@link FileOperations#stat}, with the entry's application metadata in
-	 * {@code metadata} when it is a DLFS entry that has any.
-	 */
-	static ACell stat(Path path, Boolean readOnly) throws IOException {
-		AMap<AString, ACell> stat = RT.ensureMap(FileOperations.stat(path, readOnly));
-		if (!(path.getFileSystem() instanceof DLFSLocal fs)) return stat;
-		AVector<ACell> node = fs.getNode(dlPath(path));
-		ACell metadata = (node == null) ? null : DLFSNode.getMetadata(node);
-		return (metadata == null) ? stat : stat.assoc(Fields.METADATA, metadata);
-	}
-
-	/**
-	 * Sets the metadata of the entry at {@code path} in the user's live drive
-	 * {@code driveName}, or clears it when {@code metadata} is null: one
-	 * transaction on the drive through DLFS's own entry calls, which leaves the
-	 * content and modification time as they were. It creates nothing. Callers
-	 * have authorised the write; {@code ctx} names whose drive it is.
-	 *
-	 * @throws NotFoundException If the drive is absent or deleted
-	 * @throws NoSuchFileException If there is no entry at {@code path}
-	 */
-	private void setMetadata(RequestContext ctx, String driveName, String path, ACell metadata)
-			throws IOException {
-		DLFSDrive drive = liveDrive(ctx, driveName);
-		if (drive == null) throw new NotFoundException(DRIVE_NOT_FOUND + driveName, driveName);
-		String target = dlPath(resolvePath(drive.fileSystem(), path)).toString();
-		CVMLong time = engine.currentTimestamp();
-		try {
-			drive.execute(draft -> {
-				DLFileSystem fs = draft.fileSystem();
-				DLPath at = fs.getPath(target);
-				try {
-					AVector<ACell> node = fs.getNode(at);
-					if (node == null) throw new NoSuchFileException(path);
-					fs.updateNode(at, DLFSNode.withMetadata(node, metadata, time));
-				} catch (IOException e) {
-					throw new UncheckedIOException(e);
-				}
-			});
-		} catch (UncheckedIOException e) {
-			throw e.getCause();
-		}
-	}
-
-	/**
-	 * Sets the metadata of the entry a canonical DLFS resource names, as
-	 * {@code dlfs:setMetadata} does, for {@code file:setMetadata}, which has
-	 * authorised the write.
-	 *
-	 * @throws UnsupportedException If {@code resource} is not in DLFS
-	 */
-	void setMetadataAt(RequestContext ctx, String resource, ACell metadata) throws IOException {
-		DlfsFileRef fr = parseDlfsFileRef(resource);
-		if (fr == null) throw new UnsupportedException(NO_METADATA);
-		RequestContext driveCtx = (fr.ownerDID() == null) ? ctx : RequestContext.of(fr.ownerDID());
-		setMetadata(driveCtx, fr.drive(), fr.path(), metadata);
+		var drive = requireDrive(ctx, driveName);
+		return FileOperations.setMetadata(resolvePath(drive.fileSystem(), pathCell.toString()), metadata);
 	}
 
 	/** The {@code metadata} a change names: required, with null to clear it. */
 	static ACell metadataArg(AMap<AString, ACell> input) {
 		if (!input.containsKey(Fields.METADATA)) throw new InvalidInputException(METADATA_REQUIRED);
 		return input.get(Fields.METADATA);
-	}
-
-	private static DLPath dlPath(Path path) {
-		return ((DLPath) path).toAbsolutePath().normalize();
 	}
 
 	/**

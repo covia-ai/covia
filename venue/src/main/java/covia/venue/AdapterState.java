@@ -14,6 +14,7 @@ import convex.lattice.ALatticeComponent;
 import convex.lattice.TransactionalComponent;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.ATransformCursor;
+import convex.lattice.cursor.DefaultCursor;
 import covia.lattice.Covia;
 import covia.lattice.CoviaPath;
 import covia.lattice.ValuePath;
@@ -85,8 +86,11 @@ public final class AdapterState extends ALatticeComponent<ACell>
 	 * {@code empty} unchanged stores nothing.
 	 */
 	public AdapterState withDefault(ACell empty) {
-		return rebind(cursor().withDefault(empty));
+		return rebind(DefaultCursor.create(cursor(), empty));
 	}
+
+	/** Binds an adapter's components to its checked state, including inside a draft. */
+	@Override public AForkableCursor<ACell> cursor() { return super.cursor(); }
 
 	public VenueContext getContext() { return context; }
 	public String adapterName() { return name; }

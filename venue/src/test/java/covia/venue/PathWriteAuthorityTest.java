@@ -20,6 +20,7 @@ import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.lattice.CoviaPath;
+import covia.lattice.CoviaValue;
 
 /**
  * Writes to another user's paths under a delegated grant. Creating a key
@@ -64,7 +65,7 @@ public class PathWriteAuthorityTest {
 	}
 
 	private ACell aliceRead(String path) {
-		return engine.getVenueState().users().user(alice).resolve(CoviaPath.parse(path)).cursor().getOrDefault(null);
+		return CoviaValue.read(engine.getVenueState().users().user(alice).resolve(CoviaPath.parse(path)));
 	}
 
 	@Test

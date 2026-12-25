@@ -56,7 +56,7 @@ public final class Agents extends MapComponent<AString, ACell>
 
 	/** The agent under {@code id}, deleted or not, or null when it has no record. */
 	public Agent agent(AString id) {
-		AForkableCursor<ACell> record = path(id);
+		AForkableCursor<ACell> record = entry(id);
 		if (record.getOrDefault(null) == null) return null;
 		return new Agent(context, record, owner, id);
 	}
@@ -68,7 +68,7 @@ public final class Agents extends MapComponent<AString, ACell>
 	 * agent.
 	 */
 	public Agent at(AString id) {
-		return new Agent(context, path(id), owner, id);
+		return new Agent(context, entry(id), owner, id);
 	}
 
 	/**

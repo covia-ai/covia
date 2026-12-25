@@ -60,16 +60,18 @@ import covia.venue.RequestContext;
  * encrypted secret store.
  *
  * <p><b>Peers.</b> Queries and transactions go to the operator's peer
- * ({@code adapters.convex.peer}, default {@value #DEFAULT_PEER}). A call that
+ * ({@code adapters.convex.peer}, default {@value #DEFAULT_PEER}). The operator
+ * can select {@code local} to use the venue's embedded peer. A call that
  * names another peer, in its input or its operation's metadata, asks the venue
  * to relay: refused unless the operator sets {@code adapters.convex.anyPeer},
  * and then the peer's host passes the venue's outbound address guard
  * ({@link Engine#requireSafeHost}).</p>
  *
- * <p><b>Timeout.</b> A query or transaction waits for its peer's result
+ * <p><b>Timeout.</b> A remote query or a transaction waits for its peer's result
  * through the Convex client's own timeout ({@code adapters.convex.timeoutMillis},
  * default the client's {@value #DEFAULT_TIMEOUT_MILLIS} ms); no result in time
- * is Convex's {@code TIMEOUT} result. The client bounds connecting itself.</p>
+ * is Convex's {@code TIMEOUT} result. The client bounds connecting itself.
+ * An in-process query runs synchronously under the CVM juice limit.</p>
  */
 public class ConvexAdapter extends AAdapter {
 
@@ -86,6 +88,10 @@ public class ConvexAdapter extends AAdapter {
 	/** The peer a venue talks to when its operator names none. */
 	public static final String DEFAULT_PEER = "peer.convex.live:18888";
 
+	private static final AString LOCAL = Strings.intern("local");
+	private static final URI EMBEDDED = URI.create("local:embedded");
+	static final String LOCAL_NOT_SELECTED = "Only the operator can select the embedded Convex peer with adapters.convex.peer";
+
 	/** How long a call waits for its peer's result when the operator sets no timeoutMillis: the Convex client's default. */
 	public static final long DEFAULT_TIMEOUT_MILLIS = convex.peer.Config.DEFAULT_CLIENT_TIMEOUT;
 
@@ -97,7 +103,7 @@ public class ConvexAdapter extends AAdapter {
 		"is not this venue's Convex peer, and the operator has not enabled relaying to other peers (adapters.convex.anyPeer)";
 
 	/** Why a peer value is refused before any policy applies. */
-	public static final String NOT_A_PEER = "must be a Convex peer endpoint: host:port, tcp://host:port or tls://host:port";
+	public static final String NOT_A_PEER = "must be local or a Convex peer endpoint: host:port, tcp://host:port or tls://host:port";
 
 	/** Why a call fails when no connection to its peer opens; the peer follows. */
 	public static final String PEER_UNREACHABLE = "Could not connect to the Convex peer ";
@@ -475,7 +481,11 @@ public class ConvexAdapter extends AAdapter {
 	}
 
 	/** A client connected to {@code endpoint}; the Convex client bounds the attempt itself. */
-	private static Convex connect(URI endpoint) throws InterruptedException {
+	private Convex connect(URI endpoint) throws InterruptedException {
+		if (EMBEDDED.equals(endpoint)) {
+			if (engine.getAdapter(ConvexPeerAdapter.NAME) instanceof ConvexPeerAdapter peer) return peer.connect();
+			throw new UnavailableException(ConvexPeerAdapter.NOT_RUNNING);
+		}
 		try {
 			return Convex.connect(endpoint);
 		} catch (IOException | TimeoutException e) {
@@ -497,18 +507,20 @@ public class ConvexAdapter extends AAdapter {
 		if (named == null) return p.peer();
 		URI target = peerEndpoint(named, "peer");
 		if (target.equals(p.peer())) return target;
+		if (EMBEDDED.equals(target)) throw new InvalidInputException(LOCAL_NOT_SELECTED);
 		if (!p.anyPeer()) throw new InvalidInputException("Peer " + target + " " + OTHER_PEER);
 		engine.requireSafeHost(ctx, target.getHost());
 		return target;
 	}
 
 	/**
-	 * A peer endpoint in one form, so two spellings of one peer compare equal:
+	 * The embedded peer selector, or a peer endpoint in one form, so two spellings of one peer compare equal:
 	 * scheme {@code tcp} or {@code tls} and an explicit port ({@link URI#equals}
 	 * ignores the case of scheme and host). Parsed by Convex's own
 	 * {@link Transports#endpoint}, without DNS.
 	 */
 	static URI peerEndpoint(ACell value, String field) {
+		if (LOCAL.equals(value)) return EMBEDDED;
 		AString text = RT.ensureString(value);
 		if (text == null) throw notAPeer(field, value);
 		URI uri;

@@ -87,7 +87,7 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 	}
 
 	public User user(AString did) {
-		AForkableCursor<ACell> userCursor = path(did);
+		AForkableCursor<ACell> userCursor = entry(did);
 		ACell current = userCursor.getOrDefault(null);
 		if (current == null || RT.getIn(current, Covia.K_DELETED) != null) return null;
 		return new User(context, new AccountCursor(userCursor), did);
@@ -106,7 +106,7 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 	}
 
 	public User ensure(AString did) {
-		AForkableCursor<ACell> userCursor = path(did);
+		AForkableCursor<ACell> userCursor = entry(did);
 		// Atomic init: read-then-set is racy under concurrent first-touches —
 		// a late reader could observe null and set(zero), clobbering an earlier
 		// writer's committed user data (jobs, secrets, agents).
@@ -127,7 +127,7 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 	 */
 	public boolean create(AString did) {
 		ACell fresh = Maps.of(GENERATION, Strings.create(java.util.UUID.randomUUID().toString()));
-		ACell previous = path(did).getAndUpdate(
+		ACell previous = entry(did).getAndUpdate(
 			current -> {
 				if (RT.getIn(current, DELETING) != null) throw new AuthException(ACCOUNT_DELETED);
 				return RT.getIn(current, Covia.K_DELETED) != null ? fresh : initialise(current);
@@ -181,7 +181,7 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 
 	/** Opens recreation only after runtime cleanup has completed. */
 	void finishDeletion(AString did) {
-		path(did).updateAndGet(current -> {
+		entry(did).updateAndGet(current -> {
 			AMap<AString, ACell> record = RT.ensureMap(current);
 			return record != null ? record.dissoc(DELETING) : current;
 		});
@@ -198,7 +198,7 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 	 * @return The account's user, never null
 	 */
 	public User at(AString did) {
-		return new User(context, new PathAccountCursor(path(did), did), did);
+		return new User(context, new PathAccountCursor(entry(did), did), did);
 	}
 
 	/**

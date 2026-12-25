@@ -978,14 +978,14 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 	 */
 	private void moveLegacyGrants(AString userDID, AdapterState state) {
 		User user = engine.getVenueState().users().user(userDID);
-		if (user == null || !hasLegacyGrant(RT.ensureMap(user.secrets().cursor().getOrDefault(null)))) return;
+		if (user == null || !hasLegacyGrant(user.secrets().get())) return;
 		SecretStore.Keys keys = keys();
 		String path = state.userPath(userDID, "");
 		engine.getVenueState().execute(draft -> {
 			User owner = draft.users().user(userDID);
 			if (owner == null) return;
 			AdapterState mine = state.inVenue(draft);
-			AMap<AString, ACell> secrets = RT.ensureMap(owner.secrets().cursor().getOrDefault(null));
+			AMap<AString, ACell> secrets = owner.secrets().get();
 			AMap<AString, ACell> connections = RT.ensureMap(mine.read(path));
 			LegacyMove move;
 			try {
@@ -995,7 +995,9 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 				throw IntegrityException.found(e.getMessage(), userDID, e.getCause());
 			}
 			if (move.secrets() == secrets) return;
-			owner.secrets().cursor().set(move.secrets());
+			for (AString name : secrets.keySet()) {
+				if (!move.secrets().containsKey(name)) owner.secrets().delete(name);
+			}
 			mine.write(path, move.connections());
 		});
 	}

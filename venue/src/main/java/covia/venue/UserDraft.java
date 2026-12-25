@@ -2,8 +2,8 @@ package covia.venue;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 import convex.core.data.AString;
 import convex.core.data.AccountKey;
@@ -29,7 +29,7 @@ final class UserDraft implements UserTransaction {
 	/** The user's drives in the draft, connected on first use. */
 	private DLFSDrives drives;
 	/** Drives handed out, closed when the callback returns. */
-	private final List<DLFSDrive> opened = new ArrayList<>();
+	private final Set<DLFSDrive> opened = new LinkedHashSet<>();
 	private boolean finished = false;
 
 	UserDraft(RequestContext ctx, AccountKey venueKey, CoviaApplication.Draft draft, DLFSAdapter dlfs) {
