@@ -158,14 +158,6 @@ and callables can narrow that access, and the owner's applicable rules must
 pass. The venue's public identity follows its configured public scope.
 See [Covia authority](UCAN.md) and [resource rules](RULES.md).
 
-**Current implementation limits.** Own-drive operations call
-`Engine.requireAuthority`. Cross-user DLFS operations and file references
-call `Engine.authorityCovers`, which checks grants and rules but does not
-itself check account standing. It treats a DID the venue does not host as a
-remote resource for scope matching. That result alone cannot establish
-permission to create local state for such a DID. The distinction matters
-when a drive operation can create a user's first local record.
-
 Paths are normalised and jailed at the drive root before filesystem access.
 Drive names are one non-empty segment and cannot contain `/`, `\`, or `:`.
 

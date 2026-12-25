@@ -813,10 +813,6 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * {@code crud/delete} for deletes) — a presented grant for another user's
 	 * drive, or its own scope where the drive is the authority's own. A mutation
 	 * is signed under the owner's key. The job records the caller.
-	 *
-	 * <p>{@code authorityCovers} checks grants and rules. It treats unhosted
-	 * DIDs as remote and does not itself check account standing. See the
-	 * implementation limits in venue/docs/DLFS_ADAPTER.md.</p>
 	 */
 	private void authoriseCrossUser(RequestContext ctx, String subOp, DriveTarget target,
 			AMap<AString, ACell> input) {
