@@ -401,6 +401,51 @@ These are distinct from `config.modelProfile`, which controls context assembly.
 Catalog options are also published under the serving provider's `byModel`, so
 provider-plus-id calls and model overrides select the same defaults as presets.
 
+#### Settings every provider shares
+
+A setting that several providers have goes by one Covia name, and each
+provider's class sends it in that provider's terms. `providerOptions` is for
+what one provider alone has.
+
+| Setting | Sent as |
+|---------|---------|
+| `maxTokens` | `max_tokens`; `max_completion_tokens` to OpenAI and xAI, which have deprecated the other; `num_predict` to Ollama |
+| `temperature`, `topP` | The provider's `temperature` and `top_p` |
+
+An `openai` call whose `url` names another endpoint sends `max_tokens`, which
+more of them know, unless its model is one of OpenAI's reasoning models. A limit given
+in `providerOptions` under either of the provider's names is sent in place of
+`maxTokens`. Most providers count a model's hidden reasoning towards the limit,
+so a low one can end a reply before it has any text; the reply's
+`finishReason` is then `length`.
+
+A setting a provider cannot take is never dropped in silence, unless it is only
+a hint about cost, such as `cache`. The rule is that whoever set it learns
+why, as early as that can be known:
+
+1. When an agent is configured. `agent:create`, `agent:update` and
+   `agent:updateSession` run the checks a call makes and give the reason among
+   their `warnings`. The change is still made, since the model may be changed next.
+   A config that names no `llmOperation` is not checked.
+2. When a call is made. It fails with the reason before a key is looked up or
+   anything is sent. In an agent the work that made the call fails with it, and
+   once the config is corrected the next goes ahead. A value that is wrong for
+   every model, such as a negative `maxTokens`, also suspends the agent, which
+   `agent:resume` starts again ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+3. When only the provider can tell, its refusal fails the call.
+
+What a provider or a model cannot take is declared on its `model` facet
+(`unsupported`, `mayRefuse`; [OPERATIONS.md](OPERATIONS.md#the-model-facet)).
+Claude models from 5 on refuse `temperature` and `topP` values other than the
+default, so those two are declared `mayRefuse` for `anthropic`, except for
+Haiku 4.5.
+
+The options below other than `emptyResponse` are Anthropic's, and other
+providers ignore them, except that `cacheTtl` also applies to Claude through
+OpenRouter.
+
+#### Options
+
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
 owns HTTP, request serialization and response message conversion.
 
@@ -651,6 +696,43 @@ forms above is called through that provider's operation, with its `url`.
 
 The rules for DeepSeek, Gemini and Mistral follow their documentation and have
 been tested against local servers that answer as it describes.
+
+A schema in `responseFormat`, or a tool's `parameters`, is sent with its
+properties in the order `required` lists them, and the others after them.
+Models write their answer in the schema's order, so a caller who wants the
+reasoning before the verdict lists it first in `required`; the order written in
+`properties` is not kept, as a map has none.
+
+### 5.5 Images and PDFs in a message
+
+A user message's `content` is a string or a list of blocks:
+
+| Block | Form |
+|---|---|
+| Text | `{type: "text", text}` |
+| Image | `{type: "image", source}` |
+| PDF | `{type: "document", source}` |
+
+`source` is `{type: "asset", ref, mediaType?}`, naming stored content (an asset
+hash, a workspace, file or DLFS path, or a DID URL) that is read when the call
+is made, under the caller's authority; or `{type: "base64", mediaType, data}`,
+holding it. A reference is preferred: the job record keeps the input, and an
+inline file with it. A `document` is a PDF and nothing else.
+
+Each provider gets a PDF in its own form, or the call fails before anything is
+sent:
+
+| Provider | PDF | What its model reads |
+|---|---|---|
+| `anthropic` | `document` | Each page's text and an image of the page |
+| `openai` | `file` | The same, on a model that takes images |
+| `gemini` | `image_url` with a PDF data URI. Google doesn't document this; its endpoint is reported to refuse a `file` | Not documented for this endpoint |
+| `mistral` | `document_url` | The text Mistral's OCR finds |
+| `openrouter` | `file` | The PDF where the model can read one; else the text of OpenRouter's parser, which may charge for each page |
+| `xai`, `deepseek`, `ollama` | Refused | xAI and DeepSeek take a file only by an upload made beforehand or, for xAI, a public URL in another API; Ollama takes images only |
+
+Limits on size and pages are the provider's own. These forms have been tested
+against local servers, not yet the providers themselves.
 
 ## 6. Discovery
 

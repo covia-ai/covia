@@ -29,6 +29,7 @@ final class OllamaProvider extends ChatProvider {
 			.timeout(call.timeout());
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
+		if (tuning.maxTokens() != null) builder = builder.numPredict(tuning.maxTokens());
 		return new StreamedChatModel(builder.build(), OllamaChatModel.builder().httpClientBuilder(call.http())
 			.baseUrl(call.baseUrl()).modelName(call.model()).maxRetries(0).build(), call.http()::newCall);
 	}

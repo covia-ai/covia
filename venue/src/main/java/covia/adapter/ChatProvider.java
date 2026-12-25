@@ -50,6 +50,9 @@ abstract class ChatProvider {
 	 */
 	abstract StreamedChatModel model(Call call);
 
+	/** Whether a user message may hold a PDF ({@link LangChainAdapter#toUserContents}). */
+	boolean takesPdf() { return false; }
+
 	/** Whether the response format is fixed on the model rather than set on each request. */
 	boolean responseFormatOnModel() { return false; }
 

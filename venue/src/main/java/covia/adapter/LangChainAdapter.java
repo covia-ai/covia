@@ -51,6 +51,7 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.Content;
 import dev.langchain4j.data.message.ImageContent;
+import dev.langchain4j.data.message.PdfFileContent;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
@@ -111,7 +112,7 @@ public class LangChainAdapter extends AAdapter {
 	private static final Map<String, ChatProvider> PROVIDERS = new LinkedHashMap<>();
 	static {
 		for (ChatProvider provider : List.of(new OllamaProvider(), new OpenAiProvider(), new AnthropicProvider(),
-				new GeminiProvider(), new OpenAiFormatProvider("xai", "https://api.x.ai/v1"), new DeepSeekProvider(),
+				new GeminiProvider(), new XaiProvider(), new DeepSeekProvider(),
 				new MistralProvider(), new OpenRouterProvider())) {
 			PROVIDERS.put(provider.name, provider);
 		}
@@ -130,6 +131,8 @@ public class LangChainAdapter extends AAdapter {
 	static final AString K_MEDIA_TYPE = Strings.intern("mediaType");
 	static final AString K_DATA       = Strings.intern("data");
 	static final AString V_IMAGE      = Strings.intern("image");
+	static final AString V_DOCUMENT   = Strings.intern("document");
+	static final AString V_ASSET      = Strings.intern("asset");
 	static final AString V_BASE64     = Strings.intern("base64");
 	static final AString K_MESSAGES   = Strings.intern("messages");
 	static final AString K_TOOLS      = Strings.intern("tools");
@@ -439,6 +442,17 @@ public class LangChainAdapter extends AAdapter {
 		final String finalModelName = (resolvedModel.modelId() != null)
 			? resolvedModel.modelId().toString() : null;
 
+		// Settings that cannot be met fail the call first, before a key or an endpoint is looked at
+		String unsupported = Models.unsupported(resolvedModel.executionProfile(), input);
+		if (unsupported != null) return CompletableFuture.failedFuture(new UnsupportedException(unsupported));
+		// Sampling and length settings, which each provider's class sends in its own terms (#218, #862)
+		final ModelTuning tuning;
+		try {
+			tuning = extractTuning(input, resolvedModel.executionProfile());
+		} catch (CoviaException e) {
+			return CompletableFuture.failedFuture(e);
+		}
+
 		// Resolve the API key for the endpoint it is going to: the url the caller
 		// named, else the provider's own. A granted key's url caveat is checked
 		// against that destination.
@@ -474,12 +488,6 @@ public class LangChainAdapter extends AAdapter {
 		// A url is an outbound target like any other: it passes the venue's SSRF guard.
 		String urlRefused = checkUrl(ctx, urlParam);
 		if (urlRefused != null) return CompletableFuture.failedFuture(new CannotContinueException(urlRefused, null));
-
-		// Optional sampling/bounds parameters (#218): temperature and topP pass
-		// through to every provider; maxTokens (covia#198) is honoured by the
-		// anthropic provider (its API requires max_tokens; the client default
-		// stands otherwise) and currently ignored by the others.
-		final ModelTuning tuning = extractTuning(input, resolvedModel.executionProfile());
 
 		// Ollama base URL resolution (#224): explicit url > venue config >
 		// OLLAMA_BASE_URL env > localhost default — agents stay
@@ -557,9 +565,9 @@ public class LangChainAdapter extends AAdapter {
 		final CompletableFuture<ACell> pending = new CompletableFuture<>();
 		Future<?> worker = VIRTUAL_EXECUTOR.submit(() -> {
 			try {
-				// Resolve asset-referenced image blocks to inline data (covia#198):
-				// the job record keeps the ~tiny reference, not the image bytes.
-				AVector<ACell> resolvedMessages = resolveImageRefs(providerMessages, rctx);
+				// Resolve referenced images and documents to inline data (covia#198):
+				// the job record keeps the ~tiny reference, not the bytes.
+				AVector<ACell> resolvedMessages = resolveContentRefs(providerMessages, rctx);
 				ACell result;
 				try {
 					result = callModel(provider, resolvedModelName, chatModel, resolvedMessages, tools,
@@ -1704,16 +1712,21 @@ public class LangChainAdapter extends AAdapter {
 
 	/**
 	 * Converts a user message's content-block array to LangChain4j contents
-	 * (vision support, covia#198). Recognised blocks:
+	 * (MODELS.md §5.5). Recognised blocks:
 	 * <ul>
 	 *   <li>{@code {type: "text", text: "…"}}</li>
 	 *   <li>{@code {type: "image", source: {type: "base64", mediaType: "image/jpeg",
 	 *       data: "…"}}}</li>
+	 *   <li>{@code {type: "document", source: {type: "base64",
+	 *       mediaType: "application/pdf", data: "…"}}}</li>
 	 * </ul>
 	 * Unknown block or source types fail loudly — a silently-dropped image is a
-	 * wrong answer, not a degraded one.
+	 * wrong answer, not a degraded one. So does a document for a provider that
+	 * takes none.
+	 *
+	 * @param provider the provider the message is for, or null when there is none to ask
 	 */
-	static List<Content> toUserContents(AVector<ACell> blocks) {
+	static List<Content> toUserContents(AVector<ACell> blocks, ChatProvider provider) {
 		List<Content> contents = new ArrayList<>();
 		for (long i = 0; i < blocks.count(); i++) {
 			ACell block = blocks.get(i);
@@ -1724,24 +1737,34 @@ public class LangChainAdapter extends AAdapter {
 				if (text == null) throw new InvalidInputException(
 					"content[" + i + "]: text block requires a 'text' string");
 				contents.add(TextContent.from(text.toString()));
-			} else if ("image".equals(t)) {
+			} else if ("image".equals(t) || "document".equals(t)) {
 				AString srcType = RT.ensureString(RT.getIn(block, "source", "type"));
 				if (!"base64".equals(srcType != null ? srcType.toString() : null)) {
 					throw new InvalidInputException(
-						"content[" + i + "]: image source.type must be \"base64\" (got "
+						"content[" + i + "]: " + t + " source.type must be \"base64\" (got "
 						+ srcType + ")");
 				}
 				AString mediaType = RT.ensureString(RT.getIn(block, "source", "mediaType"));
 				AString data = RT.ensureString(RT.getIn(block, "source", "data"));
 				if (mediaType == null || data == null) {
 					throw new InvalidInputException(
-						"content[" + i + "]: image source requires 'mediaType' and 'data' (base64)");
+						"content[" + i + "]: " + t + " source requires 'mediaType' and 'data' (base64)");
 				}
-				contents.add(ImageContent.from(data.toString(), mediaType.toString()));
+				if ("image".equals(t)) {
+					contents.add(ImageContent.from(data.toString(), mediaType.toString()));
+					continue;
+				}
+				if (!PDF.equals(mediaType.toString())) {
+					throw new InvalidInputException("content[" + i + "]: " + NOT_A_PDF.formatted(mediaType));
+				}
+				if (provider != null && !provider.takesPdf()) {
+					throw new UnsupportedException("content[" + i + "]: " + NO_PDF.formatted(provider.name));
+				}
+				contents.add(PdfFileContent.from(data.toString(), PDF));
 			} else {
 				throw new InvalidInputException(
 					"content[" + i + "]: unknown block type '" + t
-					+ "' — supported: text, image");
+					+ "' — supported: text, image, document");
 			}
 		}
 		if (contents.isEmpty()) throw new InvalidInputException(
@@ -1750,20 +1773,21 @@ public class LangChainAdapter extends AAdapter {
 	}
 
 	/**
-	 * Replaces {@code {type: "image", source: {type: "asset", ref: "…"}}} blocks
+	 * Replaces {@code {type: "image", source: {type: "asset", ref: "…"}}} blocks,
+	 * and {@code document} blocks of the same form,
 	 * with inline base64 blocks by resolving the reference and reading the
 	 * content — under the <b>caller's</b> authority. This is the preferred way
-	 * to pass images: the venue persists operation input in the job record, so
-	 * an inline base64 image would land (multi-MB, possibly sensitive) in
+	 * to pass either: the venue persists operation input in the job record, so
+	 * inline base64 content would land (multi-MB, possibly sensitive) in
 	 * durable lattice history, while a content reference keeps the record tiny.
 	 * Asset references remain content-address deduped. The ref accepts any
 	 * resolvable content form — an
 	 * asset hash ({@code a/<hash>}), a workspace path ({@code w/…}) holding
 	 * either asset metadata or a reference string, a file/DLFS path, or a DID URL.
-	 * Messages without asset image blocks pass through unchanged.
+	 * Messages without such blocks pass through unchanged.
 	 */
 	@SuppressWarnings("unchecked")
-	AVector<ACell> resolveImageRefs(AVector<ACell> messages, RequestContext ctx) {
+	AVector<ACell> resolveContentRefs(AVector<ACell> messages, RequestContext ctx) {
 		AVector<ACell> out = messages;
 		for (long i = 0; i < messages.count(); i++) {
 			ACell entry = messages.get(i);
@@ -1775,11 +1799,10 @@ public class LangChainAdapter extends AAdapter {
 			AVector<ACell> newBlocks = blocks;
 			for (long j = 0; j < blocks.count(); j++) {
 				ACell block = blocks.get(j);
-				AString type = RT.ensureString(RT.getIn(block, "type"));
-				AString srcType = RT.ensureString(RT.getIn(block, "source", "type"));
-				if (type == null || !"image".equals(type.toString())) continue;
-				if (srcType == null || !"asset".equals(srcType.toString())) continue;
-				newBlocks = newBlocks.assoc(j, resolveImageAsset(block, ctx));
+				AString type = RT.ensureString(RT.getIn(block, K_TYPE));
+				if (!V_IMAGE.equals(type) && !V_DOCUMENT.equals(type)) continue;
+				if (!V_ASSET.equals(RT.getIn(block, K_SOURCE, K_TYPE))) continue;
+				newBlocks = newBlocks.assoc(j, resolveAsset(type, block, ctx));
 			}
 			if (newBlocks != blocks) {
 				AMap<AString, ACell> newEntry = ((AMap<AString, ACell>) entry).assoc(K_CONTENT, newBlocks);
@@ -1789,17 +1812,26 @@ public class LangChainAdapter extends AAdapter {
 		return out;
 	}
 
-	/** An image in the request that cannot be read: the ref and why. */
-	public static final String IMAGE_UNREADABLE = "image ref '%s' could not be read: %s";
+	/** An image or document in the request that cannot be read: which, the ref and why. */
+	public static final String CONTENT_UNREADABLE = "%s ref '%s' could not be read: %s";
 
-	/** Resolves one referenced-image block to an inline base64 block. Fail-loud: an
-	 *  unresolvable image is a wrong answer, not a degraded one. An image that
+	/** The one media type a document may have. */
+	private static final String PDF = "application/pdf";
+
+	/** A document of another media type. */
+	static final String NOT_A_PDF = "a document must be a PDF, with mediaType application/pdf (got %s)";
+
+	/** A document for a provider that takes none in a message. */
+	static final String NO_PDF = "provider '%s' takes no PDF in a message; send its text or images of its pages, or use another provider";
+
+	/** Resolves one referenced block of {@code type} to an inline base64 block. Fail-loud: an
+	 *  unresolvable image or document is a wrong answer, not a degraded one. One that
 	 *  cannot be read is this request's failure, never the provider's, so it is
 	 *  {@code InvalidInputException} even when its store is unavailable. */
-	private ACell resolveImageAsset(ACell block, RequestContext ctx) {
+	private ACell resolveAsset(AString type, ACell block, RequestContext ctx) {
 		AString ref = RT.ensureString(RT.getIn(block, "source", "ref"));
 		if (ref == null) throw new InvalidInputException(
-			"image asset source requires a content 'ref' (asset, workspace, file, DLFS, or DID URL)");
+			type + " asset source requires a content 'ref' (asset, workspace, file, DLFS, or DID URL)");
 		covia.venue.storage.ContentProvider.Resolved resolved;
 		byte[] bytes;
 		try {
@@ -1809,27 +1841,28 @@ public class LangChainAdapter extends AAdapter {
 			resolved = engine.resolveContent(ref, ctx);
 			bytes = (resolved != null) ? resolved.content().getBlob().getBytes() : null;
 		} catch (UnavailableException | java.io.IOException e) {
-			throw new InvalidInputException(IMAGE_UNREADABLE.formatted(ref, describeFailure(e)), e);
+			throw new InvalidInputException(CONTENT_UNREADABLE.formatted(type, ref, describeFailure(e)), e);
 		}
 		String mime = (resolved != null) ? resolved.contentType() : null;
 		if (bytes == null || bytes.length == 0) {
 			throw new NotFoundException(
-				"image ref '" + ref + "' did not resolve to content", ref.toString());
+				type + " ref '" + ref + "' did not resolve to content", ref.toString());
 		}
 
 		// Explicit mediaType on the block wins; else asset contentType; else sniff.
 		AString mtOverride = RT.ensureString(RT.getIn(block, "source", "mediaType"));
 		if (mtOverride != null) mime = mtOverride.toString();
 		if (mime == null) mime = covia.utils.MimeUtils.guess(ref.toString(), bytes);
-		if (mime == null || !mime.startsWith("image/")) {
+		boolean suits = (mime != null) && (V_DOCUMENT.equals(type) ? PDF.equals(mime) : mime.startsWith("image/"));
+		if (!suits) {
 			throw new InvalidInputException(
-				"image ref '" + ref + "' has no image media type (got " + mime
+				type + " ref '" + ref + "' is not " + (V_DOCUMENT.equals(type) ? "a PDF" : "an image") + " by its media type (got " + mime
 				+ ") — set source.mediaType explicitly");
 		}
 
 		String b64 = java.util.Base64.getEncoder().encodeToString(bytes);
 		return Maps.of(
-			K_TYPE, V_IMAGE,
+			K_TYPE, type,
 			K_SOURCE, Maps.of(
 				K_TYPE, V_BASE64,
 				K_MEDIA_TYPE, Strings.create(mime),
@@ -1884,10 +1917,7 @@ public class LangChainAdapter extends AAdapter {
 					ACell contentCell = RT.getIn(entry, K_CONTENT);
 					UserMessage user;
 					if (contentCell instanceof AVector) {
-						// Multimodal content blocks (vision, covia#198):
-						// [{type:"text", text:"…"}, {type:"image",
-						//   source:{type:"base64", mediaType:"image/jpeg", data:"…"}}]
-						user = UserMessage.from(toUserContents((AVector<ACell>) contentCell));
+						user = UserMessage.from(toUserContents((AVector<ACell>) contentCell, provider(provider)));
 					} else if (contentCell != null) {
 						// Agent requests are commonly structured objects. Preserve that
 						// information as readable JSON just like the assembler's persisted
@@ -2099,6 +2129,24 @@ public class LangChainAdapter extends AAdapter {
 		return true;
 	}
 
+	private static final AString K_REQUIRED = Strings.intern("required");
+
+	/**
+	 * The properties in the order {@code required} lists them, then the others.
+	 * A model writes its answer in the order of the schema it is sent, and a
+	 * map has none to give, so {@code required} is where a caller says it.
+	 */
+	private static Map<AString, ACell> inRequiredOrder(AMap<AString, ACell> properties, ACell required) {
+		Map<AString, ACell> ordered = new LinkedHashMap<>();
+		if (required instanceof AVector<?> names) {
+			for (ACell name : names) {
+				if (name instanceof AString key && properties.containsKey(key)) ordered.put(key, properties.get(key));
+			}
+		}
+		properties.forEach(ordered::putIfAbsent);
+		return ordered;
+	}
+
 	/**
 	 * Converts a Convex map representing a JSON Schema object to a JsonObjectSchema.
 	 */
@@ -2110,7 +2158,7 @@ public class LangChainAdapter extends AAdapter {
 		AMap<AString, ACell> properties = (AMap<AString, ACell>) propsCell;
 		JsonObjectSchema.Builder builder = JsonObjectSchema.builder();
 
-		properties.forEach((key, value) -> {
+		inRequiredOrder(properties, schema.get(K_REQUIRED)).forEach((key, value) -> {
 			if (key != null && value instanceof AMap) {
 				JsonSchemaElement element = toSchemaElement((AMap<AString, ACell>) value);
 				if (element != null) {
@@ -2119,7 +2167,7 @@ public class LangChainAdapter extends AAdapter {
 			}
 		});
 
-		ACell reqCell = schema.get(Strings.intern("required"));
+		ACell reqCell = schema.get(K_REQUIRED);
 		if (reqCell instanceof AVector) {
 			AVector<ACell> required = (AVector<ACell>) reqCell;
 			List<String> reqList = new ArrayList<>();

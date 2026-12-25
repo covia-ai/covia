@@ -63,7 +63,7 @@
 								"maxTokens": {
 									"type": "integer",
 									"minimum": 1,
-									"description": "Optional maximum output tokens forwarded to the LLM operation; its declared default applies when absent."
+									"description": "Optional limit on the tokens a reply may take, whichever the provider; the LLM operation's declared default, else the provider's own, applies when absent. Most providers count hidden reasoning towards it."
 								},
 								"temperature": {
 									"type": "number",

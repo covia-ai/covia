@@ -43,6 +43,11 @@
 					"type": "string",
 					"description": "Optional Ollama base URL. When omitted, resolves venue-side: adapters.langchain.ollamaUrl config, then the OLLAMA_BASE_URL environment variable, then http://localhost:11434. Keep agents topology-agnostic — set the venue-level knob instead of per-agent URLs"
 				},
+				"maxTokens": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum tokens the model may write (bounds cost and latency); the provider's default when omitted."
+				},
 				"temperature": {
 					"type": "number",
 					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted"
@@ -74,6 +79,9 @@
 		},
 		"budget": {
 			"bytes": 32000
+		},
+		"unsupported": {
+			"providerOptions": "Covia's Ollama client has no custom request fields"
 		}
 	}
 }

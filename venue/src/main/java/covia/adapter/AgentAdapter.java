@@ -1325,6 +1325,7 @@ public class AgentAdapter extends AAdapter {
 		AVector<ACell> warnings = Vectors.empty();
 		AString toolWarn = toolCapabilityWarning(config, ctx);
 		if (toolWarn != null) warnings = warnings.conj(toolWarn);
+		warnings = warnings.concat(modelInputWarnings(config, ctx));
 		java.util.List<String> remote = remoteTools(config);
 		if (!remote.isEmpty()) warnings = warnings.conj(Strings.create(REMOTE_TOOLS.formatted(String.join(", ", remote))));
 		AString unavailableWarn = unavailableToolsWarning(config, ctx, remote);
@@ -1638,6 +1639,48 @@ public class AgentAdapter extends AAdapter {
 		}
 		return toolWarningFor(modelName, baseUrl,
 			LangChainAdapter.ollamaModelCapabilities(engine, ctx, baseUrl, urlCell == null, modelName));
+	}
+
+	/** Warning for a model setting that every model call will be refused for: the reason. */
+	public static final String MODEL_SETTING_REFUSED = "every model call of this agent will fail: %s"
+		+ " (correct or remove the setting in its config, or choose another model)";
+
+	/** Warning for a model setting the provider may refuse: its name and the reason. */
+	public static final String MODEL_SETTING_DOUBTED = "config.%s may fail this agent's model calls: %s";
+
+	/**
+	 * The model settings in a config that its calls would be refused for, found
+	 * by the checks a call itself makes, so that they are known before there is
+	 * one. Silent when the config names no operation or it does not resolve.
+	 */
+	private AVector<ACell> modelInputWarnings(AMap<AString, ACell> config, RequestContext ctx) {
+		AVector<ACell> warnings = Vectors.empty();
+		AString llmOp = (config == null) ? null : RT.ensureString(config.get(K_LLM_OPERATION));
+		if (llmOp == null) return warnings;
+		AMap<AString, ACell> profile;
+		String adapterOp;
+		try {
+			Asset operation = engine.resolveAsset(llmOp, ctx);
+			if (operation == null) return warnings;
+			adapterOp = getAdapterOperation(operation.meta());
+			profile = AbstractLLMAdapter.resolveModel(engine, operation, RT.ensureString(config.get(K_MODEL)), config, ctx)
+				.executionProfile();
+		} catch (RuntimeException e) {
+			return warnings;
+		}
+		String refused = Models.unsupported(profile, config);
+		if (refused != null) warnings = warnings.conj(Strings.create(MODEL_SETTING_REFUSED.formatted(refused)));
+		if (adapterOp != null && adapterOp.startsWith("langchain:")) {
+			try {
+				LangChainAdapter.extractTuning(config, profile);
+			} catch (CoviaException e) {
+				warnings = warnings.conj(Strings.create(MODEL_SETTING_REFUSED.formatted(e.getMessage())));
+			}
+		}
+		for (var doubted : Models.declaredFor(profile, Models.K_MAY_REFUSE, config).entrySet()) {
+			warnings = warnings.conj(Strings.create(MODEL_SETTING_DOUBTED.formatted(doubted.getKey(), doubted.getValue())));
+		}
+		return warnings;
 	}
 
 	/** The declared-data half of {@link #toolCapabilityWarning}: a resolved

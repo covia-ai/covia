@@ -2281,10 +2281,14 @@ text-only tool results are preserved (structured content wins when present).
 `temperature` and `topP`
 pass through to every provider (#218 — accepts integer or double, so
 `temperature: 0` works for deterministic extraction on models which support
-it; leave temperature unset for Claude 5 adaptive thinking); `maxTokens` is
-honoured by the anthropic provider. Anthropic requires the field on the wire,
-so its operation metadata supplies an overridable default of 8192; a model
-preset may override that default, and explicit caller input wins over both.
+it; leave temperature unset for Claude 5 adaptive thinking), and so does
+`maxTokens`, the most tokens a reply may take, under each provider's own name
+for it (#862). Anthropic requires a limit, so its operation metadata supplies an
+overridable default of 8192; a model preset may override that default, and
+explicit caller input wins over both. Elsewhere the provider's own limit stands
+when none is given. A setting the provider cannot take fails the call before
+anything is sent, and `agent:create`, `agent:update` and `agent:updateSession`
+warn about it ([MODELS.md §5.3](MODELS.md#settings-every-provider-shares)).
 Agent config forwards `maxTokens`, `temperature`, `topP`, `cache`, and
 `providerOptions` and `modelOptions` to each level-3 call. `providerOptions` is an opaque map of
 provider-native request fields for hosted providers; for example Claude 5 can

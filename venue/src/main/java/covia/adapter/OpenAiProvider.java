@@ -14,6 +14,18 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 		super("openai", "https://api.openai.com/v1");
 	}
 
+	@Override boolean takesPdf() { return true; }
+
+	/**
+	 * OpenAI has deprecated {@code max_tokens}, and its reasoning models refuse
+	 * it. Another endpoint, which a caller's {@code url} names, may know only
+	 * the old name.
+	 */
+	@Override
+	String limitName(Call call) {
+		return (baseUrl.equals(call.baseUrl()) || isReasoningModel(call.model())) ? MAX_COMPLETION_TOKENS : MAX_TOKENS;
+	}
+
 	@Override
 	ChatRequestParameters parameters(String model, AVector<ACell> messages, Set<Long> cacheMarks, boolean hasTools) {
 		if (!hasTools || !isReasoningModel(model)) return null;

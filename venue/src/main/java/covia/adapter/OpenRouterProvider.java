@@ -15,6 +15,9 @@ final class OpenRouterProvider extends OpenAiFormatProvider {
 		super("openrouter", "https://openrouter.ai/api/v1");
 	}
 
+	/** For any model: OpenRouter reads the PDF itself, at a charge, for one that can't. */
+	@Override boolean takesPdf() { return true; }
+
 	/** OpenRouter's prefix on the ids of Anthropic's models. */
 	private static final String ANTHROPIC_MODELS = "anthropic/";
 

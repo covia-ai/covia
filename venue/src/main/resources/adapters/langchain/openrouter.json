@@ -46,6 +46,11 @@
 					"description": "Base URL (defaults to https://openrouter.ai/api/v1)",
 					"default": "https://openrouter.ai/api/v1"
 				},
+				"maxTokens": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum tokens the model may write (bounds cost and latency); the provider's default when omitted. With most providers hidden reasoning counts towards it."
+				},
 				"temperature": {
 					"type": "number",
 					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted"
@@ -56,7 +61,7 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here; a length limit given here replaces maxTokens."
 				},
 				"cache": {
 					"type": "boolean",
