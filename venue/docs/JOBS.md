@@ -685,8 +685,11 @@ current state, refuses one with 409 (COG-21) where that model would hold it.
   `secretFields` inside the same atomic update, before storage. Both `input`
   and `output` are redacted. A field in its `secretRefs` keeps a reference to a
   secret and hides anything else
-  ([ADAPTERS.md](ADAPTERS.md#operation-metadata)). The caller of a job that is
-  waited for still receives its output as it is.
+  ([ADAPTERS.md](ADAPTERS.md#writing-an-adapter)). Only a caller given the
+  result directly gets an output as it is: `POST /api/v1/run`, a tool call, or
+  another operation of the same venue. Whoever reads the job gets what the
+  record holds: `POST /api/v1/invoke`, with `wait` too, and `grid:run` with
+  another venue.
 - An operation that runs another its caller names (`grid:run`, `grid:invoke`,
   `user:sudo`, `callable:call`, `scheduler:schedule`, `websocket:connect`)
   hides in its own record what the other declares in `secretFields` and `secretRefs`: in the
