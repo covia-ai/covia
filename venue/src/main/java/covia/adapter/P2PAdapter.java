@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,7 @@ import covia.venue.RequestContext;
  *       read-only; requires {@code p2p/read} on {@code <venue DID>/p2p}.</li>
  *   <li>{@code p2p/connect} — connect to a node at an address; requires
  *       {@code p2p/manage} on {@code <venue DID>/p2p}. Convex keeps redialling
- *       it until the node stops; durable bootstrap peers belong in
+ *       it until the node stops, or the job is cancelled before it connects; durable bootstrap peers belong in
  *       {@code adapters.p2p.peers}.</li>
  * </ul>
  *
@@ -182,10 +183,18 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		volatile boolean closed;
 		Thread watcher;
 		Map<String, AMap<AString, ACell>> reported = Map.of();
+		/** Where to dial each peer for as long as the node runs: a bootstrap peer, or one a connect reached. Guarded by this. */
+		final Map<AccountKey, InetSocketAddress> kept = new HashMap<>();
+		/** The addresses connects still waiting for a peer gave, in order. Guarded by this. */
+		final Map<AccountKey, List<InetSocketAddress>> asked = new HashMap<>();
 
 		Running(P2PNode node, long pollMs) {
 			this.node = node;
 			this.pollMs = pollMs;
+		}
+
+		LatticeConnectionManager links() {
+			return P2PAdapter.links(node);
 		}
 	}
 
@@ -309,13 +318,52 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (peer.key().equals(engine.getAccountKey())) {
 			return CompletableFuture.failedFuture(new InvalidInputException(SELF_CONNECT));
 		}
-		return dial(r.node, peer).thenApply(c -> Maps.of(
-			Fields.DID, UCAN.toDIDKey(peer.key()), K_CONNECTED, CVMBool.TRUE));
+		CompletableFuture<ACell> answer = new CompletableFuture<>();
+		resolve(peer).thenCompose(address -> ask(r, peer.key(), address, answer)).whenComplete((connection, failure) -> {
+			if (failure != null) answer.completeExceptionally(failure);
+			else answer.complete(Maps.of(Fields.DID, UCAN.toDIDKey(peer.key()), K_CONNECTED, CVMBool.TRUE));
+		});
+		return answer;
 	}
 
-	private static CompletableFuture<Convex> dial(P2PNode node, Peer peer) {
-		return CompletableFuture.supplyAsync(() -> new InetSocketAddress(peer.host(), peer.port()), VIRTUAL_EXECUTOR)
-			.thenCompose(address -> node.connect(peer.key(), address));
+	private static CompletableFuture<InetSocketAddress> resolve(Peer peer) {
+		return CompletableFuture.supplyAsync(() -> new InetSocketAddress(peer.host(), peer.port()), VIRTUAL_EXECUTOR);
+	}
+
+	/** Dials a peer for {@code answer}, which may already be cancelled, and settles the ask when that completes. */
+	private static CompletableFuture<Convex> ask(Running r, AccountKey key, InetSocketAddress address,
+			CompletableFuture<ACell> answer) {
+		CompletableFuture<Convex> connection;
+		synchronized (r) {
+			if (answer.isDone()) return CompletableFuture.failedFuture(new CancellationException());
+			r.asked.computeIfAbsent(key, k -> new ArrayList<>()).add(address);
+			connection = r.node.connect(key, address);
+		}
+		answer.whenComplete((result, failure) -> settle(r, key, address, failure == null, answer.isCancelled()));
+		return connection;
+	}
+
+	/**
+	 * Ends one connect's ask. Convex redials whatever address it was last given
+	 * for a peer, so a connect that was cancelled hands the peer back to whoever
+	 * else wants it, at the address they gave, or has it dropped.
+	 */
+	private static void settle(Running r, AccountKey key, InetSocketAddress address, boolean reached, boolean cancelled) {
+		synchronized (r) {
+			List<InetSocketAddress> waiting = r.asked.get(key);
+			waiting.remove(address);
+			if (waiting.isEmpty()) r.asked.remove(key);
+			if (reached) r.kept.put(key, address);
+			if (!cancelled) return;
+			InetSocketAddress next = waiting.isEmpty() ? r.kept.get(key) : waiting.getLast();
+			// A route there already is, such as one discovery made, is not this connect's to close
+			if (next == null) r.links().releasePeer(key, true);
+			else if (!next.equals(address)) r.links().addPeer(key, next);
+		}
+	}
+
+	private static LatticeConnectionManager links(P2PNode node) {
+		return node.getNodeServer().getPropagators().get(0).getConnectionManager();
 	}
 
 	// ========== Node lifecycle ==========
@@ -353,7 +401,12 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		Running r = new Running(node, s.pollMs());
 		running = r;
 		for (Peer peer : s.peers()) {
-			dial(node, peer).exceptionally(e -> {
+			resolve(peer).thenCompose(address -> {
+				synchronized (r) {
+					r.kept.put(peer.key(), address);
+					return node.connect(peer.key(), address);
+				}
+			}).exceptionally(e -> {
 				log.warn("P2P bootstrap peer {} at {}:{} not reached yet: {}",
 					UCAN.toDIDKey(peer.key()), peer.host(), peer.port(), e.getMessage());
 				return null;
@@ -469,7 +522,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	/** Every node known to {@code node} except the venue itself, by DID. */
 	private Map<String, AMap<AString, ACell>> list(P2PNode node) {
 		AccountKey self = engine.getAccountKey();
-		LatticeConnectionManager links = node.getNodeServer().getPropagators().get(0).getConnectionManager();
+		LatticeConnectionManager links = links(node);
 		Set<AccountKey> routes = links.getAuthenticatedRouteKeys();
 		Set<AccountKey> keys = new HashSet<>(routes);
 		AHashMap<ACell, SignedData<ACell>> nodes = owners(node, P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);

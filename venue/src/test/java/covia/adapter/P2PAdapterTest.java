@@ -2,6 +2,7 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -30,6 +31,7 @@ import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.UnavailableException;
+import covia.grid.Job;
 import covia.test.IntegrationTest;
 import covia.utils.NearestNames;
 import covia.venue.Config;
@@ -402,6 +404,63 @@ public class P2PAdapterTest {
 		} finally {
 			if (b != null) b.close();
 			a.close();
+		}
+	}
+
+	/** Where the venue's node means to reach {@code did}, or null if it doesn't. */
+	private static AVector<AString> dials(Engine engine, AString did) {
+		var peer = engine.findAdapter(P2PAdapter.class).node().getNodeServer().getPropagators().get(0)
+			.getConnectionManager().getDesiredPeers().get(UCAN.fromDIDKey(did));
+		return (peer == null) ? null : peer.transports;
+	}
+
+	/** Takes the call and never says anything, as a server that is no node would. */
+	private static ServerSocket silent() throws Exception {
+		ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+		socket.setSoTimeout((int) WAIT_MS);
+		return socket;
+	}
+
+	private static AMap<AString, ACell> at(AString did, ServerSocket socket) {
+		return Maps.of("did", did, "address", "localhost:" + socket.getLocalPort());
+	}
+
+	/** A connect cancelled before the node answered leaves nothing behind that dials it. */
+	@Test
+	public void aCancelledConnectStopsDialling() throws Exception {
+		Engine engine = joined("Venue", false);
+		try (ServerSocket silent = silent()) {
+			AString did = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+			Job first = engine.jobs().invokeOperation(CONNECT, at(did, silent), engine.venueContext());
+			silent.accept().close();
+			assertNotNull(dials(engine, did));
+			// May be cancelled before it dials at all
+			Job second = engine.jobs().invokeOperation(CONNECT, at(did, silent), engine.venueContext());
+			first.cancel();
+			second.cancel();
+			assertNull(dials(engine, did), "nobody wants the node any more");
+		} finally {
+			engine.close();
+		}
+	}
+
+	/** Cancelling a connect to a bootstrap peer at another address leaves it dialled where the settings say. */
+	@Test
+	public void aCancelledConnectLeavesABootstrapPeer() throws Exception {
+		AString did = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		try (ServerSocket configured = silent(); ServerSocket other = silent()) {
+			Engine engine = joined("Venue", Maps.of("join", true, "peers", Vectors.of(at(did, configured))));
+			try {
+				configured.accept().close();
+				AVector<AString> before = dials(engine, did);
+				Job job = engine.jobs().invokeOperation(CONNECT, at(did, other), engine.venueContext());
+				other.accept().close();
+				assertNotEquals(before, dials(engine, did));
+				job.cancel();
+				assertEquals(before, dials(engine, did));
+			} finally {
+				engine.close();
+			}
 		}
 	}
 }
