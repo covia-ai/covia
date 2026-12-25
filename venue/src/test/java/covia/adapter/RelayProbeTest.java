@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
 class RelayProbeTest {
-	private static final String PROBE = ":covia-relay-probe\n";
+	private static final String PROBE = ModelStream.PROBE_LINE;
 
 	@Test void fragmentedProbeDoesNotAdvanceTheClock() {
 		ModelStream stream = new ModelStream();

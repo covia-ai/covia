@@ -10,8 +10,6 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
-- Model streams recognise the optional `Covia-Relay-Probe: v1` header so relay disconnect checks cannot keep a stalled provider active (#651).
-
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
 - Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.
@@ -26,6 +24,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
+- Model streams recognise the optional `Covia-Relay-Probe: v1` header so relay disconnect checks cannot keep a stalled provider active (#651).
 - `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).
 - `agent:compactSession` takes `keepLoads`, the keys of the agent's own loads (skills, data, tools) to keep: the others are dropped with the compacted conversation and listed in `droppedLoads`. Without it every load stays, as before.
 - A job started by a scheduled event names it in `schedule`, the event's `id` (#701).
@@ -110,7 +109,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `grid:run`, `grid:jobResult`, `job:result` and remote agent calls fail with the `errorCode` and `info` of the job they ran or waited for, not only its `error`.
 - A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).
 - A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
-- The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
+- The MCP Java SDK is 2.2.1, which brings Reactor Core 3.9.0 in place of 3.7.0 and its advisories CVE-2026-47857 and CVE-2026-47863 (#859).
+- Jackson is 2.23.1 and 3.1.10, clear of its published advisories, CVE-2026-142547, CVE-2026-142548 and CVE-2026-150521 among them, and a project that depends on the venue gets the same versions.
 - Discord bots accept their token secret bare or as `Bot <token>`, the form the Discord connection skill needs, so one `DISCORD_BOT_TOKEN` stored as `Bot <token>` serves both; a prefixed token was sent as `Bot Bot <token>`.
 - A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.
 - `skill_load` or `context_load` of a key declared when the session was created leaves the declared entry in place, answering that it is pinned, so `context_unload` can no longer remove it afterwards.
