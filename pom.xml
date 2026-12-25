@@ -51,7 +51,7 @@
 		<logback.version>1.6.7</logback.version>
 		<slf4j.version>2.0.20</slf4j.version>
 		<javalin.version>7.3.0</javalin.version>
-		<langchain.version>1.23.0</langchain.version>
+		<langchain.version>1.25.0</langchain.version>
 		<mcp.version>2.2.1</mcp.version>
 		<a2a.version>1.5.1.Final</a2a.version>
 		<jackson.version>2.23.1</jackson.version>
