@@ -1117,13 +1117,17 @@ public class AgentAdapter extends AAdapter {
 
 	private static final java.util.regex.Pattern NEW_ID = java.util.regex.Pattern.compile("[A-Za-z0-9._-]+");
 
+	static boolean validNewId(String id) {
+		return NEW_ID.matcher(id).matches();
+	}
+
 	/**
 	 * Requires the id of an agent about to be made to be one that its DID can
 	 * carry as written (AGENT_LOOP.md, "Agent references"). Agents that already
 	 * have another id stay reachable by it, so only making one checks this.
 	 */
 	private static void requireNewId(AString agentId) {
-		if (!NEW_ID.matcher(agentId.toString()).matches()) throw new InvalidInputException(BAD_NEW_ID + agentId);
+		if (!validNewId(agentId.toString())) throw new InvalidInputException(BAD_NEW_ID + agentId);
 	}
 
 	private void handleCreate(Job job, ACell input, RequestContext ctx) {

@@ -469,6 +469,18 @@ public class A2A extends ACoviaAPI {
 			return;
 		}
 
+		Job job;
+		try {
+			job = startAgentTask(engine(), ref, incoming, rctx);
+		} catch (CoviaException e) {
+			writeError(ctx, id, A2AErrorCodes.INVALID_AGENT_RESPONSE, AGENT_INTAKE_FAILED + reason(e));
+			return;
+		}
+		writeResult(ctx, id, A2ACodec.toTask(job.getData()));
+	}
+
+	/** Start a fresh per-agent SendMessage after the transport has authenticated and admitted the caller. */
+	public static Job startAgentTask(Engine engine, A2ACodec.AgentRef ref, Message incoming, RequestContext rctx) {
 		AMap<AString, ACell> record = A2ACodec.toMessageRecord(incoming, false);
 		// Every per-agent send is an agent:request task: a contextId selects
 		// the session, the task Job is the A2A Task, and each message gets
@@ -481,19 +493,13 @@ public class A2A extends ACoviaAPI {
 		if (incoming.contextId() != null) {
 			input = input.assoc(Fields.SESSION_ID, Strings.create(incoming.contextId()));
 		}
-		Job job;
-		try {
-			job = engine().jobs().callOperation("v/ops/agent/request", input, rctx);
-		} catch (CoviaException e) {
-			writeError(ctx, id, A2AErrorCodes.INVALID_AGENT_RESPONSE, AGENT_INTAKE_FAILED + reason(e));
-			return;
-		}
+		Job job = engine.jobs().callOperation("v/ops/agent/request", input, rctx);
 		// The endpoint records the ask it admitted; recording it is not the
 		// asker's own write to the task.
 		Blob taskId = job.getID();
 		AString asker = rctx.getUserDID();
-		recordFirstMessage(taskId, () -> engine().jobs().appendToHistory(taskId, asker, record));
-		writeResult(ctx, id, A2ACodec.toTask(job.getData()));
+		recordFirstMessage(taskId, () -> engine.jobs().appendToHistory(taskId, asker, record));
+		return job;
 	}
 
 	/** Continue one exact non-terminal {@code agent:request} Job of this agent. */
