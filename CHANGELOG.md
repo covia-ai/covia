@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
 - `mcp:tools-list` includes each tool's `annotations` (#772).
 - A call a remote MCP server refuses for its credential fails with `errorCode` `mcp:credential-refused` and `info` `{server, httpStatus}` (#771).
 - Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.

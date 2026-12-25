@@ -26,7 +26,7 @@ import covia.lattice.Covia;
  * ({@link #access(AString, Function)}).
  *
  * <pre>
- *   id, issuer, caps?, expires?, created, hash, sealed?,
+ *   id, issuer, caps?, expires?, created, lastUsed?, hash, sealed?,
  *   access: { &lt;access point&gt;: entry }
  * </pre>
  */
@@ -95,6 +95,15 @@ public final class AccessToken extends ALatticeComponent<AMap<AString, ACell>>
 	public boolean expired(long now) {
 		Long at = expires();
 		return at != null && now >= at;
+	}
+
+	/**
+	 * When a request was last seen to use it, in milliseconds since the epoch;
+	 * null for never. It may have been used since, for up to
+	 * {@link AccessTokens#USE_INTERVAL_MS}.
+	 */
+	public CVMLong lastUsed() {
+		return (field(AccessTokens.LAST_USED) instanceof CVMLong at) ? at : null;
 	}
 
 	/** The hex SHA3-256 hash of its bearer. */
