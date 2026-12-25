@@ -216,6 +216,13 @@
 			<groupId>tools.jackson.core</groupId>
 			<artifactId>jackson-databind</artifactId>
 		</dependency>
+		<!-- Used only by the MCP SDK's schema validator, which asks for a newer
+		     3.x line than the SDK's Jackson. -->
+		<dependency>
+			<groupId>tools.jackson.dataformat</groupId>
+			<artifactId>jackson-dataformat-yaml</artifactId>
+			<scope>runtime</scope>
+		</dependency>
 
 		<!-- MCP: Model Context protocol -->
 		<dependency>
