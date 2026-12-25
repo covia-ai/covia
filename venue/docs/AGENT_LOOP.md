@@ -778,7 +778,10 @@ agent. It goes to the task as its next input, so it runs that task and no
 other in the session; when the call came from no task, or the task has
 finished, it goes to the session. The model sees it as a message, or as a
 `tool_call_outcome` tool result when its profile's `lateToolResults` asks
-(AGENT_CONTEXT.md §5.7). A task that yields meanwhile
+(AGENT_CONTEXT.md §5.7). The outcome is read from the job's record, so an
+output field the operation declares secret arrives as `HIDDEN` (JOBS.md,
+"Persistence, redaction, validation"): an agent that needs the value itself
+sets a `toolCallTimeoutMs` the call finishes within. A task that yields meanwhile
 waits for it (§4.6), and one that receives it during its own cycle cannot
 complete in that cycle (§3.4.1), so it runs again. Shutdown leaves the entry, and the restart delivers the job's outcome
 instead (§6.1), so it is delivered exactly once. If the session has gone by
