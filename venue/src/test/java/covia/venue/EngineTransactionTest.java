@@ -78,6 +78,24 @@ class EngineTransactionTest {
 	}
 
 	@Test
+	void componentsAndNioShareOnlyTheTransactionWorkingCopy() throws IOException {
+		engine.transact(CTX, tx -> {
+			var drive = tx.drive(DRIVE);
+			var note = drive.resolve("note");
+			note.setData(Strings.create("first").toBlob());
+			var first = note.snapshot();
+			var path = drive.fileSystem().getPath("/note");
+			assertEquals("first", Files.readString(path));
+			Files.writeString(path, "second");
+			assertEquals(Strings.create("second").toBlob(), note.data());
+			assertEquals(Strings.create("first").toBlob(), first.data());
+			assertNull(file("/note"));
+			return null;
+		});
+		assertEquals("second", file("/note"));
+	}
+
+	@Test
 	void aUserWithNoDlfsKeyIsGivenOneFirst() throws IOException {
 		assertEquals(0, dlfs.storageSize(USER), "no key and no drives yet");
 		engine.transact(CTX, tx -> Files.writeString(tx.drive(DRIVE).fileSystem().getPath("/a.txt"), "file"));

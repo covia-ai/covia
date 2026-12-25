@@ -16,6 +16,7 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import covia.exception.AuthException;
 import covia.grid.Job;
@@ -443,6 +444,35 @@ public class DLFSCrossUserTest {
 			Maps.of("drive", aliceDocs, "path", "shared/report.md"),
 			withProofs(BOB, forged.toMap()));
 		assertThrows(Exception.class, () -> read.awaitResult(5000));
+	}
+
+	@Test
+	public void metadataUsesTheAuthorisedPathWithoutDecodingItsNameAgain() {
+		String literal = "shared/note%20file";
+		String spaced = "shared/note file";
+		for (String name : new String[] { literal, spaced }) {
+			run("v/ops/dlfs/write", Maps.of("drive", "docs", "path", name, "content", "x"), ALICE);
+		}
+		var writer = withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/docs/shared/", "crud/write", 3600));
+		run("v/ops/file/set-metadata", Maps.of("path", ALICE_DID + "/dlfs/docs/shared/note%2520file",
+			"metadata", "literal"), writer);
+		assertEquals(Strings.create("literal"),
+			RT.getIn(run("v/ops/dlfs/stat", Maps.of("drive", "docs", "path", literal), ALICE), "metadata"));
+		assertNull(RT.getIn(run("v/ops/dlfs/stat", Maps.of("drive", "docs", "path", spaced), ALICE), "metadata"));
+	}
+
+	@Test
+	public void copyBetweenEquallyNamedDrivesKeepsEachOwner() {
+		run("v/ops/dlfs/create-drive", Maps.of("name", "docs"), BOB);
+		var reader = withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/docs/shared/", "crud/read", 3600));
+		run("v/ops/file/copy", Maps.of(
+			"from", ALICE_DID + "/dlfs/docs/shared/report.md", "to", "dlfs/docs/copy.md"), reader);
+		assertEquals("quarterly numbers", RT.getIn(run("v/ops/dlfs/read",
+			Maps.of("drive", "docs", "path", "copy.md"), BOB), "content").toString());
+		assertEquals(CVMBool.FALSE, RT.getIn(run("v/ops/dlfs/stat",
+			Maps.of("drive", "docs", "path", "copy.md"), ALICE), "exists"));
 	}
 
 	// ========== Cross-user write / delete (authorised) ==========

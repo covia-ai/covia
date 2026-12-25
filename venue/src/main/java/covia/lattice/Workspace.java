@@ -10,6 +10,7 @@ import convex.core.data.Path;
 import convex.lattice.ALatticeComponent;
 import convex.lattice.TransactionalComponent;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.DefaultCursor;
 import covia.exception.InvalidInputException;
 
 /**
@@ -49,9 +50,12 @@ public final class Workspace extends ALatticeComponent<ACell>
 	 * @return The area
 	 */
 	public static Workspace inRecord(AForkableCursor<ACell> record, AString key) {
-		return new Workspace(Covia.<ACell>field(record, key, () -> new InvalidInputException(String.format(NO_RECORD, key)))
-			.withDefault(Maps.empty()));
+		var field = Covia.<ACell>field(record, key, () -> new InvalidInputException(String.format(NO_RECORD, key)));
+		return new Workspace(DefaultCursor.create(field, Maps.empty()));
 	}
+
+	/** The editing view shared with entries in this workspace. */
+	@Override protected AForkableCursor<ACell> cursor() { return super.cursor(); }
 
 	@Override
 	public Workspace rebind(AForkableCursor<ACell> cursor) {
@@ -77,7 +81,7 @@ public final class Workspace extends ALatticeComponent<ACell>
 
 	/** The value at {@code path} in this area, or null when absent, as its {@link Entry}'s cursor holds it. */
 	public ACell read(Path path) {
-		return entry(path).cursor().getOrDefault(null);
+		return entry(path).read();
 	}
 
 	/** Whether a value is at {@code path} in this area, a stored null counting, as {@link Entry#exists}. */

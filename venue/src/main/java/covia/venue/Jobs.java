@@ -93,7 +93,7 @@ public final class Jobs extends IndexComponent<Blob, ACell>
 	 * @return The new job, or null if the job already existed
 	 */
 	JobRecord create(Blob id, AMap<AString, ACell> record) {
-		ACell before = path(id).getAndUpdate(current -> (current == null) ? record : current);
+		ACell before = entry(id).getAndUpdate(current -> (current == null) ? record : current);
 		return (before == null) ? at(id) : null;
 	}
 
@@ -103,7 +103,7 @@ public final class Jobs extends IndexComponent<Blob, ACell>
 	 * {@link #job}, which is null for a missing job.
 	 */
 	public JobRecord at(Blob id) {
-		return new JobRecord(context, path(id), owner, id);
+		return new JobRecord(context, entry(id), owner, id);
 	}
 
 	/**

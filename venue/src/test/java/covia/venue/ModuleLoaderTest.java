@@ -224,8 +224,8 @@ public class ModuleLoaderTest {
 			assertThrows(ConfigurationException.class, engine::launch);
 			assertEquals(0, engine.getVenueState().assets().getAll().count(), "no adapter's assets are written");
 			User venue = engine.getVenueState().users().user(engine.getDIDString());
-			assertNull(venue.resolve(covia.adapter.CoviaAdapter.venueGlobals(
-				covia.lattice.CoviaPath.parse("v/test/ops/echo"))).cursor().getOrDefault(null),
+			assertFalse(venue.resolve(covia.adapter.CoviaAdapter.venueGlobals(
+				covia.lattice.CoviaPath.parse("v/test/ops/echo"))).exists(),
 				"nor any catalog entry");
 		} finally {
 			engine.close();

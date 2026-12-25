@@ -1,19 +1,20 @@
-# Multi-stage build: builds covia from source (Convex resolves from Maven Central), then runs venue
+# Multi-stage build: builds covia from source (and Convex, while covia pins an unreleased one), then runs venue
 # Usage (run from the covia repo root): docker build -f deploy/docker/Dockerfile.local -t covia-local .
 
 ################################################
 # Build stage — Java 21 + Maven
 FROM eclipse-temurin:21-jdk AS builder
 
-RUN apt-get update && apt-get install -y maven && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y git maven && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 
-# Copy the covia project (Convex resolves from Maven Central per convex.version)
+# Copy the covia project
 COPY . /build/covia/
 
 # Build covia
 RUN cd /build/covia \
+    && .github/scripts/install-convex.sh \
     && mvn clean install -DskipTests -q
 
 ################################################

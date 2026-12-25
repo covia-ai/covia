@@ -140,8 +140,8 @@ public class SessionsTest {
 	public void testASessionAddressesItselfAndItsFields() {
 		sessions.create(SESSION, null, null);
 		AString[] toMeta = {Strings.create(SESSION.toHexString()), Strings.create("meta")};
-		assertEquals(session.getRecord().get(Strings.create("meta")), sessions.resolve(toMeta, 0, 2).cursor().get());
-		assertEquals(session.getRecord(), sessions.resolve(toMeta, 0, 1).cursor().get());
+		assertEquals(session.getRecord().get(Strings.create("meta")), sessions.resolve(toMeta, 0, 2).value());
+		assertEquals(session.getRecord(), sessions.resolve(toMeta, 0, 1).value());
 		assertSame(sessions, sessions.resolve(toMeta, 0, 0));
 	}
 

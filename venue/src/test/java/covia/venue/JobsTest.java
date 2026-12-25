@@ -28,6 +28,7 @@ import covia.api.Fields;
 import covia.grid.Status;
 import covia.lattice.Covia;
 import covia.lattice.CoviaPath;
+import covia.lattice.CoviaValue;
 import covia.lattice.Namespace;
 
 /** A user's jobs, on their own and reached by path through the user. */
@@ -47,7 +48,7 @@ public class JobsTest {
 	}
 
 	private static ACell read(ALatticeComponent<?> component) {
-		return component.cursor().getOrDefault(null);
+		return CoviaValue.read(component);
 	}
 
 	@Test

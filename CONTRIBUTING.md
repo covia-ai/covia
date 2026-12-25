@@ -25,9 +25,11 @@ We don't have a formal code of conduct. We expect **professional, good-faith beh
 
 ## Building
 
-All dependencies — including [Convex](https://github.com/Convex-Dev/convex) — resolve from Maven Central, so a clean clone builds in one command:
+Dependencies resolve from Maven Central. The exception is [Convex](https://github.com/Convex-Dev/convex) while `convex.version` in the root `pom.xml` is a snapshot, when the first command builds the pinned commit:
 
 ```bash
+.github/scripts/install-convex.sh
+
 # Build Covia (all modules) and run the tests
 mvn clean install
 
