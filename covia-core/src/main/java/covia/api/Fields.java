@@ -38,6 +38,8 @@ public class Fields {
 	public static final StringShort INTERNAL = Strings.intern("internal");
 	/** The fields of an operation's input and output that its job records hide. */
 	public static final StringShort SECRET_FIELDS = Strings.intern("secretFields");
+	/** {@code operation.secretRefs}: fields that take a reference to a secret, of which a job record keeps nothing else. */
+	public static final StringShort SECRET_REFS = Strings.intern("secretRefs");
 	public static final StringShort DEFAULT = Strings.intern("default");
 	public static final StringShort MESSAGE = Strings.intern("message");
 	/** What a running Job's work is doing now: {@code {message, data?}} (see {@code Job.progress}). */

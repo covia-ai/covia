@@ -1,0 +1,49 @@
+package covia.venue;
+
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * How credentials are told apart by name and form: the names of headers and
+ * settings that hold one, and references to stored credentials, which are no
+ * secret themselves.
+ */
+public final class Credentials {
+
+	/** The headers HTTP itself carries a request's credentials in, in lower case. */
+	public static final Set<String> HEADERS = Set.of("authorization", "proxy-authorization", "cookie");
+
+	/** Broad on purpose: a name in doubt is taken to hold a credential. */
+	private static final Pattern NAMED = Pattern.compile(
+		"auth|cookie|key|token|secret|passw|phrase|credential|session|signature|bearer|jwt|seed|mnemonic");
+
+	/**
+	 * {@code s/NAME}, {@code <did>/s/NAME} or {@code u:<user>/s/NAME}; a connected
+	 * account, {@code oauth/<provider>}; and a held phrase, by {@code did:key} or
+	 * path. Its other IDs look as a literal seed might, so they don't count.
+	 */
+	private static final Pattern REFERENCE = Pattern.compile(
+		"(?:/|(?:did|u):[^/\\s]+/)?s/[A-Za-z0-9_.-]+|oauth/[A-Za-z0-9_-]+"
+		+ "|did:key:z[A-Za-z0-9]+|(?:did|u):[^/\\s]+/x/crypto/mnemonics/[A-Za-z0-9:]+");
+
+	/** Stands in a message for what was given where a reference belongs. */
+	static final String NOT_SHOWN = "(not shown: it is not an s/<name> reference)";
+
+	private Credentials() { }
+
+	/** Whether a header or setting of this name may hold a credential, whatever its case. */
+	public static boolean isNamed(String name) {
+		return NAMED.matcher(name.toLowerCase(Locale.ROOT)).find();
+	}
+
+	/** Whether {@code value} has the form of a reference to a stored credential, whether or not it names one. */
+	public static boolean isReference(String value) {
+		return REFERENCE.matcher(value).matches();
+	}
+
+	/** {@code reference} as a message may show it. Anything but a reference may be the secret itself, given by mistake. */
+	public static String shown(String reference) {
+		return (reference != null && isReference(reference)) ? "'" + reference + "'" : NOT_SHOWN;
+	}
+}

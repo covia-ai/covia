@@ -45,6 +45,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.ResponseException;
 import covia.grid.client.HttpClients;
 import covia.utils.HTTPURLs;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -98,8 +99,6 @@ public class HTTPAdapter extends AAdapter {
 
 	private static final String USER_AGENT_HEADER = "User-Agent";
 	private static final String CONTENT_TYPE_HEADER = "Content-Type";
-	/** Header names that never cross an origin change, whoever set them. */
-	private static final Set<String> CREDENTIAL_HEADERS = Set.of("authorization", "proxy-authorization", "cookie");
 	private static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH");
 
 	// One HttpClient shared by every venue in the process: each client holds a
@@ -567,7 +566,8 @@ public class HTTPAdapter extends AAdapter {
 			// literal of the same name, then the bearer, then the venue's
 			// User-Agent when the caller set none (#422).
 			LinkedHashMap<String, String> outHeaders = new LinkedHashMap<>();
-			Set<String> credentials = new HashSet<>(CREDENTIAL_HEADERS);
+			// These never cross an origin change, whoever set them
+			Set<String> credentials = new HashSet<>(Credentials.HEADERS);
 			Map<String, CredentialSource> sources = new LinkedHashMap<>();
 			if (headers != null) {
 				for (MapEntry<AString, ACell> me : headers.entryVector()) {

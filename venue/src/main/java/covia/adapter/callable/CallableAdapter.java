@@ -88,7 +88,7 @@ public class CallableAdapter extends AAdapter {
 	private static final AString INVOKE = Strings.intern(NAME + ":invoke");
 
 	/** What a callable invoked by its path declares of its target's operation: its schema, and what its job records hide. */
-	private static final AString[] TARGET_DECLARES = {Fields.INPUT, Fields.OUTPUT, Fields.SECRET_FIELDS};
+	private static final AString[] TARGET_DECLARES = {Fields.INPUT, Fields.OUTPUT, Fields.SECRET_FIELDS, Fields.SECRET_REFS};
 
 	private static final Pattern CALLABLE_NAME = Pattern.compile("[a-z0-9-]{1,64}");
 

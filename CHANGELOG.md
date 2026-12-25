@@ -113,6 +113,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 - Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.
 - More operations declare their secret fields, which their job records then show as `HIDDEN`: `seed` in `convex:sign` and `user:import`; the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `auth` in `mcp:add-server` and `mcp:add-tool`; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`; and the credentials of a new Discord, Slack, Telegram or WhatsApp bot.
+- Where an operation takes a reference to a secret (`bearerSecret`, `secretHeaders`, A2A `auth.secret`, the `seed` and `mnemonic` of `crypto` operations), its job record keeps a reference and shows anything else as `HIDDEN`, and an error quotes only a reference. An operation declares such fields in `secretRefs`.
+- Job records of `http:get`, `http:post` and `websocket:connect` show headers whose names suggest a credential, such as `Authorization` or `Set-Cookie`, as `HIDDEN`; the caller still receives the real response.
 - The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
 - Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).

@@ -3,6 +3,7 @@
   "description": "Move an Ed25519 seed or a BIP39 phrase from one of your secrets into your keyring, where it can be used under your authority but never read. The secret stays where it is; delete it if the keyring copy is the only one you want.",
   "operation": {
     "adapter": "crypto:add-key",
+    "secretRefs": ["seed", "mnemonic"],
     "readOnly": false,
     "activityLabel": "Add a key to your keyring",
     "input": {

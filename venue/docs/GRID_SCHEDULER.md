@@ -331,7 +331,7 @@ operations, described by intent:
   `created`, `repeat`, `lastFired` and `lastJob` where present. `track` is the effective
   tracking the next fire will use, after venue policy. `input` is shown as a
   job record would hold it: the fields the operation declares in
-  `secretFields`, and those of an operation it runs in turn, are hidden,
+  `secretFields` and `secretRefs`, and those of an operation it runs in turn, are hidden,
   resolved as a job record's `op` is, and `input`
   is withheld when the operation no longer resolves, since its secret fields
   are then unknown. The stored input is untouched, because firing replays it.
