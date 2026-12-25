@@ -1,0 +1,37 @@
+name: Install Convex
+description: >-
+  Builds and installs the unreleased Convex commit pinned by convex.commit in
+  the root pom.xml, cached by commit. Does nothing when convex.version is a
+  release, which Maven Central provides. Needs a JDK and Maven set up first.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the pinned Convex
+      id: convex
+      shell: bash
+      run: |
+        property() { sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" pom.xml | head -1; }
+        echo "version=$(property convex.version)" >> "$GITHUB_OUTPUT"
+        echo "commit=$(property convex.commit)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore a cached build
+      id: cache
+      if: endsWith(steps.convex.outputs.version, '-SNAPSHOT')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository/world/convex
+        key: convex-${{ steps.convex.outputs.version }}-${{ steps.convex.outputs.commit }}-${{ hashFiles('.github/scripts/install-convex.sh') }}
+
+    - name: Build and install Convex
+      if: endsWith(steps.convex.outputs.version, '-SNAPSHOT') && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: .github/scripts/install-convex.sh
+
+    # Saved as soon as it is built, so a later failing step still leaves it for the next run.
+    - name: Cache the build
+      if: endsWith(steps.convex.outputs.version, '-SNAPSHOT') && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository/world/convex
+        key: ${{ steps.cache.outputs.cache-primary-key }}

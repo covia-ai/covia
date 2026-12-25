@@ -11,11 +11,9 @@ host setup and store backups.
   CI and release builds reject affected versions with `-Dcovia.jdk.check=ERROR`.
 - Maven 3.7+ and Git. Publishing to Maven Central needs Maven 3.9 or 3.10: the
   Central plugin does not yet work with Maven 4.
-- The root POM pins dependencies. This branch needs unpublished Convex
-  `0.8.21-SNAPSHOT` (tested at `b1d9ff97a`). Covia uses owner-scoped DLFS
-  signing, shared drive identity and atomic file conditions from that revision.
-  Before integration, pin a published version that includes these APIs and
-  verify again against the release.
+- The root POM pins dependencies. This branch needs an unreleased Convex, the
+  `0.8.21-SNAPSHOT` at the commit in `convex.commit`: install it first, as below.
+  Move to a published Convex before a release, which refuses a snapshot.
 
 The optional CPython bridge needs Java 22+ for its FFM implementation. Java 21
 builds retain the facade, report Python unavailable and skip native tests.
@@ -24,17 +22,21 @@ depends on neither Python module. Likewise the Tailscale adapter's Windows
 pipe client is built only on Java 25+; a venue built on older Java loads
 without it.
 
-### Building with local Convex
+### Building with an unreleased Convex
 
-For this snapshot, use a separate Maven repository. From the Covia root
-with a sibling Convex checkout at the revision above, run the following
-commands. The first installs only in the chosen local repository.
+Convex publishes no snapshots, so while `convex.version` in the root POM is a
+`-SNAPSHOT`, build the pinned commit into your local Maven repository once, and
+again whenever `convex.commit` changes (Git Bash on Windows):
 
 ```sh
-repo="$PWD/dev/dlfs-maven"
-mvn "-Dmaven.repo.local=$repo" -f ../convex/pom.xml -pl convex-dlfs,convex-restapi,convex-java,convex-p2p,convex-db -am install -DskipTests
-mvn "-Dmaven.repo.local=$repo" -pl venue -am verify
+.github/scripts/install-convex.sh
 ```
+
+CI and the Docker builds from source run the same script. Arguments go to Maven:
+`"-Dmaven.repo.local=$PWD/dev/maven"`, given to both builds, keeps them apart from
+`~/.m2`. To move to another Convex, set `convex.version` and `convex.commit`
+together. With a released Convex the script does nothing and Maven Central
+provides it.
 
 ## Building the Project
 
@@ -118,7 +120,7 @@ stop a stray venue only by its `jps` PID.
 
 ### Upstream checks
 
-In a Convex checkout at the tag named by `convex.version`, run the cursor,
+In a Convex checkout at the tag named by `convex.version` (or at `convex.commit`), run the cursor,
 component and DLFS regressions (`mvnw.cmd` on Windows):
 
 ```sh
@@ -126,7 +128,7 @@ component and DLFS regressions (`mvnw.cmd` on Windows):
 ```
 
 `javalin.version` in the root `pom.xml` must match the one that Convex release was
-built with (`convex-restapi/pom.xml` at the same tag). Covia's MCP endpoint extends
+built with (`convex-restapi/pom.xml` at the same tag or commit). Covia's MCP endpoint extends
 Convex's `McpServer` and the venue mounts Convex's DLFS WebDAV routes, so a mismatch
 compiles but fails at runtime. A Javalin major upgrade therefore lands in Convex first.
 

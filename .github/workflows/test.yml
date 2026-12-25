@@ -76,6 +76,9 @@ jobs:
         test -f "$library"
         echo "COVIA_PYTHON_LIBRARY=$library" >> "$GITHUB_ENV"
 
+    - name: Install the pinned Convex, while it is unreleased
+      uses: ./.github/actions/install-convex
+
     - name: Build and test (full reactor)
       # develop is the fast feedback loop. QA and release validation also run
       # crash/restart durability and integration tests (including real services).
@@ -124,6 +127,9 @@ jobs:
         java-version: '21'
         distribution: 'temurin'
         cache: 'maven'
+
+    - name: Install the pinned Convex, while it is unreleased
+      uses: ./.github/actions/install-convex
 
     - name: Verify Java 21 fallback without FFM backend
       run: >-
