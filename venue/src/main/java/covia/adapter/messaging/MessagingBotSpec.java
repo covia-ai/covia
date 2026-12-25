@@ -25,7 +25,7 @@ public interface MessagingBotSpec {
 	 */
 	default AString userDID(Engine engine) {
 		if (!"public".equals(userRef())) return engine.configuredPrincipal("the bot's user", Strings.create(userRef()));
-		if (engine == null || !engine.config().isPublicAccess()) {
+		if (!engine.config().isPublicAccess()) {
 			throw new ConfigurationException(PUBLIC_ACCESS_DISABLED);
 		}
 		return engine.publicPrincipal();

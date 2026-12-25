@@ -104,7 +104,7 @@ public record BotSpec(
 	 */
 	public AString userDID(Engine engine) {
 		if (!PUBLIC_USER.equals(userRef)) return engine.configuredPrincipal("the bot's user", Strings.create(userRef));
-		if (engine == null || !engine.config().isPublicAccess()) {
+		if (!engine.config().isPublicAccess()) {
 			throw new ConfigurationException("the bot acts as \"public\" but public access "
 				+ "is disabled on this venue (auth.public.enabled) — name an explicit DID");
 		}
