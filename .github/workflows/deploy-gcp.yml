@@ -105,7 +105,7 @@ jobs:
         branch: ${{ matrix.branch }}
 
     - name: Sign in as the GCP deploy service account (OIDC)
-      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
       with:
         project_id: idyllic-pottery-468305-u2
         workload_identity_provider: projects/323115557788/locations/global/workloadIdentityPools/github/providers/covia-covia
