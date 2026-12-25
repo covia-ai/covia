@@ -10,6 +10,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `mcp:tools-list` includes each tool's `annotations` (#772).
+- A call a remote MCP server refuses for its credential fails with `errorCode` `mcp:credential-refused` and `info` `{server, httpStatus}` (#771).
 - Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
@@ -98,6 +100,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
+- The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
+- An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
 - A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
 - A Mistral model with reasoning on can be used: its reply is read, and its thinking goes back to it unchanged (#826).
