@@ -428,6 +428,38 @@ accessing the data. Keep raw drive handles within trusted code.
   });
   ```
   Keep I/O out of the body: it may run more than once.
+- **Your own components in a workspace.** `workspace.component(path, factory)`
+  puts a lattice component of the application's on the value at a path: a map,
+  an `Index`, or a further `Workspace`. It works the same on a live workspace
+  and in a transaction's draft, and the component's own transactions conflict
+  only with changes at its path:
+  ```java
+  Path path = CoviaPath.parse("app/notes");
+  Notes notes = user.workspace().component(path, Notes::new);
+  if (!notes.exists()) user.workspace().createPath(path);
+  notes.execute(draft -> draft.put(id, note));
+  ```
+  Nothing has to be at the path when the component is made, and making or
+  reading it writes nothing. Until something is there it reads as absent
+  (`exists()` is false and `get()` null, while `value()` throws
+  `MissingValueException`), a write is refused with `PathWriteException` and
+  a transaction with `MissingValueException`. Create the value with
+  `createPath` for a map, or for an index `createPath` for the levels above it
+  and `write(path, Index.none())`. A component made earlier then sees it, and
+  one held after its value is deleted never brings it back. The path's keys are fixed when the component is made,
+  and a level that does not exist yet is taken for a map, so make a component
+  for an item inside a list or a Blob-keyed `Index` once that container exists.
+- **Components on a whole record.** `user.cursor()`, `venueState.cursor()` and,
+  for an adapter's state, `AdapterState.cursor()`
+  ([ADAPTERS.md](ADAPTERS.md)) are public, and a component made on one may
+  commit transactions through it: each change is stamped as the record's own
+  changes are. The keys and layout beneath a user's or the venue's cursor are
+  internals. Reach a workspace through `user.workspace()`, never through
+  `user.cursor()`, which would skip the workspace's `updated` stamp. The
+  cursors of `Agent`, `JobRecord` and `Schedule` are not part of this surface.
+  `Agent.cursor()` stays public until an operation can shorten an agent's
+  `timeline` ([#612](https://github.com/covia-ai/covia/issues/612)); change it
+  inside one `agent.transact`, or with one `updateAndGet`.
 - **Workspace and drives together.** `engine.transact(ctx, work)` changes the
   context's user's workspace at the venue and their DLFS drives in one
   transaction: everything the body changes through its `UserTransaction`
@@ -514,6 +546,8 @@ identity token through an operation", and HELD_KEYS.md.
 | 0.12.x | Current |
 |--------|---------|
 | Convex 0.8.20 | Recompile modules against the Convex version in the root POM. For component reads use `value()` or a domain getter. Components bind their own entries with `entry(key)` and supply editing defaults with `DefaultCursor.create`. |
+| `workspace.cursor().path(key)` under an application's own component | `workspace.component(path, factory)`: a component's `cursor()` is now protected (see User data) |
+| `user.storage()` or `venueState.storage()` passed to a component | `user.cursor()` or `venueState.cursor()`: `storage()` is now protected, and it skipped the record's timestamp (see User data) |
 | A subclass of `covia.venue.api.MCP` overriding `listTools()` or `toolCall(params)` | Override `tools(ctx)` and `callTool(call)`, which are asked about every call, single or in a batch ([MCP](#mcp)) |
 | `engine.jobs().deleteJob` on an unfinished job removing its record while its work ran on | The job is cancelled first, with the reason `JobManager.JOB_DELETED`, so its adapter's `cancelIn` and `stop` run before the record goes ([JOBS.md](JOBS.md#deletion)) |
 | `Job.resume()` restarting a job in `INPUT_REQUIRED` or `AUTH_REQUIRED` whose adapter answered `canResume` | Refused with `InvalidStateException`: resume is for a `PAUSED` job, and a job waiting for input or authorisation is carried on by a message (COG-8) |
