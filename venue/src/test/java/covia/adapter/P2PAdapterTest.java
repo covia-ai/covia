@@ -24,6 +24,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.node.LatticeGroupPolicy;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
 import covia.utils.SettingPaths;
@@ -32,6 +33,7 @@ import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.UnavailableException;
+import covia.exception.JobFailedException;
 import covia.grid.Job;
 import covia.test.IntegrationTest;
 import covia.utils.NearestNames;
@@ -476,6 +478,76 @@ public class P2PAdapterTest {
 			} finally {
 				engine.close();
 			}
+		}
+	}
+
+	/** A venue whose node proves its key to whoever dials it, then refuses to exchange anything. */
+	private static Engine refusing() {
+		Engine engine = joined("Refusing", true);
+		engine.findAdapter(P2PAdapter.class).node().getNodeServer().getPropagators().get(0)
+			.setPolicy(LatticeGroupPolicy.CLOSED);
+		return engine;
+	}
+
+	/** The address {@code engine}'s node listens at, as input for a connect. */
+	private static AMap<AString, ACell> at(Engine engine) throws Exception {
+		return Maps.of("did", UCAN.toDIDKey(engine.getAccountKey()),
+			"address", RT.getIn(peers(engine), P2PAdapter.K_SELF, P2PAdapter.K_TRANSPORTS, 0));
+	}
+
+	/** Connects to a node that refuses the exchange, and waits for that to fail. */
+	private static void failsToConnect(Engine engine, Engine refusing) throws Exception {
+		Job job = engine.jobs().invokeOperation(CONNECT, at(refusing), engine.venueContext());
+		assertThrows(JobFailedException.class, () -> job.awaitResult(WAIT_MS));
+		assertEquals(P2PAdapter.CONNECT_FAILED.formatted(UCAN.toDIDKey(refusing.getAccountKey())), job.getErrorMessage());
+	}
+
+	/** Waits for the venue's node to mean to reach {@code did} at {@code expected}; null for nowhere. */
+	private static void awaitDials(AVector<AString> expected, Engine engine, AString did) throws Exception {
+		AVector<AString> wanted = (expected == null) ? Vectors.empty() : expected;
+		long deadline = System.currentTimeMillis() + WAIT_MS;
+		AVector<AString> now;
+		// The job can end just before the peer is handed back
+		do {
+			now = dials(engine, did);
+			if (now == null) now = Vectors.empty();
+			if (now.equals(wanted)) return;
+			Thread.sleep(1);
+		} while (System.currentTimeMillis() < deadline);
+		assertEquals(wanted, now);
+	}
+
+	/** A connect that fails after the node proved its key leaves nothing behind that dials it. */
+	@Test
+	public void aFailedConnectStopsDialling() throws Exception {
+		Engine refusing = refusing();
+		Engine engine = joined("Venue", false);
+		try {
+			failsToConnect(engine, refusing);
+			awaitDials(null, engine, UCAN.toDIDKey(refusing.getAccountKey()));
+		} finally {
+			engine.close();
+			refusing.close();
+		}
+	}
+
+	/** A failed connect to a bootstrap peer at another address leaves it dialled where the settings say. */
+	@Test
+	public void aFailedConnectLeavesABootstrapPeer() throws Exception {
+		Engine refusing = refusing();
+		AString did = UCAN.toDIDKey(refusing.getAccountKey());
+		try (ServerSocket configured = silent()) {
+			Engine engine = joined("Venue", Maps.of("join", true, "peers", Vectors.of(at(did, configured))));
+			try {
+				configured.accept().close();
+				AVector<AString> before = dials(engine, did);
+				failsToConnect(engine, refusing);
+				awaitDials(before, engine, did);
+			} finally {
+				engine.close();
+			}
+		} finally {
+			refusing.close();
 		}
 	}
 }
