@@ -2,6 +2,7 @@ package covia.adapter;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Flow;
@@ -24,7 +25,8 @@ import dev.langchain4j.http.client.sse.ServerSentEventParser;
  *
  * <p>Every byte counts as a sign of life, those the provider library ignores
  * included: a comment or a ping sent to keep the connection open says that the
- * provider is still there.</p>
+ * provider is still there. A relay may explicitly identify its own downstream
+ * disconnect probes, which say nothing about the provider.</p>
  */
 final class ModelStream {
 
@@ -35,6 +37,17 @@ final class ModelStream {
 	/** What the data of such an event holds where the format gives events no names, as OpenAI's doesn't. */
 	private static final String ERROR_MEMBER = "\"error\"";
 
+	/** The header with which a relay says that it marks its own disconnect probes, and the version it follows (MODELS.md §5.3). */
+	static final String PROBE_HEADER = "Covia-Relay-Probe";
+	static final String PROBE_VERSION = "v1";
+	/** The comment line such a relay sends as a probe, reserved on its streams alone. */
+	static final String PROBE_LINE = ":covia-relay-probe\n";
+	private static final byte[] PROBE = PROBE_LINE.getBytes(StandardCharsets.US_ASCII);
+
+	/** Whether the answer comes through a relay that marks its probes. */
+	private volatile boolean marksProbes;
+	/** How much of a probe the bytes so far end with, or -1 inside any other line. */
+	private int prefix;
 	private volatile long received;
 	private volatile Flow.Subscription connection;
 	private volatile boolean cancelled;
@@ -91,6 +104,10 @@ final class ModelStream {
 
 	void answered(SuccessfulHttpResponse response) {
 		head = response;
+		marksProbes = hasType(response, "text/event-stream") && response.headers().entrySet().stream()
+			.filter(header -> PROBE_HEADER.equalsIgnoreCase(header.getKey()))
+			.flatMap(header -> header.getValue().stream())
+			.anyMatch(PROBE_VERSION::equals);
 		document = hasType(response, "application/json");
 		// An answer of any other type is a stream once it holds an event
 		if (document || !(hasType(response, "text/event-stream") || hasType(response, "application/x-ndjson"))) {
@@ -149,7 +166,7 @@ final class ModelStream {
 				Incremental events = parser.incremental();
 				return new Incremental() {
 					@Override public List<ServerSentEvent> feed(ByteBuffer bytes) {
-						received += bytes.remaining();
+						received += marksProbes ? providerBytes(bytes) : bytes.remaining();
 						ByteArrayOutputStream kept = body;
 						if (kept != null) {
 							byte[] chunk = new byte[bytes.remaining()];
@@ -164,6 +181,25 @@ final class ModelStream {
 				};
 			}
 		};
+	}
+
+	/**
+	 * Count the original bytes, excluding only an exact reserved comment line.
+	 * A candidate prefix at a line start waits for the next chunk. On mismatch
+	 * count all of it. Never consume, copy or alter the parser's input.
+	 */
+	int providerBytes(ByteBuffer bytes) {
+		int count = 0;
+		for (int i = bytes.position(); i < bytes.limit(); i++) {
+			byte b = bytes.get(i);
+			if (prefix >= 0 && b == PROBE[prefix]) {
+				if (++prefix == PROBE.length) prefix = 0;
+			} else {
+				count += 1 + Math.max(0, prefix);
+				prefix = b == '\n' ? 0 : -1;
+			}
+		}
+		return count;
 	}
 
 	private static boolean hasType(SuccessfulHttpResponse response, String type) {

@@ -3,11 +3,14 @@
 ################################################
 # Run stage
 
-# Use Eclipse Temurin 25 LTS as base image (modern JVM). The floating 25 tag
-# must resolve to 25.0.3 or later: earlier 25 updates have JDK-8370887, under
-# which timeouts fire tens of seconds late and jobs stall. Never pin it below
-# 25.0.3; the venue logs a warning at startup if it finds itself on one.
-FROM eclipse-temurin:25-jre-alpine
+# Use Eclipse Temurin 25 LTS as base image (modern JVM), pinned by digest to
+# the image published on 20 November 2026 (25.0.5.1), from before the attack on
+# Adoptium of 24 December 2026. A pin gets no updates by itself: move it to a
+# newer image once Adoptium has vouched for its releases. Never pin it below
+# 25.0.3: earlier 25 updates have JDK-8370887, under which timeouts fire tens
+# of seconds late and jobs stall. The venue logs a warning at startup if it
+# finds itself on one.
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
 
 LABEL org.opencontainers.image.source="https://github.com/covia-ai/covia" \
       org.opencontainers.image.description="Covia federated AI orchestration venue" \

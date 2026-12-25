@@ -1,6 +1,6 @@
 {
 	"name": "MCP Create Token",
-	"description": "Creates a scoped API key for this venue's /mcp endpoint, so an MCP client — another agent, Claude Code, any assistant — can connect with Authorization: Bearer <token> and no other login. The token offers exactly the tools you list, and each call acts with your own authority narrowed by the token's caps, read at the time of each action: it can never do more than you can. Returns the token once, in this result (wait for the result: the job record keeps it hidden). Revoke by emptying its tools or caps with v/ops/mcp/update-token, or with v/ops/mcp/delete-token. An access token accepted at MCP alone (ACCESS_TOKENS.md). Needs the mcp/token ability on x/token/<name>. Receiving the bearer of a token that acts as you (not one of your agents) also needs token/bearer on it, which limited caps hold only by name, and your rule token-bearers, which starts as you in person alone. Name one of your agents as issuer for a token that acts as that agent instead.",
+	"description": "Creates a scoped API key for this venue's /mcp endpoint, so an MCP client — another agent, Claude Code, any assistant — can connect with Authorization: Bearer <token> and no other login. The token offers exactly the tools you list, and each call acts with your own authority narrowed by the token's caps, read at the time of each action: it can never do more than you can. Returns the token once, in this result (wait for the result: the job record keeps it hidden). Revoke by emptying its tools or caps with v/ops/mcp/update-token, or with v/ops/mcp/delete-token. An access token accepted at MCP alone (ACCESS_TOKENS.md). Needs the mcp/token ability on x/token/<name>. A token that acts as you (not one of your agents) is made only by you in person. Name one of your agents as issuer for a token that acts as that agent instead.",
 	"dateCreated": "2026-11-11T00:00:00Z",
 	"operation": {
 		"adapter": "mcp:token:create",
@@ -30,7 +30,7 @@
 						{ "type": "string", "enum": ["unrestricted"] }
 					]
 				},
-				"issuer": { "type": "string", "description": "The principal the token acts as, by DID: you when left out, or one of your agents, so that the token is that agent, bounded by the agent's own caps as well as the token's, and is never you in person. Prefer an agent's token to one of your own for anything you hand to another program. An agent names itself; naming any other agent needs you acting directly, or a caller your rules let change them." },
+				"issuer": { "type": "string", "description": "The principal the token acts as, by DID: you when left out, or one of your agents, so that the token is that agent, bounded by the agent's own caps as well as the token's, and is never you in person. Prefer an agent's token to one of your own for anything you hand to another program. An agent names itself; naming any other agent needs you acting directly." },
 				"expires": { "type": "integer", "description": "When the token stops working, in milliseconds since the epoch. Left out, it lasts until revoked." }
 			},
 			"required": ["name", "tools"]

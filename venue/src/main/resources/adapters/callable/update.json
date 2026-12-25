@@ -1,6 +1,6 @@
 {
 	"name": "Callable Update",
-	"description": "Changes a callable in your namespace: its operation, caps, gate or description. What is left out stays as it is; gate: null removes its gate. Calls already running see the new caps at their next action. Needs callable/manage on x/callable/<name> and the authority the callable was created with. A callable one of your agents created is changed by that agent, by you acting directly, or by a caller your rules let change them.",
+	"description": "Changes a callable in your namespace: its operation, caps, gate or description. What is left out stays as it is; gate: null removes its gate. Calls already running see the new caps at their next action. Needs callable/manage on x/callable/<name> and the authority the callable was created with. A callable one of your agents created is changed by that agent or by you acting directly.",
 	"dateCreated": "2026-11-13T00:00:00Z",
 	"operation": {
 		"adapter": "callable:update",

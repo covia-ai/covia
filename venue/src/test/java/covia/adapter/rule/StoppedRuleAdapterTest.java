@@ -74,9 +74,9 @@ class StoppedRuleAdapterTest {
 	}
 
 	/**
-	 * Stopping the rule adapter lifts nothing: the rules an account starts
-	 * with and those it stored still bind, and one whose gate the stopped
-	 * adapter would run refuses all but the owner acting directly.
+	 * Stopping the rule adapter lifts nothing: the rules an account stored
+	 * still bind, and one whose gate the stopped adapter would run refuses
+	 * all but the owner acting directly.
 	 */
 	@Test void stoppingTheRuleAdapterLiftsNoGuard() {
 		AString owner = TestEngine.uniqueDID("StoppedRuleAdapterTest-owner");
@@ -93,7 +93,6 @@ class StoppedRuleAdapterTest {
 		assertEquals(onlyOwner, refused(UPDATE, open, steward));
 
 		assertTrue(engine.disableAdapter(RuleAdapter.NAME));
-		assertTrue(engine.startingRules().containsKey(RuleAdapter.RULES_RULE), "a stopped adapter's starting rules stand");
 		assertEquals(onlyOwner, refused(UPDATE, open, steward), "an agent of any caps still cannot open what accepts closed");
 		assertNotNull(refused("v/ops/covia/delete", Maps.of(Fields.PATH, "w/keep"), steward), "a stored rule still binds");
 		complete(UPDATE, open, inPerson);

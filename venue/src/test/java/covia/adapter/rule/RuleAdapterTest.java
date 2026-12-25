@@ -15,7 +15,6 @@ import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
-import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AAdapter;
@@ -23,7 +22,6 @@ import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
-import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
 import covia.exception.RuleRefusedException;
 import covia.grid.Job;
@@ -178,7 +176,7 @@ class RuleAdapterTest {
 			assertTrue(refused("v/ops/rule/list", Maps.empty(), ctx).startsWith(refusal), "the rules themselves included");
 		}
 		assertNotNull(complete(run(READ, path("w/a"), inPerson)));
-		assertEquals(CVMLong.create(engine.startingRules().count() + 1),
+		assertEquals(CVMLong.create(1),
 			RT.getIn(complete(run("v/ops/rule/list", Maps.empty(), inPerson)), Fields.TOTAL));
 		complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "all"), inPerson));
 		assertNotNull(complete(run(READ, path("w/a"), agent)), "so its owner can always remove a rule");
@@ -346,51 +344,9 @@ class RuleAdapterTest {
 			.startsWith(refusal(alice, "x/callable/reader", Abilities.CALLABLE_CALL)));
 	}
 
-	/** Changing rules is itself a rule every account starts with, which its
-	 * owner changes to hand it over and gets back by removing the change. */
-	@Test void changingRulesIsARuleAnAccountStartsWithAndItsOwnerMayHandOver(TestInfo info) {
-		AString owner = TestEngine.uniqueDID(info);
-		RequestContext inPerson = RequestContext.of(owner);
-		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "steward", Fields.CONFIG, Maps.of(
-			Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED)), inPerson));
-		AString stewardDID = Principals.agentDID(owner, Strings.create("steward"));
-		RequestContext steward = engine.context(owner, stewardDID);
-		ACell rules = Maps.of(Fields.NAME, RuleAdapter.RULES_RULE);
-		AMap<AString, ACell> made = Maps.of(Fields.NAME, "mine", Capability.WITH, "w/", Capability.CAN, Capability.CRUD_DELETE, Capability.NB, gate(DENY));
-		String notDirect = RuleAdapter.NOT_DIRECT.formatted(owner);
-
-		ACell started = RT.getIn(complete(run(READ, path("x/rule/" + RuleAdapter.RULES_RULE), inPerson)), Fields.VALUE);
-		assertEquals(CVMBool.TRUE, RT.getIn(started, RuleAdapter.STARTING), "a new account is shown the rule it starts with");
-		assertEquals(Abilities.RULE_MANAGE, RT.getIn(started, Capability.CAN));
-		assertTrue(refused("v/ops/rule/create", made, steward).contains(notDirect), "an agent of any caps is not the owner");
-		assertEquals(RuleAdapter.RULE_EXISTS.formatted(RuleAdapter.RULES_RULE),
-			refused("v/ops/rule/create", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.WITH, "w/",
-				Capability.CAN, Capability.CRUD_DELETE, Capability.NB, gate(DENY)), inPerson), "its name is taken");
-		assertEquals(RuleAdapter.STARTING_RULE.formatted(RuleAdapter.RULES_RULE), refused("v/ops/rule/delete", rules, inPerson));
-
-		// The owner lists the agent on the rule: the agent now changes rules
-		ACell handed = complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB,
-			Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE, Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(stewardDID)))), inPerson));
-		assertNull(RT.getIn(handed, RuleAdapter.STARTING), "the account now holds the rule as its own");
-		assertEquals(Abilities.RULE_MANAGE, RT.getIn(handed, Capability.CAN), "what the change left out is as the account started");
-		assertEquals(RuleAdapter.STARTING_RULE_GUARDS.formatted(RuleAdapter.RULES_RULE),
-			refused("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.WITH, "w/"), inPerson),
-			"no change moves it off what it guards");
-		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.CAN, Abilities.RULE_MANAGE,
-			Fields.DESCRIPTION, "My steward keeps my rules"), inPerson));
-		complete(run("v/ops/rule/create", made, steward));
-		assertTrue(refused("v/ops/rule/create", made.assoc(Fields.NAME, Strings.create("another")),
-			RequestContext.ofAgent(owner, Strings.create("helper"))).contains(notDirect), "nobody the rule does not list");
-
-		// Removing the change gives the account back the rule it started with
-		complete(run("v/ops/rule/delete", rules, inPerson));
-		assertTrue(refused("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), steward).contains(notDirect));
-		complete(run("v/ops/rule/delete", Maps.of(Fields.NAME, "mine"), inPerson));
-	}
-
 	/** Listing an agent on a rule lists that agent alone: nothing else in the
 	 * account, of any caps, takes its place by making a token that is it or an
-	 * agent it controls, until the owner says so. */
+	 * agent it controls. */
 	@Test void listingAnAgentListsNothingThatCouldMakeAWayToActAsIt(TestInfo info) {
 		AString owner = TestEngine.uniqueDID(info);
 		RequestContext inPerson = RequestContext.of(owner);
@@ -404,7 +360,6 @@ class RuleAdapterTest {
 		RequestContext ownToken = viaToken(owner, "full", Caps.UNRESTRICTED);
 		ACell listsTrusted = Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
 			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(trustedDID)));
-		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, listsTrusted), inPerson));
 		write(owner, "w/keep");
 		rule(owner, "keep", "w/keep", Capability.CRUD_DELETE, listsTrusted);
 
@@ -440,31 +395,9 @@ class RuleAdapterTest {
 		complete(run("v/ops/token/update", widen, trusted));
 		complete(run("v/ops/callable/update", Maps.of(Fields.NAME, "reader", Fields.DESCRIPTION, "Reads for me"), trusted));
 
-		// Whoever may change the rules could list itself, so it may make such a way too
-		complete(run("v/ops/rule/update", Maps.of(Fields.NAME, RuleAdapter.RULES_RULE, Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE,
-			Cap.ARGS, Maps.of("present", "direct", Fields.CALLERS, Vectors.of(trustedDID, stewardDID)))), inPerson));
-		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("handed")), steward));
-		assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), ownToken));
+		// Its owner acting directly may too, and nothing else in the account
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("handed")), inPerson));
 		complete(run(DELETE, path("w/keep"), through));
-	}
-
-	/** An adapter that declares a starting rule another adapter declares already. */
-	static final class Rival extends AAdapter {
-		@Override public String getName() { return "rule-rival"; }
-		@Override public String getDescription() { return "Declares a starting rule that is taken"; }
-		@Override public AMap<AString, ACell> startingRules() {
-			return Maps.of(RuleAdapter.RULES_RULE, Maps.of(Capability.WITH, "w/", Capability.CAN, Capability.CRUD_DELETE, Capability.NB, gate(DENY)));
-		}
-		@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
-			return CompletableFuture.completedFuture(input);
-		}
-	}
-
-	@Test void aStartingRulesNameBelongsToOneAdapter() {
-		ConfigurationException refused = assertThrows(ConfigurationException.class, () -> engine.registerAdapter(new Rival()));
-		assertEquals(Engine.STARTING_RULE_TAKEN.formatted("rule-rival", RuleAdapter.RULES_RULE, RuleAdapter.NAME), refused.getMessage());
-		assertNull(engine.getAdapter("rule-rival"));
-		assertEquals(Abilities.RULE_MANAGE, RT.getIn(engine.startingRules(), RuleAdapter.RULES_RULE, Capability.CAN));
 	}
 
 	@Test void onlyItsOwnerPresentInPersonSetsARule(TestInfo info) {
@@ -478,11 +411,11 @@ class RuleAdapterTest {
 		RequestContext token = viaToken(owner, "full", Strings.create("unrestricted"));
 		RequestContext agent = RequestContext.ofAgent(owner, Strings.create("helper"));
 		ACell keep = Maps.of(Fields.NAME, "keep");
-		String notDirect = RuleAdapter.NOT_DIRECT.formatted(owner);
+		String notDirect = RuleAdapter.NOT_PRESENT;
 		assertTrue(refused("v/ops/rule/delete", keep, token).contains(notDirect), "the owner's own token is not the owner acting directly");
 		assertTrue(refused("v/ops/rule/delete", keep, agent).contains(notDirect));
 		assertTrue(refused("v/ops/rule/update", Maps.of(Fields.NAME, "keep", Capability.NB, gate(ALLOW)), agent).contains(notDirect));
-		assertEquals(CVMLong.create(engine.startingRules().count() + 1),
+		assertEquals(CVMLong.create(1),
 			RT.getIn(complete(run("v/ops/rule/list", Maps.empty(), token)), Fields.TOTAL), "a token that may read x/rule lists them");
 
 		ACell shown = RT.getIn(complete(run(READ, path("x/rule/keep"), inPerson)), Fields.VALUE);

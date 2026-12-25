@@ -207,7 +207,7 @@ public class McpTokenAuthorityTest {
 		AString alice = TestEngine.uniqueDID(info);
 		AVector<ACell> manage = Vectors.of("v/ops/mcp/create-token", "v/ops/mcp/update-token");
 		Issued narrow = issue(RequestContext.of(alice), "narrow", manage,
-			Vectors.of(cap("x/token/", Abilities.MCP_TOKEN), cap("x/token/", Abilities.TOKEN_BEARER), cap("w/shared/", Capability.CRUD)));
+			Vectors.of(cap("x/token/", Abilities.MCP_TOKEN), cap("w/shared/", Capability.CRUD)));
 
 		assertTrue(refusal(tool(narrow, "v/ops/mcp/update-token", Maps.of(Fields.NAME, "narrow", Fields.CAPS, Caps.UNRESTRICTED)))
 			.startsWith(Engine.CAPS_BEYOND_GIVER));

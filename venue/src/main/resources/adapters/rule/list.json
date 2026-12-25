@@ -1,6 +1,6 @@
 {
 	"name": "Rule List",
-	"description": "Lists the rules that bind your namespace: each one's name, resource, ability, caveats, description and creation time, and starting: true on a rule every account starts with that you have not changed. Needs crud/read on x/rule.",
+	"description": "Lists the rules in your namespace: each one's name, resource, ability, caveats, description and creation time. Needs crud/read on x/rule.",
 	"dateCreated": "2026-12-23T00:00:00Z",
 	"operation": {
 		"adapter": "rule:list",

@@ -25,21 +25,19 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
+- Model streams recognise the optional `Covia-Relay-Probe: v1` header so relay disconnect checks cannot keep a stalled provider active (#651).
 - `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).
 - `agent:compactSession` takes `keepLoads`, the keys of the agent's own loads (skills, data, tools) to keep: the others are dropped with the compacted conversation and listed in `droppedLoads`. Without it every load stays, as before.
 - A job started by a scheduled event names it in `schedule`, the event's `id` (#701).
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
-- Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user in person; view at `x/rule`; `venue/docs/RULES.md`).
+- Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user acting directly; view at `x/rule`; `venue/docs/RULES.md`).
 - Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
 - `token:create` and `mcp:create-token` take `issuer`, the principal the token acts as: a user names one of their agents, and the token is that agent, bounded by its caps and never the user in person (`venue/docs/ACCESS_TOKENS.md`).
-- **Breaking:** receiving the bearer of a token that acts as a user (making it, rotating it or reading it back) needs the new ability `token/bearer` beside `mcp/token` or `admin/token/<access point>`. A token or agent with a list of caps must name it; an unrestricted one holds it.
-- That ability is guarded by the starting rule `token-bearers` in place of a fixed check: the user hands it over by listing a principal on the rule.
-- A rule that lists an agent lists that agent alone. Only the agent itself, the owner acting directly, or a caller the owner's rules let change them makes, changes, rotates or reads back a token that acts as the agent.
+- A rule that lists an agent lists that agent alone. Only the agent itself, or the owner acting directly, makes, changes, rotates or reads back a token that acts as the agent.
 - **Breaking:** the same is needed to change a callable an agent created (`callable:update`), and to name an agent other than the caller as an agent's `controller` (`agent:create`, `update`, `fork`).
-- **Breaking:** changing a token that acts as a user (`token:update`, `mcp:update-token`) must satisfy the user's rule `token-bearers`, as receiving its bearer does: an agent, a delegate under `admin/sudo` or carried-on work no longer changes one until the user lists it.
-- Rules bind whatever state the `rule` adapter is in: stopping it, or its failing to start, lifts neither an account's rules nor the ones it starts with.
-- Every account starts with rules on what only its owner may do, shown by `rule:list` and at `x/rule` with `starting: true`. The first is `rules`, on changing rules: its owner hands that over by listing a principal in the rule's `callers` (`venue/docs/RULES.md`).
+- **Breaking:** changing a token that acts as a user (`token:update`, `mcp:update-token`) needs the user in person, as receiving its bearer does: an agent or a delegate under `admin/sudo` no longer changes one.
+- Rules bind whatever state the `rule` adapter is in: stopping it, or its failing to start, lifts none.
 - A gate is told `request.inPerson` and `request.direct`: whether the request's authority is a user present in person, and whether that user acts directly.
 - A capability gate, on a grant or a callable, is also told the resource and ability being checked (`with`, `can`), where a value would be sent (`destination`), and the request making the use (`request`): whose authority applies, who called into it, whom it authenticated as, how it entered, and which of the resource owner's access tokens or callable it came through (`venue/docs/UCAN.md`).
 - A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
@@ -66,6 +64,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** an agent's or session's `accepts: "owner"` means the owner alone: the owner's other agents, callables and holders of a grant are refused, where before it was the same as stating none. Only the owner in person, their own access tokens included, replaces or clears it, on the agent, in a session or on a fork. An agent that states no `accepts` is unchanged (`venue/docs/RULES.md`).
 - `job:message` to an agent's job asks the rules on `agent/message` for that agent, as a message to the agent does.
 - **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
+- Venues with `adapters.p2p.join: true` now forward signed Convex point messages by default. Set `adapters.p2p.relay: false` to opt out.
 - **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
 - Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).
 - `scheduler:schedule` refuses an operation that does not resolve, and a tracked fire that cannot start leaves a failed job saying why (#639).
@@ -111,8 +110,10 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - An A2A task that fails, is rejected or is cancelled says why in its status message, and a job mirroring a failed remote task gives the remote's reason (#630).
 - `grid:run`, `grid:jobResult`, `job:result` and remote agent calls fail with the `errorCode` and `info` of the job they ran or waited for, not only its `error`.
 - A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).
+- Joining the P2P network publishes the venue's signed identity immediately, even when no further updates follow.
 - A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
-- The MCP Java SDK is 2.2.0, which brings Jackson 3.1.8 in place of 3.1.4 and its published jackson-core and jackson-databind advisories.
+- The MCP Java SDK is 2.2.1, which brings Reactor Core 3.9.0 in place of 3.7.0 and its advisories CVE-2026-47857 and CVE-2026-47863 (#859).
+- Jackson is 2.23.1 and 3.1.10, clear of its published advisories, CVE-2026-142547, CVE-2026-142548 and CVE-2026-150521 among them, and a project that depends on the venue gets the same versions.
 - Discord bots accept their token secret bare or as `Bot <token>`, the form the Discord connection skill needs, so one `DISCORD_BOT_TOKEN` stored as `Bot <token>` serves both; a prefixed token was sent as `Bot Bot <token>`.
 - A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.
 - `skill_load` or `context_load` of a key declared when the session was created leaves the declared entry in place, answering that it is pinned, so `context_unload` can no longer remove it afterwards.

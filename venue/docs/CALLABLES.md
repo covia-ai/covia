@@ -124,8 +124,8 @@ from the owner.
   become, as changing an access token does
   ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)). A call acts as the callable's
   issuer wherever a rule lists it, so a callable an agent issued is changed
-  by that agent itself, or by a request that may change the account's rules
-  ([RULES.md](RULES.md#rules-an-account-starts-with)): no other agent or
+  by that agent itself, or by its owner acting directly
+  ([RULES.md](RULES.md#listing-an-agent)): no other agent or
   token of the account, of any caps, changes what it does. Deleting one only
   narrows, so it needs none of these.
 - **`callable`** in a call is a reference in the forms an agent reference

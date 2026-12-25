@@ -54,11 +54,14 @@ jobs:
     # so tests fail intermittently). check-latest fetches the newest 25 rather
     # than whatever the runner image cached, and -Dcovia.jdk.check=ERROR below
     # fails the build if an affected JDK ever slips through.
+    # Microsoft's build, because Temurin's newest 25 comes through Adoptium's
+    # API, offline since the attack on Adoptium of 24 December 2026.
     - name: Set up JDK 25
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: '25'
-        distribution: 'temurin'
+        distribution: 'microsoft'
+        verify-signature: true
         check-latest: true
         cache: 'maven'
 
