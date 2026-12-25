@@ -68,7 +68,7 @@ jobs:
         ref: ${{ steps.deployment.outputs.sha }}
 
     - name: Sign in as the venue-4 deploy identity (OIDC)
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         client-id: 703489f7-5392-4c0c-ac29-14c12cb227d5
         tenant-id: 2b3e3ae4-33a0-473e-9283-73e450dcb8fa
@@ -130,7 +130,7 @@ jobs:
         branch: qa
 
     - name: Sign in as the venue-4 deploy identity (OIDC)
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         client-id: 703489f7-5392-4c0c-ac29-14c12cb227d5
         tenant-id: 2b3e3ae4-33a0-473e-9283-73e450dcb8fa
