@@ -543,6 +543,13 @@ identity token through an operation", and HELD_KEYS.md.
 
 ## Upgrading from 0.12.x
 
+The first launch on a store from 0.12.x migrates it to venue version 5, before
+your launch hook runs. It is one-way: 0.12.x refuses the store afterwards with
+`UnsupportedVersionException` and writes nothing to it, so an application that
+may go back to 0.12.x keeps a copy of the store, with its keys, from before the
+upgrade. `VenueState.peekVersions` tells you beforehand whether a store is still
+to be migrated (see Migrating, above).
+
 | 0.12.x | Current |
 |--------|---------|
 | Convex 0.8.20 | Recompile modules against the Convex version in the root POM. For component reads use `value()` or a domain getter. Components bind their own entries with `entry(key)` and supply editing defaults with `DefaultCursor.create`. |
