@@ -196,6 +196,27 @@
 		</dependency>
 
 
+		<!-- Jackson 2 (langchain4j) and Jackson 3 (MCP SDK), at the versions the
+		     parent's BOMs name. Declared here because a project that depends on
+		     the venue does not see the parent's BOMs: without these it gets
+		     whatever version each library asks for. -->
+		<dependency>
+			<groupId>com.fasterxml.jackson.core</groupId>
+			<artifactId>jackson-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.fasterxml.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+		</dependency>
+
 		<!-- MCP: Model Context protocol -->
 		<dependency>
 			<groupId>io.modelcontextprotocol.sdk</groupId>

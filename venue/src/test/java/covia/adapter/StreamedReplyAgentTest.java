@@ -295,6 +295,59 @@ public class StreamedReplyAgentTest {
 		}
 	}
 
+	/** A relay's own probes, sent so that it notices when Covia hangs up, don't hide a provider gone quiet
+	 *  behind it, while the keep-alives it passes on from the provider still count (MODELS.md §5.3). */
+	@IntegrationTest
+	@Test
+	void aRelaysProbesDoNotHideASilentProvider() throws Exception {
+		AtomicInteger asked = new AtomicInteger();
+		CompletableFuture<Void> hungUp = new CompletableFuture<>();
+		HttpServer relay = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		var executor = Executors.newVirtualThreadPerTaskExecutor();
+		relay.setExecutor(executor);
+		relay.createContext("/v1/chat/completions", exchange -> {
+			exchange.getRequestBody().readAllBytes();
+			boolean stalled = asked.incrementAndGet() == 2;
+			exchange.getResponseHeaders().set("content-type", "text/event-stream");
+			exchange.getResponseHeaders().set(ModelStream.PROBE_HEADER, ModelStream.PROBE_VERSION);
+			exchange.sendResponseHeaders(200, 0);
+			try (var out = exchange.getResponseBody()) {
+				if (stalled) out.write(chunk("The answer is", "null"));
+				for (int i = 0; i < (stalled ? WAIT_S * 5 : 12); i++) {
+					out.write(ModelStream.PROBE_LINE.getBytes(StandardCharsets.UTF_8));
+					if (!stalled && i % 2 == 0) out.write(": keep-alive\n\n".getBytes(StandardCharsets.UTF_8));
+					out.flush();
+					Thread.sleep(200);
+				}
+				out.write(chunk("ok", "\"stop\""));
+			} catch (IOException e) {
+				hungUp.complete(null);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		});
+		relay.start();
+		AString owner = TestEngine.uniqueDID("relayed-reply");
+		RequestContext ctx = RequestContext.of(owner);
+		try {
+			createHelper(ctx, "v/ops/llmagent/chat", relay.getAddress().getPort(), 1000);
+			Agent agent = engine.getVenueState().users().user(owner).agent("helper");
+			Blob session = Blob.fromHex("55550006555500065555000655550006");
+			agent.sessions().create(session, owner, null);
+			Job alive = chat(ctx, session, "take your time");
+			assertEquals(Status.COMPLETE, alive.getStatus(), alive.getErrorMessage());
+
+			Job stalled = chat(ctx, session, "anyone there?");
+			assertEquals(Status.FAILED, stalled.getStatus(), "the probes passed for a provider at work");
+			assertTrue(stalled.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX), stalled.getErrorMessage());
+			hungUp.get(WAIT_S, TimeUnit.SECONDS);
+			assertEquals(2, asked.get(), "a call is sent once");
+		} finally {
+			relay.stop(0);
+			executor.close();
+		}
+	}
+
 	private static void createHelper(RequestContext ctx, String operation, int port, long silenceMs) {
 		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper",
 			Fields.CONFIG, Maps.of(

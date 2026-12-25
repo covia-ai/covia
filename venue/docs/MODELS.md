@@ -439,6 +439,15 @@ its Job's `progress` while it is written, a few times a second at most:
 response so far and grows with anything the provider sends, keep-alives
 included, and `content` is the text so far. Reasoning and tool calls are never
 in it. An endpoint that answers with an ordinary JSON document is read as such.
+
+A relay may advertise `Covia-Relay-Probe: v1` on a `text/event-stream` response.
+This reserves the exact comment line `:covia-relay-probe` terminated by LF for
+downstream disconnect probes. The relay must insert it only between complete
+lines. These probes cannot establish provider activity, so they do not
+increase `received` or reset the silence timer. Other comments, including
+provider keep-alives, still count. Without the header all bytes count as
+before. A proxy must preserve the header. The parser sees the original bytes.
+
 A provider that refuses a request only because it asks for a stream (HTTP 400
 naming the parameter `stream`, as OpenAI answers for some models until an
 organisation is verified) has run nothing, so it is asked once more without
