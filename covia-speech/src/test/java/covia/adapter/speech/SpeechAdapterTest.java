@@ -29,6 +29,7 @@ import covia.utils.SettingPaths;
 import covia.adapter.messaging.MessagingMedia;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.venue.Credentials;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -294,6 +295,10 @@ class SpeechAdapterTest {
 			.contains(OpenAiSpeechEngine.KEY_REJECTED.formatted(401, SpeechAdapter.DEFAULT_KEY_NAME)));
 		assertTrue(failure(() -> run(owner, "transcribe", Maps.of("ref", ref, "apiKey", "s/MISSING")))
 			.contains(SpeechAdapter.KEY_UNRESOLVED.formatted("s/MISSING")));
+		engine.jobs().invokeOperation("v/ops/secret/set", Maps.of("name", "BROKEN", "value", "two\nlines"),
+			RequestContext.of(owner)).awaitResult(10_000);
+		assertTrue(failure(() -> run(owner, "transcribe", Maps.of("ref", ref, "apiKey", "s/BROKEN")))
+			.contains(Credentials.NOT_SENDABLE.formatted("'s/BROKEN'")));
 
 		engine.jobs().invokeOperation("v/ops/secret/set", Maps.of("name", "SPEECH_KEY", "value", "operator-key"),
 			engine.venueContext()).awaitResult(10_000);

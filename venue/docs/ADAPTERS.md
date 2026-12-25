@@ -1469,6 +1469,11 @@ plaintext. The recorded operation and inputs identify the credential used
 without a separate provenance field. An error quotes what such an input held
 only when it is a reference.
 
+An adapter passes a credential through `Credentials.sendable` before it sets it as
+a header, unless it got it from `OutboundCredentials`, which does so: an HTTP
+client refuses a value no header can hold, such as one with a line break, in
+words that repeat it, and those would reach the log.
+
 See [OPERATIONS.md](OPERATIONS.md) for defaults, discovery, reference
 resolution, and full metadata rules.
 

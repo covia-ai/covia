@@ -16,9 +16,11 @@ import convex.core.data.Vectors;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.InvalidInputException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
+import covia.venue.Credentials;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -71,6 +73,11 @@ class MessagingBindingAuthorityTest {
 		adapter.handleCreate(engine.context(owner, Principals.agentDID(owner, Strings.create("trusted"))),
 			Maps.of(Fields.NAME, "trusted", Fields.TOKEN, "s/token"));
 		assertEquals("bot-credential", adapter.resolveCredential("s/token", adapter.runner(owner, "trusted")));
+
+		// One no header can hold is refused where it is to be sent, naming the reference alone
+		engine.getVenueState().users().ensure(owner).secrets().store("token", "two\nlines", SecretStore.keys(engine.getKeyPair()));
+		assertEquals(Credentials.NOT_SENDABLE.formatted("'s/token'"), assertThrows(InvalidInputException.class,
+			() -> adapter.resolveCredential("s/token", adapter.runner(owner, "runtime"), "https://example.com/")).getMessage());
 	}
 
 	/** A bot runs its operation for whoever its channel lets through, so with

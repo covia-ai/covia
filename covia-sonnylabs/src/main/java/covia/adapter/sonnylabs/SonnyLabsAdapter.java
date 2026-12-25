@@ -26,6 +26,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
 import covia.exception.UnsupportedException;
 import covia.utils.SettingPaths;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -233,7 +234,7 @@ public class SonnyLabsAdapter extends AAdapter {
 			throw new JobFailedException("SonnyLabs API key not found in " + location
 				+ "; store a scans:write key with secret:set");
 		}
-		return value;
+		return Credentials.sendable(value, ref);
 	}
 
 	/**

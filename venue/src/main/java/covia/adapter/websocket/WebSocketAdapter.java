@@ -110,6 +110,7 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_RUNNING = "The websocket adapter is not running";
 	public static final String BAD_FIELD = "%s must be %s";
 	public static final String BAD_HEADER = "'%s' is not a header name";
+	public static final String BAD_VALUE = "The value of header %s holds a line break or another character no header can";
 	public static final String CREDENTIAL_HEADER = "Header %s carries a credential: name a stored secret in bearerSecret or secretHeaders";
 	public static final String TWO_HEADERS = "Header %s is given twice";
 	public static final String NOTIFY_NEEDS_SESSION = "notify needs an agent session: only an agent can ask for messages in its conversation";
@@ -370,7 +371,7 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		Map<String, String> headers = new LinkedHashMap<>();
 		for (var entry : map(record.get(Fields.HEADERS)).entrySet()) headers.put(entry.getKey().toString(), entry.getValue().toString());
 		for (var entry : map(record.get(Fields.SECRET_HEADERS)).entrySet()) {
-			headers.put(entry.getKey().toString(), OutboundCredentials.secret(engine, ctx, entry.getValue().toString(),
+			headers.put(entry.getKey().toString(), OutboundCredentials.header(engine, ctx, entry.getValue().toString(),
 				Fields.SECRET_HEADERS.toString(), uri.toString()));
 		}
 		AString bearer = RT.ensureString(record.get(Fields.BEARER_SECRET));
@@ -542,7 +543,8 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		if (!(given instanceof AMap)) throw badField(field, "an object of header names and text");
 		AMap<AString, ACell> headers = RT.ensureMap(given);
 		for (var entry : headers.entrySet()) {
-			if (!(entry.getValue() instanceof AString)) throw badField(field, "an object of header names and text");
+			if (!(entry.getValue() instanceof AString value)) throw badField(field, "an object of header names and text");
+			if (!Credentials.isHeaderValue(value.toString())) throw new InvalidInputException(BAD_VALUE.formatted(entry.getKey()));
 		}
 		return headers;
 	}

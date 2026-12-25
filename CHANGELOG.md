@@ -116,6 +116,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Where an operation takes a reference to a secret (`bearerSecret`, `secretHeaders`, A2A `auth.secret`, the `seed` and `mnemonic` of `crypto` operations), its job record keeps a reference and shows anything else as `HIDDEN`, and an error quotes only a reference. An operation declares such fields in `secretRefs`.
 - Job records of `http:get`, `http:post` and `websocket:connect` show headers whose names suggest a credential, such as `Authorization` or `Set-Cookie`, as `HIDDEN`. A caller given the result directly (`POST /api/v1/run`, a tool call) still receives the real response; one that reads the job does not.
 - `http` operations refuse a header that cannot be sent, such as one with a line break in its value, as invalid input naming the header.
+- A stored secret that no HTTP header can hold, such as one with a line break in it, is refused by its name (`s/NAME`) before `http`, `websocket`, `mcp`, `a2a`, messaging, speech or SonnyLabs operations send it.
 - The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
 - Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
 - A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.

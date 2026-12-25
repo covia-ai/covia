@@ -19,6 +19,7 @@ import covia.exception.InvalidDefinitionException;
 import covia.exception.InvalidInputException;
 import covia.exception.UnsupportedException;
 import covia.utils.SettingPaths;
+import covia.venue.Credentials;
 import covia.venue.RequestContext;
 
 /** Discord bots as a venue front door and as an outbound messaging adapter. */
@@ -75,7 +76,7 @@ public class DiscordAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 	@Override protected BotRunner newBot(BotSpec spec,Managed managed){return new BotRunner(this,spec,apiUrl,managed);}
 	@Override protected boolean configurationMatches(BotRunner runner){return apiUrl.equals(runner.apiUrl);}
 	@Override protected String apiEndpoint(covia.adapter.messaging.MessagingBot<?> bot){return (bot instanceof BotRunner runner)?runner.apiUrl:apiUrl;}
-	String resolveToken(BotRunner runner){return rawToken(resolveCredential(runner.spec().tokenRef(),runner));}
+	String resolveToken(BotRunner runner){return Credentials.sendable(rawToken(resolveCredential(runner.spec().tokenRef(),runner)),runner.spec().tokenRef());}
 	/** Discord's scheme for a bot token in an Authorization header. */
 	static final String BOT_SCHEME="Bot ";
 	/**

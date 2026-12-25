@@ -34,6 +34,7 @@ import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.utils.SettingPaths;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.storage.ContentProvider;
@@ -670,15 +671,16 @@ public class SpeechAdapter extends AAdapter implements AutoCloseable {
 			if (!Engine.isSecretRef(callerRef) || callerRef.endsWith("/")) throw new InvalidInputException(INVALID_SECRET_REF.formatted("apiKey"));
 			String value = engine.resolveSecret(callerRef, ctx, endpoint);
 			if (value == null || value.isBlank()) throw new JobFailedException(KEY_UNRESOLVED.formatted(callerRef));
-			return value;
+			return Credentials.sendable(value, callerRef);
 		}
 		if (s.apiKeyRef() != null) {
 			String value = engine.resolveSecret(s.apiKeyRef(), engine.venueContext(), endpoint);
 			if (value == null || value.isBlank()) throw new JobFailedException(KEY_UNRESOLVED.formatted(s.apiKeyRef()));
-			return value;
+			return Credentials.sendable(value, s.apiKeyRef());
 		}
-		String own = engine.resolveSecret("s/" + s.keyName(), ctx, endpoint);
-		return own == null || own.isBlank() ? null : own;
+		String ownRef = "s/" + s.keyName();
+		String own = engine.resolveSecret(ownRef, ctx, endpoint);
+		return own == null || own.isBlank() ? null : Credentials.sendable(own, ownRef);
 	}
 
 	private static String string(AMap<AString, ACell> in, String field) {

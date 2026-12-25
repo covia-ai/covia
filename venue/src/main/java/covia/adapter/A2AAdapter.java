@@ -541,7 +541,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		String value = ref != null ? engine.resolveSecret(ref, ctx, destination) : null;
 		if (value == null) throw new NotFoundException(
 			"Cannot resolve A2A auth secret " + Credentials.shown(ref) + " from the caller's SecretStore", String.valueOf(ref));
-		return value;
+		return Credentials.sendable(value, ref);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1223,7 +1223,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		if (literal != null) {
 			String token = literal.toString();
 			if (token.isBlank()) throw new InvalidInputException("'bearerToken' must not be empty");
-			return token;
+			return Credentials.sendable(token, null);
 		}
 		if (secret == null) return null;
 		String ref = secret.toString();
@@ -1233,7 +1233,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 			throw new NotFoundException("Cannot resolve bearerSecret " + Credentials.shown(ref)
 				+ "; store it with secret:set or pass an existing s/<name> reference", ref);
 		}
-		return token;
+		return Credentials.sendable(token, ref);
 	}
 
 	/** {@link #resolveBearer} as a request's authentication, keeping the reference a secret was read from. */
