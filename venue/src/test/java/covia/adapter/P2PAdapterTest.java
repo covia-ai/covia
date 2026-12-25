@@ -25,6 +25,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.node.LatticeGroupPolicy;
+import convex.node.LatticePropagator;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
 import covia.utils.SettingPaths;
@@ -403,6 +404,9 @@ public class P2PAdapterTest {
 			assertEquals(P2PAdapter.INBOUND, entry(a, didB).get(P2PAdapter.K_REACH));
 			assertEquals(0, RT.ensureVector(entry(a, didB).get(P2PAdapter.K_TRANSPORTS)).count(),
 				"B advertises no address");
+			// A takes only complete values from B until it has checked B's key, so an update B sent before
+			// that was refused, and B's next announcement can be 30 seconds away: have B announce now
+			propagator(b).announceRoot();
 			changed.await("the venues to learn each other's names",
 				() -> Strings.create("Venue A").equals(entry(venueB, didA).get(Fields.NAME))
 					&& Strings.create("Venue B").equals(entry(a, didB).get(Fields.NAME)));
@@ -421,10 +425,14 @@ public class P2PAdapterTest {
 		}
 	}
 
+	/** What sends the venue's records to other nodes. */
+	private static LatticePropagator propagator(Engine engine) {
+		return engine.findAdapter(P2PAdapter.class).node().getNodeServer().getPropagators().get(0);
+	}
+
 	/** Where the venue's node means to reach {@code did}, or null if it doesn't. */
 	private static AVector<AString> dials(Engine engine, AString did) {
-		var peer = engine.findAdapter(P2PAdapter.class).node().getNodeServer().getPropagators().get(0)
-			.getConnectionManager().getDesiredPeers().get(UCAN.fromDIDKey(did));
+		var peer = propagator(engine).getConnectionManager().getDesiredPeers().get(UCAN.fromDIDKey(did));
 		return (peer == null) ? null : peer.transports;
 	}
 
@@ -484,8 +492,7 @@ public class P2PAdapterTest {
 	/** A venue whose node proves its key to whoever dials it, then refuses to exchange anything. */
 	private static Engine refusing() {
 		Engine engine = joined("Refusing", true);
-		engine.findAdapter(P2PAdapter.class).node().getNodeServer().getPropagators().get(0)
-			.setPolicy(LatticeGroupPolicy.CLOSED);
+		propagator(engine).setPolicy(LatticeGroupPolicy.CLOSED);
 		return engine;
 	}
 
