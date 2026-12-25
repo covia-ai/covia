@@ -66,6 +66,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
+- An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
 - `adapters.p2p.peers` naming one node twice is refused: P2P stays off on such a venue until the list is corrected.
 - A `remoteagent` call to an agent on the same venue follows its task by the task's updates, so it hears of them at once and no longer asks repeatedly (#847).
 - The job record of `venue:adapter-configure` shows `config` as hidden; the caller still gets it in the result.

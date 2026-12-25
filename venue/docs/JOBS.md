@@ -424,7 +424,9 @@ in it is reached by path ([Scratch](#scratch)). Each entry holds:
 - **`owner`**: the account whose `j/` holds the record.
 - **`rules`**: what the job's operation declared about its data when the job
   was admitted (`OutputRules`): its `secretFields`, hidden in the job's input
-  and output on every write, and its output schema, checked when the job
+  and output on every write, with those of any operation it runs for its caller
+  ([Persistence, redaction, validation](#persistence-redaction-validation)),
+  and its output schema, checked when the job
   completes if the operator turns `outputValidation` on. A catalog change
   while the job runs changes neither. Absent when the operation declares
   neither.
@@ -681,6 +683,22 @@ current state, refuses one with 409 (COG-21) where that model would hold it.
   Runtime mutations edit the existing record and hide the job's
   `secretFields` inside the same atomic update, before storage. Both `input`
   and `output` are redacted.
+- An operation that runs another its caller names (`grid:run`, `grid:invoke`,
+  `user:sudo`, `callable:call`, `scheduler:schedule`, `websocket:connect`)
+  hides in its own record what the other declares in `secretFields`: in the
+  input it passes on, and in its output where that is the other's. Operations
+  within operations are followed too. When the other operation is not known
+  here when the job is admitted, everything passed on is hidden, and the rest
+  of the input is kept. That is so when another venue runs it, or its reference
+  does not resolve yet: it doesn't exist, a capability gate has still to admit
+  the caller, or its definition is held by another venue. If this venue then
+  runs it, its output is hidden whole in the wrapping operation's record, and as
+  its `secretFields` say in its own. An output from another venue is recorded as
+  it arrives: that venue's record hides what its operation declares.
+- An operation that waits for a job and returns its output (`job:result`,
+  `grid:job-result`) hides in its own record what that job's record hides.
+- An orchestration's steps have jobs of their own, which hide their secret
+  fields. The orchestration names its own in its `secretFields`.
 - A read changes nothing: not the record, its timestamps or the user's
   activity.
 - History appends use one component operation for both active and completed

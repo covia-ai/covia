@@ -123,6 +123,15 @@ public class JobAdapter extends AAdapter {
 		});
 	}
 
+	@Override public Blob returnsOutputOf(AMap<AString, ACell> meta, ACell input) {
+		if (!"result".equals(getSubOperation(meta))) return null;
+		try {
+			return (target(meta, input) == null) ? id(input) : null;
+		} catch (InvalidInputException | InvalidDefinitionException e) {
+			return null; // the call is refused for the same reason
+		}
+	}
+
 	/** A wait for a result fails as the job it waited for did. */
 	@Override protected void bridgeToJob(Job job, CompletableFuture<ACell> future) {
 		bridgeResultToJob(job, future);

@@ -104,6 +104,30 @@ public class GridAdapter extends AAdapter {
 		bridgeResultToJob(job, future);
 	}
 
+	/** A run or invoke passes on its {@code input}; what another venue's operation declares is not known here. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		String operation = getSubOperation(meta);
+		boolean run = "run".equals(operation);
+		if (!run && !"invoke".equals(operation)) return null;
+		try {
+			if (resolveVenue(meta, input) != null) return PassedInput.elsewhere(Fields.INPUT);
+		} catch (InvalidInputException | InvalidDefinitionException e) {
+			return PassedInput.unknown(Fields.INPUT);
+		}
+		return new PassedInput(Fields.INPUT, RT.ensureString(RT.getIn(input, Fields.OPERATION)), ctx, run);
+	}
+
+	@Override
+	public Blob returnsOutputOf(AMap<AString, ACell> meta, ACell input) {
+		if (!"jobResult".equals(getSubOperation(meta))) return null;
+		try {
+			return (resolveVenue(meta, input) == null) ? parseJobId(RT.getIn(input, Fields.ID)) : null;
+		} catch (InvalidInputException | InvalidDefinitionException e) {
+			return null; // the call is refused for the same reason
+		}
+	}
+
 	private void delegate(Job job, RequestContext ctx, ACell meta, ACell input) {
 		AString operation = RT.ensureString(RT.getIn(input, Fields.OPERATION));
 		boolean existing = "jobResult".equals(getSubOperation(RT.ensureMap(meta)));

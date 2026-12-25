@@ -18,6 +18,7 @@ import convex.core.data.Strings;
 import convex.core.util.ThreadUtils;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Hash;
 import convex.core.data.Index;
 import convex.core.data.Path;
@@ -1115,6 +1116,38 @@ public abstract class AAdapter {
 			}
 			bridgeToJob(job, invocation);
 		});
+	}
+
+	/**
+	 * What an operation of this adapter passes on to another operation that its
+	 * caller names in {@code input}, or null when it runs none. The venue asks
+	 * before it records a job, and hides in the record what the other operation
+	 * declares secret, however deep operations are nested. An adapter that runs
+	 * an operation its caller names, with input its caller gives, answers here,
+	 * since the operation's own metadata cannot name the other's fields.
+	 *
+	 * <p>It answers from {@code input} alone, whatever its shape, and does
+	 * nothing: the operation has not started, and may yet be refused.</p>
+	 *
+	 * @param ctx The request, in which no capability gate runs
+	 * @param meta The operation's metadata
+	 * @param input Its input, with its defaults applied
+	 */
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		return null;
+	}
+
+	/**
+	 * The job on this venue whose output an operation of this adapter returns
+	 * as its own, as one that waits for a job's result does, or null when it
+	 * returns none. Asked as {@link #passesOn} is, so that the record hides in
+	 * the output what that job's own record hides.
+	 *
+	 * @param meta The operation's metadata
+	 * @param input Its input, with its defaults applied
+	 */
+	public Blob returnsOutputOf(AMap<AString, ACell> meta, ACell input) {
+		return null;
 	}
 
 	/**
