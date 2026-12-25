@@ -4648,10 +4648,12 @@ public class Engine {
 	 *       covers it. Consulted for that one resource shape and those
 	 *       abilities only. See {@link Admission}.</li>
 	 *   <li><b>Presented UCAN proofs</b> — the pure fail-closed delegation
-	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}), used
-	 *       only where what narrows the request covers it
-	 *       ({@link #narrowingsCover}).</li>
+	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}).</li>
 	 * </ol>
+	 *
+	 * <p>Each reaches only where what narrows the request, an access token or a
+	 * callable, covers it too ({@link #narrowingsCover}). The venue's asset
+	 * catalogue is open to every request.</p>
 	 */
 	public boolean crossUserAllows(RequestContext ctx, AString resource, AString ability) {
 		return crossUserAllows(ctx, resource, ability, null);
@@ -4669,6 +4671,7 @@ public class Engine {
 		// own /a/; internal operation resolution retains a documented compatibility
 		// fallback for installed venue operations.
 		if (isVenueCatalogRead(resource, ability)) return true;
+		if (!narrowingsCover(ctx, resource, ability, destination)) return false;
 		if (auth.isPublicAccessEnabled()) {
 			if (resource.equals(publicPrincipal) || resource.startsWith(publicPathPrefix)) {
 				AString publicDID = publicPrincipal;
@@ -4681,8 +4684,7 @@ public class Engine {
 			}
 		}
 		if (admissionAllows(ctx, resource, ability)) return true;
-		return narrowingsCover(ctx, resource, ability, destination)
-			&& proofsCover(ctx, resource, ability, currentTimestamp().longValue() / 1000, destination);
+		return proofsCover(ctx, resource, ability, currentTimestamp().longValue() / 1000, destination);
 	}
 
 	/** The abilities that mean "talk to this agent": submit a request or a message. */
