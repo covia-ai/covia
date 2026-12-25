@@ -71,7 +71,8 @@
       "additionalProperties": false
     },
     "secretFields": [
-      "token"
+      "token",
+      "signature"
     ]
   }
 }

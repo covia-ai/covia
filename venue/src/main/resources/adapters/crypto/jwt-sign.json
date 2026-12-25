@@ -80,7 +80,8 @@
       "additionalProperties": false
     },
     "secretFields": [
-      "claims"
+      "claims",
+      "token"
     ]
   }
 }

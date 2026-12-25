@@ -76,6 +76,17 @@ class ManifestsTest {
 		assertThrows(InvalidInputException.class, () -> Manifests.read(null));
 	}
 
+	/** A message names the place, not the text there, which may be a secret value. */
+	@Test
+	void unreadableTextIsNotRepeated() {
+		for (String value : List.of("hunter2: x: y", "\"hunter2", "[hunter2", "*hunter2", "!hunter2 x", "hunter2\n  password: hunter2")) {
+			String text = "data:\n  password: " + value + "\n";
+			String message = assertThrows(InvalidInputException.class, () -> Manifests.read(Strings.create(text)), value).getMessage();
+			assertFalse(message.contains("hunter2"), message);
+			assertTrue(message.contains("line "), message);
+		}
+	}
+
 	@Test
 	void forApplyLeavesOutWhatTheServerOwns() {
 		AMap<AString, ACell> read = RT.castMap(convex.core.util.JSON.parse("""

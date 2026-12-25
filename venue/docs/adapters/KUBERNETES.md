@@ -62,6 +62,9 @@ not the whole Kubernetes API: most other changes are a manifest given to
   with `get` can be edited and applied back. Every object in a manifest is
   resolved and authorised before any is sent. Kubernetes has no transactions,
   so a failure part-way reports what was applied and what was not.
+- **Records keep no manifest.** One may hold a Secret, or a password in another
+  object, so the job's record shows it as `HIDDEN`, and an error about text that
+  can't be read gives the place, not the text. The output names each object applied.
 - **A manifest is everything `apply` declares.** A field `covia` applied
   before and a later manifest leaves out is removed, unless another manager
   also owns it. Changing one field therefore means editing what `get`

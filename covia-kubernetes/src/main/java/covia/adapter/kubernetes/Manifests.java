@@ -8,11 +8,16 @@ import java.util.List;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.DuplicateKeyException;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.Mark;
+import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
 import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.parser.ParserException;
 import org.yaml.snakeyaml.representer.Representer;
 import org.yaml.snakeyaml.resolver.Resolver;
+import org.yaml.snakeyaml.scanner.ScannerException;
 
 import com.google.gson.Gson;
 
@@ -39,6 +44,8 @@ final class Manifests {
 	public static final String MANIFEST_REQUIRED = "manifest is required: the object(s) to apply, as YAML or JSON text, an object, or an array of objects";
 	public static final String NOT_MANIFEST = "manifest must be YAML or JSON text, an object, or an array of objects";
 	public static final String EMPTY = "manifest holds no objects";
+	/** Stands for a problem that is told only by its place. */
+	static final String UNREADABLE = "an unknown alias or a value that cannot be read";
 	public static final String BAD_YAML = "manifest is not valid YAML or JSON: %s";
 	public static final String NOT_OBJECT = "%s is not an object";
 	public static final String MISSING_FIELD = "%s has no %s";
@@ -114,9 +121,19 @@ final class Manifests {
 				if (doc != null) out.add(JSON.parse(GSON.toJson(doc)));
 			}
 		} catch (YAMLException e) {
-			throw new InvalidInputException(BAD_YAML.formatted(oneLine(e.getMessage())), e);
+			throw new InvalidInputException(BAD_YAML.formatted(oneLine(problem(e))), e);
 		}
 		return out;
+	}
+
+	/** What is wrong and where, without the text around it, which may be a secret value. */
+	private static String problem(YAMLException e) {
+		if (!(e instanceof MarkedYAMLException marked)) return e.getMessage();
+		// The others may name a value
+		String what = (e instanceof ScannerException || e instanceof ParserException || e instanceof DuplicateKeyException)
+			? marked.getProblem() : UNREADABLE;
+		Mark at = marked.getProblemMark();
+		return (at == null) ? what : what + " (line " + (at.getLine() + 1) + ", column " + (at.getColumn() + 1) + ")";
 	}
 
 	private static String oneLine(String message) {
