@@ -23,6 +23,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.5) (#860).
+- A response or tool schema reaches the model with its properties in the order `required` lists them (#861).
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
 - `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).

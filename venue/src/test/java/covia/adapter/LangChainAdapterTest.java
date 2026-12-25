@@ -3000,4 +3000,24 @@ public class LangChainAdapterTest {
 			proxy.stop(0);
 		}
 	}
+
+	/** A model answers in the order of the schema it is sent, which {@code required} gives. */
+	@Test
+	public void schemaPropertiesFollowTheRequiredList() {
+		List<String> order = List.of("reasoning", "evidence", "score", "verdict", "notes", "confidence");
+		AMap<AString, ACell> properties = Maps.empty();
+		AVector<ACell> required = Vectors.empty();
+		for (String name : order) {
+			properties = properties.assoc(Strings.create(name), Maps.of("type", "string"));
+			required = required.conj(Strings.create(name));
+		}
+		properties = properties.assoc(Strings.create("extra"), Maps.of("type", "string"));
+		AMap<AString, ACell> inner = Maps.of("type", "object", "properties", properties, "required", required);
+		var schema = LangChainAdapter.toJsonObjectSchema(Maps.of("type", "object", "properties", Maps.of("answer", inner)));
+		var answer = (dev.langchain4j.model.chat.request.json.JsonObjectSchema) schema.properties().get("answer");
+		List<String> sent = List.copyOf(answer.properties().keySet());
+		assertEquals(order, sent.subList(0, order.size()));
+		assertEquals("extra", sent.get(order.size()), "one not required comes after them");
+		assertEquals(order, answer.required());
+	}
 }

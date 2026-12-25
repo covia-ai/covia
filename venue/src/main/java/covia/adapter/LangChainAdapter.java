@@ -2124,6 +2124,24 @@ public class LangChainAdapter extends AAdapter {
 		return true;
 	}
 
+	private static final AString K_REQUIRED = Strings.intern("required");
+
+	/**
+	 * The properties in the order {@code required} lists them, then the others.
+	 * A model writes its answer in the order of the schema it is sent, and a
+	 * map has none to give, so {@code required} is where a caller says it.
+	 */
+	private static Map<AString, ACell> inRequiredOrder(AMap<AString, ACell> properties, ACell required) {
+		Map<AString, ACell> ordered = new LinkedHashMap<>();
+		if (required instanceof AVector<?> names) {
+			for (ACell name : names) {
+				if (name instanceof AString key && properties.containsKey(key)) ordered.put(key, properties.get(key));
+			}
+		}
+		properties.forEach(ordered::putIfAbsent);
+		return ordered;
+	}
+
 	/**
 	 * Converts a Convex map representing a JSON Schema object to a JsonObjectSchema.
 	 */
@@ -2135,7 +2153,7 @@ public class LangChainAdapter extends AAdapter {
 		AMap<AString, ACell> properties = (AMap<AString, ACell>) propsCell;
 		JsonObjectSchema.Builder builder = JsonObjectSchema.builder();
 
-		properties.forEach((key, value) -> {
+		inRequiredOrder(properties, schema.get(K_REQUIRED)).forEach((key, value) -> {
 			if (key != null && value instanceof AMap) {
 				JsonSchemaElement element = toSchemaElement((AMap<AString, ACell>) value);
 				if (element != null) {
@@ -2144,7 +2162,7 @@ public class LangChainAdapter extends AAdapter {
 			}
 		});
 
-		ACell reqCell = schema.get(Strings.intern("required"));
+		ACell reqCell = schema.get(K_REQUIRED);
 		if (reqCell instanceof AVector) {
 			AVector<ACell> required = (AVector<ACell>) reqCell;
 			List<String> reqList = new ArrayList<>();

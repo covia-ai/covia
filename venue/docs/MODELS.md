@@ -643,6 +643,12 @@ forms above is called through that provider's operation, with its `url`.
 The rules for DeepSeek, Gemini and Mistral follow their documentation and have
 been tested against local servers that answer as it describes.
 
+A schema in `responseFormat`, or a tool's `parameters`, is sent with its
+properties in the order `required` lists them, and the others after them.
+Models write their answer in the schema's order, so a caller who wants the
+reasoning before the verdict lists it first in `required`; the order written in
+`properties` is not kept, as a map has none.
+
 ### 5.5 Images and PDFs in a message
 
 A user message's `content` is a string or a list of blocks:
