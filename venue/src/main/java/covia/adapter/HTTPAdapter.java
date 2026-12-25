@@ -244,6 +244,9 @@ public class HTTPAdapter extends AAdapter {
 	/** Opening of the refusal for a host that resolves to a private or internal address. */
 	public static final String PRIVATE_ADDRESS = GuardedResolver.PRIVATE_ADDRESS;
 
+	/** A header the client refuses; takes its name. */
+	public static final String HEADER_NOT_SENDABLE = "Header %s cannot be sent: its name is reserved or malformed, or its value holds a line break or another character no header can";
+
 	/** Opening of the refusal for a host on a block list. */
 	public static final String BLOCKED_HOST = "Host is blocked: ";
 
@@ -390,7 +393,14 @@ public class HTTPAdapter extends AAdapter {
 				case "PATCH" -> b.method("PATCH", HttpRequest.BodyPublishers.ofString(body));
 				default -> throw new IllegalArgumentException("Unsupported HTTP method: " + method);
 			}
-			for (Map.Entry<String, String> h : headers.entrySet()) b.header(h.getKey(), h.getValue());
+			for (Map.Entry<String, String> h : headers.entrySet()) {
+				try {
+					b.header(h.getKey(), h.getValue());
+				} catch (IllegalArgumentException e) {
+					// Its message holds the value, which may be a credential, so it isn't passed on
+					throw new InvalidInputException(HEADER_NOT_SENDABLE.formatted(h.getKey()));
+				}
+			}
 			return b.build();
 		}
 
@@ -721,7 +731,8 @@ public class HTTPAdapter extends AAdapter {
 	/**
 	 * A header or query value as text: a string as-is, a number or boolean
 	 * printed — so {@code count: 10} works as a caller would expect — and
-	 * anything structured refused with a message naming the field.
+	 * anything structured refused with a message naming the field, not its
+	 * value, which may be a credential.
 	 */
 	private static String scalar(ACell value, AString field, ACell key) {
 		if (value instanceof AString s) return s.toString();
@@ -729,7 +740,7 @@ public class HTTPAdapter extends AAdapter {
 			return value.toString();
 		}
 		throw new InvalidInputException(field + "." + key
-			+ " must be a string, number or boolean, got: " + value);
+			+ " must be a string, number or boolean");
 	}
 
 	@SuppressWarnings("unchecked")

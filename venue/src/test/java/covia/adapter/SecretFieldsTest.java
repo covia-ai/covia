@@ -29,6 +29,7 @@ import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.api.Fields;
@@ -155,6 +156,29 @@ public class SecretFieldsTest {
 			ACell given = JSON.parse(input.replace("%s", "s/NOT_STORED"));
 			record = failed(engine, operation, given, ctx);
 			if (!operation.contains("/raw/")) assertEquals(given, record.get(Fields.INPUT), operation);
+		}
+	}
+
+	/** Nor does the record or the error keep a literal from input of the wrong shape. */
+	@Test void misshapenInputIsNotRecorded(TestInfo info) {
+		Engine engine = TestServer.ENGINE;
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));
+		ACell url = Strings.create(TestServer.BASE_URL);
+		ACell list = Vectors.of(Maps.of(Fields.NAME, "X", Fields.VALUE, LITERAL));
+		for (ACell input : List.<ACell>of(Maps.of("url", url, "secretHeaders", list), Maps.of("url", url, "headers", list),
+				Maps.of("url", url, "headers", Maps.of("Authorization", Vectors.of(LITERAL))),
+				Maps.of("url", url, "headers", Maps.of("Authorization", LITERAL + "\n")),
+				Strings.create("{\"bearerSecret\":\"" + LITERAL + "\"}"))) {
+			AMap<AString, ACell> direct = failed(engine, "v/ops/http/get", input, ctx);
+			assertFalse(direct.get(Fields.ERROR).toString().contains("unexpected"), direct.toString());
+			assertThrows(RuntimeException.class, () -> engine.jobs().invokeOperation("v/ops/grid/run",
+				Maps.of(Fields.OPERATION, "v/ops/http/get", Fields.INPUT, input), ctx).awaitResult(20_000));
+		}
+		Jobs jobs = engine.getVenueState().users().user(ctx.getUserDID()).jobs();
+		assertEquals(15, jobs.getAll().count(), "each call's, and those of the calls grid:run made");
+		for (var job : jobs.getAll().entrySet()) {
+			String record = jobs.getRecord(job.getKey()).toString();
+			assertFalse(record.contains(LITERAL), record);
 		}
 	}
 

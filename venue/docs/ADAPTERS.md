@@ -1447,7 +1447,9 @@ and a held phrase as a `did:key` or a path.
   credential, whatever its case: `Authorization`, `Proxy-Authorization`,
   `Cookie`, `Set-Cookie`, and any name with `key`, `token`, `secret`, `auth`,
   `session`, `signature` or the like in it. The other entries are kept.
-- Text given where a map belongs is hidden whole.
+- Anything given where a map belongs, such as text or a list, is hidden whole. So
+  is the whole input of an operation that declares either list, when it isn't an
+  object.
 
 An operation that runs another its caller names, with input its caller gives,
 cannot declare the other's secret fields, so its adapter overrides `passesOn` to

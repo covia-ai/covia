@@ -212,8 +212,12 @@ public record OutputRules(AVector<ACell> secretFields, AVector<ACell> secretRefs
 		return cell.isEmpty() ? null : cell;
 	}
 
-	/** A job's {@code input} with what is secret in it replaced by {@link Fields#HIDDEN}. */
+	/**
+	 * A job's {@code input} with what is secret in it replaced by {@link Fields#HIDDEN}.
+	 * An input that isn't the object it should be is hidden whole, since no field can be told in it.
+	 */
 	public ACell redactInput(ACell input) {
+		if (input != null && !(input instanceof AMap) && (secretFields != null || secretRefs != null)) return Fields.HIDDEN;
 		return keepRefs(keepRefs(hidePaths(hideFields(input, secretFields), passedInput), secretRefs), passedInputRefs);
 	}
 
@@ -258,8 +262,8 @@ public record OutputRules(AVector<ACell> secretFields, AVector<ACell> secretRefs
 	@SuppressWarnings("unchecked")
 	private static ACell keepRef(ACell value, AVector<ACell> path, long i) {
 		if (i == path.count()) return (value instanceof AMap) ? hideCredentials((AMap<AString, ACell>) value) : reference(value);
-		// Text in place of an object may hold the object it was meant to be
-		if (!(value instanceof AMap)) return (i > 0 && value instanceof AString) ? reference(value) : value;
+		// Text or a list in place of an object may hold what the object was meant to
+		if (!(value instanceof AMap)) return (i > 0) ? reference(value) : value;
 		AMap<AString, ACell> map = (AMap<AString, ACell>) value;
 		if (EACH.equals(path.get(i))) {
 			for (var entry : map.entryVector()) map = map.assoc(entry.getKey(), keepRef(entry.getValue(), path, i + 1));

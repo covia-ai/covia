@@ -10,6 +10,7 @@ import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
+import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import covia.api.Fields;
@@ -54,5 +55,10 @@ public class CredentialsTest {
 		// A model may send an object as text
 		assertEquals(Maps.of("auth", Fields.HIDDEN, "headers", Fields.HIDDEN),
 			rules.redactInput(Maps.of("auth", "{\"secret\":\"x\"}", "headers", "{}")));
+		// or in a list
+		assertEquals(Maps.of("auth", Fields.HIDDEN, "all", Fields.HIDDEN, "headers", Fields.HIDDEN),
+			rules.redactInput(Maps.of("auth", Vectors.of(Maps.of("secret", "x")), "all", Vectors.of("x"), "headers", Vectors.of("x"))));
+		for (ACell input : new ACell[] {Strings.create("{\"seed\":\"x\"}"), Vectors.of(given)}) assertEquals(Fields.HIDDEN, rules.redactInput(input));
+		assertEquals(Strings.create("plain"), rules.redactOutput(Strings.create("plain")));
 	}
 }
