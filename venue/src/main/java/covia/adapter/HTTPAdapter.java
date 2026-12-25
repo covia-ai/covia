@@ -152,7 +152,7 @@ public class HTTPAdapter extends AAdapter {
 				CVMLong n = RT.ensureLong(max);
 				if (n == null || n.longValue() < 0 || n.longValue() > MAX_REDIRECTS_CEILING) {
 					throw new ConfigurationException("adapters.http.maxRedirects must be an integer from 0 to "
-						+ MAX_REDIRECTS_CEILING + ", got: " + max);
+						+ MAX_REDIRECTS_CEILING);
 				}
 				hops = (int) n.longValue();
 			}
@@ -175,7 +175,7 @@ public class HTTPAdapter extends AAdapter {
 			AString host = RT.ensureString(values.get(i));
 			if (host == null || !host.toString().matches("\\S+")) {
 				throw new ConfigurationException("adapters.http." + key
-					+ " entries must be host names, got: " + values.get(i));
+					+ "[" + i + "] must be a host name");
 			}
 			out.add(GuardedResolver.hostKey(host.toString()));
 		}

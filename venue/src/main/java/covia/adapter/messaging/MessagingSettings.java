@@ -2,7 +2,6 @@ package covia.adapter.messaging;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.TreeSet;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -13,7 +12,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import covia.exception.InvalidInputException;
 import covia.lattice.CapabilityChecker;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.AgentAddress;
 
 /** Small validation helpers shared by HTTP messaging providers. */
@@ -22,16 +21,16 @@ public final class MessagingSettings {
 	public static final String REQUIRED = "%s must be a non-empty string";
 	public static final String BOOLEAN = "%s must be boolean";
 	public static final String ARRAY = "%s must be an array of non-empty string IDs";
-	/** A setting or input field not known here: its name, then {@link NearestNames#hint} or "". */
-	public static final String UNKNOWN = "Unknown setting: %s%s";
+	/** Refusal of the {@code statePath} some bots once took. */
+	public static final String STATE_PATH_FIXED = "statePath cannot be set: a bot's state is kept with its adapter's";
 	public static final String INVALID_NAME = "Bot name must match [A-Za-z0-9_-]+";
 	public static final String INVALID_USER = "user must be a bare DID, u:<user> for a user of this venue, or public";
 	public static final String HANDLER = "Exactly one of agent, operation or relay is required";
 	public static final String REPLY = "reply must be boolean or string and only applies to operation handlers";
 	public static final String CREDENTIAL = "%s must be an s/NAME secret reference";
 	public static final String INVALID_ID = "%s has an invalid ID format";
-	/** Refusal for an agent setting that names no agent: the setting, then why. */
-	public static final String INVALID_AGENT = "%s must name one agent: %s";
+	/** Refusal for an agent setting that names no agent; the setting comes first. */
+	public static final String INVALID_AGENT = "%s must name one agent: " + AgentAddress.FORMS;
 	/** Settings every webhook provider's binding accepts. */
 	public static final Set<String> COMMON = Set.of("user", "agent", "operation", "relay", "reply", "allow", "open", "token");
 	private MessagingSettings() { }
@@ -86,20 +85,21 @@ public final class MessagingSettings {
 		try {
 			AgentAddress.parse(Strings.create(user), Strings.create(agent));
 		} catch (InvalidInputException e) {
-			throw new IllegalArgumentException(INVALID_AGENT.formatted(setting, e.getMessage()), e);
+			throw new IllegalArgumentException(INVALID_AGENT.formatted(setting));
 		}
 	}
+	/** Refuses a map with a field not in {@code fields}, at {@code path} when it isn't the settings or input itself. */
+	static void known(String path, AMap<AString, ACell> map, Set<String> fields) {
+		String unknown = SettingPaths.unknown(path, map, fields);
+		if (unknown != null) throw new IllegalArgumentException(unknown);
+	}
 	public static void known(AMap<AString, ACell> map, Set<String> fields) {
-		for (var entry : map.entrySet()) if (!(entry.getKey() instanceof AString s) || !fields.contains(s.toString())) {
-			// Sorted, so the hint never depends on the set's order
-			String given = String.valueOf(entry.getKey());
-			throw new IllegalArgumentException(UNKNOWN.formatted(given, NearestNames.hint(given, new TreeSet<>(fields))));
-		}
+		known("", map, fields);
 	}
 	public static void validate(String name, AMap<AString, ACell> map, Set<String> fields, Set<String> credentials, boolean strict) {
 		if (!name.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException(INVALID_NAME);
 		if (strict) known(map, fields);
-		if (map.containsKey(key("statePath"))) throw new IllegalArgumentException(UNKNOWN.formatted("statePath", ""));
+		if (map.containsKey(key("statePath"))) throw new IllegalArgumentException(STATE_PATH_FIXED);
 		String user = required(map, "user");
 		if (!user.equals("public") && (!CapabilityChecker.namesPrincipal(user) || user.contains("/") || user.isBlank())) throw new IllegalArgumentException(INVALID_USER);
 		String agent = optional(map, "agent"), operation = optional(map, "operation");

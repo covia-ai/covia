@@ -22,6 +22,7 @@ import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.lattice.CapabilityChecker;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 import io.kubernetes.client.util.KubeConfig;
 
@@ -82,20 +83,19 @@ public record ClusterSpec(
 	/** Refusals of a cluster's settings; the setting's path comes first. */
 	public static final String BAD_NAME = "%s: cluster name must match [A-Za-z0-9_-]+";
 	public static final String NOT_OBJECT = "%s must be an object: {kubeconfig, context?, user?, namespaces?, description?} or {inCluster: true, user?, namespaces?, description?}";
-	public static final String UNKNOWN_SETTING = "%s: unknown setting %s (known: kubeconfig, context, inCluster, user, namespaces, description)";
 	public static final String NO_CONNECTION = "%s needs kubeconfig (the path of a kubeconfig file) or inCluster: true";
 	public static final String BOTH_CONNECTIONS = "%s sets both kubeconfig and inCluster; choose one";
 	public static final String CONTEXT_WITHOUT_KUBECONFIG = "%s.context applies only with kubeconfig";
 	public static final String NOT_STRING = "%s.%s must be a string";
 	public static final String NOT_BOOLEAN = "%s.%s must be true or false";
-	public static final String BAD_PATH = "%s.kubeconfig is not a valid path: %s";
-	public static final String KUBECONFIG_UNREADABLE = "%s.kubeconfig is not a readable file: %s";
-	public static final String KUBECONFIG_INVALID = "%s.kubeconfig is not a valid kubeconfig file: %s";
+	public static final String BAD_PATH = "%s.kubeconfig is not a valid path";
+	public static final String KUBECONFIG_UNREADABLE = "%s.kubeconfig is not a readable file";
+	public static final String KUBECONFIG_INVALID = "%s.kubeconfig is not a valid kubeconfig file";
 	public static final String NO_CURRENT_CONTEXT = "%s.kubeconfig has no current-context; set %s.context";
-	public static final String NO_SUCH_CONTEXT = "%s.context %s is not in the kubeconfig (contexts: %s)";
-	public static final String BAD_USER = "%s.user must be a DID, u:<user> for a user of this venue, \"public\" or \"venue\": %s";
+	public static final String NO_SUCH_CONTEXT = "%s.context is not in the kubeconfig (contexts: %s)";
+	public static final String BAD_USER = "%s.user must be a DID, u:<user> for a user of this venue, \"public\" or \"venue\"";
 	public static final String BAD_NAMESPACES = "%s.namespaces must be a non-empty array of namespace names";
-	public static final String BAD_NAMESPACE = "%s.namespaces: %s is not a valid namespace name";
+	public static final String BAD_NAMESPACE = "%s.namespaces[%d] is not a valid namespace name";
 	public static final String PUBLIC_DISABLED = "cluster '%s' is owned by \"public\" but public access is disabled on this venue (auth.public.enabled); name an explicit DID";
 
 	/**
@@ -104,20 +104,17 @@ public record ClusterSpec(
 	 * configuration; credentials are only used when the cluster is first
 	 * called.
 	 *
-	 * @throws ConfigurationException naming the setting and what is wrong
+	 * @param where Where the entry is, for refusals
+	 * @throws ConfigurationException naming the setting and the rule it breaks,
+	 *         never what was given
 	 */
-	static ClusterSpec parse(String name, ACell cell, boolean strict) {
-		String where = "adapters.kubernetes.clusters." + name;
+	static ClusterSpec parse(String where, String name, ACell cell, boolean strict) {
 		if (name == null || !NAME.matcher(name).matches()) throw new ConfigurationException(BAD_NAME.formatted(where));
 		AMap<AString, ACell> m = RT.castMap(cell);
 		if (m == null) throw new ConfigurationException(NOT_OBJECT.formatted(where));
 		if (strict) {
-			for (long i = 0; i < m.count(); i++) {
-				ACell k = m.entryAt(i).getKey();
-				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(where, k));
-				}
-			}
+			String unknown = SettingPaths.unknown(where, m, KNOWN_KEYS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		String kubeconfigText = optString(m, K_KUBECONFIG, where);
 		String context = optString(m, K_CONTEXT, where);
@@ -129,7 +126,7 @@ public record ClusterSpec(
 		String user = optString(m, K_USER, where);
 		if (user == null || user.isBlank()) user = VENUE_USER;
 		if (!PUBLIC_USER.equals(user) && !VENUE_USER.equals(user) && !CapabilityChecker.namesPrincipal(user)) {
-			throw new ConfigurationException(BAD_USER.formatted(where, user));
+			throw new ConfigurationException(BAD_USER.formatted(where));
 		}
 		List<String> namespaces = parseNamespaces(m.get(K_NAMESPACES), where);
 		String description = optString(m, K_DESCRIPTION, where);
@@ -140,12 +137,12 @@ public record ClusterSpec(
 			try {
 				kubeconfig = Path.of(kubeconfigText).toAbsolutePath().normalize();
 			} catch (InvalidPathException e) {
-				throw new ConfigurationException(BAD_PATH.formatted(where, kubeconfigText), e);
+				throw new ConfigurationException(BAD_PATH.formatted(where));
 			}
 			KubeConfig loaded = load(kubeconfig, where);
 			if (context != null) {
 				if (!loaded.setContext(context)) {
-					throw new ConfigurationException(NO_SUCH_CONTEXT.formatted(where, context, contextNames(loaded)));
+					throw new ConfigurationException(NO_SUCH_CONTEXT.formatted(where, contextNames(loaded)));
 				}
 			} else if (loaded.getCurrentContext() == null) {
 				throw new ConfigurationException(NO_CURRENT_CONTEXT.formatted(where, where));
@@ -167,19 +164,20 @@ public record ClusterSpec(
 	/** Loads the kubeconfig with its own folder as the base for relative certificate paths. */
 	static KubeConfig load(Path file, String where) {
 		if (!Files.isReadable(file) || !Files.isRegularFile(file)) {
-			throw new ConfigurationException(KUBECONFIG_UNREADABLE.formatted(where, file));
+			throw new ConfigurationException(KUBECONFIG_UNREADABLE.formatted(where));
 		}
 		try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
 			KubeConfig config = KubeConfig.loadKubeConfig(reader);
-			if (config == null) throw new ConfigurationException(KUBECONFIG_INVALID.formatted(where, file));
+			if (config == null) throw new ConfigurationException(KUBECONFIG_INVALID.formatted(where));
 			config.setFile(file.toFile());
 			return config;
 		} catch (IOException e) {
-			throw new ConfigurationException(KUBECONFIG_UNREADABLE.formatted(where, file), e);
+			throw new ConfigurationException(KUBECONFIG_UNREADABLE.formatted(where));
 		} catch (RuntimeException e) {
 			// The kubeconfig parser throws for a file that is not YAML of the expected shape
 			if (e instanceof ConfigurationException) throw e;
-			throw new ConfigurationException(KUBECONFIG_INVALID.formatted(where, file), e);
+			// and its message quotes the file, so it is not the refusal's cause
+			throw new ConfigurationException(KUBECONFIG_INVALID.formatted(where));
 		}
 	}
 
@@ -208,7 +206,7 @@ public record ClusterSpec(
 		List<String> out = new ArrayList<>();
 		for (long i = 0; i < v.count(); i++) {
 			if (!(v.get(i) instanceof AString s) || !NAMESPACE.matcher(s.toString()).matches()) {
-				throw new ConfigurationException(BAD_NAMESPACE.formatted(where, v.get(i)));
+				throw new ConfigurationException(BAD_NAMESPACE.formatted(where, i));
 			}
 			if (!out.contains(s.toString())) out.add(s.toString());
 		}

@@ -49,7 +49,7 @@ import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.Config;
 import covia.venue.RequestContext;
 
@@ -119,16 +119,17 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		"This venue has not joined the P2P network (adapters.p2p.join is not true)";
 	public static final String SELF_CONNECT = "That is this venue's own node";
 
-	/** Refusals of the {@code adapters.p2p} settings; an unknown one's name is followed by {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "adapters.p2p: unknown setting '%s'%s";
-	public static final String BAD_PORT = "adapters.p2p.port must be 0 (any free port) to 65535, got: %s";
+	/** Refusals of the {@code adapters.p2p} settings. */
+	public static final String BAD_PORT = "adapters.p2p.port must be 0 (any free port) to 65535";
 	public static final String URL_NOT_STRING = "adapters.p2p.url must be a string";
 	public static final String URL_WITHOUT_PORT = "adapters.p2p.url advertises a listener; set adapters.p2p.port too";
-	public static final String BAD_URL = "adapters.p2p.url: %s";
-	public static final String BAD_POLL = "adapters.p2p.pollMs must be at least " + MIN_POLL_MS + ", got: %s";
+	public static final String BAD_URL = "adapters.p2p.url must have a host and a port, such as tcp://host:port";
+	public static final String PRIVATE_URL =
+		"adapters.p2p.url must name a publicly reachable host, unless adapters.p2p.allowPrivateURL is true";
+	public static final String BAD_POLL = "adapters.p2p.pollMs must be at least " + MIN_POLL_MS;
 	public static final String PEERS_NOT_ARRAY = "adapters.p2p.peers must be an array of {did, address}";
-	/** Two entries name one node, so which address to dial would be a guess; takes both indexes and the DID. */
-	public static final String PEER_TWICE = "adapters.p2p.peers[%d] and [%d] name the same node, %s; give each node once";
+	/** Two entries name one node, so which address to dial would be a guess; takes both indexes. */
+	public static final String PEER_TWICE = "adapters.p2p.peers[%d] and [%d] name the same node; give each node once";
 	public static final String NOT_BOOLEAN = "adapters.p2p.%s must be true or false";
 	/** The node could not launch with the settings; the reason follows. */
 	public static final String LAUNCH_FAILED = "P2P node failed to launch: %s";
@@ -156,8 +157,6 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_RELAY, K_PEERS, K_POLL_MS,
 		NodeConfig.PORT, NodeConfig.URL, NodeConfig.ALLOW_PRIVATE_URL);
-	/** {@link #SETTINGS} in name order, for {@link NearestNames}. */
-	private static final List<String> SETTING_NAMES = SETTINGS.stream().map(AString::toString).sorted().toList();
 
 	/** A change in what the venue's node knows; {@code peer} is the entry as {@code p2p/peers} lists it. */
 	public record PeerEvent(String type, AMap<AString, ACell> peer) {
@@ -608,12 +607,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	static Settings parse(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				AString key = config.entryAt(i).getKey();
-				if (!SETTINGS.contains(key)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key, NearestNames.hint(key.toString(), SETTING_NAMES)));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.p2p", config, SETTINGS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		boolean join = bool(config, K_JOIN, false);
 		boolean relay = bool(config, K_RELAY, true);
@@ -625,7 +620,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (listens) {
 			CVMLong port = RT.ensureLong(rawPort);
 			if (port == null || port.longValue() < 0 || port.longValue() > 65535) {
-				throw new ConfigurationException(BAD_PORT.formatted(rawPort));
+				throw new ConfigurationException(BAD_PORT);
 			}
 			node = node.assoc(NodeConfig.PORT, port);
 		}
@@ -634,15 +629,17 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			AString url = RT.ensureString(rawUrl);
 			if (url == null) throw new ConfigurationException(URL_NOT_STRING);
 			if (!listens) throw new ConfigurationException(URL_WITHOUT_PORT);
-			String reason = NodeConfig.validatePublicURL(url.toString(), allowPrivate);
-			if (reason != null) throw new ConfigurationException(BAD_URL.formatted(reason));
+			if (NodeConfig.validatePublicURL(url.toString(), allowPrivate) != null) {
+				boolean usable = NodeConfig.validatePublicURL(url.toString(), true) == null;
+				throw new ConfigurationException(usable ? PRIVATE_URL : BAD_URL);
+			}
 			node = node.assoc(NodeConfig.URL, url);
 		}
 		long pollMs = DEFAULT_POLL_MS;
 		ACell rawPoll = config.get(K_POLL_MS);
 		if (rawPoll != null) {
 			CVMLong poll = RT.ensureLong(rawPoll);
-			if (poll == null || poll.longValue() < MIN_POLL_MS) throw new ConfigurationException(BAD_POLL.formatted(rawPoll));
+			if (poll == null || poll.longValue() < MIN_POLL_MS) throw new ConfigurationException(BAD_POLL);
 			pollMs = poll.longValue();
 		}
 		List<Peer> peers = new ArrayList<>();
@@ -660,7 +657,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 					throw new ConfigurationException(e.getMessage(), e);
 				}
 				Long first = seen.putIfAbsent(peer.key(), i);
-				if (first != null) throw new ConfigurationException(PEER_TWICE.formatted(first, i, UCAN.toDIDKey(peer.key())));
+				if (first != null) throw new ConfigurationException(PEER_TWICE.formatted(first, i));
 				peers.add(peer);
 			}
 		}
@@ -678,18 +675,18 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	static Peer peer(ACell raw, String where) {
 		AString did = RT.ensureString(RT.getIn(raw, Fields.DID));
 		AccountKey key = (did == null) ? null : UCAN.fromDIDKey(did);
-		if (key == null) throw new IllegalArgumentException(where + ".did must be a did:key, got: " + did);
+		if (key == null) throw new IllegalArgumentException(where + ".did must be a did:key");
 		AString address = RT.ensureString(RT.getIn(raw, K_ADDRESS));
-		if (address == null) throw new IllegalArgumentException(where + ".address must be host:port");
+		if (address == null) throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port");
 		String text = address.toString();
 		try {
 			URI uri = new URI(text.contains("://") ? text : "tcp://" + text);
 			if (!"tcp".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() <= 0) {
-				throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port, got: " + text);
+				throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port");
 			}
 			return new Peer(key, uri.getHost(), uri.getPort());
 		} catch (URISyntaxException e) {
-			throw new IllegalArgumentException(where + ".address must be host:port, got: " + text, e);
+			throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port");
 		}
 	}
 }

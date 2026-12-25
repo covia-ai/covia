@@ -25,6 +25,7 @@ import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
 import covia.exception.UnsupportedException;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -46,8 +47,6 @@ public class SonnyLabsAdapter extends AAdapter {
 		K_ENABLED, K_BASE_URL, K_API_KEY, K_API_VERSION, K_TIMEOUT_MILLIS);
 
 	/** Refusals of the {@code adapters.sonnylabs} settings. */
-	public static final String UNKNOWN_SETTING =
-		"adapters.sonnylabs: unknown setting %s (known: baseUrl, apiKey, apiVersion, timeoutMillis, enabled)";
 	public static final String NOT_STRING = "adapters.sonnylabs.%s must be a non-empty string";
 	public static final String NOT_INTEGER = "adapters.sonnylabs.%s must be an integer";
 	public static final String BAD_BASE_URL =
@@ -104,12 +103,8 @@ public class SonnyLabsAdapter extends AAdapter {
 	public void configure(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				ACell key = config.entryAt(i).getKey();
-				if (!(key instanceof AString text) || !CONFIG_KEYS.contains(text)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.sonnylabs", config, CONFIG_KEYS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 
 		String nextBaseUrl = stringSetting(config, K_BASE_URL, DEFAULT_BASE_URL);
@@ -329,7 +324,7 @@ public class SonnyLabsAdapter extends AAdapter {
 				throw new ConfigurationException(BAD_BASE_URL);
 			}
 		} catch (URISyntaxException e) {
-			throw new ConfigurationException(INVALID_BASE_URL, e);
+			throw new ConfigurationException(INVALID_BASE_URL);
 		}
 	}
 

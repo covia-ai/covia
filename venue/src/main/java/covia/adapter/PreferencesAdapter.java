@@ -23,7 +23,7 @@ import covia.lattice.Covia;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.RequestContext;
 
@@ -66,9 +66,7 @@ public class PreferencesAdapter extends AAdapter {
 	public static final String MERGE_NEEDS_MAP = "merge needs a map value, and a map or nothing at '%s'; use set, append or insert for other values";
 	public static final String TOO_LARGE = "Preferences would be %d bytes, over the limit of %d; remove or shorten something first";
 
-	/** A setting not known here: where, the setting, then {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "%s: unknown setting '%s'%s";
-	public static final String BAD_LIMIT = "%s must be a positive integer, got: %s";
+	public static final String BAD_LIMIT = "%s must be a positive integer";
 	public static final String BAD_USERS = "adapters.preferences.users must map each DID to its settings";
 
 	@Override
@@ -103,26 +101,20 @@ public class PreferencesAdapter extends AAdapter {
 			}
 			@SuppressWarnings("unchecked")
 			AMap<AString, ACell> own = (AMap<AString, ACell>) settings;
-			String at = "adapters.preferences.users." + did;
+			String at = SettingPaths.entry("adapters.preferences.users", byUser.keySet(), did);
 			if (strict) rejectUnknown(own, USER_SETTINGS, at);
 			checkLimit(own.get(K_MAX_BYTES), at + ".maxBytes");
 		}
 	}
 
 	private static void rejectUnknown(AMap<AString, ACell> config, Set<AString> known, String at) {
-		for (long i = 0; i < config.count(); i++) {
-			AString key = config.entryAt(i).getKey();
-			if (!known.contains(key)) {
-				// Sorted, so the hint never depends on the set's order
-				var names = known.stream().map(AString::toString).sorted().toList();
-				throw new ConfigurationException(UNKNOWN_SETTING.formatted(at, key, NearestNames.hint(key.toString(), names)));
-			}
-		}
+		String unknown = SettingPaths.unknown(at, config, known);
+		if (unknown != null) throw new ConfigurationException(unknown);
 	}
 
 	private static void checkLimit(ACell limit, String at) {
 		if (limit == null) return;
-		if (!(limit instanceof CVMLong l) || l.longValue() < 1) throw new ConfigurationException(BAD_LIMIT.formatted(at, limit));
+		if (!(limit instanceof CVMLong l) || l.longValue() < 1) throw new ConfigurationException(BAD_LIMIT.formatted(at));
 	}
 
 	/** The venue default is public; per-user limits name users, so they are not. */

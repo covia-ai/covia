@@ -1,5 +1,7 @@
 package covia.adapter.telegram;
 
+import static covia.adapter.SettingRefusals.assertNothingTyped;
+import static covia.adapter.SettingRefusals.TYPED;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -20,6 +22,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.venue.Engine;
@@ -33,48 +36,58 @@ import covia.exception.InvalidDefinitionException;
  */
 class TelegramHelpersTest {
 
+	private static final AMap<AString, ACell> GOOD = Maps.of("token", "t", "user", "did:key:z6MkOwner", "agent", "a");
+
+	@Test void aRefusalNeverRepeatsWhatWasTyped() {
+		assertNothingTyped(TelegramAdapter::new, Maps.of(TYPED, TYPED), Maps.of("apiUrl", "ftp://" + TYPED), Maps.of("bots", TYPED));
+		for (ACell bot : new ACell[] {Strings.create(TYPED), Maps.empty(), GOOD.assoc(Strings.create(TYPED), Strings.create(TYPED)), GOOD.assoc(Strings.create("user"), Strings.create(TYPED)), GOOD.assoc(Strings.create("allow"), Vectors.of(Maps.of(TYPED, 1))), GOOD.assoc(Strings.create("reply"), Maps.of(TYPED, 1)), GOOD.assoc(Strings.create("parseMode"), Strings.create(TYPED))}) {
+			assertNothingTyped(TelegramAdapter::new, Maps.of("bots", Maps.of(TYPED, bot)));
+		}
+		assertNothingTyped(TelegramAdapter::new, Maps.of("bots", Maps.of(TYPED + " x", GOOD)));
+	}
+
 	@Test
 	void testSpecValidation() {
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x", Maps.of("user", "did:test:a", "agent", "a"), false),
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x", Maps.of("user", "did:test:a", "agent", "a"), false),
 			"token required");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x", Maps.of("token", "t", "agent", "a"), false),
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x", Maps.of("token", "t", "agent", "a"), false),
 			"user required");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x", Maps.of("token", "t", "user", "did:test:a"), false),
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x", Maps.of("token", "t", "user", "did:test:a"), false),
 			"agent or operation required — the module has no default handler");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "did:test:a", "agent", "a", "reply", "ok"), false),
 			"reply is not for agent conversations");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "did:test:a", "operation", "o", "reply", 7), false),
 			"reply must be boolean or string");
-		BotSpec op = BotSpec.parse("x", Maps.of("token", "t", "user", "did:test:a", "operation", "o/x",
+		BotSpec op = BotSpec.parse("at", "x", Maps.of("token", "t", "user", "did:test:a", "operation", "o/x",
 			"reply", true), false);
 		assertEquals("operation o/x", op.target());
 		assertNull(op.reply(), "reply:true is the default, normalised away");
-		assertTrue(BotSpec.parse("x", Maps.of("token", "t", "user", "did:test:a", "operation", "o/x",
+		assertTrue(BotSpec.parse("at", "x", Maps.of("token", "t", "user", "did:test:a", "operation", "o/x",
 			"reply", false), false).silent());
-		assertEquals("Thanks", BotSpec.parse("x", Maps.of("token", "t", "user", "did:test:a", "operation", "o/x",
+		assertEquals("Thanks", BotSpec.parse("at", "x", Maps.of("token", "t", "user", "did:test:a", "operation", "o/x",
 			"reply", "Thanks"), false).fixedReply());
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "did:test:a", "agent", "a", "operation", "o"), false),
 			"agent and operation are exclusive");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "alice", "agent", "a"), false),
 			"user must be a DID or public");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "did:test:a", "agent", "a", "parseMode", "BBCode"), false),
 			"parseMode enum");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "did:test:a", "agent", "a", "allow", Vectors.of(Maps.empty())), false),
 			"allow entries");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("bad name",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "bad name",
 			Maps.of("token", "t", "user", "did:test:a", "agent", "a"), false),
 			"bot name charset");
-		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "x",
 			Maps.of("token", "t", "user", "did:test:a", "agent", "a", "colour", "blue"), true),
 			"strict rejects unknown keys");
 		// Lenient mode tolerates unknown keys
-		BotSpec spec = BotSpec.parse("x",
+		BotSpec spec = BotSpec.parse("at", "x",
 			Maps.of("token", "s/TG", "user", "did:test:a", "agent", "a", "colour", "blue",
 				"allow", Vectors.of(CVMLong.create(5), Strings.create("@Bob"), Strings.create("77"))), false);
 		assertTrue(spec.allows(5L, null));
@@ -91,18 +104,18 @@ class TelegramHelpersTest {
 		assertFalse(spec.allowsTarget(1L), "an unlisted id");
 		assertFalse(spec.allowsTarget("@bob"), "a username is never a target, even a listed one");
 		assertFalse(spec.allowsTarget("@channel") || spec.allowsTarget(null) || spec.allowsTarget("5x"));
-		BotSpec open = BotSpec.parse("x", Maps.of("token", "t", "user", "did:test:a", "agent", "a", "open", true), false);
+		BotSpec open = BotSpec.parse("at", "x", Maps.of("token", "t", "user", "did:test:a", "agent", "a", "open", true), false);
 		assertTrue(open.allowsTarget(1L) && open.allowsTarget("@channel"), "an open bot may address anyone");
 	}
 
 	@Test
 	void aBotsUserMayBeAUserOfTheVenueInShortForm() {
-		BotSpec spec = BotSpec.parse("x", Maps.of("token", "t", "user", "u:bob", "agent", "a"), false);
+		BotSpec spec = BotSpec.parse("at", "x", Maps.of("token", "t", "user", "u:bob", "agent", "a"), false);
 		assertEquals(TestEngine.ENGINE.managedUserDID(Strings.create("bob")), spec.userDID(TestEngine.ENGINE),
 			"the bot acts for the user in full");
-		BotSpec malformed = BotSpec.parse("x", Maps.of("token", "t", "user", "u:b@d", "agent", "a"), false);
+		BotSpec malformed = BotSpec.parse("at", "x", Maps.of("token", "t", "user", "u:b@d", "agent", "a"), false);
 		ConfigurationException refused = assertThrows(ConfigurationException.class, () -> malformed.userDID(TestEngine.ENGINE));
-		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("bot 'x' user", Engine.NOT_A_SHORT_FORM + "u:b@d"), refused.getMessage());
+		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("the bot's user"), refused.getMessage());
 	}
 
 	@Test
@@ -116,11 +129,11 @@ class TelegramHelpersTest {
 	@Test
 	void testAdapterConfigValidation() {
 		TelegramAdapter fresh = new TelegramAdapter();
-		assertEquals(TelegramAdapter.API_URL_NOT_HTTP.formatted("ftp://x"), assertThrows(ConfigurationException.class,
+		assertEquals(TelegramAdapter.API_URL_NOT_HTTP, assertThrows(ConfigurationException.class,
 			() -> fresh.configure(Maps.of("apiUrl", "ftp://x"), false)).getMessage());
 		assertEquals(TelegramAdapter.BOTS_NOT_OBJECT, assertThrows(ConfigurationException.class,
 			() -> fresh.configure(Maps.of("bots", "nope"), false)).getMessage());
-		assertEquals(TelegramAdapter.UNKNOWN_SETTING.formatted("unknown"), assertThrows(ConfigurationException.class,
+		assertEquals("adapters.telegram: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "apiUrl, bots, enabled"), assertThrows(ConfigurationException.class,
 			() -> fresh.configure(Maps.of("unknown", true), true)).getMessage());
 		assertDoesNotThrow(() -> fresh.configure(Maps.of("unknown", true), false), "lenient mode tolerates unknown keys");
 		assertEquals(TelegramAdapter.STATE_PATH_FIXED, assertThrows(ConfigurationException.class,
@@ -153,7 +166,7 @@ class TelegramHelpersTest {
 				assertThrows(InvalidDefinitionException.class, () -> BotRunner.formattedReply(invalid)).getMessage());
 		}
 		for (AString option : List.of(BotSpec.K_MEDIA_OPERATION, BotSpec.K_REPLY_OPERATION)) {
-			assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("bad", Maps.of("token", "t", "user", "did:test:a",
+			assertThrows(IllegalArgumentException.class, () -> BotSpec.parse("at", "bad", Maps.of("token", "t", "user", "did:test:a",
 				"operation", "v/test/ops/echo").assoc(option, Strings.create("v/test/ops/echo")), true));
 		}
 	}

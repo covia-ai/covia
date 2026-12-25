@@ -476,8 +476,19 @@ item 7). A parser that also reads an operation's
 input throws `IllegalArgumentException`, and `configure` rethrows it as
 `ConfigurationException` with the cause chained; any other exception
 escaping `configure` that is not a Covia exception is the adapter's fault
-([ERRORS.md](ERRORS.md)). Security
-boundaries and reserved settings must remain enforced even in lenient mode.
+([ERRORS.md](ERRORS.md)).
+
+A refusal names the setting by its path and states the rule it breaks:
+`adapters.p2p.port must be 0 (any free port) to 65535`. It never repeats what
+was given, neither the value nor a name the operator chose. An array entry is
+named by its index, as in `adapters.p2p.peers[1]`, and an entry the operator
+named by its place among the names beside it in alphabetical order, as in
+`adapters.slack.bots[2 of 3 by name]`. A setting the adapter does not know is
+named by its place too, with the settings it does know and the one most likely
+meant. `covia.utils.SettingPaths` writes these. An exception whose message
+quotes the value, such as a path or URL parser's, is not chained as the cause.
+
+Security boundaries and reserved settings must remain enforced even in lenient mode.
 The reserved `enabled` key is owned by the framework.
 
 Never publish an effective config object wholesale. `publicConfig()` is an
@@ -1464,6 +1475,8 @@ At minimum, test the following where applicable:
 - configuration accepts valid values and rejects malformed known values;
 - strict mode rejects unknown keys, while invariant/security keys cannot be
   used to bypass fixed boundaries in lenient mode;
+- no refusal of a setting repeats what was given (`SettingRefusals` in the venue's
+  tests checks this);
 - operation dispatch receives resolved metadata and applies capability checks
   before effects;
 - public info and config contain no tokens, secrets, or private settings;

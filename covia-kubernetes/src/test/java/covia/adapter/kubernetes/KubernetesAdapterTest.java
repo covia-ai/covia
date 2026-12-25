@@ -195,7 +195,7 @@ class KubernetesAdapterTest {
 		try (FakeKubernetes partly = new FakeKubernetes()) {
 			Path config = partly.kubeconfig(dir, "partly.yaml", FakeKubernetes.TOKEN, "shop");
 			partly.setDown("metrics.k8s.io", true);
-			ClusterSpec spec = ClusterSpec.parse("partly", in("kubeconfig", config.toString(), "user", OWNER.toString()), true);
+			ClusterSpec spec = ClusterSpec.parse("at", "partly", in("kubeconfig", config.toString(), "user", OWNER.toString()), true);
 			KubeClient client = new KubeClient(spec, () -> engine);
 			try {
 				List<String> kinds = client.catalog(OWNER_CTX, false).types().stream().map(ResourceType::kind).toList();

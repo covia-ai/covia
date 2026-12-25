@@ -2,7 +2,6 @@ package covia.adapter.discord;
 
 import java.util.Collections;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -20,7 +19,7 @@ import covia.venue.Engine;
 import covia.adapter.messaging.ChannelAuthentication;
 import covia.adapter.messaging.MessagingBotSpec;
 import covia.adapter.messaging.MessagingSettings;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 
 /** Immutable and validated configuration for one Discord bot. */
 public record BotSpec(String name, String tokenRef, String userRef, String agent,
@@ -33,10 +32,6 @@ public record BotSpec(String name, String tokenRef, String userRef, String agent
 		K_GREETING=Strings.intern("greeting");
 	private static final Set<AString> KNOWN=Set.of(K_TOKEN,K_USER,K_AGENT,K_OPERATION,K_REPLY,
 		K_ALLOW,K_OPEN,K_MENTION_ONLY,K_GREETING);
-	/** {@link #KNOWN} in name order, for {@link NearestNames}. */
-	private static final List<String> KNOWN_NAMES=KNOWN.stream().map(AString::toString).sorted().toList();
-	/** A bot setting not known here: where, the setting, then {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING="%s: unknown setting %s%s";
 	static final String PUBLIC_USER="public";
 
 	public BotSpec {
@@ -45,9 +40,9 @@ public record BotSpec(String name, String tokenRef, String userRef, String agent
 	}
 	/** The DID the bot acts as: {@code "public"} and a short form ({@link Engine#configuredPrincipal}) resolve against the venue. */
 	public AString userDID(Engine engine) {
-		if (!PUBLIC_USER.equals(userRef)) return engine.configuredPrincipal("bot '"+name+"' user", Strings.create(userRef));
+		if (!PUBLIC_USER.equals(userRef)) return engine.configuredPrincipal("the bot's user", Strings.create(userRef));
 		if (engine==null || !engine.config().isPublicAccess()) throw new ConfigurationException(
-			"bot '"+name+"' acts as public but public access is disabled");
+			"the bot acts as public but public access is disabled");
 		return engine.publicPrincipal();
 	}
 	/** Allow-list check: numeric ids and unique Discord usernames only. The global
@@ -66,13 +61,13 @@ public record BotSpec(String name, String tokenRef, String userRef, String agent
 	private static String str(ACell value){return value instanceof AString s?s.toString():null;}
 	private boolean matches(String name){return name!=null&&allowNames.contains(name.toLowerCase(Locale.ROOT));}
 
-	static BotSpec parse(String name, ACell cell, boolean strict) {
-		String where="adapters.discord.bots."+name;
+	/** One bot's settings, refused by their path under {@code where} and never repeating what was given. */
+	static BotSpec parse(String where, String name, ACell cell, boolean strict) {
 		if(!name.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException(where+": bot name must match [A-Za-z0-9_-]+");
 		AMap<AString,ACell> m=RT.castMap(cell);
 		if(m==null) throw new IllegalArgumentException(where+" must be an object");
-		if(strict) for(long i=0;i<m.count();i++) { ACell k=m.entryAt(i).getKey(); if(!(k instanceof AString s)||!KNOWN.contains(s))
-			throw new IllegalArgumentException(UNKNOWN_SETTING.formatted(where,k,NearestNames.hint(String.valueOf(k),KNOWN_NAMES))); }
+		String unknown=strict?SettingPaths.unknown(where,m,KNOWN):null;
+		if(unknown!=null) throw new IllegalArgumentException(unknown);
 		String token=str(m,K_TOKEN,where), user=str(m,K_USER,where), agent=str(m,K_AGENT,where), op=str(m,K_OPERATION,where);
 		if(token==null||token.isBlank()) throw new IllegalArgumentException(where+".token is required (prefer s/NAME)");
 		if(user==null||user.isBlank()||(!PUBLIC_USER.equals(user)&&!CapabilityChecker.namesPrincipal(user)))
@@ -92,7 +87,7 @@ public record BotSpec(String name, String tokenRef, String userRef, String agent
 			AVector<ACell> v=RT.ensureVector(ac); if(v==null) throw new IllegalArgumentException(where+".allow must be an array");
 			for(long i=0;i<v.count();i++) { ACell e=v.get(i); String x;
 				if(e instanceof CVMLong n) x=Long.toUnsignedString(n.longValue()); else if(e instanceof AString s) x=s.toString();
-				else throw new IllegalArgumentException(where+".allow entries must be Discord user ids or usernames");
+				else throw new IllegalArgumentException(where+".allow["+i+"] must be a Discord user id or username");
 				if(x.startsWith("@")) x=x.substring(1); if(x.matches("[0-9]+")) ids.add(x); else if(!x.isBlank()) names.add(x.toLowerCase(Locale.ROOT));
 			}
 		}

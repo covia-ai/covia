@@ -19,6 +19,7 @@ import convex.core.data.prim.CVMDouble;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.utils.SettingPaths;
 
 /**
  * The settings of one Claude Code process, as an immutable, validated map of
@@ -106,8 +107,7 @@ public final class RunOptions {
 			ACell k = e.getKey();
 			ACell v = e.getValue();
 			if (!(k instanceof AString key) || !ALL_KEYS.contains(key)) {
-				if (strict) throw new IllegalArgumentException(where + ": unknown option " + k
-					+ " (known: " + String.join(", ", names(allowed)) + ")");
+				if (strict) throw new IllegalArgumentException(SettingPaths.unknown(where, m, k, allowed));
 				continue;
 			}
 			if (!allowed.contains(key)) {
@@ -120,13 +120,6 @@ public final class RunOptions {
 		return out.isEmpty() ? EMPTY : new RunOptions(out);
 	}
 
-	private static List<String> names(Set<AString> keys) {
-		List<String> names = new ArrayList<>();
-		for (AString k : keys) names.add(k.toString());
-		Collections.sort(names);
-		return names;
-	}
-
 	private static ACell validate(AString key, ACell v, String where) {
 		if (STRING_KEYS.contains(key)) {
 			if (!(v instanceof AString s) || s.isEmpty()) {
@@ -134,10 +127,10 @@ public final class RunOptions {
 			}
 			String str = s.toString();
 			if (PERMISSION_MODE.equals(key) && !PERMISSION_MODES.contains(str)) {
-				throw new IllegalArgumentException(where + " must be one of " + sorted(PERMISSION_MODES) + ": " + str);
+				throw new IllegalArgumentException(where + " must be one of " + sorted(PERMISSION_MODES));
 			}
 			if (EFFORT.equals(key) && !EFFORTS.contains(str)) {
-				throw new IllegalArgumentException(where + " must be one of " + sorted(EFFORTS) + ": " + str);
+				throw new IllegalArgumentException(where + " must be one of " + sorted(EFFORTS));
 			}
 			return v;
 		}

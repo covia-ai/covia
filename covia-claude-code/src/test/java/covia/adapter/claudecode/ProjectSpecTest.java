@@ -36,7 +36,7 @@ public class ProjectSpecTest {
 	}
 
 	private static ProjectSpec project(String user) {
-		return ProjectSpec.parse("x", Maps.of("path", dir.toString(), "user", user), true, ProjectSpec.Managed.CONFIG, "venue");
+		return ProjectSpec.parse("at", "x", Maps.of("path", dir.toString(), "user", user), true, ProjectSpec.Managed.CONFIG, "venue");
 	}
 
 	@Test
@@ -45,7 +45,7 @@ public class ProjectSpecTest {
 		assertThrows(IllegalArgumentException.class, () -> project("alice"), "anything else is still refused");
 
 		ConfigurationException refused = assertThrows(ConfigurationException.class, () -> project("u:b@d").userDID(engine));
-		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("project 'x' user", Engine.NOT_A_SHORT_FORM + "u:b@d"),
+		assertEquals(Engine.CONFIGURED_PRINCIPAL.formatted("project 'x' user"),
 			refused.getMessage());
 	}
 }

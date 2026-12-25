@@ -39,6 +39,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
@@ -118,6 +119,23 @@ public class ClaudeCodeAdapterTest {
 	}
 
 	// ------------------------------------------------------------ config parsing
+
+	@Test
+	void aRefusalNeverRepeatsWhatWasTyped() {
+		String typed = "xq7typed";
+		for (AMap<AString, ACell> config : List.<AMap<AString, ACell>>of(Maps.of(typed, typed), Maps.of("maxSessions", typed),
+				Maps.of("env", typed), Maps.of("env", Maps.of(typed, 1)), Maps.of("defaults", typed), Maps.of("defaults", Maps.of(typed, 1)),
+				Maps.of("defaults", Maps.of("permissionMode", typed)), Maps.of("defaults", Maps.of("effort", typed)),
+				Maps.of("projects", typed), Maps.of("projects", Maps.of(typed + " x", "/tmp")), Maps.of("projects", Maps.of(typed, "/" + typed + "/absent")),
+				Maps.of("projects", Maps.of(typed, typed + "\0")), Maps.of("projects", Maps.of(typed, Maps.of("path", "/tmp", typed, 1))),
+				Maps.of("projects", Maps.of(typed, Maps.of("path", "/tmp", "user", typed))),
+				Maps.of("projects", Maps.of(typed, Maps.of("path", "/tmp", "options", Maps.of(typed, 1)))))) {
+			ConfigurationException refused = assertThrows(ConfigurationException.class, () -> new ClaudeCodeAdapter().configure(config, true), config::toString);
+			for (Throwable t = refused; t != null; t = t.getCause()) {
+				assertFalse(String.valueOf(t.getMessage()).contains(typed), config + ": " + t.getMessage());
+			}
+		}
+	}
 
 	@Test void agentFacetChatResumesThroughCommonSessionId() throws Exception {
 		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "coding-facet",
@@ -202,20 +220,20 @@ public class ClaudeCodeAdapterTest {
 
 	@Test
 	public void testProjectSpecValidation() {
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("user", "did:test:a"), true,
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("user", "did:test:a"), true,
 			ProjectSpec.Managed.CONFIG, "venue"), "path required");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("path", alphaDir.resolve("nope").toString()),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("path", alphaDir.resolve("nope").toString()),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "directory must exist");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("bad name", Maps.of("path", alphaDir.toString()),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "bad name", Maps.of("path", alphaDir.toString()),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "name charset");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("path", alphaDir.toString(), "user", "alice"),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("path", alphaDir.toString(), "user", "alice"),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "user must be a DID/public/venue");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("path", alphaDir.toString(), "colour", "red"),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("path", alphaDir.toString(), "colour", "red"),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "unknown key in strict mode");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x",
 			Maps.of("path", alphaDir.toString(), "options", Maps.of("permissionMode", "yolo")),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "permission mode enum");
-		ProjectSpec plain = ProjectSpec.parse("x", Strings.create(alphaDir.toString()), true, ProjectSpec.Managed.CONFIG, "venue");
+		ProjectSpec plain = ProjectSpec.parse("at", "x", Strings.create(alphaDir.toString()), true, ProjectSpec.Managed.CONFIG, "venue");
 		assertEquals("venue", plain.userRef());
 		assertEquals(engine.getDIDString(), plain.userDID(engine));
 		assertEquals(alphaDir.toAbsolutePath().normalize(), plain.path());
@@ -247,7 +265,7 @@ public class ClaudeCodeAdapterTest {
 			assertThrows(ConfigurationException.class, () -> a.configure(Maps.of("maxSessions", 0), true)).getMessage());
 		assertEquals(ClaudeCodeAdapter.COMMAND_NOT_ARGV,
 			assertThrows(ConfigurationException.class, () -> a.configure(Maps.of("command", Vectors.empty()), true)).getMessage());
-		assertEquals(ClaudeCodeAdapter.UNKNOWN_SETTING.formatted("bogus"),
+		assertEquals("adapters.claudecode: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "command, defaults, enabled, env, idleSeconds, maxSessions, projects"),
 			assertThrows(ConfigurationException.class, () -> a.configure(Maps.of("bogus", 1), true)).getMessage());
 		// The project parser also reads create input, so its refusal is rethrown here as configuration:
 		// a well-formed path that is no directory on this venue is refused the same way
