@@ -112,7 +112,7 @@ public class LangChainAdapter extends AAdapter {
 	private static final Map<String, ChatProvider> PROVIDERS = new LinkedHashMap<>();
 	static {
 		for (ChatProvider provider : List.of(new OllamaProvider(), new OpenAiProvider(), new AnthropicProvider(),
-				new GeminiProvider(), new OpenAiFormatProvider("xai", "https://api.x.ai/v1"), new DeepSeekProvider(),
+				new GeminiProvider(), new XaiProvider(), new DeepSeekProvider(),
 				new MistralProvider(), new OpenRouterProvider())) {
 			PROVIDERS.put(provider.name, provider);
 		}
@@ -442,6 +442,17 @@ public class LangChainAdapter extends AAdapter {
 		final String finalModelName = (resolvedModel.modelId() != null)
 			? resolvedModel.modelId().toString() : null;
 
+		// Settings that cannot be met fail the call first, before a key or an endpoint is looked at
+		String unsupported = Models.unsupported(resolvedModel.executionProfile(), input);
+		if (unsupported != null) return CompletableFuture.failedFuture(new UnsupportedException(unsupported));
+		// Sampling and length settings, which each provider's class sends in its own terms (#218, #862)
+		final ModelTuning tuning;
+		try {
+			tuning = extractTuning(input, resolvedModel.executionProfile());
+		} catch (CoviaException e) {
+			return CompletableFuture.failedFuture(e);
+		}
+
 		// Resolve the API key for the endpoint it is going to: the url the caller
 		// named, else the provider's own. A granted key's url caveat is checked
 		// against that destination.
@@ -477,12 +488,6 @@ public class LangChainAdapter extends AAdapter {
 		// A url is an outbound target like any other: it passes the venue's SSRF guard.
 		String urlRefused = checkUrl(ctx, urlParam);
 		if (urlRefused != null) return CompletableFuture.failedFuture(new CannotContinueException(urlRefused, null));
-
-		// Optional sampling/bounds parameters (#218): temperature and topP pass
-		// through to every provider; maxTokens (covia#198) is honoured by the
-		// anthropic provider (its API requires max_tokens; the client default
-		// stands otherwise) and currently ignored by the others.
-		final ModelTuning tuning = extractTuning(input, resolvedModel.executionProfile());
 
 		// Ollama base URL resolution (#224): explicit url > venue config >
 		// OLLAMA_BASE_URL env > localhost default — agents stay

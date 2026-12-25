@@ -113,7 +113,7 @@ top level of a legacy flat config map):
 | `tools` | array | Tool operation lattice paths the agent can call (e.g. `v/ops/covia/read`) |
 | `model` | string | Optional provider model name; provider default when absent |
 | `llmOperation` | string | Optional LLM backend operation path; venue default when absent |
-| `maxTokens` | integer | Optional output-token bound forwarded to the LLM operation; its declared default when absent |
+| `maxTokens` | integer | Optional limit on the tokens a reply may take, with any provider; the LLM operation's declared default, else the provider's own, when absent. Most providers count hidden reasoning towards it |
 | `temperature` | number | Optional sampling temperature; provider default when absent |
 | `topP` | number | Optional nucleus-sampling value; provider default when absent |
 | `cache` | boolean | Optional prompt-caching override; defaults on, set false to disable cached-prefix materialisation and provider cache marks |

@@ -49,6 +49,7 @@ final class AnthropicProvider extends ChatProvider {
 
 	/** The provider {@code output_config} object, shared by structured output and effort. */
 	private static final String OUTPUT_CONFIG = "output_config";
+	private static final String MAX_TOKENS = "max_tokens";
 	// LangChain4j documents these AiMessage attribute names as stable for
 	// backward compatibility. Keep the internal mapper out of production code.
 	private static final String THINKING_SIGNATURE_ATTRIBUTE = "thinking_signature";
@@ -155,7 +156,15 @@ final class AnthropicProvider extends ChatProvider {
 			throw new ConfigurationException("Anthropic requires an effective maxTokens; "
 				+ "declare operation.default.maxTokens or supply maxTokens in the call");
 		}
-		builder = builder.maxTokens(tuning.maxTokens());
+		// The builder always writes max_tokens, so a caller's own is sent through
+		// it: as a custom field it would be in the request a second time
+		int maxTokens = tuning.maxTokens();
+		if (providerOptions != null && providerOptions.get(MAX_TOKENS) instanceof Number own) {
+			maxTokens = own.intValue();
+			providerOptions = new LinkedHashMap<>(providerOptions);
+			providerOptions.remove(MAX_TOKENS);
+		}
+		builder = builder.maxTokens(maxTokens);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		if (responseFormat != null) builder = builder.responseFormat(responseFormat);

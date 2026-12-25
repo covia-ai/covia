@@ -185,6 +185,40 @@ public final class Models {
 			RT.ensureMap(config != null ? config.get(K_MODEL_PROFILE) : null));
 	}
 
+	/**
+	 * Facet key: inputs that calls with this model cannot take, each with the
+	 * reason. A call that gives one is refused before it is sent.
+	 */
+	public static final AString K_UNSUPPORTED = Strings.intern("unsupported");
+
+	/**
+	 * Facet key: inputs the provider refuses for some values or models, each
+	 * with the reason. They are sent, and whoever configures one is told.
+	 */
+	public static final AString K_MAY_REFUSE = Strings.intern("mayRefuse");
+
+	/** An input a model call cannot take: its name and the reason. */
+	public static final String INPUT_UNSUPPORTED = "'%s' is not supported: %s";
+
+	/** Why a call with {@code input} cannot be made by this profile, naming the first such input, or null when it can. */
+	public static String unsupported(AMap<AString, ACell> profile, ACell input) {
+		Map<AString, AString> found = declaredFor(profile, K_UNSUPPORTED, input);
+		for (Map.Entry<AString, AString> e : found.entrySet()) return INPUT_UNSUPPORTED.formatted(e.getKey(), e.getValue());
+		return null;
+	}
+
+	/** The inputs {@code input} gives that the profile lists under {@code key}, each with its reason. */
+	public static Map<AString, AString> declaredFor(AMap<AString, ACell> profile, AString key, ACell input) {
+		Map<AString, AString> found = new java.util.TreeMap<>();
+		AMap<AString, ACell> declared = RT.ensureMap(profile.get(key));
+		if (declared == null) return found;
+		for (Map.Entry<AString, ACell> e : declared.entrySet()) {
+			// A reason of null takes back what a wider profile declared
+			if (e.getValue() instanceof AString reason && RT.getIn(input, e.getKey()) != null) found.put(e.getKey(), reason);
+		}
+		return found;
+	}
+
 	/** Whether a resolved profile allows tool calling: {@code options.toolCalling}, true unless declared false. */
 	public static boolean toolCalling(AMap<AString, ACell> profile) {
 		return !CVMBool.FALSE.equals(RT.getIn(profile, K_OPTIONS, OPT_TOOL_CALLING));

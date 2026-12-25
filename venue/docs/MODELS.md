@@ -401,6 +401,51 @@ These are distinct from `config.modelProfile`, which controls context assembly.
 Catalog options are also published under the serving provider's `byModel`, so
 provider-plus-id calls and model overrides select the same defaults as presets.
 
+#### Settings every provider shares
+
+A setting that several providers have goes by one Covia name, and each
+provider's class sends it in that provider's terms. `providerOptions` is for
+what one provider alone has.
+
+| Setting | Sent as |
+|---------|---------|
+| `maxTokens` | `max_tokens`; `max_completion_tokens` to OpenAI and xAI, which have deprecated the other; `num_predict` to Ollama |
+| `temperature`, `topP` | The provider's `temperature` and `top_p` |
+
+An `openai` call whose `url` names another endpoint sends `max_tokens`, which
+more of them know, unless its model is one of OpenAI's reasoning models. A limit given
+in `providerOptions` under either of the provider's names is sent in place of
+`maxTokens`. Most providers count a model's hidden reasoning towards the limit,
+so a low one can end a reply before it has any text; the reply's
+`finishReason` is then `length`.
+
+A setting a provider cannot take is never dropped in silence, unless it is only
+a hint about cost, such as `cache`. The rule is that whoever set it learns
+why, as early as that can be known:
+
+1. When an agent is configured. `agent:create`, `agent:update` and
+   `agent:updateSession` run the checks a call makes and give the reason among
+   their `warnings`. The change is still made, since the model may be changed next.
+   A config that names no `llmOperation` is not checked.
+2. When a call is made. It fails with the reason before a key is looked up or
+   anything is sent. In an agent the work that made the call fails with it, and
+   once the config is corrected the next goes ahead. A value that is wrong for
+   every model, such as a negative `maxTokens`, also suspends the agent, which
+   `agent:resume` starts again ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+3. When only the provider can tell, its refusal fails the call.
+
+What a provider or a model cannot take is declared on its `model` facet
+(`unsupported`, `mayRefuse`; [OPERATIONS.md](OPERATIONS.md#the-model-facet)).
+Claude models from 5 on refuse `temperature` and `topP` values other than the
+default, so those two are declared `mayRefuse` for `anthropic`, except for
+Haiku 4.5.
+
+The options below other than `emptyResponse` are Anthropic's, and other
+providers ignore them, except that `cacheTtl` also applies to Claude through
+OpenRouter.
+
+#### Options
+
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
 owns HTTP, request serialization and response message conversion.
 

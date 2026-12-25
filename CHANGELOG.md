@@ -60,6 +60,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- `maxTokens` limits the reply with every provider, not Anthropic alone: an agent that already sets it for another one is now held to it, hidden reasoning included with most (#862).
+- A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
 - **Breaking for local venues** (loopback bind, no `trustedProxies`): with no `corsOrigins`, only pages of the person's own machine, of the venue's `baseUrl` and of Covia's apps (`https://app.covia.ai`, `https://preview.covia.ai`) may call the venue, instead of any (`*`). List every other hosted page, e.g. `"corsOrigins": ["loopback", "https://tools.example"]`. A venue reached by another name, such as a tunnel's or one in the hosts file, answers 421 until the name is its `baseUrl` or `hostname` or is in `allowedHosts`. `"*"` in either setting restores what it did before (#739).
 - An agent's `llmTimeoutMs` counts how long the model has been silent, not the whole call, and defaults to 5 minutes instead of 2. A model operation called without an agent has no time limit (#651).
 - **Breaking:** an agent's or session's `accepts: "owner"` means the owner alone: the owner's other agents, callables and holders of a grant are refused, where before it was the same as stating none. Only the owner in person, their own access tokens included, replaces or clears it, on the agent, in a session or on a fork. An agent that states no `accepts` is unchanged (`venue/docs/RULES.md`).

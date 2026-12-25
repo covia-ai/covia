@@ -138,6 +138,14 @@
 		},
 		"budget": {
 			"bytes": 400000
+		},
+		"mayRefuse": {
+			"temperature": "Claude models from 5 on answer 400 to a value other than the default; leave it out and guide the model in its prompt",
+			"topP": "Claude models from 5 on answer 400 to a value other than the default; leave it out and guide the model in its prompt"
+		},
+		"byModel": {
+			"claude-haiku-4-5": { "mayRefuse": { "temperature": null, "topP": null } },
+			"claude-haiku-4-5-20251001": { "mayRefuse": { "temperature": null, "topP": null } }
 		}
 	}
 }

@@ -39,6 +39,11 @@
 					"description": "Base URL. Defaults to OpenAI. Set to use other providers (e.g. https://api.deepseek.com/v1).",
 					"default": "https://api.openai.com/v1"
 				},
+				"maxTokens": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum tokens the model may write (bounds cost and latency); the provider's default when omitted. Hidden reasoning counts towards it."
+				},
 				"temperature": {
 					"type": "number",
 					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted"
@@ -49,7 +54,7 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here; a length limit given here replaces maxTokens."
 				},
 				"stream": {
 					"type": "boolean",
