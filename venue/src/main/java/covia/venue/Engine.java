@@ -4118,6 +4118,18 @@ public class Engine {
 			+ "public test venues may enable users.autoCreate.");
 	}
 
+	/**
+	 * Resolves the account a request's change lands in, once its authority over
+	 * that account's resource is checked: its own user's, or another's that a
+	 * grant reaches. A DID with no account yet is admitted only as its own first
+	 * request would be ({@link #admitUser}), so a grant its key signs is no way
+	 * round the venue's registration, and a deleted account stays deleted.
+	 */
+	public User admitOwner(AString owner) {
+		venueState.users().requireNotDeleted(owner);
+		return admitUser(owner);
+	}
+
 	public static final String PROTECTED_USER = "The venue and public principals cannot be deleted";
 	public static final String USER_DELETION_PENDING = "User access revoked; cleanup is pending unavailable adapters";
 
@@ -4644,6 +4656,10 @@ public class Engine {
 	 *   <li><b>Presented UCAN proofs</b> — the pure fail-closed delegation
 	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}).</li>
 	 * </ol>
+	 *
+	 * <p>Each reaches only where what narrows the request, an access token or a
+	 * callable, covers it too ({@link #narrowingsCover}). The venue's asset
+	 * catalogue is open to every request.</p>
 	 */
 	public boolean crossUserAllows(RequestContext ctx, AString resource, AString ability) {
 		return crossUserAllows(ctx, resource, ability, null);
@@ -4661,6 +4677,7 @@ public class Engine {
 		// own /a/; internal operation resolution retains a documented compatibility
 		// fallback for installed venue operations.
 		if (isVenueCatalogRead(resource, ability)) return true;
+		if (!narrowingsCover(ctx, resource, ability, destination)) return false;
 		if (auth.isPublicAccessEnabled()) {
 			if (resource.equals(publicPrincipal) || resource.startsWith(publicPathPrefix)) {
 				AString publicDID = publicPrincipal;

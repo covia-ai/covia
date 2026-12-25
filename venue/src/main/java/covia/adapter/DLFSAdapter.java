@@ -327,6 +327,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		RequestContext driveCtx = authorise(ctx, fr, Capability.CRUD_WRITE);
 		try {
 			authoriseCreate(ctx, driveCtx, fr, "");
+			if (isCrossUser(ctx, fr)) engine.admitOwner(fr.ownerDID());
 			materialise(driveCtx, new DlfsFileRef(fr.ownerDID(), fr.drive(), ""));
 		} catch (IOException e) {
 			throw new java.io.UncheckedIOException(e);
@@ -376,14 +377,12 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Creating a drive adds it to its owner's drives, so a drive that is not
 	 * live needs crud/write over {@code [<owner>/]dlfs} as well as over itself.
+	 * Another user needs an account ({@link Engine#admitOwner}).
 	 */
 	private void authoriseNewDrive(RequestContext ctx, DriveTarget target) {
 		if (target.crossUser()) {
-			String resource = dlfsResource(target.ownerDID(), null, null);
-			if (!engine.authorityCovers(ctx, Strings.create(resource), Capability.CRUD_WRITE)) {
-				throw new AuthException(
-					"Access denied: no " + Capability.CRUD_WRITE + " capability for " + resource);
-			}
+			engine.requireLocalAccess(ctx, Strings.create(dlfsResource(target.ownerDID(), null, null)), Capability.CRUD_WRITE);
+			engine.admitOwner(target.ownerDID());
 			return;
 		}
 		engine.requireAuthority(ctx, Strings.create(dlfsResource(null, null, null)), Capability.CRUD_WRITE);
@@ -685,11 +684,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 */
 	private RequestContext authorise(RequestContext ctx, DlfsFileRef fr, AString ability) {
 		if (isCrossUser(ctx, fr)) {
-			String resource = dlfsResource(fr.ownerDID(), Strings.create(fr.drive()),
-				Strings.create(fr.path()));
-			boolean ok = engine.authorityCovers(ctx, Strings.create(resource), ability);
-			if (!ok) throw new AuthException(
-				"Access denied: no " + ability + " capability for " + resource);
+			engine.requireLocalAccess(ctx, Strings.create(
+				dlfsResource(fr.ownerDID(), Strings.create(fr.drive()), Strings.create(fr.path()))), ability);
 			return RequestContext.of(fr.ownerDID());
 		}
 		engine.requireAuthority(ctx, Strings.create(
@@ -807,12 +803,13 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/**
 	 * Authorises access to a drive outside the request's namespace: the
-	 * request's authority must cover the owner-scoped resource
-	 * {@code <ownerDID>/dlfs/<drive>/<path>} for the ability the op requires
-	 * ({@code crud/read} for reads, {@code crud/write} for writes,
-	 * {@code crud/delete} for deletes) — a presented grant for another user's
-	 * drive, or its own scope where the drive is the authority's own. A mutation
-	 * is signed under the owner's key. The job records the caller.
+	 * request must hold the ability the op requires ({@code crud/read} for
+	 * reads, {@code crud/write} for writes, {@code crud/delete} for deletes) on
+	 * {@code <ownerDID>/dlfs/<drive>/<path>} — by a presented grant for another
+	 * user's drive, or its own scope where the drive is the authority's own. A
+	 * mutation is applied to the owner's drive under the owner's key (custodial;
+	 * caller identity is recorded on the job). A drive is always held here, so
+	 * the gate is the one for {@code /w/}, {@link Engine#requireLocalAccess}.
 	 */
 	private void authoriseCrossUser(RequestContext ctx, String subOp, DriveTarget target,
 			AMap<AString, ACell> input) {
@@ -823,9 +820,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		}
 		AString pathCell = RT.ensureString(RT.getIn(input, FIELD_PATH));
 		String resource = opResource(target.ownerDID(), subOp, Strings.create(target.driveName()), pathCell);
-		boolean ok = engine.authorityCovers(ctx, Strings.create(resource), ability);
-		if (!ok) throw new AuthException(
-			"Access denied: no " + ability + " capability for " + resource);
+		engine.requireLocalAccess(ctx, Strings.create(resource), ability);
 	}
 
 	/** Job-free read with the same capability checks as {@code dlfs:listDrives}. */

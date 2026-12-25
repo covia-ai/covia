@@ -129,6 +129,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
 - A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
 - The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
+- Creating a drive or an agent for another user follows `users.autoCreate`: an owner with no account at the venue is registered only where it is on.
+- **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
 
 ## [0.12.1] - 2026-11-23
 
