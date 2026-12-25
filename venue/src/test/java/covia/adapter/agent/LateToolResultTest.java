@@ -21,6 +21,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.core.util.JSON;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
 import covia.adapter.TestAdapter;
@@ -391,6 +392,53 @@ public class LateToolResultTest {
 			"the task's second cycle was shown the late outcome: " + shown);
 	}
 
+	/**
+	 * A late outcome is read from the job's record, so what the operation
+	 * declares secret arrives hidden (JOBS.md, "Persistence, redaction,
+	 * validation"). Only a caller already waiting on the job when it ends
+	 * gets the output itself.
+	 */
+	@Test
+	public void aLateOutcomeHoldsWhatTheJobsRecordDoes(TestInfo info) throws Exception {
+		AString did = TestEngine.uniqueDID(info);
+		RequestContext owner = RequestContext.of(did);
+		createStepAgent(engine, owner, "late-secret");
+		Agent agent = engine.getVenueState().users().user(did).agent("late-secret");
+
+		String gateName = "late-secret-" + did;
+		AtomicReference<Blob> mirror = new AtomicReference<>();
+		Job task;
+		Job waiting;
+		try (TestAdapter.TestGate cycle = TestAdapter.createGate(gateName);
+				TestAdapter.TestGate callGate = TestAdapter.createGate(gateName + "-call");
+				AgentWatch watch = AgentWatch.open(engine, did, "late-secret")) {
+			task = parkOnACall(engine, owner, agent, watch, 1, null, cycle, "hold:" + gateName,
+				pastItsLimit(engine, owner, agent, callGate, gateName + "-call", issuingOp(), ISSUED, mirror));
+			waiting = jobResult(mirror.get(), owner);
+			callGate.release();
+			watch.awaitRest(2);
+		}
+		assertEquals(ISSUED, waiting.awaitResult(10_000), "a job:result already waiting gets the output itself");
+		assertEquals(RECORDED, jobResult(mirror.get(), owner).awaitResult(10_000), "one asked for later gets the record's");
+		String shown = conversation(agent, sessionOf(task.getData()));
+		assertTrue(shown.contains("issued-late"), "the outcome reached the task: " + shown);
+		assertFalse(shown.contains("made-up-token"), "what is secret in it did not: " + shown);
+	}
+
+	/** What {@link #issuingOp} is made to return, and what its job's record holds of it. */
+	private static final AMap<AString, ACell> ISSUED = Maps.of("token", "made-up-token", "kind", "issued-late");
+	private static final AMap<AString, ACell> RECORDED = ISSUED.assoc(Strings.create("token"), Fields.HIDDEN);
+
+	/** A {@code hold} operation that declares its {@code token} secret. */
+	private String issuingOp() {
+		return engine.storeAsset(JSON.printPretty(Maps.of(Fields.OPERATION, Maps.of(
+			Fields.ADAPTER, "test:hold", Fields.INPUT, Maps.empty(), "secretFields", Vectors.of("token")))), null).toHexString();
+	}
+
+	private Job jobResult(Blob job, RequestContext ctx) {
+		return engine.jobs().invokeOperation("v/ops/job/result", Maps.of(Fields.ID, job.toHexString()), ctx);
+	}
+
 	private static Blob sessionOf(AMap<AString, ACell> taskJob) {
 		return Blob.parse(taskJob.get(Fields.SESSION_ID));
 	}
@@ -423,16 +471,22 @@ public class LateToolResultTest {
 	 */
 	private static Tracking pastItsLimit(Engine e, RequestContext owner, Agent agent, TestAdapter.TestGate callGate,
 			String callGateName, String result, AtomicReference<Blob> mirror) {
+		return pastItsLimit(e, owner, agent, callGate, callGateName, HOLD, Strings.create(result), mirror);
+	}
+
+	/** {@link #pastItsLimit} for {@code operation}, which runs as {@code hold} does. */
+	private static Tracking pastItsLimit(Engine e, RequestContext owner, Agent agent, TestAdapter.TestGate callGate,
+			String callGateName, String operation, ACell result, AtomicReference<Blob> mirror) {
 		return (session, taskId) -> {
 			AtomicReference<Job> call = new AtomicReference<>();
-			e.jobs().invokeInternal(Strings.create(HOLD), Maps.of("gate", callGateName, Fields.RESULT, result),
+			e.jobs().invokeInternal(Strings.create(operation), Maps.of("gate", callGateName, Fields.RESULT, result),
 				owner, call::set);
 			assertTrue(callGate.awaitEntered(10, TimeUnit.SECONDS), "the call did not start");
 			RequestContext cycle = owner.withAgentId(agent.getAgentId()).withSessionId(session).withTaskId(taskId);
 			AString said = ((AbstractLLMAdapter) e.getAdapter("llmagent"))
-				.stillRunning(Strings.create(HOLD), call.get(), cycle, LIMIT_MS);
+				.stillRunning(Strings.create(operation), call.get(), cycle, LIMIT_MS);
 			String id = jobNamed(said);
-			assertEquals(String.format(AbstractLLMAdapter.TOOL_STILL_RUNNING, HOLD, LIMIT_MS, id), said.toString(),
+			assertEquals(String.format(AbstractLLMAdapter.TOOL_STILL_RUNNING, operation, LIMIT_MS, id), said.toString(),
 				"the call is tracked for the task's session");
 			assertNotEquals(call.get().getID(), Blob.parse(id), "an unrecorded call is named by its mirror");
 			mirror.set(Blob.parse(id));

@@ -686,10 +686,15 @@ current state, refuses one with 409 (COG-21) where that model would hold it.
   and `output` are redacted. A field in its `secretRefs` keeps a reference to a
   secret and hides anything else
   ([ADAPTERS.md](ADAPTERS.md#writing-an-adapter)). Only a caller given the
-  result directly gets an output as it is: `POST /api/v1/run`, a tool call, or
-  another operation of the same venue. Whoever reads the job gets what the
-  record holds: `POST /api/v1/invoke`, with `wait` too, and `grid:run` with
-  another venue.
+  result directly gets an output as it is: `POST /api/v1/run`, a tool call
+  answered within its time limit, or another operation of the same venue.
+  Whoever reads the job gets what the record holds: `POST /api/v1/invoke`, with
+  `wait` too, and `grid:run` with another venue. So does a caller whose tool
+  call outlasts its limit, whether the outcome is delivered to it
+  (AGENT_LOOP.md §3.4.2) or it reads the job it was pointed at. `job:result`
+  gives the output as it is only to a caller already waiting when the job ends.
+  A hidden value cannot be read back: a caller that needs one allows the call
+  long enough to finish.
 - An operation that runs another its caller names (`grid:run`, `grid:invoke`,
   `user:sudo`, `callable:call`, `scheduler:schedule`, `websocket:connect`)
   hides in its own record what the other declares in `secretFields` and `secretRefs`: in the
