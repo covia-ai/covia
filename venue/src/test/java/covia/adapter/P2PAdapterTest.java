@@ -93,6 +93,20 @@ public class P2PAdapterTest {
 		return peer != null && CVMBool.TRUE.equals(peer.get(P2PAdapter.K_CONNECTED));
 	}
 
+	private static boolean named(Engine engine, AString did, String name) {
+		return Strings.create(name).equals(RT.getIn(entry(engine, did), Fields.NAME));
+	}
+
+	/**
+	 * Waits until {@code listener} has checked the key of {@code dialler}, a venue that connected to it.
+	 * Until then it takes only complete values from that venue and sends it nothing, and either venue's next
+	 * announcement can be 30 seconds away: a test that waits for a record has its holder announce after this.
+	 */
+	private static void trusted(Engine listener, Engine dialler) throws Exception {
+		listener.findAdapter(P2PAdapter.class).node().whenInboundConnectionUpgraded(dialler.getAccountKey())
+			.get(WAIT_MS, TimeUnit.MILLISECONDS);
+	}
+
 	private static P2PAdapter.PeerEvent await(BlockingQueue<P2PAdapter.PeerEvent> events,
 			Predicate<P2PAdapter.PeerEvent> wanted, String what) throws InterruptedException {
 		long deadline = System.currentTimeMillis() + WAIT_MS;
@@ -311,9 +325,16 @@ public class P2PAdapterTest {
 			Engine observer = first;
 			AString other = UCAN.toDIDKey(second.getAccountKey());
 			TestSignal changed = new TestSignal();
-			try (var subscription = observer.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+			try (var subscription = observer.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal());
+					var atHub = hub.findAdapter(P2PAdapter.class).subscribe(e -> changed.signal())) {
+				trusted(hub, first);
+				trusted(hub, second);
+				propagator(second).announceRoot();
+				changed.await("the hub to learn the other venue's name",
+					() -> named(hub, other, "Second"));
+				propagator(hub).announceRoot();
 				changed.await("the hub route and the other venue's name", () -> connected(observer, hubDid)
-					&& Strings.create("Second").equals(RT.getIn(entry(observer, other), Fields.NAME)));
+					&& named(observer, other, "Second"));
 				assertEquals(P2PAdapter.OUTBOUND, entry(observer, hubDid).get(P2PAdapter.K_REACH));
 				assertEquals(CVMBool.FALSE, RT.getIn(peers(hub), P2PAdapter.K_SELF, P2PAdapter.K_RELAY));
 				AMap<AString, ACell> discovered = entry(observer, other);
@@ -404,12 +425,10 @@ public class P2PAdapterTest {
 			assertEquals(P2PAdapter.INBOUND, entry(a, didB).get(P2PAdapter.K_REACH));
 			assertEquals(0, RT.ensureVector(entry(a, didB).get(P2PAdapter.K_TRANSPORTS)).count(),
 				"B advertises no address");
-			// A takes only complete values from B until it has checked B's key, so an update B sent before
-			// that was refused, and B's next announcement can be 30 seconds away: have B announce now
+			trusted(a, b);
 			propagator(b).announceRoot();
 			changed.await("the venues to learn each other's names",
-				() -> Strings.create("Venue A").equals(entry(venueB, didA).get(Fields.NAME))
-					&& Strings.create("Venue B").equals(entry(a, didB).get(Fields.NAME)));
+				() -> named(venueB, didA, "Venue A") && named(a, didB, "Venue B"));
 			await(events, e -> didA.equals(e.did()) && CVMBool.TRUE.equals(e.peer().get(P2PAdapter.K_CONNECTED)),
 				"B told that A is connected");
 
