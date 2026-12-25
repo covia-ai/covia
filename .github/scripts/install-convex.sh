@@ -36,7 +36,9 @@ if [[ "$built" != "$version" ]]; then
 	exit 1
 fi
 
-# The Convex modules Covia uses. Their tests are Convex's to run.
+# The Convex modules Covia uses. Their tests are Convex's to run. Named by
+# artifactId (":"), because Maven matches a directory by its path, which fails
+# where Windows gives the temporary folder a shortened name such as RUNNER~1.
 echo "Building Convex $version at $commit"
 mvn -B -ntp -T 1C -f "$work/pom.xml" "$@" install -DskipTests -DskipITs \
-	-pl convex-dlfs,convex-restapi,convex-java,convex-p2p,convex-db -am
+	-pl :convex-dlfs,:convex-restapi,:convex-java,:convex-p2p,:convex-db -am
