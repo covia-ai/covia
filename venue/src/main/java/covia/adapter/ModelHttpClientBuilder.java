@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 
 import covia.exception.ConfigurationException;
 import covia.exception.CoviaException;
+import covia.grid.client.HttpClients;
 import covia.grid.client.RetryPolicy;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -63,7 +64,7 @@ final class ModelHttpClientBuilder implements HttpClientBuilder, AutoCloseable {
 	private boolean timesReads = false;
 	private final Answers answers = new Answers();
 	private final JdkHttpClientBuilder delegate = new JdkHttpClientBuilder()
-		.httpClientBuilder(java.net.http.HttpClient.newBuilder().cookieHandler(answers));
+		.httpClientBuilder(HttpClients.newBuilder().cookieHandler(answers));
 	private JdkHttpClient transport = null;
 
 	/**

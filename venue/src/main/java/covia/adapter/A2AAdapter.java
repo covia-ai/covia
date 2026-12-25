@@ -47,6 +47,7 @@ import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.grid.client.HttpClients;
 import covia.lattice.Namespace;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -124,7 +125,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	public static Hash SEND_OPERATION;
 
 	/** Shared by every venue in the process: each client holds a selector thread for its lifetime. */
-	private static final HttpClient httpClient = HttpClient.newBuilder()
+	private static final HttpClient httpClient = HttpClients.newBuilder()
 			.connectTimeout(Duration.ofSeconds(10))
 			.build();
 	public static final String INVALID_CANCELLATION_RESPONSE = "Invalid remote cancellation response";

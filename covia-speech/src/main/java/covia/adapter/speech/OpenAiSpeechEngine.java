@@ -27,6 +27,7 @@ import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.AAdapter;
 import covia.exception.JobFailedException;
+import covia.grid.client.HttpClients;
 
 /**
  * The OpenAI-compatible audio API: {@code POST /audio/transcriptions} (multipart, the
@@ -45,7 +46,7 @@ final class OpenAiSpeechEngine implements SpeechEngine {
 	private static final int MAX_JSON = 1024 * 1024;
 
 	/** Shared by every engine: each HttpClient holds a selector thread for its lifetime. */
-	private static final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+	private static final HttpClient client = HttpClients.newBuilder().connectTimeout(Duration.ofSeconds(10))
 		.followRedirects(HttpClient.Redirect.NEVER).executor(AAdapter.VIRTUAL_EXECUTOR).build();
 	private final String baseUrl;
 	private final Duration timeout;

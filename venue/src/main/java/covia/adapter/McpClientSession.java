@@ -2,6 +2,7 @@ package covia.adapter;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,6 +22,7 @@ import covia.api.Fields;
 import covia.exception.CoviaException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
+import covia.grid.client.HttpClients;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
@@ -290,6 +292,7 @@ public class McpClientSession implements AutoCloseable {
 
 	private McpSyncClient doConnect() {
 		McpClientTransport transport = HttpClientStreamableHttpTransport.builder(endpointUrl)
+				.clientBuilder(HttpClients.newBuilder().version(HttpClient.Version.HTTP_1_1))
 				.httpRequestCustomizer((builder, method, endpoint, body, context) -> {
 					if (engine != null) engine.requireOutboundHttp(
 						(covia.venue.RequestContext) context.get(CALLER_CONTEXT), method, endpoint.toString());

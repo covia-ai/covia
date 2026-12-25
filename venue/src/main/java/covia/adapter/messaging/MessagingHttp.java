@@ -14,6 +14,7 @@ import convex.core.data.ACell;
 import convex.core.util.JSON;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
+import covia.grid.client.HttpClients;
 
 /** Bounded JSON transport. Sends are never automatically retried after uncertain delivery. */
 public final class MessagingHttp {
@@ -24,7 +25,7 @@ public final class MessagingHttp {
 	public static final String HTTP_ERROR = "Messaging provider returned HTTP %d";
 	public static final String RESPONSE_ERROR = "Messaging provider returned an invalid or oversized response";
 	public static final String IO_ERROR = "Messaging request failed; delivery may be uncertain";
-	private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+	private static final HttpClient CLIENT = HttpClients.newBuilder().connectTimeout(Duration.ofSeconds(10))
 		.followRedirects(HttpClient.Redirect.NEVER).build();
 	private static final int MAX_RESPONSE = 1024 * 1024;
 	private MessagingHttp() { }
