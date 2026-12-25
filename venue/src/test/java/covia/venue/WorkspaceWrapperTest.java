@@ -21,6 +21,7 @@ import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
 import covia.api.Fields;
 import covia.lattice.Covia;
+import covia.lattice.CoviaPath;
 import covia.lattice.Namespace;
 
 /**
@@ -133,9 +134,9 @@ public class WorkspaceWrapperTest {
 		var userRoot = Cursors.<ACell>root(convex.core.data.Maps.empty());
 		var policy = new java.util.concurrent.atomic.AtomicLong(200);
 		var context = VenueContext.create(() -> CVMLong.create(policy.get()));
-		AForkableCursor<ACell> data = new User(context, userRoot, DID).workspace().cursor();
+		var data = new User(context, userRoot, DID).workspace();
 		AForkableCursor<ACell> container = userRoot.path(Namespace.W);
-		data.set(Maps.of("a", CVMLong.ONE));
+		data.write(CoviaPath.parse("a"), CVMLong.ONE);
 
 		// Metadata alongside data belongs to the physical envelope and must
 		// survive a caller-visible data update.
@@ -146,7 +147,7 @@ public class WorkspaceWrapperTest {
 		// A fixed/overridden context may be older than persisted state. The
 		// metadata stamp follows the same one-way rule as the venue stamp.
 		policy.set(100);
-		data.updateAndGet(current -> ((AMap<AString, ACell>) current)
+		data.update(CoviaPath.parse(""), current -> ((AMap<AString, ACell>) current)
 			.assoc(Strings.intern("b"), CVMLong.create(2)));
 
 		ACell stored = container.get();
@@ -157,26 +158,26 @@ public class WorkspaceWrapperTest {
 	}
 
 	@Test
-	public void testWorkspaceCursorReachesTheCallerVisibleWrappedValue() {
+	public void testWorkspaceEntryReachesTheCallerVisibleWrappedValue() {
 		User user = engine.getVenueState().users().ensure(DID);
-		AForkableCursor<ACell> workspace = user.workspace().cursor();
-		Covia.entry(workspace, Strings.intern("through-child")).set(CVMLong.create(9));
+		var workspace = user.workspace();
+		workspace.entry(CoviaPath.parse("through-child")).write(CVMLong.create(9));
 
-		assertEquals(CVMLong.create(9), workspace.path(Strings.intern("through-child")).get());
+		assertEquals(CVMLong.create(9), workspace.read(CoviaPath.parse("through-child")));
 		assertEquals(CVMLong.create(9), RT.getIn(user.cursor().get(),
 			"w", Covia.WORKSPACE_DATA, "through-child"));
 		assertTrue(RT.getIn(user.cursor().get(), "w", Fields.UPDATED) instanceof CVMLong,
-			"the workspace's cursor must cross the wrapper's stamping boundary");
+			"the workspace entry must cross the wrapper's stamping boundary");
 	}
 
 	@Test
 	public void testWrapperBoundaryAppliesOnlyAtNamespaceRoot() {
 		var userRoot = Cursors.<ACell>root(convex.core.data.Maps.empty());
-		var data = new User(VenueContext.create(() -> CVMLong.create(300)), userRoot, DID).workspace().cursor();
+		var data = new User(VenueContext.create(() -> CVMLong.create(300)), userRoot, DID).workspace();
 		AForkableCursor<ACell> container = userRoot.path(Namespace.W);
 
-		AForkableCursor<ACell> nested = Covia.entry(Covia.entry(data, Strings.intern("nested")), Strings.intern("value"));
-		nested.set(CVMLong.ONE);
+		data.createPath(CoviaPath.parse("nested"));
+		data.write(CoviaPath.parse("nested/value"), CVMLong.ONE);
 
 		assertEquals(CVMLong.ONE,
 			RT.getIn(container.get(), Covia.WORKSPACE_DATA, "nested", "value"));

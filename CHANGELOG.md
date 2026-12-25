@@ -59,6 +59,11 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- DLFS listings, trees, file reads, stats and content streams each read a consistent version during concurrent edits, including through file roots.
+- File moves and copies between aliases of one DLFS drive respect each root's configured subpath.
+- Moves between independently opened handles on one live DLFS drive are atomic.
+- DLFS upload conflicts and missing-file errors reflect the entry at commit time.
+- Metadata edits on DID-scoped file paths preserve literal percent escapes.
 - **Breaking for local venues** (loopback bind, no `trustedProxies`): with no `corsOrigins`, only pages of the person's own machine, of the venue's `baseUrl` and of Covia's apps (`https://app.covia.ai`, `https://preview.covia.ai`) may call the venue, instead of any (`*`). List every other hosted page, e.g. `"corsOrigins": ["loopback", "https://tools.example"]`. A venue reached by another name, such as a tunnel's or one in the hosts file, answers 421 until the name is its `baseUrl` or `hostname` or is in `allowedHosts`. `"*"` in either setting restores what it did before (#739).
 - An agent's `llmTimeoutMs` counts how long the model has been silent, not the whole call, and defaults to 5 minutes instead of 2. A model operation called without an agent has no time limit (#651).
 - **Breaking:** an agent's or session's `accepts: "owner"` means the owner alone: the owner's other agents, callables and holders of a grant are refused, where before it was the same as stating none. Only the owner in person, their own access tokens included, replaces or clears it, on the agent, in a session or on a fork. An agent that states no `accepts` is unchanged (`venue/docs/RULES.md`).
@@ -124,6 +129,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
 - A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
 - The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
+- Creating a drive or an agent for another user follows `users.autoCreate`: an owner with no account at the venue is registered only where it is on.
+- **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
 
 ## [0.12.1] - 2026-11-23
 

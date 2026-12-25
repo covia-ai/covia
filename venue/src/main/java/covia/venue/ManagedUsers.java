@@ -60,14 +60,14 @@ public final class ManagedUsers extends MapComponent<AString, AMap<AString, ACel
 	 */
 	public void putUser(AString id, AMap<AString, ACell> record) {
 		CVMLong timestamp = getContext().currentTimestamp();
-		path(id).updateAndGet(previous -> stampUser(record, previous, timestamp));
+		entry(id).updateAndGet(previous -> stampUser(record, previous, timestamp));
 	}
 
 	/** Atomically updates one user row without replacing unrelated fields. */
 	public AMap<AString, ACell> updateUser(AString id,
 			UnaryOperator<AMap<AString, ACell>> updater) {
 		CVMLong timestamp = getContext().currentTimestamp();
-		return path(id).updateAndGet(previous -> {
+		return entry(id).updateAndGet(previous -> {
 			AMap<AString, ACell> updated = updater.apply(previous);
 			if (updated == null || Objects.equals(previous, updated)) return previous;
 			return stampUser(updated, previous, timestamp);
@@ -88,7 +88,7 @@ public final class ManagedUsers extends MapComponent<AString, AMap<AString, ACel
 	 */
 	public boolean ensureManagedUser(AString id, AString did) {
 		CVMLong timestamp = getContext().currentTimestamp();
-		AMap<AString, ACell> before = path(id).getAndUpdate(existing -> {
+		AMap<AString, ACell> before = entry(id).getAndUpdate(existing -> {
 			if (existing != null) {
 				AString stored = RT.ensureString(existing.get(Fields.DID));
 				if (!did.equals(stored)) {

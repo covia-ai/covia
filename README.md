@@ -262,11 +262,12 @@ Each SDK can connect by URL, DNS name, or DID, and supports Ed25519 keypair and 
 Requires **Java 21+** and **Maven 3.7+**.
 
 ```bash
+.github/scripts/install-convex.sh   # while develop uses an unreleased Convex
 mvn clean install            # build all modules and run tests
 java -jar venue/target/covia.jar
 ```
 
-> All dependencies — including [Convex](https://github.com/Convex-Dev/convex) — resolve from Maven Central, so a clean clone builds with the one command above. Full details — module layout, release flow, troubleshooting — are in [`BUILD.md`](BUILD.md).
+> Dependencies resolve from Maven Central. The exception is [Convex](https://github.com/Convex-Dev/convex) while `convex.version` is a snapshot: the first command builds the pinned commit, and does nothing otherwise. Full details — module layout, release flow, troubleshooting — are in [`BUILD.md`](BUILD.md).
 
 | Module | Purpose |
 |--------|---------|

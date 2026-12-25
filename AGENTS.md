@@ -29,6 +29,8 @@ Dependency versions are in the root `pom.xml`.
 - `mvn clean install` builds everything and runs the default tests
   (`-DskipTests` skips them); `mvn test -pl venue` tests one module.
   `covia.jar` is assembled in `install`, not `package`.
+- While `convex.version` is a `-SNAPSHOT`, run `.github/scripts/install-convex.sh`
+  first: it installs the Convex commit pinned by `convex.commit`.
 - Heavy tests are opt-in: `-Dcovia.tests.durability=true` (forks JVMs) and
   `-Dcovia.tests.integration=true` (components working together, external
   services included); see `BUILD.md`.

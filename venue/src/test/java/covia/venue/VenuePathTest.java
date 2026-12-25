@@ -24,6 +24,7 @@ import covia.exception.AuthException;
 import covia.exception.NotFoundException;
 import covia.lattice.Covia;
 import covia.lattice.CoviaPath;
+import covia.lattice.CoviaValue;
 import covia.lattice.Entry;
 import covia.lattice.Namespace;
 
@@ -48,7 +49,7 @@ public class VenuePathTest {
 	}
 
 	private static ACell read(ALatticeComponent<?> component) {
-		return component.cursor().getOrDefault(null);
+		return CoviaValue.read(component);
 	}
 
 	/** The refusal for a path below the user that names no place. */
@@ -95,7 +96,7 @@ public class VenuePathTest {
 		assertEquals(Users.ACCOUNT_DELETED,
 			assertThrows(AuthException.class, () -> Entry.of(resolve("w/notes")).write(CVMLong.create(2))).getMessage());
 		assertNotNull(venue.users().tombstone(did));
-		assertNull(RT.getIn(venue.users().cursor().get(), did, Namespace.W), "nothing is written into the tombstone");
+		assertNull(RT.getIn(venue.users().value(), did, Namespace.W), "nothing is written into the tombstone");
 	}
 
 	@Test

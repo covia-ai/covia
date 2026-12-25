@@ -3808,9 +3808,7 @@ the venue's ordinary Convex client operations.
 }
 ```
 
-The experimental build uses `world.convex:convex-peer:0.8.20-embedded-SNAPSHOT`
-for listener-free launch and explicit loopback binding. Stock 0.8.20
-always opens a listener and ignores the bind address.
+Listener-free launch and explicit loopback binding need Convex 0.8.21.
 
 - `testNetwork: true` starts a fresh network with an in-memory store and
   a new peer key. There is no upstream sync, outbound peering or faucet.
@@ -3835,7 +3833,7 @@ network. To test TCP against the same ledger, configure the client with
 
 ### Agent controls
 
-The skill `v/skills/convex-peer/manage` provides three tools. Grant
+The skill `v/skills/convex/convex-peer` provides three tools. Grant
 `invoke` on the relevant operations and the listed abilities on
 `<venue DID>/convex-peer`. Loading the skill grants no authority.
 
@@ -3901,7 +3899,7 @@ no venue state is replicated.
   (default 1000). Changes to what nodes publish raise one as soon as they
   replicate.
 
-Relaying consumes bandwidth. Convex 0.8.20 limits point messages to 256 KiB,
+Relaying consumes bandwidth. Convex limits point messages to 256 KiB,
 eight hops and up to three next-hop relays. It tracks 4,096 recent message
 hashes and rate-limits incoming point messages to 64 per connection and
 1,024 per node per second. These are forwarding limits. They provide

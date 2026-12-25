@@ -122,6 +122,18 @@ context selects whose namespace a bare path means and confers no authority.
 Use them only after applying the check the read needs (for example
 `asset/read` before an asset lookup) or for state the adapter owns.
 
+### Filesystem access
+
+Installed adapters run as trusted venue code. Before using a drive or path
+on a caller's behalf, authorise the action under the caller's context.
+Within `covia.adapter`, use `FileAdapter.target` for configured roots and
+check writability before mutation. For caller-supplied content references
+use `Engine.resolveContent` with the original request context.
+Check every endpoint separately, including the directory affected by
+creation. A drive handle gives direct storage access and carries no path
+restrictions from the request. See the [filesystem authority boundary](DLFS_ADAPTER.md#authority-boundary)
+for the checks on each operation.
+
 ## Atomic local session delivery
 
 Messaging adapters can use `ConversationRouter.deliver` with a trusted
@@ -184,8 +196,9 @@ references that fail authorization must throw, never degrade to another provider
 `createContent` is the create-only contract: providers must atomically reserve a
 new filename and throw `FileAlreadyExistsException` on conflict. Do not implement
 it as an existence check followed by an overwriting write, or fall back to
-`putContent`. File and DLFS providers use native `CREATE_NEW`; callers such as
-Telegram can retry a different filename without risking existing content.
+`putContent`. Host files use `CREATE_NEW`. For DLFS, the writer checks that
+the entry is absent when committing the upload. Callers such as Telegram
+can retry a different filename without risking existing content.
 DID-scoped DLFS references use URL-encoded paths, decoded once before path
 normalisation and authorization; relative DLFS paths retain their literal spelling.
 

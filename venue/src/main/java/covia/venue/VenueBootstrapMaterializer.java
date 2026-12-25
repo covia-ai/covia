@@ -19,6 +19,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import java.util.function.Consumer;
 import covia.lattice.CoviaPath;
+import covia.lattice.CoviaValue;
 import covia.lattice.Entry;
 import covia.adapter.AAdapter;
 import covia.adapter.CoviaAdapter;
@@ -436,7 +437,7 @@ final class VenueBootstrapMaterializer {
 	}
 
 	private ACell readVenuePath(String virtualPath) {
-		return venue.resolve(venuePath(virtualPath)).cursor().getOrDefault(null);
+		return CoviaValue.read(venue.resolve(venuePath(virtualPath)));
 	}
 
 	/** Deletes from the draft, then verifies the path is gone. */

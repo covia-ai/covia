@@ -569,8 +569,7 @@ public class AgentAdapter extends AAdapter {
 		AgentAddress agent = AgentAddress.parse(ctx.getUserDID(), engine.expandPath(ref));
 		AString address = agent.address();
 		engine.requireLocalAccess(ctx, (session != null) ? Engine.sessionResource(address, session) : address, ability);
-		Users users = engine.getVenueState().users();
-		User user = createOwner ? users.ensure(agent.owner()) : users.user(agent.owner());
+		User user = createOwner ? engine.admitOwner(agent.owner()) : engine.getVenueState().users().user(agent.owner());
 		return new AgentTarget(agent.owner(), user, agent.agentId(), address);
 	}
 

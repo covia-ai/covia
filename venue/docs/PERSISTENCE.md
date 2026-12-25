@@ -240,8 +240,13 @@ and create missing levels in the same transaction as the change. Raw cursor acce
 remains an internal integration primitive, not an authorised public endpoint.
 Bootstrap catalog changes use `Workspace.transact` over the narrow
 venue-owned workspace. The materialiser is ordinary code operating on that draft,
-with no component/storage/rebinding wrapper of its own. DLFS file writes are live component edits;
-publication still belongs to the host's sync worker or an explicit flush.
+with no component/storage/rebinding wrapper of its own. DLFS writes normally
+edit the live owner's registry. In an application transaction,
+`DLFSRegion.draftDrives` collects unsigned edits for each owner. Its wrapper
+signs the changed registry into the private root before the atomic commit.
+Large uploads save completed blob branches incrementally through
+`host::persist`. These saves alone publish no file and retain no root.
+Publication belongs to the host's sync worker or an explicit flush.
 
 ## Layers
 

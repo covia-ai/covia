@@ -16,8 +16,9 @@ Set up a Covia venue for development, testing, or production.
 | Maven | 3.7+ | Build tool |
 | Git | Any | Source control |
 
-Covia pins the released Convex dependency from Maven Central, so a separate
-Convex checkout or local Maven install is not required.
+Convex comes from Maven Central when `convex.version` in the root `pom.xml` is a
+release. While it is a `-SNAPSHOT`, run `.github/scripts/install-convex.sh` before
+building: it builds the pinned commit, so no Convex checkout is needed.
 
 ## Commands
 

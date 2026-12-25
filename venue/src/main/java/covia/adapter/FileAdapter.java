@@ -24,6 +24,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.lattice.fs.DLPath;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidDefinitionException;
@@ -37,10 +38,15 @@ import covia.venue.Engine;
 import covia.venue.RequestContext;
 
 /**
- * Filesystem adapter — exposes the venue host's local filesystem to operations.
+ * Filesystem operations on configured roots and canonical DLFS references.
  *
- * <p>Access is restricted to a set of named roots configured by the venue
- * operator. Each root maps a name to a host path, temp directory, or DLFS view;
+ * <p>The adapter is trusted venue code. Authorise each endpoint with the
+ * original request before giving its path to NIO or {@link FileOperations}.
+ * A resolved path carries no Covia grants. A copy reads its source and
+ * creates its destination. A move also deletes its source. Apply each root's
+ * write restrictions wherever that operation mutates it.</p>
+ *
+ * <p>Each configured root maps a name to a host path, temp directory, or DLFS view;
  * agents reference files by {@code root} + relative {@code path}. A temp
  * root's directory exists from its configuration until the root is removed or
  * the adapter closes; without configured roots there are none. A DLFS root may
@@ -73,8 +79,8 @@ import covia.venue.RequestContext;
  *   <li>{@code file:create} — create a new file from a content descriptor</li>
  *   <li>{@code file:write}  — write a file (text/value/bytes)</li>
  *   <li>{@code file:append} — append text to a file</li>
- *   <li>{@code file:move}   — rename or relocate within one root</li>
- *   <li>{@code file:copy}   — copy within one root</li>
+ *   <li>{@code file:move}   — rename or relocate between authorised paths</li>
+ *   <li>{@code file:copy}   — copy between authorised paths</li>
  *   <li>{@code file:delete} — delete a file or empty directory</li>
  *   <li>{@code file:mkdir}  — create a directory</li>
  *   <li>{@code file:stat}   — an entry's type, size, times and, in DLFS, metadata</li>
@@ -413,7 +419,10 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	/**
-	 * A resolved and authorised operation target.
+	 * A target checked for one ability on one request. Resolve again for a
+	 * different action or caller. Check read-only policy before mutation and
+	 * pass the original path through to the provider. The resource string is
+	 * for capability checks and results, and parsing it again can change names.
 	 *
 	 * @param mayCreate whether a write was authorised to create the target. One
 	 *        that was not was authorised at the target because it existed, so it
@@ -672,7 +681,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Resolves and authorises a path in a configured root exactly as file
 	 * operations do. Throws on an unknown root, a path that escapes the root
-	 * (lexically or via a symlink), or a denied capability.
+	 * (lexically or via a symlink), or a denied capability. A sibling adapter
+	 * must also check {@link #requireWritableRoot} for mutations and honour
+	 * {@code mayCreate} when opening the target.
 	 *
 	 * @param mustExist require the resolved path to exist (else {@link NoSuchFileException})
 	 */
@@ -764,6 +775,10 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		try (Resolved resolved = resolveEntry(ctx, endpoint.rootName(), endpoint.path(),
 				Capability.CRUD_READ, true)) {
 			Path path = resolved.path();
+			if (path instanceof DLPath file) {
+				return new covia.venue.storage.ContentProvider.Resolved(
+					FileOperations.dlfsContent(file, ref), MimeUtils.guessByName(endpoint.path()));
+			}
 			if (!Files.isRegularFile(path)) {
 				throw new NotFoundException("No file at reference: " + ref, ref.toString());
 			}
@@ -899,8 +914,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_DELETE, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = rebindDestinationIfSameFilesystem(
-			sourceRef, targetRef, sourceTarget, destinationTarget);
 		requireWritable(sourceTarget);
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -933,8 +946,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_READ, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = rebindDestinationIfSameFilesystem(
-			sourceRef, targetRef, sourceTarget, destinationTarget);
 		// A read-only source is valid for copy; only the destination is mutated.
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -959,6 +970,12 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (source.equals(sourceBase) || target.equals(targetBase)) {
 			throw new InvalidInputException("Refusing to move or copy the root itself");
 		}
+		// Compare names on one handle. The provider receives the original authorised
+		// paths and recognises the same working drive across independent lookups.
+		if (source instanceof DLPath from && target instanceof DLPath to) {
+			DLPath local = from.getFileSystem().localPath(to);
+			if (local != null) target = local;
+		}
 		if (source.equals(target)) {
 			throw new InvalidInputException("Source and destination are the same path: " + fromArg);
 		}
@@ -978,29 +995,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/** A parsed endpoint: configured root name plus path relative to that root. */
 	private record FileEndpoint(String rootName, String path) {}
-
-	/** Keep same-root DLFS moves/copies on one connected provider view. */
-	private static FileTarget rebindDestinationIfSameFilesystem(FileEndpoint sourceRef,
-			FileEndpoint targetRef, FileTarget source, FileTarget target) throws IOException {
-		if (sourceRef.rootName() != null
-				&& sourceRef.rootName().equals(targetRef.rootName())) {
-			Path rebound = FileOperations.resolve(source.base(), targetRef.path(),
-				"root '" + sourceRef.rootName() + "'", false);
-			return new FileTarget(source.base(), rebound, target.resource(),
-				target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-		}
-		DLFSAdapter.DlfsFileRef sourceDlfs = DLFSAdapter.parseDlfsFileRef(source.resource());
-		DLFSAdapter.DlfsFileRef targetDlfs = DLFSAdapter.parseDlfsFileRef(target.resource());
-		if (sourceDlfs != null && targetDlfs != null
-				&& java.util.Objects.equals(sourceDlfs.ownerDID(), targetDlfs.ownerDID())
-				&& sourceDlfs.drive().equals(targetDlfs.drive())) {
-			Path rebound = FileOperations.resolve(source.base(), targetDlfs.path(),
-				"DLFS drive '" + sourceDlfs.drive() + "'", false);
-			return new FileTarget(source.base(), rebound, target.resource(),
-				target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-		}
-		return target;
-	}
 
 	/**
 	 * Parses a relative endpoint or {@code file://<root>/<path>} reference. The
@@ -1070,7 +1064,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		String pathArg = stringArg(input, FIELD_PATH);
 
 		try (Resolved r = resolveEntry(ctx, rootName, pathArg, Capability.CRUD_READ, false)) {
-			return DLFSAdapter.stat(r.path(), r.target().readOnly());
+			return FileOperations.stat(r.path(), r.target().readOnly());
 		}
 	}
 
@@ -1082,8 +1076,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		// It changes an entry that exists, so it creates nothing, a root's drive included
 		FileTarget target = resolveTarget(ctx, rootName, pathArg, Capability.CRUD_WRITE, true, false);
 		requireWritable(target);
-		requireDLFSAdapter().setMetadataAt(ctx, target.resource(), metadata);
-		return Maps.of(Fields.METADATA, metadata);
+		return FileOperations.setMetadata(target.path(), metadata);
 	}
 
 	// ==================== Helpers ====================

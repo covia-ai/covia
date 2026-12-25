@@ -68,6 +68,7 @@ public class FileAdapterTest {
 			"file", Maps.of("roots", Maps.of(
 				"docs", Maps.of("dlfs", "docs-drive"),
 				"reports", Maps.of("dlfs", "work", "subpath", "out/reports"),
+				"filed", Maps.of("dlfs", "work", "subpath", "filed"),
 				"private", Maps.of("dlfs", "private-drive"),
 				"shared", Maps.of("dlfs", "ro-drive", "subpath", "docs", "readOnly", true)
 			))
@@ -1246,6 +1247,47 @@ public class FileAdapterTest {
 			assertEquals("final text",
 				RT.ensureString(RT.getIn(read.getOutput(), "content")).toString());
 		}
+	}
+
+	@Test
+	public void copyRejectsADescendantAcrossAliasAndCanonicalHandles() throws IOException {
+		Engine eng = dlfsRoots;
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID("file-alias-containment"));
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"root", "reports", "path", "quarter"), ctx).awaitResult(5000);
+		Job copy = eng.jobs().callOperation("v/ops/file/copy", Maps.of(
+			"root", "reports", "from", "quarter", "to", "dlfs/work/out/reports/quarter/child"), ctx);
+		assertThrows(Exception.class, () -> copy.awaitResult(5000));
+		assertEquals(Status.FAILED, copy.getStatus());
+		var drive = ((DLFSAdapter) eng.getAdapter("dlfs")).getDrive(ctx, "work");
+		assertFalse(Files.exists(drive.getPath("/out/reports/quarter/child")));
+	}
+
+	@Test
+	public void transfersBetweenAliasesUseTheAuthorisedDestination() throws Exception {
+		Engine eng = dlfsRoots;
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID("file-alias-transfer"));
+		eng.jobs().callOperation("v/ops/file/write", Maps.of(
+			"root", "reports", "path", "draft.txt", "content", "report"), owner).awaitResult(5000);
+		// Both possible parents exist. Only the destination at the drive root is writable.
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"root", "reports", "path", "filed"), owner).awaitResult(5000);
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"path", "dlfs/work/filed"), owner).awaitResult(5000);
+		RequestContext scoped = owner.withCaps(Vectors.of(
+			Capability.create(Strings.create("dlfs/work/out/reports/draft.txt"), Capability.CRUD_READ),
+			Capability.create(Strings.create("dlfs/work/out/reports/draft.txt"), Capability.CRUD_DELETE),
+			Capability.create(Strings.create("dlfs/work/filed/"), Capability.CRUD_WRITE)));
+		var drive = ((DLFSAdapter) eng.getAdapter("dlfs")).getDrive(owner, "work");
+		for (String op : new String[] { "copy", "move" }) {
+			String name = op + ".txt";
+			eng.jobs().callOperation("v/ops/file/" + op, Maps.of(
+				"root", "reports", "from", "draft.txt", "toRoot", "filed", "to", name), scoped)
+				.awaitResult(5000);
+			assertFalse(Files.exists(drive.getPath("/out/reports/filed/" + name)));
+			assertEquals("report", Files.readString(drive.getPath("/filed/" + name)));
+		}
+		assertFalse(Files.exists(drive.getPath("/out/reports/draft.txt")));
 	}
 
 	@Test

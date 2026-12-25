@@ -170,7 +170,7 @@ public class WorkspaceTest {
 		return new ALatticeComponent<ACell>(cursor) {
 			@Override
 			public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-				return CoviaValue.within(this, segments, start, end);
+				return CoviaValue.within(this, cursor(), segments, start, end);
 			}
 		};
 	}
@@ -180,11 +180,12 @@ public class WorkspaceTest {
 		var cursor = Cursors.<ACell>root(Maps.of("list", Vectors.of(CVMLong.ONE, CVMLong.create(2))));
 		ALatticeComponent<ACell> component = component(cursor);
 		ALatticeComponent<?> data = component.resolve(path("list/1"));
-		assertEquals(CVMLong.create(2), data.cursor().get());
+		assertEquals(CVMLong.create(2), data.value());
 		assertEquals(Entry.READ_ONLY,
 			assertThrows(AuthException.class, () -> Entry.of(data)).getMessage());
-		assertThrows(ReadOnlyCursorException.class, () -> data.cursor().set(CVMLong.ONE),
-			"data below a component other than a workspace takes no change");
+		assertThrows(ReadOnlyCursorException.class, () -> data.persist(new convex.core.store.MemoryStore()));
+		cursor.set(Maps.of("list", Vectors.of(CVMLong.ONE, CVMLong.create(4))));
+		assertEquals(CVMLong.create(4), data.value(), "the read-only path follows changes");
 
 		Workspace area = new Workspace(cursor);
 		assertTrue(Entry.of(area.resolve(path("list/1"))).write(CVMLong.create(3)));
@@ -226,12 +227,12 @@ public class WorkspaceTest {
 			"list", Vectors.of(Strings.create("first")), "ids", Index.of(id, CVMLong.create(2))));
 		ALatticeComponent<ACell> component = component(cursor);
 
-		assertEquals(CVMLong.ONE, component.resolve(path("a/b")).cursor().get());
-		assertEquals(CVMLong.ONE, component.resolve(path("a")).resolve(path("b")).cursor().get(),
+		assertEquals(CVMLong.ONE, component.resolve(path("a/b")).value());
+		assertEquals(CVMLong.ONE, component.resolve(path("a")).resolve(path("b")).value(),
 			"resolving in steps reaches the same value");
-		assertEquals(Strings.create("first"), component.resolve(path("list")).resolve(path("0")).cursor().get(),
+		assertEquals(Strings.create("first"), component.resolve(path("list")).resolve(path("0")).value(),
 			"a list takes a position");
-		assertEquals(CVMLong.create(2), component.resolve(path("ids")).resolve(path(id.toHexString())).cursor().get(),
+		assertEquals(CVMLong.create(2), component.resolve(path("ids")).resolve(path(id.toHexString())).value(),
 			"an Index takes its Blob key in hex");
 		assertTrue(component.resolve(path("a")).exists());
 		assertFalse(component.resolve(path("a/z")).exists());

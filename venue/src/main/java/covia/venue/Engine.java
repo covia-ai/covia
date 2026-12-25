@@ -112,6 +112,7 @@ import covia.lattice.CapabilityChecker;
 import covia.lattice.CapabilityGate;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
+import covia.lattice.CoviaValue;
 import covia.lattice.Namespace;
 import covia.venue.api.CoviaAPI;
 import covia.venue.auth.VenueAuthenticator;
@@ -316,7 +317,7 @@ public class Engine {
 		this.webAssetPrefix = (webDID == null) ? null : webDID.append(ASSETS_SEGMENT);
 		this.webManagedUserPrefix = (webDID == null) ? null : webDID.append(MANAGED_USER_SEGMENT);
 		validateDeclaredIdentity();
-		this.lattice = application.cursor();
+		this.lattice = application.host().cursor();
 		this.jobManager = new JobManager(this);
 		this.gridScheduler = new Scheduler(this);
 		this.venueProofs = new covia.venue.auth.VenueProofs(this);
@@ -886,9 +887,9 @@ public class Engine {
 	 */
 	private void requireKeyMatchesStore() {
 		var venues = application.venues();
-		var vs = venues.cursor().getOrDefault(null);
+		var vs = venues.records();
 		if (vs == null || vs.isEmpty()) return;                                  // fresh store
-		if (venues.get(getAccountKey()) != null) return;                         // normal restart
+		if (vs.get(getAccountKey()) != null) return;                         // normal restart
 
 		StringBuilder sb = new StringBuilder();
 		for (long i = 0; i < vs.count(); i++) {
@@ -2714,7 +2715,7 @@ public class Engine {
 			// not absence and propagates rather than being masked as "not found" (#175).
 			return null;
 		}
-		return (target == null) ? null : target.cursor().getOrDefault(null);
+		return (target == null) ? null : CoviaValue.read(target);
 	}
 
 	/**
@@ -4117,6 +4118,18 @@ public class Engine {
 			+ "public test venues may enable users.autoCreate.");
 	}
 
+	/**
+	 * Resolves the account a request's change lands in, once its authority over
+	 * that account's resource is checked: its own user's, or another's that a
+	 * grant reaches. A DID with no account yet is admitted only as its own first
+	 * request would be ({@link #admitUser}), so a grant its key signs is no way
+	 * round the venue's registration, and a deleted account stays deleted.
+	 */
+	public User admitOwner(AString owner) {
+		venueState.users().requireNotDeleted(owner);
+		return admitUser(owner);
+	}
+
 	public static final String PROTECTED_USER = "The venue and public principals cannot be deleted";
 	public static final String USER_DELETION_PENDING = "User access revoked; cleanup is pending unavailable adapters";
 
@@ -4409,16 +4422,16 @@ public class Engine {
 	/**
 	 * Connects an owner's DLFS drives to the hosted lattice, enabling incremental blob
 	 * persistence when this engine has a store-backed application host.
+	 * Trusted storage access. The key selects the owner and signs changes.
+	 * Callers must enforce any request's authority before accessing the data.
 	 *
-	 * <p>Hosts without a store retain heap-backed behaviour.</p>
+	 * <p>Handles opened separately on this application for the same owner and
+	 * drive retain one working identity for atomic NIO moves. A draft, snapshot
+	 * or fork has a separate identity. Hosts without a store retain heap-backed
+	 * behaviour.</p>
 	 */
 	public convex.dlfs.DLFSDrives getDLFSDrives(AKeyPair ownerKey) {
-		// Authored over the shared region's cursor with this owner's key; the
-		// region the host delivers to holds no signer.
-		var region = convex.dlfs.DLFSRegion.connect(application.dlfs().cursor(),
-			application.hostStore(), ownerKey::signData,
-			application.venueContext()::currentTimestamp);
-		return region.drives(ownerKey.getAccountKey());
+		return application.drives(ownerKey);
 	}
 
 	/** Refusal of a user's transaction whose request context names no user. */
@@ -4432,6 +4445,10 @@ public class Engine {
 	 * transaction: everything the callback changes through its
 	 * {@link UserTransaction} commits together, or none of it does. The
 	 * transaction acts for the context's user, on their own workspace and drives.
+	 *
+	 * <p>This is a trusted embedding API. The context selects the user. The
+	 * callback has direct access to that user's data, with no per-path grant
+	 * checks. Authorise caller-directed work before entering the transaction.</p>
 	 *
 	 * <p>Before the transaction starts, a user with no DLFS key is given one,
 	 * since creating it writes the venue. The callback then runs once on the
@@ -4639,6 +4656,10 @@ public class Engine {
 	 *   <li><b>Presented UCAN proofs</b> — the pure fail-closed delegation
 	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}).</li>
 	 * </ol>
+	 *
+	 * <p>Each reaches only where what narrows the request, an access token or a
+	 * callable, covers it too ({@link #narrowingsCover}). The venue's asset
+	 * catalogue is open to every request.</p>
 	 */
 	public boolean crossUserAllows(RequestContext ctx, AString resource, AString ability) {
 		return crossUserAllows(ctx, resource, ability, null);
@@ -4656,6 +4677,7 @@ public class Engine {
 		// own /a/; internal operation resolution retains a documented compatibility
 		// fallback for installed venue operations.
 		if (isVenueCatalogRead(resource, ability)) return true;
+		if (!narrowingsCover(ctx, resource, ability, destination)) return false;
 		if (auth.isPublicAccessEnabled()) {
 			if (resource.equals(publicPrincipal) || resource.startsWith(publicPathPrefix)) {
 				AString publicDID = publicPrincipal;

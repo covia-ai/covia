@@ -24,8 +24,9 @@ installation to a working operation, with dependable SDKs and useful diagnostics
 
 - [x] **Published clients and runtime downloads.** Java, TypeScript and Python
   clients are available, alongside venue JARs, optional modules and Docker images.
-- [x] **Build from released dependencies.** A source build resolves the pinned
-  Convex release from Maven Central; no separate Convex checkout is needed.
+- [x] **Build from released dependencies.** A source build of a release resolves
+  Convex from Maven Central. Between releases `develop` may pin an unreleased
+  Convex commit, which one script builds; no separate Convex checkout is needed.
 - [x] **Release notes and checksums.** Releases include a changelog and checksums
   for operator JAR downloads.
 - [ ] **One clear SDK story.** Identify supported clients, retire obsolete
