@@ -11,7 +11,11 @@ host setup and store backups.
   CI and release builds reject affected versions with `-Dcovia.jdk.check=ERROR`.
 - Maven 3.7+ and Git. Publishing to Maven Central needs Maven 3.9 or 3.10: the
   Central plugin does not yet work with Maven 4.
-- Dependencies come from Maven Central; versions are pinned in the root POM.
+- The root POM pins dependencies. This branch needs unpublished Convex
+  `0.8.21-SNAPSHOT` (tested at `b1d9ff97a`). Covia uses owner-scoped DLFS
+  signing, shared drive identity and atomic file conditions from that revision.
+  Before integration, pin a published version that includes these APIs and
+  verify again against the release.
 
 The optional CPython bridge needs Java 22+ for its FFM implementation. Java 21
 builds retain the facade, report Python unavailable and skip native tests.
@@ -19,6 +23,18 @@ Release builds include the Python adapter's FFM backend; the standard venue
 depends on neither Python module. Likewise the Tailscale adapter's Windows
 pipe client is built only on Java 25+; a venue built on older Java loads
 without it.
+
+### Building with local Convex
+
+For this snapshot, use a separate Maven repository. From the Covia root
+with a sibling Convex checkout at the revision above, run the following
+commands. The first installs only in the chosen local repository.
+
+```sh
+repo="$PWD/dev/dlfs-maven"
+mvn "-Dmaven.repo.local=$repo" -f ../convex/pom.xml -pl convex-dlfs,convex-restapi,convex-java,convex-p2p,convex-db -am install -DskipTests
+mvn "-Dmaven.repo.local=$repo" -pl venue -am verify
+```
 
 ## Building the Project
 

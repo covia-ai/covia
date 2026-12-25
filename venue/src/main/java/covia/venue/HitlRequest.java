@@ -97,7 +97,7 @@ public final class HitlRequest extends ALatticeComponent<AMap<AString, ACell>>
 	/** The fields below the request read as stored. */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/**

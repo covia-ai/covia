@@ -10,6 +10,7 @@ import convex.core.data.Maps;
 import convex.core.data.Path;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import convex.lattice.cursor.DefaultCursor;
 import covia.api.Fields;
 import covia.lattice.AccessPolicy;
 import covia.lattice.CoviaValue;
@@ -68,7 +69,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** Framework-internal read of a path in this user's record. */
 	ACell readInternalPath(Path path) {
-		return resolve(path).cursor().getOrDefault(null);
+		return CoviaValue.read(resolve(path));
 	}
 
 	/**
@@ -97,7 +98,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** This user's workspace ({@code w}). */
 	public Workspace workspace() {
-		return new Workspace(this.<ACell>wrapped(Namespace.W).withDefault(Maps.empty()));
+		return new Workspace(DefaultCursor.create(this.<ACell>wrapped(Namespace.W), Maps.empty()));
 	}
 
 	/**
@@ -113,7 +114,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 		Agents agents = agents();
 		for (AString agentId : agents.all().keySet()) {
 			Agent agent = agents.agent(agentId);
-			if (agent != null) size += storedSize(agent.workspace().cursor().getOrDefault(null));
+			if (agent != null) size += storedSize(CoviaValue.read(agent.workspace()));
 		}
 		return size;
 	}
@@ -124,7 +125,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** This user's operation definitions ({@code o}), held as a workspace. */
 	public Workspace operations() {
-		return new Workspace(this.<ACell>wrapped(Namespace.O).withDefault(Maps.empty()));
+		return new Workspace(DefaultCursor.create(this.<ACell>wrapped(Namespace.O), Maps.empty()));
 	}
 
 	/** One namespace of this user's record; a change creates it, and the record, when absent. */
@@ -134,7 +135,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** A namespace that holds a collection: absent, it reads as {@code empty}, so a transaction on it starts from that. */
 	private <T extends ACell> AForkableCursor<T> collection(AString namespace, T empty) {
-		return this.<T>namespace(namespace).withDefault(empty);
+		return DefaultCursor.create(this.<T>namespace(namespace), empty);
 	}
 
 	/** The data of a namespace held in an {@code {updated, data}} record, which a change stamps. */
@@ -226,7 +227,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** This user's HITL inbox ({@code h/}). */
 	public Inbox inbox() {
-		return new Inbox(this.<Index<Blob, AMap<AString, ACell>>>wrapped(Namespace.H).withDefault(Index.none()));
+		return new Inbox(DefaultCursor.create(this.<Index<Blob, AMap<AString, ACell>>>wrapped(Namespace.H), Index.none()));
 	}
 
 	/** This user's jobs ({@code j/}), bound to this user or transaction draft. */
@@ -268,7 +269,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 		if (Namespace.H.equals(segment)) return inbox().resolve(segments, start + 1, end);
 		if (Namespace.S.equals(segment)) return secrets().resolve(segments, start + 1, end);
 		if (Namespace.A.equals(segment)) return assets().resolve(segments, start + 1, end);
-		if (Namespace.G.equals(segment)) return CoviaValue.within(this, segments, start, end);
+		if (Namespace.G.equals(segment)) return CoviaValue.within(this, cursor(), segments, start, end);
 		throw new NoSuchPathException(segments, start, end);
 	}
 

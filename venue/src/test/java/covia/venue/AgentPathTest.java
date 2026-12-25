@@ -24,6 +24,7 @@ import convex.lattice.NoSuchPathException;
 import covia.exception.AuthException;
 import covia.exception.InvalidInputException;
 import covia.lattice.CoviaPath;
+import covia.lattice.CoviaValue;
 import covia.lattice.Entry;
 import covia.lattice.Namespace;
 
@@ -54,7 +55,7 @@ public class AgentPathTest {
 	}
 
 	private static ACell read(ALatticeComponent<?> component) {
-		return component.cursor().getOrDefault(null);
+		return CoviaValue.read(component);
 	}
 
 	/** Writes at the entry a path resolves to. */

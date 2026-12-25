@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import convex.lattice.fs.DLFS;
 import covia.api.Fields;
 import covia.exception.UnsupportedException;
 
@@ -32,6 +34,58 @@ class FileOperationsTest {
 
 	@TempDir
 	Path tempDir;
+
+	@Test
+	void dlfsUploadChecksCreateAndReplaceAtCommit() throws Exception {
+		try (var fs = DLFS.create()) {
+			var file = fs.getPath("/upload");
+			assertThrows(IllegalArgumentException.class, () ->
+				FileOperations.writeFile(file, false, false, out -> 0));
+			assertFalse(Files.exists(file));
+			assertThrows(FileAlreadyExistsException.class, () ->
+				FileOperations.writeFile(file, true, false, out -> {
+					out.write(1);
+					Files.writeString(file, "concurrent");
+					return 1;
+				}));
+			assertEquals("concurrent", Files.readString(file));
+
+			assertThrows(NoSuchFileException.class, () ->
+				FileOperations.writeFile(file, false, true, out -> {
+					out.write(2);
+					Files.delete(file);
+					return 1;
+				}));
+			assertFalse(Files.exists(file));
+
+			Files.createDirectory(file);
+			assertThrows(FileAlreadyExistsException.class, () ->
+				FileOperations.writeFile(file, true, true, out -> 0));
+			assertTrue(Files.isDirectory(file));
+		}
+	}
+
+	@Test
+	void dlfsTraversalKeepsTheVersionItStartedWith() throws Exception {
+		try (var fs = DLFS.create()) {
+			var dir = Files.createDirectory(fs.getPath("/docs"));
+			var note = Files.writeString(dir.resolve("note"), "first");
+			var listing = result(FileOperations.list(dir, child -> {
+				Files.writeString(note, "replacement");
+				return Files.readAttributes(child, BasicFileAttributes.class);
+			}));
+			AVector<ACell> entries = RT.ensureVector(listing.get(ENTRIES));
+			assertEquals(5, RT.ensureLong(RT.getIn(entries.get(0), "size")).longValue());
+
+			var nested = Files.createDirectory(dir.resolve("nested"));
+			var tree = result(FileOperations.tree(dir, Maps.empty(), child -> {
+				if (child.getFileName().toString().equals("nested")) Files.createFile(nested.resolve("later"));
+				return Files.readAttributes(child, BasicFileAttributes.class);
+			}));
+			assertFalse(tree.get(TREE).toString().contains("later"));
+			assertTrue(result(FileOperations.tree(dir, Maps.empty())).get(TREE).toString().contains("later"));
+		}
+	}
 
 	@Test
 	void listSkipsEntriesThatDisappearDuringTraversal() throws Exception {

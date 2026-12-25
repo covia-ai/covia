@@ -14,6 +14,7 @@ import convex.core.data.Index;
 import convex.lattice.ALattice;
 import convex.lattice.MapComponent;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.ATransformCursor;
 import convex.lattice.cursor.PathCursor;
 import convex.lattice.generic.LWWLattice;
 import covia.api.Fields;
@@ -145,12 +146,14 @@ public final class Covia {
 
 	/**
 	 * The entry {@code key} of the string-keyed hash map at {@code map}, as
-	 * {@link MapComponent#path} gives it: a changed write creates the entry, and
+	 * {@link MapComponent} gives it: a changed write creates the entry, and
 	 * the map when it is absent, while a read finds an absent entry absent.
 	 */
 	@SuppressWarnings("unchecked")
 	public static <T extends ACell> AForkableCursor<T> entry(AForkableCursor<? extends ACell> map, AString key) {
-		return new MapComponent<AString, ACell>((AForkableCursor<AHashMap<AString, ACell>>) (AForkableCursor<?>) map).path(key);
+		return new MapComponent<AString, ACell>((AForkableCursor<AHashMap<AString, ACell>>) (AForkableCursor<?>) map) {
+			AForkableCursor<T> selected() { return entry(key); }
+		}.selected();
 	}
 
 	/**
@@ -176,13 +179,16 @@ public final class Covia {
 		return new Field<>(record, key, meant, missing);
 	}
 
-	private static final class Field<T extends ACell> extends PathCursor<T> {
+	private static final class Field<T extends ACell> extends ATransformCursor<T, ACell> {
+		private final AString key;
 		private final Predicate<ACell> meant;
 		private final Supplier<? extends RuntimeException> missing;
 
+		@SuppressWarnings("unchecked")
 		Field(AForkableCursor<? extends ACell> record, AString key, Predicate<ACell> meant,
 				Supplier<? extends RuntimeException> missing) {
-			super(record, key);
+			super((AForkableCursor<ACell>) record);
+			this.key = key;
 			this.meant = meant;
 			this.missing = missing;
 		}
@@ -194,24 +200,27 @@ public final class Covia {
 
 		@Override
 		protected Object viewValue(ACell record) {
-			return super.viewValue(held(record));
+			return held(record) instanceof AMap<?, ?> map && map.containsKey(key) ? map.get(key) : MISSING;
 		}
 
 		@Override
+		@SuppressWarnings("unchecked")
 		protected T view(ACell record) {
-			return super.view(held(record));
+			return held(record) instanceof AMap<?, ?> map ? (T) map.get(key) : null;
 		}
 
 		/** Only a record that cannot hold the field refuses here; a missing one refuses a change in {@link #write}. */
 		@Override
-		protected void requireWritable(ACell record) {
-			if (held(record) != null) super.write(record, view(record));
+		protected T readForUpdate(ACell record) {
+			T value = view(record);
+			if (held(record) != null) PathCursor.assocExisting(record, value, key);
+			return value;
 		}
 
 		@Override
 		protected ACell write(ACell record, T value) {
 			if (held(record) == null) throw missing.get();
-			return super.write(record, value);
+			return PathCursor.assocExisting(record, value, key);
 		}
 	}
 

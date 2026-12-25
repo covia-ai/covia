@@ -10,9 +10,11 @@ import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import convex.lattice.ALatticeComponent;
 import convex.lattice.IndexComponent;
 import convex.lattice.TransactionalComponent;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.DefaultCursor;
 import covia.api.Fields;
 import covia.exception.InvalidInputException;
 import covia.lattice.Covia;
@@ -35,7 +37,7 @@ import covia.lattice.Workspace;
  * as the job's record, and the finishing update removes it with
  * {@link #remove}.</p>
  */
-public final class JobIndex extends IndexComponent<Blob, ACell>
+public final class JobIndex extends ALatticeComponent<Index<Blob, ACell>>
 		implements TransactionalComponent<Index<Blob, ACell>, JobIndex> {
 
 	/** The DID of the user whose {@code j/} holds the job's record. */
@@ -78,8 +80,26 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	public static final String NO_SCRATCH =
 		"A job's scratch (t/) lasts until the job finishes: job %s has finished, or is not a job of this account";
 
+	// Keep the public entry(id) record lookup distinct from IndexComponent's protected cursor lookup.
+	private static final class Entries extends IndexComponent<Blob, ACell> {
+		Entries(AForkableCursor<Index<Blob, ACell>> cursor) { super(cursor); }
+		AForkableCursor<ACell> slot(Blob id) { return entry(id); }
+	}
+
+	private final Entries jobs;
+
+	public Index<Blob, ACell> get() { return jobs.get(); }
+	public ACell get(Blob id) { return jobs.get(id); }
+	public boolean containsKey(Blob id) { return jobs.containsKey(id); }
+	public long size() { return jobs.size(); }
+	public boolean isEmpty() { return jobs.isEmpty(); }
+	public void clear() { jobs.clear(); }
+	public ACell put(Blob id, ACell value) { return jobs.put(id, value); }
+	public ACell remove(Blob id) { return jobs.remove(id); }
+
 	JobIndex(AForkableCursor<Index<Blob, ACell>> cursor) {
 		super(cursor);
+		jobs = new Entries(cursor);
 	}
 
 	@Override
@@ -89,7 +109,7 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 
 	/** Every entry, by job id; empty when no job is unfinished. */
 	public Index<Blob, ACell> all() {
-		Index<Blob, ACell> entries = get();
+		Index<Blob, ACell> entries = jobs.get();
 		return (entries == null) ? Index.none() : entries;
 	}
 
@@ -101,7 +121,7 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 *         only in memory, or unknown
 	 */
 	public AMap<AString, ACell> entry(Blob id) {
-		return RT.ensureMap(get(id));
+		return RT.ensureMap(jobs.get(id));
 	}
 
 	/**
@@ -111,7 +131,7 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 * @param change Pure edit of the entry; it may run again on a retried transaction
 	 */
 	void update(Blob id, UnaryOperator<AMap<AString, ACell>> change) {
-		path(id).updateAndGet(current -> {
+		jobs.slot(id).updateAndGet(current -> {
 			AMap<AString, ACell> entry = RT.ensureMap(current);
 			return (entry == null) ? current : change.apply(entry);
 		});
@@ -154,10 +174,10 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 * @return The job's scratch
 	 */
 	public Workspace scratch(AString owner, Blob id) {
-		return new Workspace(Covia.<ACell>field(path(id), SCRATCH,
+		var scratch = Covia.<ACell>field(jobs.slot(id), SCRATCH,
 			entry -> owner.equals(RT.getIn(entry, OWNER)),
-			() -> new InvalidInputException(String.format(NO_SCRATCH, id.toHexString())))
-			.withDefault(Maps.empty()));
+			() -> new InvalidInputException(String.format(NO_SCRATCH, id.toHexString())));
+		return new Workspace(DefaultCursor.create(scratch, Maps.empty()));
 	}
 
 	/** Removes the entries of every job whose record {@code did} holds. */

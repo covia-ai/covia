@@ -177,8 +177,8 @@ public class TasksTest {
 	public void testATaskAddressesItselfAndItsFields() {
 		queue();
 		AString[] toInput = {Strings.create(TASK.toHexString()), Fields.INPUT};
-		assertEquals(Strings.create("work"), tasks.resolve(toInput, 0, 2).cursor().get());
-		assertEquals(task.getRecord(), tasks.resolve(toInput, 0, 1).cursor().get());
+		assertEquals(Strings.create("work"), tasks.resolve(toInput, 0, 2).value());
+		assertEquals(task.getRecord(), tasks.resolve(toInput, 0, 1).value());
 		assertSame(tasks, tasks.resolve(toInput, 0, 0));
 	}
 

@@ -40,7 +40,7 @@ public final class Inbox extends IndexComponent<Blob, AMap<AString, ACell>>
 	/** A request id and the fields below it name data in a record, read-only. */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/** Every request record, keyed by request id; empty when there are none. */
@@ -69,6 +69,6 @@ public final class Inbox extends IndexComponent<Blob, AMap<AString, ACell>>
 
 	/** The request under {@code id}, which need not exist. */
 	public HitlRequest request(Blob id) {
-		return new HitlRequest(path(id), id);
+		return new HitlRequest(entry(id), id);
 	}
 }
