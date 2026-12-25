@@ -70,6 +70,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
 - `adapters.p2p.peers` naming one node twice is refused: P2P stays off on such a venue until the list is corrected.
 - A `remoteagent` call to an agent on the same venue follows its task by the task's updates, so it hears of them at once and no longer asks repeatedly (#847).
+- The job record of `venue:adapter-configure` shows `config` as hidden; the caller still gets it in the result.
 - DLFS listings, trees, file reads, stats and content streams each read a consistent version during concurrent edits, including through file roots.
 - File moves and copies between aliases of one DLFS drive respect each root's configured subpath.
 - Moves between independently opened handles on one live DLFS drive are atomic.
@@ -109,6 +110,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
 - Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).

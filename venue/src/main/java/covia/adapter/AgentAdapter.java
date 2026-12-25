@@ -2016,36 +2016,46 @@ public class AgentAdapter extends AAdapter {
 			taskData = taskData.assoc(Fields.RESPONSE_SCHEMA, responseSchema);
 			if (strict) taskData = taskData.assoc(Fields.STRICT, CVMBool.TRUE);
 		}
-		// The request completes by writing to its outputPath as its caller, in the
-		// state the request Job keeps (JobManager.callerContext), not the worker's task
-		// Where the task is queued, for cancelIn: kept before the task exists, so
-		// no cancel can find a queued task and not know where it is
+		// What the request leaves for its task is kept before the task is queued: a
+		// loop already running may take the task, and finish the job, at once.
+		// Where the task is queued, for cancelIn: no cancel can find a queued task
+		// and not know where it is
 		engine.jobs().updateAdapterData(job, kept -> kept
 			.assoc(Fields.OWNER, target.ownerDID())
 			.assoc(Fields.AGENT_ID, agentId));
-		Agent.SessionIntake intake = agent.addTaskInSession(sid,
-			ctx.getAuthorityDID(), session.mint(), taskId, taskData,
-			true, namer(ctx));
-		if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
-			job.fail(MINT_ON_EXISTING);
-			return;
-		}
-		if (unknownSession(job, session, intake)) return;
-		if (intake != Agent.SessionIntake.APPLIED) {
-			job.fail("Agent no longer exists: " + agentId);
-			return;
-		}
-		if (job.isFinished()) {
-			// Cancelled before the task was queued: nothing else will take it out
-			agent.removeTask(taskId);
-			return;
-		}
+		// The session, on the task Job so consumers can recover it for the task's
+		// whole lifecycle (the A2A layer maps A2A contextId = session). As for a
+		// chat, a request then refused names the session it asked for.
+		job.update(data -> AccessControl.recordAsk(data, ctx, agentId, target.address(), sid));
+		// The request completes by writing to its outputPath as its caller, in the
+		// state the request Job keeps (JobManager.callerContext), not the worker's task
 		if (outputPath != null) outputContexts.put(taskId, ctx);
 
-		// Record the session on the task Job so consumers can recover it for the
-		// task's whole lifecycle (the A2A layer maps A2A contextId = session).
-		// Job.completeWith preserves existing fields, so this survives completion.
-		job.update(data -> AccessControl.recordAsk(data, ctx, agentId, target.address(), sid));
+		boolean queued = false;
+		try {
+			Agent.SessionIntake intake = agent.addTaskInSession(sid,
+				ctx.getAuthorityDID(), session.mint(), taskId, taskData,
+				true, namer(ctx));
+			if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
+				job.fail(MINT_ON_EXISTING);
+				return;
+			}
+			if (unknownSession(job, session, intake)) return;
+			if (intake != Agent.SessionIntake.APPLIED) {
+				job.fail("Agent no longer exists: " + agentId);
+				return;
+			}
+			queued = true;
+		} finally {
+			if (!queued) outputContexts.remove(taskId);
+		}
+		if (job.isFinished()) {
+			// Answered already, or cancelled before the task was queued: then
+			// nothing else will take it out
+			agent.removeTask(taskId);
+			outputContexts.remove(taskId);
+			return;
+		}
 
 		// Each accepted request guarantees a processing attempt, so bypass the
 		// optional-work launch gate.

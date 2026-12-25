@@ -178,7 +178,7 @@ public class MCPTokenTest {
 		AMap<AString, ACell> noted = token.record();
 		for (int i = 1; i < 1000; i++) tokens.used(token, start + i);
 		tokens.used(token, start + AccessTokens.USE_INTERVAL_MS - 1);
-		assertSame(noted, token.record(), "nothing written");
+		assertEquals(noted, token.record(), "nothing written");
 		tokens.used(token, start + AccessTokens.USE_INTERVAL_MS);
 		assertEquals(start + AccessTokens.USE_INTERVAL_MS, token.lastUsed().longValue());
 

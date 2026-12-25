@@ -1019,7 +1019,7 @@ record is an entry no grant of theirs covers.
 | `asset:list` | `{ with: "", can: "asset/read" }` (unscoped in local caps) |
 | `asset:pin`, archive output stored as an asset, A2A import asset | `asset/store` on `a/`, plus source reads and any binding write |
 | Grid / REST generic operation invocation | `invoke` on the supplied operation reference (for example `v/ops/http/get`, `v/models/<provider>/<id>` or `o/<op>`), plus the action's resource checks |
-| Rule management | `rule/manage` on `<owner>/x/rule/<name>`, and the account's `rules` rule, which starts as the owner acting directly alone; listing uses `crud/read` on `x/rule` ([RULES.md](RULES.md)) |
+| Rule management | `rule/manage` on `<owner>/x/rule/<name>`, and the owner acting directly; listing uses `crud/read` on `x/rule` ([RULES.md](RULES.md)) |
 | `scheduler:list` / cancel / trigger | `crud/read` / `schedule/manage` on `<owner>/x/schedule/<id>`; scheduling gives no continuing control right, and the deferred invocation is checked when it fires ([GRID_SCHEDULER.md](GRID_SCHEDULER.md)) |
 | `preferences:preferences` | `crud/write` on `x/preferences/<path>` (the root when no path is supplied); read through its view with `crud/read` ([PREFERENCES.md](PREFERENCES.md)) |
 | Memory operations | Read/write the configured workspace path with CRUD, including the parent check when creating it |
