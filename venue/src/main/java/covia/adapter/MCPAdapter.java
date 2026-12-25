@@ -35,6 +35,7 @@ import covia.adapter.token.TokenAccessPoint;
 import covia.adapter.token.TokenAdapter;
 import covia.api.Abilities;
 import covia.lattice.CoviaPath;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
@@ -281,7 +282,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 		String ref = secret.toString();
 		if (!Engine.isSecretRef(ref)) throw new InvalidInputException(BEARER_SECRET_INVALID);
 		String value = engine.resolveSecret(ref, ctx, serverUrl.toString());
-		if (value == null) throw new NotFoundException(BEARER_SECRET_NOT_FOUND.formatted(ref), ref);
+		if (value == null) throw new NotFoundException(BEARER_SECRET_NOT_FOUND.formatted(Credentials.shown(ref)), ref);
 		return value;
 	}
 

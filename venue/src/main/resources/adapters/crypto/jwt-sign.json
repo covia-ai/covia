@@ -3,6 +3,7 @@
   "description": "Sign JWT claims with a secret-backed Ed25519 seed using Convex's EdDSA format. Optional name stores the token as a secret without returning it. This signs caller-supplied claims; it does not grant venue authority or issue UCAN capabilities.",
   "operation": {
     "adapter": "crypto:jwt-sign",
+    "secretRefs": ["seed"],
     "readOnly": false,
     "activityLabel": "Sign JWT",
     "input": {

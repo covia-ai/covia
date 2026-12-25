@@ -3,6 +3,7 @@
   "description": "Inspect a compact JWT without verifying its signature, algorithm, claims or authority. Always returns verified:false. Never use this result as evidence of identity or access. Use jwt-verify for trusted-key checks.",
   "operation": {
     "adapter": "crypto:jwt-decode",
+    "secretRefs": ["tokenSecret"],
     "readOnly": true,
     "activityLabel": "Decode unverified JWT",
     "input": {

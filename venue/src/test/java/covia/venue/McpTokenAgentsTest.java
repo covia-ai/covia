@@ -190,7 +190,7 @@ public class McpTokenAgentsTest {
 		// The bearer is given one way only, and a secret it names must exist
 		assertEquals(MCPAdapter.BEARER_BOTH, failure(listWith(holder, kept.assoc(Fields.TOKEN, Strings.create(token)))));
 		complete(listWith(holder, Maps.of(Fields.TOKEN, token)));
-		assertEquals(MCPAdapter.BEARER_SECRET_NOT_FOUND.formatted("s/NO_SUCH"),
+		assertEquals(MCPAdapter.BEARER_SECRET_NOT_FOUND.formatted("'s/NO_SUCH'"),
 			failure(listWith(holder, Maps.of(Fields.BEARER_SECRET, "s/NO_SUCH"))));
 		assertEquals(MCPAdapter.BEARER_SECRET_INVALID, failure(listWith(holder, Maps.of(Fields.BEARER_SECRET, "ALICE_TOOLS"))));
 	}

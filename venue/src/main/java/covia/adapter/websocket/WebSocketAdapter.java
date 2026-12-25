@@ -46,6 +46,7 @@ import covia.grid.Principals;
 import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.Agent;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.Ids;
 import covia.venue.RequestContext;
@@ -98,8 +99,6 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 
 	private static final Pattern SOCKET_NAME = Pattern.compile("[a-z0-9-]{1,64}");
 	private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]+");
-	/** Headers that carry credentials, which a socket keeps only as references. */
-	private static final Set<String> CREDENTIAL_HEADERS = Set.of("authorization", "cookie", "proxy-authorization");
 
 	public static final String AUTHENTICATION_REQUIRED = "WebSockets belong to an authenticated user";
 	public static final String NAME_INVALID = "name is required and must match [a-z0-9-]{1,64}, other than 'g'";
@@ -500,7 +499,8 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		for (var entry : secretHeaders.entrySet()) addHeader(names, entry.getKey());
 		for (var entry : headers.entrySet()) {
 			addHeader(names, entry.getKey());
-			if (CREDENTIAL_HEADERS.contains(lower(entry.getKey()))) throw new InvalidInputException(CREDENTIAL_HEADER.formatted(entry.getKey()));
+			// A socket keeps credentials only as references
+			if (Credentials.HEADERS.contains(lower(entry.getKey()))) throw new InvalidInputException(CREDENTIAL_HEADER.formatted(entry.getKey()));
 		}
 		if (!headers.isEmpty()) kept = kept.assoc(Fields.HEADERS, headers);
 		if (!secretHeaders.isEmpty()) kept = kept.assoc(Fields.SECRET_HEADERS, secretHeaders);

@@ -49,6 +49,7 @@ import covia.grid.Job;
 import covia.grid.Status;
 import covia.grid.client.HttpClients;
 import covia.lattice.Namespace;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.RemoteJobs;
@@ -539,7 +540,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	private String resolveSecretRef(String ref, RequestContext ctx, String destination) {
 		String value = ref != null ? engine.resolveSecret(ref, ctx, destination) : null;
 		if (value == null) throw new NotFoundException(
-			"Cannot resolve A2A auth secret '" + ref + "' from the caller's SecretStore", String.valueOf(ref));
+			"Cannot resolve A2A auth secret " + Credentials.shown(ref) + " from the caller's SecretStore", String.valueOf(ref));
 		return value;
 	}
 
@@ -1229,8 +1230,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		if (ref.isBlank()) throw new InvalidInputException("'bearerSecret' must not be empty");
 		String token = engine.resolveSecret(ref, ctx, destination);
 		if (token == null) {
-			throw new NotFoundException("Cannot resolve bearerSecret '" + ref
-				+ "'; store it with secret:set or pass an existing s/<name> reference", ref);
+			throw new NotFoundException("Cannot resolve bearerSecret " + Credentials.shown(ref)
+				+ "; store it with secret:set or pass an existing s/<name> reference", ref);
 		}
 		return token;
 	}

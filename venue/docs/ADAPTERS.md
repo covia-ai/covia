@@ -1431,24 +1431,43 @@ it.
 `operation.secretFields` names the inputs and outputs that are secret values, for
 job-record redaction. A field named for the secret itself, such as `seed` or
 `token`, is declared even when only a reference to a stored secret is accepted
-there, unless its adapter keeps references so that a record names the secret
-used, as `crypto` does.
+there, here or in `secretRefs`.
+
+`operation.secretRefs` names the inputs and outputs that take a reference to a
+secret. The record keeps a reference there, so that it says which secret was
+used, and hides anything else, which may be the secret itself given by mistake.
+References are `s/NAME`, alone or after an account's DID, `oauth/<provider>`,
+and a held phrase as a `did:key` or a path.
+
+- An entry is a field's name, or a path of names to a value inside a map, in
+  which `"*"` stands for every name: `["auth", "secret"]`,
+  `["secretHeaders", "*"]`.
+- Where the value named is itself a map, such as an HTTP request's or
+  response's `headers`, the rule applies to each entry whose name suggests a
+  credential, whatever its case: `Authorization`, `Proxy-Authorization`,
+  `Cookie`, `Set-Cookie`, and any name with `key`, `token`, `secret`, `auth`,
+  `session`, `signature` or the like in it. The other entries are kept.
+- Anything given where a map belongs, such as text or a list, is hidden whole. So
+  is the whole input of an operation that declares either list, when it isn't an
+  object.
 
 An operation that runs another its caller names, with input its caller gives,
 cannot declare the other's secret fields, so its adapter overrides `passesOn` to
 say which field holds that input, which operation it is for, and whether its
 output is the other's; the venue then hides in the job record what the other
-declares ([JOBS.md](JOBS.md#persistence-redaction-validation)).
+declares in either list ([JOBS.md](JOBS.md#persistence-redaction-validation)).
 The answer comes from the input alone, may be asked of a call that is then
 refused. It is `PassedInput.elsewhere(field)` when another venue runs the
 operation, and `PassedInput.unknown(field)` when this one would but the adapter
 can't tell yet which it is. An adapter whose operation returns the output of a
 job it waited for names that job with `returnsOutputOf`.
 
-Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders`
-retain their references; resolving credentials must not replace those inputs
-with plaintext. The recorded operation and inputs identify the credential used
-without a separate provenance field.
+Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders` are
+declared in `secretRefs`: they retain their references, and a literal given
+there is hidden. Resolving credentials must not replace those inputs with
+plaintext. The recorded operation and inputs identify the credential used
+without a separate provenance field. An error quotes what such an input held
+only when it is a reference.
 
 See [OPERATIONS.md](OPERATIONS.md) for defaults, discovery, reference
 resolution, and full metadata rules.
