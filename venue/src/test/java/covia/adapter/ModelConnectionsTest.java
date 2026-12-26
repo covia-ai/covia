@@ -6,22 +6,30 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.management.HotSpotDiagnosticMXBean;
 
 import convex.core.data.ACell;
 import convex.core.data.Maps;
@@ -35,8 +43,10 @@ import covia.venue.TestEngine;
 /**
  * A model call leaves nothing running once it is over, however it ended
  * (MODELS.md §5.3). A JDK client is known by its thread, which lives as long as
- * the client does. Isolated, since a client that another test makes meanwhile
- * would count as this one's.
+ * the client does and has a name no other client's has. That thread is virtual
+ * by default on Java 27, so it is looked for in a thread dump, which lists every
+ * thread. Isolated, since a client that another test makes meanwhile would count
+ * as this one's.
  */
 @Isolated
 public class ModelConnectionsTest {
@@ -75,23 +85,35 @@ public class ModelConnectionsTest {
 	private static final String NO_STREAMING = """
 		{"error":{"message":"streaming is not available","param":"stream"}}""";
 
-	private static Set<Thread> clientThreads() {
-		Set<Thread> threads = new HashSet<>(Thread.getAllStackTraces().keySet());
-		threads.removeIf(thread -> !thread.getName().matches("HttpClient-\\d+-SelectorManager"));
-		return threads;
+	private static final Pattern CLIENT_THREAD = Pattern.compile("HttpClient-\\d+-SelectorManager");
+	private static final HotSpotDiagnosticMXBean DIAGNOSTICS = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+	private static final AtomicInteger DUMPS = new AtomicInteger();
+
+	@TempDir
+	static Path dumps;
+
+	/** The names of the threads of the JDK clients that are alive, platform and virtual. */
+	private static Set<String> clientThreads() throws IOException {
+		// The JVM writes a dump only to a file that is not there yet
+		Path dump = dumps.resolve("threads-" + DUMPS.incrementAndGet() + ".txt").toAbsolutePath();
+		DIAGNOSTICS.dumpThreads(dump.toString(), HotSpotDiagnosticMXBean.ThreadDumpFormat.TEXT_PLAIN);
+		Set<String> names = CLIENT_THREAD.matcher(Files.readString(dump)).results()
+			.map(MatchResult::group).collect(Collectors.toSet());
+		Files.delete(dump);
+		return names;
 	}
 
 	/** A provider that notes which clients are alive as it is asked. */
 	private static final class Provider implements AutoCloseable {
-		final Set<Thread> clients = ConcurrentHashMap.newKeySet();
+		final Set<String> clients = ConcurrentHashMap.newKeySet();
 		final CountDownLatch asked = new CountDownLatch(1);
-		private final Set<Thread> before = clientThreads();
+		private final Set<String> before = clientThreads();
 		private final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 
 		Provider(HttpHandler answer) throws IOException {
 			server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 			server.createContext("/", exchange -> {
-				Set<Thread> now = clientThreads();
+				Set<String> now = clientThreads();
 				now.removeAll(before);
 				clients.addAll(now);
 				asked.countDown();
@@ -107,12 +129,16 @@ public class ModelConnectionsTest {
 				"apiKey", "test-key", Fields.URL, "http://127.0.0.1:" + server.getAddress().getPort() + "/v1"), ENGINE.venueContext());
 		}
 
-		void assertNothingLeft() throws InterruptedException {
+		void assertNothingLeft() throws Exception {
 			assertFalse(clients.isEmpty(), "the provider was asked, so a client was running");
-			for (Thread client : clients) {
-				client.join(WAIT_MS);
-				assertFalse(client.isAlive(), client.getName());
+			Set<String> left = clientThreads();
+			left.retainAll(clients);
+			// Checked ever more rarely: garbage collection also ends a client nobody closed, and dumps make garbage
+			for (long pause = 10; !left.isEmpty() && pause < WAIT_MS; pause *= 2) {
+				Thread.sleep(pause);
+				left.retainAll(clientThreads());
 			}
+			assertEquals(Set.of(), left, "clients still running");
 		}
 
 		@Override public void close() {
