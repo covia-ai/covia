@@ -229,17 +229,30 @@ public class P2PAdapterTest {
 				"joining publishes the venue's signed identity");
 			BlockingQueue<P2PAdapter.PeerEvent> events = new LinkedBlockingQueue<>();
 			adapter.subscribe(events::add);
+			// A saved key has no signed entry and creates no route. Observe a
+			// different signed node below as a barrier for the subscription.
+			AKeyPair privateKey = AKeyPair.generate();
+			AString savedDid = UCAN.toDIDKey(privateKey.getAccountKey());
+			var directory = adapter.savedPeers(venue);
+			directory.save(savedDid.toString(), "Private label");
+			host.sync();
+			assertEquals(joined, peers(engine));
+			assertNull(RT.getIn(host.store().getRootData(), P2PLattice.KEY_P2P, P2PLattice.KEY_NODES, privateKey.getAccountKey()));
+			assertNull(dials(engine, savedDid));
 			AKeyPair other = AKeyPair.generate();
 			AString otherDid = UCAN.toDIDKey(other.getAccountKey());
 			adapter.node().getApplication().mergeAt(P2PLattice.createSignedEntry(other,
 				P2PLattice.createNodeInfo(Vectors.empty(), Strings.create("test"), Strings.create("1"),
 					Vectors.empty(), false, convex.core.util.Utils.getCurrentTimestamp())), P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);
 			adapter.node().getNodeServer().getHost().sync();
-			assertEquals(P2PAdapter.APPEARED, await(events, e -> otherDid.equals(e.did()), "the merged record").type());
+			var appeared = await(events, e -> true, "the merged record");
+			assertEquals(otherDid, appeared.did());
+			assertEquals(P2PAdapter.APPEARED, appeared.type());
 
 			engine.configureAdapter("p2p", Maps.empty());
 			assertThrows(IllegalStateException.class, host::sync, "leaving closes the private host");
 			assertNull(host.store().getRootData(), "leaving clears the private memory store");
+			assertEquals("Private label", adapter.savedPeers(venue).list().get(savedDid.toString()));
 			assertEquals(CVMBool.FALSE, RT.getIn(peers(engine), P2PAdapter.K_JOINED));
 			await(events, e -> P2PAdapter.REMOVED.equals(e.type()) && otherDid.equals(e.did()), "leaving lists it removed");
 		} finally {

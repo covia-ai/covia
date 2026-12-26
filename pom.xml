@@ -47,7 +47,7 @@
 		<convex.version>0.8.21-SNAPSHOT</convex.version>
 		<!-- The Convex commit that provides a SNAPSHOT convex.version, built by
 		     .github/scripts/install-convex.sh. Unused with a released version. -->
-		<convex.commit>eeb62e9e0338b9e47cc757345f58585c41dae12e</convex.commit>
+		<convex.commit>f794769a2bb74a9e28502620ca5dd873d078b11c</convex.commit>
 		<maven.compiler.target>21</maven.compiler.target>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		
