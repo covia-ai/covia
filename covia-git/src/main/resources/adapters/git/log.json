@@ -1,0 +1,105 @@
+{
+  "name": "Git Log",
+  "description": "List commits, newest first, from a version back through its history.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:log",
+    "readOnly": true,
+    "toolName": "git_log",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name; <user>/git/<name> for another user's that you have a grant on; or file://<root>/<folder> for an ordinary repository in one of the venue's read-only file roots"
+        },
+        "at": {
+          "type": "string",
+          "description": "The version: a branch, tags/<tag> or a full commit id. The default branch when absent, which like a commit id takes read access to the whole repository"
+        },
+        "path": {
+          "type": "string",
+          "description": "Only commits that changed this file or folder"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Commits to return, 1 to 500 (50 when absent)"
+        },
+        "after": {
+          "type": "string",
+          "description": "Continue after this commit: the 'next' of an earlier answer, with the same other fields"
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "commit": {
+                "type": "string",
+                "description": "Full commit id"
+              },
+              "parents": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The commits it follows: none for a first commit, two for a merge"
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Name"
+                  },
+                  "email": {
+                    "type": "string",
+                    "description": "Email address, when there is one"
+                  },
+                  "time": {
+                    "type": "integer",
+                    "description": "Milliseconds since 1970"
+                  }
+                }
+              },
+              "committer": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Name"
+                  },
+                  "email": {
+                    "type": "string",
+                    "description": "Email address, when there is one"
+                  },
+                  "time": {
+                    "type": "integer",
+                    "description": "Milliseconds since 1970"
+                  }
+                },
+                "description": "Present when it is not the author"
+              },
+              "message": {
+                "type": "string",
+                "description": "Commit message"
+              }
+            }
+          }
+        },
+        "next": {
+          "type": "string",
+          "description": "Pass as 'after' for older commits. Absent at the end"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "Delete Git Repository",
+  "description": "Delete a Git repository kept in the venue, with all its branches and history. This cannot be undone.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:deleteRepository",
+    "toolName": "git_delete_repository",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

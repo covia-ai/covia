@@ -546,6 +546,29 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		return p.isEmpty() ? prefix : prefix + "/" + p;
 	}
 
+	/** Refusal of a reference that names no folder on the venue's own disk. */
+	public static final String NOT_A_HOST_FOLDER = "No such folder in a file root on the venue's disk: ";
+
+	/** A folder inside a configured root on the venue's own disk, and whether that root is read-only. */
+	public record HostFolder(Path path, boolean readOnly) {}
+
+	/**
+	 * The folder a {@code file://<root>/<path>} reference names, for an adapter
+	 * that reads what is in it itself, once the caller is authorised to read it
+	 * as by {@code file:read}. Keep the path inside trusted code: it carries no
+	 * checks of its own.
+	 *
+	 * @throws NotFoundException if there is no such folder, or its root is a DLFS drive
+	 */
+	public HostFolder hostFolder(RequestContext ctx, AString ref) throws IOException {
+		FileEndpoint endpoint = parseEndpoint(ref.toString(), null, null, "root", "ref");
+		FileTarget target = resolveTarget(ctx, endpoint.rootName(), endpoint.path(), Capability.CRUD_READ, false);
+		if (target.path() instanceof DLPath || !Files.isDirectory(target.path())) {
+			throw new NotFoundException(NOT_A_HOST_FOLDER + ref, ref.toString());
+		}
+		return new HostFolder(target.path(), target.readOnly());
+	}
+
 	private Root requireRoot(String name) {
 		Root r = roots.get(name);
 		if (r == null) {

@@ -14,6 +14,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `covia-git` module: Git repositories kept in the venue, with branches, commits, merges and grants, and read access to ordinary repositories in read-only file roots (`venue/docs/adapters/GIT.md`).
 - `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
 - A model definition's `responsesApi` option also calls xAI, DeepSeek, Mistral, OpenRouter and Ollama models through their Responses API; their defaults are unchanged (`venue/docs/MODELS.md` §5.5).

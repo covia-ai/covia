@@ -69,7 +69,7 @@ import covia.venue.RequestContext;
  * adapter's create and replace permissions through to the provider's check
  * at commit, even if the file changes during streaming.</p>
  */
-final class FileOperations {
+public final class FileOperations {
 
 	private static final AString FIELD_CONTENT = Strings.intern("content");
 	private static final AString FIELD_VALUE = Strings.intern("value");
@@ -332,7 +332,21 @@ final class FileOperations {
 			if (!Files.isRegularFile(file)) throw new InvalidInputException(NOT_FILE + file);
 			bytes = Files.readAllBytes(file);
 		}
-		String mime = MimeUtils.guess(displayName(file), bytes);
+		return content(displayName(file), bytes, mode, locators, engine, input);
+	}
+
+	/**
+	 * A file's bytes as {@code mode} asks, for an adapter that holds the file
+	 * itself, such as one inside a Git repository. It answers as
+	 * {@code file:read} and {@code dlfs:read} do.
+	 *
+	 * @param name the file's name, from which its type is guessed
+	 * @param locators as for {@link #read}
+	 * @param engine with {@code input}, serves {@code mode: "extract"}, as for {@link #read}
+	 */
+	public static ACell content(String name, byte[] bytes, String mode, AMap<AString, ACell> locators,
+			Engine engine, AMap<AString, ACell> input) throws IOException {
+		String mime = MimeUtils.guess(name, bytes);
 		CVMLong size = CVMLong.create(bytes.length);
 		String effectiveMode = (mode == null || mode.isEmpty()) ? "auto" : mode;
 
@@ -363,7 +377,7 @@ final class FileOperations {
 				yield Maps.of("content", Base64.getEncoder().encodeToString(bytes),
 					"encoding", "base64", "size", size, "mime", mime);
 			}
-			case "extract" -> extract(bytes, displayName(file), mime, size, engine, input);
+			case "extract" -> extract(bytes, name, mime, size, engine, input);
 			default -> throw new InvalidInputException(
 				"Unknown mode '" + effectiveMode + "'. Expected: auto, text, bytes, json, extract");
 		};
@@ -483,6 +497,18 @@ final class FileOperations {
 
 	private static long writeInput(Path target, AMap<AString, ACell> input,
 			Engine engine, RequestContext assetCtx, boolean append, boolean create) throws IOException {
+		try (InputStream is = inputContent(input, engine, assetCtx)) {
+			return writeOrAppend(target, append, create, is::transferTo);
+		}
+	}
+
+	/**
+	 * The content a write's input supplies, in exactly one of {@code content},
+	 * {@code value}, {@code bytes} and {@code contentRef}. A reference is
+	 * resolved under the caller's own authority. The caller closes the stream.
+	 */
+	public static InputStream inputContent(AMap<AString, ACell> input, Engine engine,
+			RequestContext assetCtx) throws IOException {
 		AString content = RT.ensureString(input.get(FIELD_CONTENT));
 		boolean hasValue = input.containsKey(FIELD_VALUE);
 		AString bytesB64 = RT.ensureString(input.get(FIELD_BYTES));
@@ -505,19 +531,14 @@ final class FileOperations {
 				engine.resolveContent(contentRef, assetCtx);
 			if (resolved == null) throw new NotFoundException("No content at ref: " + contentRef,
 				contentRef.toString());
-			try (InputStream is = resolved.content().getInputStream()) {
-				return writeOrAppend(target, append, create, is::transferTo);
-			}
+			return resolved.content().getInputStream();
 		}
 
 		byte[] data;
 		if (content != null) data = content.toString().getBytes(StandardCharsets.UTF_8);
 		else if (bytesB64 != null) data = Base64.getDecoder().decode(bytesB64.toString());
 		else data = JSON.print(input.get(FIELD_VALUE)).toString().getBytes(StandardCharsets.UTF_8);
-		return writeOrAppend(target, append, create, out -> {
-			out.write(data);
-			return data.length;
-		});
+		return new java.io.ByteArrayInputStream(data);
 	}
 
 	/** Appends to a file as the content arrives, or writes it whole as {@link #writeFile} does. */

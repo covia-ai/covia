@@ -1,0 +1,26 @@
+{
+	"name": "git",
+	"description": "Git repositories in the venue: keep versioned files with branches, commits, merges and history, or read repositories in shared file roots. Load for work on files that need history or review.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Git\nVersioned files in the venue: branches, commits, merges and history. `repo` names either:\n- A repository kept in the venue: `notes` for your own, `<user>/git/notes` for another user's that you have a grant on. Private to its owner unless granted.\n- An ordinary repository in one of the venue's read-only file roots: `file://<root>/<folder>`. You can read it, not change it.\n\nNothing here contacts GitHub or any other host.\n\nA version (`at`, `from`, `to`) is a branch, `tags/<tag>` or a full commit id.\n\nWorking on files:\n1. Get the branch's commit: create-repository returns it, or use branches.\n2. commit `{repo, branch, expected, message, changes: [{path, content}, {path, delete: true}]}`, where `expected` is that commit. Give each file whole, not as a patch. The answer's `commit` is the next `expected`.\n3. If it fails because the branch moved, someone else committed: read the branch again, redo your change on it, and retry. Never just swap in the new id.\n\nWorking beside others: create-branch, commit there, then merge `{repo, into, from, expected}`. `merged: false` lists `conflicts` and changes nothing. Read each of those files at `into` and at `from`, then repeat the merge with a `resolutions` entry holding the whole merged file for every one.\n\nReading: list and read for files, log for history (`path` for one file's), show for what a commit changed, diff for changed lines. Follow `next` for older commits; when `truncated` is true, narrow with `paths`.\n\nDeleting a repository, or a branch whose commits are nowhere else, cannot be undone."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/git/create-repository",
+			"v/ops/git/list-repositories",
+			"v/ops/git/delete-repository",
+			"v/ops/git/branches",
+			"v/ops/git/log",
+			"v/ops/git/show",
+			"v/ops/git/diff",
+			"v/ops/git/list",
+			"v/ops/git/read",
+			"v/ops/git/commit",
+			"v/ops/git/merge",
+			"v/ops/git/create-branch",
+			"v/ops/git/delete-branch",
+			"v/ops/git/create-tag"
+		]
+	}
+}

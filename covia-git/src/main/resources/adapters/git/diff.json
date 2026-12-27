@@ -1,0 +1,81 @@
+{
+  "name": "Git Diff",
+  "description": "Compare two versions: the files that differ, and the changed lines in unified diff form. Long comparisons are cut; name 'paths' to see the rest.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:diff",
+    "readOnly": true,
+    "toolName": "git_diff",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name; <user>/git/<name> for another user's that you have a grant on; or file://<root>/<folder> for an ordinary repository in one of the venue's read-only file roots"
+        },
+        "from": {
+          "type": "string",
+          "description": "The older version: a branch, tags/<tag> or a full commit id"
+        },
+        "to": {
+          "type": "string",
+          "description": "The newer version, named the same way (the default branch when absent)"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Only these files and folders"
+        }
+      },
+      "required": [
+        "repo",
+        "from"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Full commit id"
+        },
+        "to": {
+          "type": "string",
+          "description": "Full commit id"
+        },
+        "diff": {
+          "type": "string",
+          "description": "Changed lines, in unified diff form"
+        },
+        "changes": {
+          "type": "array",
+          "description": "Files that differ",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "File path"
+              },
+              "status": {
+                "type": "string",
+                "description": "What happened to it",
+                "enum": [
+                  "added",
+                  "modified",
+                  "deleted"
+                ]
+              }
+            }
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when something was left out to stay within the venue's limits"
+        }
+      }
+    }
+  }
+}

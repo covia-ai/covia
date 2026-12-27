@@ -11,7 +11,7 @@ normative specs are the COGs in covia-docs (`docs/protocol/cogs/`);
 |------|----------|
 | `covia-core/` | Grid client library and shared types (`Asset`, `Job`, `Operation`, `Venue`, `Status`), constants in `covia.api` (`Fields`, `Abilities`), auth strategies, `VenueHTTP` |
 | `venue/` | The venue runtime, built as `venue/target/covia.jar` (main class `covia.venue.MainVenue`); guide in `venue/AGENTS.md`, design docs in `venue/docs/` |
-| `covia-sql`, `covia-telegram`, `covia-discord`, `covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents`, `covia-speech`, `covia-claude-code`, `covia-kubernetes`, `covia-python-adapter` | Optional venue modules: shaded `-module.jar`s loaded through config, not in `covia.jar` |
+| `covia-sql`, `covia-git`, `covia-telegram`, `covia-discord`, `covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents`, `covia-speech`, `covia-claude-code`, `covia-kubernetes`, `covia-python-adapter` | Optional venue modules: shaded `-module.jar`s loaded through config, not in `covia.jar` |
 | `covia-python/` | Java FFM bridge to embedded CPython |
 | `workbench/` | Shared Swing components (`covia.gui.markdown`, `covia.gui.components`) and a REPL demo |
 | `skills/` | Claude Code and Codex skills (see Skills) |
@@ -130,7 +130,7 @@ and required tests. Operation metadata is covered there and in
   `AGENT_LOOP.md`, `EMBEDDING.md`, `GRID_LATTICE_DESIGN.md` (lattice layout,
   defined in code by `covia.lattice.Covia`) and `CONFIG.md` (operator
   reference). `venue/docs/adapters/` holds the design of a single adapter,
-  such as `PYTHON.md`.
+  such as `PYTHON.md` or `GIT.md`.
 - `BUILD.md`: builds, QA and releases. `DX_PLAN.md`: experience roadmap for
   developers using Covia. `deploy/README.md`: the operator guide.
 

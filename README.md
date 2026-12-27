@@ -277,6 +277,7 @@ java -jar venue/target/covia.jar
 | `venue` | The venue server runtime (produces `covia.jar`) |
 | `workbench` | A minimal Swing REPL for demos and testing |
 | `covia-sql` | Optional loadable SQL adapter module |
+| `covia-git` | Optional loadable Git module: repositories kept in the venue, with branches, commits and merges, and read access to repositories in the venue's file roots |
 | `covia-telegram` | Optional loadable Telegram bot module — operator-declared bots route chats to agents, agents send Telegram messages |
 | `covia-discord` | Optional loadable Discord bot module — operator-declared bots route channels to agents, agents send Discord messages |
 | `covia-whatsapp` | Optional [WhatsApp Cloud API module](covia-whatsapp/README.md) — signed text intake, agent/operation routing and text sends |

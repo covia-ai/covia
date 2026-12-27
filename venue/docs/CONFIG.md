@@ -2468,6 +2468,42 @@ venue-local database of that name is unreachable while the entry exists.
 }
 ```
 
+### Git repositories (covia-git)
+
+The optional **covia-git** module keeps Git repositories in the venue for its
+users, and reads ordinary repositories in file roots. The operations, rights and
+answers are in [adapters/GIT.md](adapters/GIT.md). It needs no settings, contacts
+no other host and does not need `git` installed.
+
+To let users read repositories on the venue's disk, give the folder that holds
+them a [file root](#file-roots) with `readOnly: true`. Every signed-in user can
+then read all of it, with the whole history of each repository.
+
+```json
+{
+  "modules": ["modules/covia-git-<version>-module.jar"],
+  "adapters": {
+    "file": { "roots": { "projects": { "path": "/srv/projects", "readOnly": true } } },
+    "git": { "limits": { "userBytes": 500000000 } }
+  }
+}
+```
+
+`adapters.git.limits` bounds one operation, and what users store. Each is a
+whole number from 1:
+
+| Limit | Default | Bounds |
+|---|---|---|
+| `depth` | 100 (at most 1000) | Folders in a path |
+| `fileBytes` | 26214400 (at most 1073741824) | One file written or read |
+| `changes` | 10000 | Files one commit changes, and entries one answer lists |
+| `commitBytes` | 104857600 (at most 1073741824) | All files one commit writes |
+| `entries` | 100000 | Files and folders one operation visits |
+| `timeMs` | 5000 | Milliseconds for one read or merge |
+| `outputBytes` | 200000 | Bytes of comparison text in one answer |
+| `repositoryBytes` | 524288000 | Stored size of one repository |
+| `userBytes` | 2147483648 | Stored size of all of a user's repositories |
+
 ### SonnyLabs prompt scanning (covia-sonnylabs)
 
 The optional **covia-sonnylabs** module exposes `v/ops/sonnylabs/scan`, a

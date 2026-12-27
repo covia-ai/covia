@@ -1,0 +1,149 @@
+<project xmlns="https://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="https://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<groupId>ai.covia</groupId>
+		<artifactId>covia</artifactId>
+		<version>0.13.0-SNAPSHOT</version>
+	</parent>
+	<artifactId>covia-git</artifactId>
+
+	<name>Covia Git Module</name>
+	<description>Git adapter for Covia venues: lattice-backed repositories and read-only access to repositories on the venue's disk. Packaged as a loadable venue module (the shaded -module.jar), not part of covia.jar.</description>
+
+	<properties>
+		<jgit.version>7.7.0.202606012155-r</jgit.version>
+		<covia.module.name>covia.git</covia.module.name>
+	</properties>
+
+	<dependencies>
+		<!-- The venue SPI — provided by the loading venue, never bundled -->
+		<dependency>
+			<groupId>ai.covia</groupId>
+			<artifactId>venue</artifactId>
+			<version>${project.version}</version>
+			<scope>provided</scope>
+		</dependency>
+
+		<!-- Git itself: objects, history, comparison and merging. SLF4J is the
+		     venue's, resolved parent-first. -->
+		<dependency>
+			<groupId>org.eclipse.jgit</groupId>
+			<artifactId>org.eclipse.jgit</artifactId>
+			<version>${jgit.version}</version>
+			<exclusions>
+				<exclusion>
+					<groupId>org.slf4j</groupId>
+					<artifactId>slf4j-api</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+
+		<!-- Testing -->
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter-api</artifactId>
+			<version>${junit.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter-engine</artifactId>
+			<version>${junit.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.platform</groupId>
+			<artifactId>junit-platform-launcher</artifactId>
+			<version>${junit.version}</version>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-failsafe-plugin</artifactId>
+				<configuration>
+					<systemPropertyVariables>
+						<covia.module.jar>${project.build.directory}/${project.build.finalName}-module.jar</covia.module.jar>
+						<covia.venue.jar>${project.parent.basedir}/venue/target/covia.jar</covia.venue.jar>
+						<covia.test.classes>${project.build.testOutputDirectory}</covia.test.classes>
+					</systemPropertyVariables>
+				</configuration>
+				<executions>
+					<execution>
+						<goals>
+							<goal>integration-test</goal>
+							<goal>verify</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+			<!-- The loadable module jar: covia-git and JGit,
+			     written to target/ as -module.jar. The plain jar remains
+			     the Maven artifact. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-shade-plugin</artifactId>
+				<version>3.6.2</version>
+				<executions>
+					<execution>
+						<phase>package</phase>
+						<goals>
+							<goal>shade</goal>
+						</goals>
+						<configuration>
+							<!-- The fat module jar is a GitHub Releases artifact, not a Maven Central
+							     one: shade writes it under the -module name but does not attach it, so
+							     `mvn deploy` publishes only this module's slim jar, with its real POM
+							     (no dependency-reduced POM, which would strip the shaded dependencies
+							     from the published artifact). -->
+							<outputFile>${project.build.directory}/${project.build.finalName}-module.jar</outputFile>
+							<createDependencyReducedPom>false</createDependencyReducedPom>
+							<artifactSet>
+								<excludes>
+									<!-- Host API and Convex cell/runtime identity are parent-first. -->
+									<exclude>ai.covia:venue</exclude>
+									<exclude>ai.covia:covia-core</exclude>
+									<exclude>world.convex:convex-core</exclude>
+									<exclude>world.convex:convex-peer</exclude>
+									<exclude>world.convex:convex-dlfs</exclude>
+									<exclude>world.convex:convex-java</exclude>
+									<exclude>world.convex:convex-restapi</exclude>
+									<!-- Logging resolves parent-first from the venue -->
+									<exclude>org.slf4j:*</exclude>
+									<exclude>ch.qos.logback:*</exclude>
+									<!-- Libraries covia.jar already ships come from the venue, so
+									     the module never carries a second copy of a venue package. -->
+									<exclude>com.fasterxml.jackson.core:*</exclude>
+									<exclude>com.google.protobuf:*</exclude>
+									<exclude>net.minidev:*</exclude>
+									<exclude>org.ow2.asm:*</exclude>
+									<exclude>com.google.errorprone:*</exclude>
+									<exclude>org.jspecify:*</exclude>
+								</excludes>
+							</artifactSet>
+							<filters>
+								<filter>
+									<artifact>*:*</artifact>
+									<excludes>
+										<exclude>module-info.class</exclude>
+										<exclude>META-INF/*.SF</exclude>
+										<exclude>META-INF/*.DSA</exclude>
+										<exclude>META-INF/*.RSA</exclude>
+									</excludes>
+								</filter>
+							</filters>
+							<transformers>
+								<transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+							</transformers>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+</project>

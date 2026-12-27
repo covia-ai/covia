@@ -1,0 +1,43 @@
+{
+  "name": "Create Git Branch",
+  "description": "Create a branch at an existing version.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:createBranch",
+    "toolName": "git_create_branch",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        },
+        "branch": {
+          "type": "string",
+          "description": "The new branch, such as fix/login"
+        },
+        "from": {
+          "type": "string",
+          "description": "Where it starts: a branch, tags/<tag> or a full commit id (the default branch when absent)"
+        }
+      },
+      "required": [
+        "repo",
+        "branch"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "description": "The branch"
+        },
+        "commit": {
+          "type": "string",
+          "description": "Full commit id"
+        }
+      }
+    }
+  }
+}

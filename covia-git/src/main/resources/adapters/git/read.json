@@ -1,0 +1,81 @@
+{
+  "name": "Read Git File",
+  "description": "Read a file as it is in one version of a repository. A symbolic link is not followed: its 'target' is returned.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:read",
+    "readOnly": true,
+    "toolName": "git_read",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name; <user>/git/<name> for another user's that you have a grant on; or file://<root>/<folder> for an ordinary repository in one of the venue's read-only file roots"
+        },
+        "at": {
+          "type": "string",
+          "description": "The version: a branch, tags/<tag> or a full commit id. The default branch when absent, which like a commit id takes read access to the whole repository"
+        },
+        "path": {
+          "type": "string",
+          "description": "File path from the top of the repository"
+        },
+        "mode": {
+          "type": "string",
+          "description": "How to return it (default 'auto'): 'auto' gives text, or for a binary file only its size and type; 'text' forces UTF-8; 'bytes' gives base64; 'json' parses it; 'extract' gives the readable text of a PDF or Office document, which needs the documents module",
+          "enum": [
+            "auto",
+            "text",
+            "bytes",
+            "json",
+            "extract"
+          ]
+        },
+        "pages": {
+          "description": "With mode 'extract': a page number, a range like \"3-5\", or {first, last}"
+        },
+        "maxChars": {
+          "type": "integer",
+          "description": "With mode 'extract': the most text to return"
+        }
+      },
+      "required": [
+        "repo",
+        "path"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "description": "Full commit id"
+        },
+        "content": {
+          "type": "string",
+          "description": "The file: text, or base64 for mode 'bytes'"
+        },
+        "value": {
+          "description": "The parsed value, for mode 'json'"
+        },
+        "encoding": {
+          "type": "string",
+          "description": "'utf-8', 'base64', or 'binary' when the content was not returned"
+        },
+        "size": {
+          "type": "integer",
+          "description": "Bytes"
+        },
+        "mime": {
+          "type": "string",
+          "description": "Best guess of the file's type"
+        },
+        "target": {
+          "type": "string",
+          "description": "Where a symbolic link points"
+        }
+      }
+    }
+  }
+}
