@@ -72,7 +72,7 @@ public final class Models {
 	public static final AString K_OPTIONS = Strings.intern("options");
 	/** Per-model overrides inside the {@code model} facet, keyed by model id. */
 	public static final AString K_BY_MODEL = Strings.intern("byModel");
-	/** The same for models with no {@link #K_BY_MODEL} entry, keyed by the start of their ids. */
+	/** The same for every model whose id starts with the key, under its {@link #K_BY_MODEL} entry. No key starts another. */
 	public static final AString K_BY_FAMILY = Strings.intern("byFamily");
 	/** Model option: {@code false} declares a model that cannot call tools. */
 	public static final AString OPT_TOOL_CALLING = Strings.intern("toolCalling");
@@ -159,39 +159,21 @@ public final class Models {
 
 	/**
 	 * The facet resolved for one model: the provider level with that model's
-	 * {@code byModel} entry layered over it, one key deep — {@code options}
-	 * and {@code budget} merge key-wise, so an override states only what it
-	 * changes. A model with no entry of its own takes its family's: the
-	 * {@code byFamily} entry whose key is the longest its id starts with. An
-	 * entry of its own, even an empty one, is the whole of what differs for that
-	 * model. {@code byModel} and {@code byFamily} are dropped from the result. A
-	 * null id, or one in neither, yields the provider level.
+	 * {@code byFamily} and then {@code byModel} entry layered over it, one key
+	 * deep — {@code options} and {@code budget} merge key-wise, so an override
+	 * states only what it changes. Both maps are dropped from the result. A null
+	 * or unknown model id yields the provider level.
 	 */
 	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> modelProfile(AMap<AString, ACell> meta, AString modelId) {
 		AMap<AString, ACell> facet = modelFacet(meta);
 		AMap<AString, ACell> profile = facet.dissoc(K_BY_MODEL).dissoc(K_BY_FAMILY);
 		if (modelId == null) return profile;
-		ACell own = RT.getIn(facet, K_BY_MODEL, modelId);
-		return layer(profile, RT.ensureMap((own != null) ? own
-			: familyEntry(RT.ensureMap(facet.get(K_BY_FAMILY)), modelId)));
-	}
-
-	/** The entry with the longest key that {@code modelId} starts with, or null: only one key of a length can match. */
-	private static ACell familyEntry(AMap<AString, ACell> byFamily, AString modelId) {
-		if (byFamily == null) return null;
-		String id = modelId.toString();
-		String longest = null;
-		ACell found = null;
-		for (Map.Entry<AString, ACell> family : byFamily.entrySet()) {
-			String prefix = family.getKey().toString();
-			boolean closer = longest == null || prefix.length() > longest.length();
-			if (closer && id.startsWith(prefix)) {
-				longest = prefix;
-				found = family.getValue();
-			}
+		AMap<AString, ACell> families = RT.ensureMap(facet.get(K_BY_FAMILY));
+		if (families != null) for (var family : families.entrySet()) {
+			if (modelId.toString().startsWith(family.getKey().toString())) profile = layer(profile, RT.ensureMap(family.getValue()));
 		}
-		return found;
+		return layer(profile, RT.ensureMap(RT.getIn(facet, K_BY_MODEL, modelId)));
 	}
 
 	/**

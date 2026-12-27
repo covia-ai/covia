@@ -18,20 +18,16 @@ import covia.exception.UnsupportedException;
 * {@code emptyResponse} says how a response that says nothing after a normal
 * stop is read: {@code stop} (a reply that is silent), {@code content_filter}
 * (the provider declined) or {@code error} (no answer) ({@link ProviderStop}).
-* {@code api} says which of OpenAI's two APIs a call uses ({@link OpenAiProvider}). */
+* {@code responsesApi} is the model definition's alone: a call can't set it. */
 record ModelCallOptions(boolean nativeSystemMessages, boolean automaticCaching,
-		String thinkingPrefixMismatch, String cacheTtl, String emptyResponse, String api) {
-	/** OpenAI's Chat Completions API. */
-	static final String API_CHAT = "chat";
-	/** OpenAI's Responses API. */
-	static final String API_RESPONSES = "responses";
+		String thinkingPrefixMismatch, String cacheTtl, String emptyResponse, boolean responsesApi) {
 	static final AString KEY = Strings.intern("modelOptions");
 	static final String INVALID = "Invalid model option: ";
 	static final String UPSTREAM_REQUIRED = " requires lossless message-block support in LangChain4j; this feature is not enabled";
 	static final String BINDING_BETA = "thinking-binding-controls-2026-08-01";
 	static final Set<String> KEYS = Set.of("preserveThinking", "nativeSystemMessages",
 		"automaticCaching", "inlineToolChanges", "thinkingPrefixMismatch", "cacheTtl", "compaction",
-		"emptyResponse", "api");
+		"emptyResponse");
 
 	static final ModelCallOptions DEFAULT = resolve(Maps.empty(), Maps.empty());
 
@@ -56,8 +52,8 @@ record ModelCallOptions(boolean nativeSystemMessages, boolean automaticCaching,
 		for (String feature : Set.of("preserveThinking", "inlineToolChanges", "compaction")) {
 			if (flag(values, feature, false)) throw new UnsupportedException(feature + UPSTREAM_REQUIRED);
 		}
-		String api = choice(values, "api", API_CHAT, Set.of(API_CHAT, API_RESPONSES));
-		return new ModelCallOptions(nativeSystem, flag(values, "automaticCaching", false), mismatch, ttl, empty, api);
+		return new ModelCallOptions(nativeSystem, flag(values, "automaticCaching", false), mismatch, ttl, empty,
+			flag(values, "responsesApi", false));
 	}
 
 	private static boolean flag(Map<String, Object> values, String key, boolean fallback) {

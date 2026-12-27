@@ -275,13 +275,11 @@ public class LangChainAdapter extends AAdapter {
 				ACell modelSpec = models.get(j);
 				AString id = RT.ensureString(RT.getIn(modelSpec, K_ID));
 				AMap<AString, ACell> options = RT.ensureMap(RT.getIn(modelSpec, Models.K_OPTIONS));
-				if (id == null) continue;   // refused below, where the model is installed
-				// Every listed model has an entry, empty when it adds nothing: one
-				// with none would take its family's options (MODELS.md §5.1).
-				AMap<AString, ACell> entry = RT.ensureMap(byModel.get(id));
-				if (entry == null) entry = Maps.empty();
-				if (options != null) entry = layerModelProfile(entry, Maps.of(Models.K_OPTIONS, options));
-				byModel = byModel.assoc(id, entry);
+				if (id != null && options != null) {
+					AMap<AString, ACell> old = RT.ensureMap(byModel.get(id));
+					byModel = byModel.assoc(id, layerModelProfile(old == null ? Maps.empty() : old,
+						Maps.of(Models.K_OPTIONS, options)));
+				}
 			}
 			providerFacet = providerFacet.assoc(Models.K_BY_MODEL, byModel);
 			AMap<AString, ACell> providerMeta = executable.assoc(
@@ -566,7 +564,7 @@ public class LangChainAdapter extends AAdapter {
 				ACell result;
 				try {
 					result = callModel(provider, resolvedModelName, chatModel, resolvedMessages, tools,
-						responseFormatCell, cacheMarks, tuning.options());
+						responseFormatCell, cacheMarks, tuning.options().emptyResponse());
 				} catch (RuntimeException e) {
 					throw providerFailure(provider, resolvedModelName, key.operators(), ollamaUrl, http.retryAfter(), e);
 				}
@@ -1144,7 +1142,18 @@ public class LangChainAdapter extends AAdapter {
 		AString defaultPath = RT.ensureString(providerFacet.get(Fields.DEFAULT));
 		AMap<AString, ACell> recommended = RT.ensureMap(providerFacet.get(K_RECOMMENDED));
 		AString keySecret = RT.ensureString(RT.getIn(providerMeta, Fields.OPERATION, "secretKey"));
-		boolean ready = keySecret == null || keyResolves(providerMeta, ctx);
+		boolean ready = keySecret == null;
+		if (keySecret != null) {
+			try {
+				// An agent's model calls are its harness's, not bound by the caps on its tool calls (UCAN.md §5.4)
+				AString caller = ctx.getAuthorityDID();
+				RequestContext modelCalls = Principals.isAgentDID(caller)
+					? engine.harnessContext(Principals.userOf(caller), Principals.agentIdOf(caller)) : ctx;
+				ready = engine.resolveSecret(keyReference(providerMeta), modelCalls, keyDestination(providerMeta)) != null;
+			} catch (RuntimeException e) {
+				ready = false;
+			}
+		}
 
 		AMap<AString, ACell> entry = Maps.of(
 			Fields.OP, (providerRef != null) ? providerRef : Strings.create("v/ops/langchain/" + providerName),
@@ -1167,28 +1176,6 @@ public class LangChainAdapter extends AAdapter {
 			for (var status : ollamaStatus(ctx).entrySet()) entry = entry.assoc(status.getKey(), status.getValue());
 		}
 		return entry;
-	}
-
-	/** Whether the caller's model calls through this provider find a key: resolved as such a call resolves it. */
-	private boolean keyResolves(AMap<AString, ACell> providerMeta, RequestContext ctx) {
-		try {
-			String key = resolveApiKey(providerMeta, null, modelCallContext(ctx), keyDestination(providerMeta)).value();
-			return key != null && !key.isBlank();
-		} catch (RuntimeException e) {
-			return false;   // refused, or unreadable: a call would fail on it too
-		}
-	}
-
-	/**
-	 * The context the caller's model calls run in. An agent's are its harness's,
-	 * under its controller's authority: its caps bound its tool calls, such as
-	 * the one asking, and say nothing of the key it thinks with (UCAN.md §5.4).
-	 */
-	private RequestContext modelCallContext(RequestContext ctx) {
-		AString caller = ctx.getAuthorityDID();
-		boolean actsAsAgent = ctx.getCallable() == null && Principals.isAgentDID(caller);
-		return actsAsAgent
-			? engine.harnessContext(Principals.userOf(caller), Principals.agentIdOf(caller)) : ctx;
 	}
 
 	private static AString modelIdFromPath(String provider, AString path) {
@@ -1349,12 +1336,13 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * @param responseFormatCell Response format: null (default text), "json" or "text" string,
 	 *        or a map {@code {name: "...", schema: {type: "object", ...}}} for strict schema mode
-	 * @param options The model's options, with the call's own over them
+	 * @param emptyResponse How a response that says nothing after a normal stop is
+	 *        read: the model's {@code emptyResponse} option
 	 */
 	static ACell callModel(String provider, String modelName, ChatModel model, AVector<ACell> messages,
 			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks) {
 		return callModel(provider, modelName, model, messages, tools, responseFormatCell, cacheMarks,
-			ModelCallOptions.DEFAULT);
+			ModelCallOptions.DEFAULT.emptyResponse());
 	}
 
 	/**
@@ -1374,7 +1362,7 @@ public class LangChainAdapter extends AAdapter {
 	}
 
 	static ACell callModel(String provider, String modelName, ChatModel model, AVector<ACell> messages,
-			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks, ModelCallOptions options) {
+			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks, String emptyResponse) {
 		List<ChatMessage> chatMessages = toChatMessages(messages, cacheMarks, provider, modelName);
 		ResponseFormat responseFormat = toResponseFormat(responseFormatCell);
 
@@ -1389,7 +1377,7 @@ public class LangChainAdapter extends AAdapter {
 
 		boolean hasTools = tools != null && tools.count() > 0;
 		ChatRequestParameters parameters = (chatProvider == null) ? null
-			: chatProvider.parameters(modelName, options, messages, cacheMarks, hasTools);
+			: chatProvider.parameters(modelName, messages, cacheMarks, hasTools);
 		boolean needsRequest = hasTools || responseFormat != null || parameters != null;
 		ChatResponse response;
 		if (needsRequest) {
@@ -1409,7 +1397,7 @@ public class LangChainAdapter extends AAdapter {
 
 		ProviderStop stop = ProviderStop.of(response);
 		ACell reply = toAssistantMessage(response, provider, modelName, stop);
-		ResponseException noAnswer = stop.noAnswer(provider, modelName, reply, options.emptyResponse());
+		ResponseException noAnswer = stop.noAnswer(provider, modelName, reply, emptyResponse);
 		if (noAnswer != null) throw noAnswer;
 		return reply;
 	}

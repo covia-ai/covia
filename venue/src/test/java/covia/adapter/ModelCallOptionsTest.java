@@ -78,7 +78,8 @@ class ModelCallOptionsTest {
 		var context = engine.venueContext();
 		var preset = engine.resolveAsset(Strings.create("v/models/anthropic/claude-sonnet-5-5"), context);
 		var provider = engine.resolveAsset(Strings.create("v/ops/langchain/anthropic"), context);
-		for (var asset : List.of(preset, provider)) for (String model : List.of("claude-haiku-5-5", "claude-sonnet-5-6")) {
+		for (var asset : List.of(preset, provider)) for (String model : List.of("claude-haiku-5-5", "claude-sonnet-5-6",
+				"claude-opus-5-6" /* not in the catalogue */)) {
 			var selected = AbstractLLMAdapter.resolveModel(engine, asset, Strings.create(model), null, context);
 			var options = ModelCallOptions.resolve(selected.executionProfile(), Maps.empty());
 			assertTrue(options.nativeSystemMessages());
@@ -88,47 +89,6 @@ class ModelCallOptionsTest {
 		var old = AbstractLLMAdapter.resolveModel(engine, preset,
 			Strings.create("claude-haiku-4-5"), null, context);
 		assertFalse(ModelCallOptions.resolve(old.executionProfile(), Maps.empty()).nativeSystemMessages());
-	}
-
-	/** The options {@code model} runs with through its provider's operation, as the catalogue and its families have them. */
-	private static ACell optionsOf(String provider, String model) {
-		var engine = TestEngine.ENGINE;
-		var operation = engine.resolveAsset(Strings.create("v/ops/langchain/" + provider), engine.venueContext());
-		return AbstractLLMAdapter.resolveModel(engine, operation, Strings.create(model), null, engine.venueContext())
-			.executionProfile().get(Strings.create("options"));
-	}
-
-	@Test
-	void aClaudeModelTheCatalogueLacksRunsAsTheCurrentOnesDo() {
-		ACell current = optionsOf("anthropic", "claude-opus-5-5");
-		assertEquals("5m", String.valueOf(RT.getIn(current, "cacheTtl")));
-		for (String model : List.of("claude-sonnet-5-5", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-1",
-				"claude-fable-5-2")) {
-			assertEquals(current, optionsOf("anthropic", model), "the family states what the presets do: " + model);
-		}
-		for (String model : List.of("claude-opus-5-6", "claude-opus-5-6-20261201", "claude-haiku-6", "claude-new-7-1")) {
-			assertEquals(current, optionsOf("anthropic", model), model);
-		}
-
-		// Models from before Claude 5.1 have none of these features, listed or not
-		ACell plain = optionsOf("anthropic", "claude-opus-5");
-		assertNull(RT.getIn(plain, "nativeSystemMessages"));
-		for (String model : List.of("claude-fable-5", "claude-haiku-4-5", "claude-opus-5-20260301", "claude-opus-4-8",
-				"claude-sonnet-4-5-20250929", "claude-3-haiku-20240307", "someone-elses-model")) {
-			assertEquals(plain, optionsOf("anthropic", model), model);
-		}
-	}
-
-	@Test
-	void aModelOpenRouterServesTakesItsFamilysBudget() {
-		var engine = TestEngine.ENGINE;
-		var openRouter = engine.resolveAsset(Strings.create("v/ops/langchain/openrouter"), engine.venueContext());
-		for (var budget : java.util.Map.of("openai/gpt-5.6-terra", 500000L, "deepseek/deepseek-v4-pro", 250000L,
-				"anthropic/claude-sonnet-5.5", 128000L, "someone/else", 128000L).entrySet()) {
-			var profile = AbstractLLMAdapter.resolveModel(engine, openRouter, Strings.create(budget.getKey()), null,
-				engine.venueContext()).executionProfile();
-			assertEquals(budget.getValue(), AbstractLLMAdapter.budgetBytes(profile, 0), budget.getKey());
-		}
 	}
 
 	@Test

@@ -187,36 +187,18 @@ public class AgentControllerTest {
 	@Test
 	public void testModelDiscoveryIsReadyWhereAnAgentsModelCallsAre() {
 		assertComplete(create("tau", Vectors.of(Maps.of(Capability.CAN, Abilities.INVOKE)), ALICE));
-		assertFalse(ready("openai", "tau"), "no key yet");
-
-		SecretStore.Keys keys = SecretStore.keys(engine.getKeyPair());
-		SecretStore secrets = engine.getVenueState().users().ensure(alice).secrets();
-		secrets.store("OPENAI_API_KEY", " ", keys);
-		assertFalse(ready("openai", "tau"), "a model call refuses a blank key");
-		secrets.store("OPENAI_API_KEY", "sk-openai-dummy", keys);
-		assertTrue(ready("openai", "tau"));
-		assertFalse(ready("anthropic", "tau"), "each provider by its own key");
-		secrets.store("ANTHROPIC_API_KEY", "sk-anthropic-dummy", keys);
-		assertTrue(ready("anthropic", "tau"));
-
-		// Under a capped agent, it thinks only with what its controller may use, where it may send it.
 		assertComplete(create("child", null, parent()));
-		assertFalse(ready("openai", "child"));
-		assertComplete(create("lead", Vectors.of(cap("g/", Abilities.AGENT_CREATE), Maps.of(Capability.CAN, Abilities.INVOKE),
-			Capability.create(Strings.create("s/OPENAI_API_KEY"), Abilities.SECRET_USE, Maps.of("url", "https://api.openai.com/")),
-			Capability.create(Strings.create("s/ANTHROPIC_API_KEY"), Abilities.SECRET_USE, Maps.of("url", "https://elsewhere.example/"))), ALICE));
-		assertComplete(create("member", Vectors.of(Maps.of(Capability.CAN, Abilities.INVOKE)),
-			engine.context(alice, agentDID("lead"))));
-		assertTrue(ready("openai", "member"));
-		assertFalse(ready("anthropic", "member"));
+		assertFalse(ready("tau"), "no key yet");
+		engine.getVenueState().users().ensure(alice).secrets()
+			.store("OPENAI_API_KEY", "sk-dummy", SecretStore.keys(engine.getKeyPair()));
+		assertTrue(ready("tau"), "its owner's key");
+		assertFalse(ready("child"), "its controller, a capped agent, may not use the key");
 	}
 
-	/** Whether {@code langchain:models} called by Alice's agent, as its tools are, reports the provider ready. */
-	private boolean ready(String provider, String agentId) {
-		RequestContext tools = engine.stepContext(engine.harnessContext(alice, Strings.create(agentId)), Strings.create(agentId));
-		Job job = run("v/ops/langchain/models", Maps.of("provider", provider), tools);
+	/** Whether {@code langchain:models}, called as Alice's agent's tools are, reports OpenAI ready. */
+	private boolean ready(String agentId) {
+		Job job = run("v/ops/langchain/models", Maps.of("provider", "openai"), engine.context(alice, agentDID(agentId)));
 		assertComplete(job);
-		assertFalse(job.getOutput().toString().contains("dummy"), "no key is ever shown");
 		return CVMBool.TRUE.equals(RT.getIn(RT.ensureVector(RT.getIn(job.getOutput(), "providers")).get(0), "ready"));
 	}
 

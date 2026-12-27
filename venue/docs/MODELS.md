@@ -301,7 +301,8 @@ is used by agent assembly and inspection, discovery and the LangChain provider
 edge; those paths do not reconstruct different answers. Its profile chain is:
 
 > **provider facet** (reached through `model.provider`, followed once)
-> **→ provider `byModel[effectiveModelId]` compatibility entry, or for an id with none, its `byFamily` entry**
+> **→ provider `byFamily` entry whose key the effective model id starts with**
+> **→ provider `byModel[effectiveModelId]` compatibility entry**
 > **→ model asset facet, only when `effectiveModelId == model.id`**
 > **→ `config.modelProfile`**
 
@@ -312,12 +313,6 @@ model-asset hop is essential: invoking the Sonnet preset with an Opus override
 must not retain Sonnet's budget, labels or tool capability. If neither the
 provider nor another asset describes the override, provider-level facts apply
 and the caller may supply `config.modelProfile`.
-
-`byFamily` describes models the catalog doesn't list, such as one a provider
-released after this build, so that any id the provider serves runs with its
-family's options. Its keys are the starts of model ids, and the longest one the
-id starts with applies. An id with a `byModel` entry takes nothing from its
-family, so a model with an entry states there all that differs for it.
 
 The execution profile stops after the conditional model-asset layer;
 `config.modelProfile` is added only to the assembly profile and cannot change
@@ -429,25 +424,9 @@ or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
 says.
 
-`openai` also takes `api`: which of OpenAI's two APIs a call uses. `chat`, the
-default, is Chat Completions; `responses` is the Responses API, which the GPT-6
-family needs to call tools. The `openai` operation's `byFamily` gives
-`responses` to every id that starts with `gpt-6`, a catalog entry states its own,
-and a call's `modelOptions.api` overrides either, for instance for an endpoint
-under `url` that has only the other API. The input and the reply are the same
-through both, and these hold for Responses:
-
-- Each request holds the whole conversation and says `store: false`, so OpenAI
-  keeps no copy of it. `providerOptions.store` overrides that.
-- `providerOptions` are the fields of that API, `reasoning: {effort}` rather than
-  `reasoning_effort`. An object joins what Covia sends under the same name, so
-  `text: {verbosity}` keeps a `responseFormat`.
-- Tools leave the model's reasoning effort alone. Chat Completions sends `none`
-  with them for GPT-5, which OpenAI requires there.
-- `temperature` and `topP` are sent when given. OpenAI refuses them for a model
-  that is reasoning.
-- The reply has no `providerFinishReason`, and the model's reasoning isn't
-  handed back on later calls (§5.4).
+OpenAI ids that start with `gpt-6` use the Responses API, since some GPT-6
+models take tools only there; a catalog entry's `responsesApi` option can say
+otherwise.
 
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's
@@ -515,11 +494,10 @@ task, chat, query or summary that made the call fails with the same code and
 such as a complete answer that cannot be read or that holds no answer, has no
 code.
 
-These defaults apply to every Claude model after 5.0, from Fable 5.1 on, whether
-or not the catalog lists it: the `anthropic` operation's `byFamily` (§5.1) gives
-them to any id that starts with `claude-`, and names the older families that
-don't take them. Those, and ids that aren't Claude's, retain the portable
-system-message path and provider thinking policy. `cache:false` disables all cache breakpoints, including automatic
+These defaults apply to every id that starts with `claude-sonnet-5-`,
+`claude-opus-5-`, `claude-haiku-5-` or `claude-fable-5-`, in the catalog or not.
+Other models retain the portable system-message path and provider thinking
+policy. `cache:false` disables all cache breakpoints, including automatic
 caching. Automatic caching is opt-in because Covia already selects conversation
 boundaries; enabling it suppresses the explicit conversation marks to avoid
 exceeding the provider's four-breakpoint limit. One-hour caching may change
@@ -673,9 +651,8 @@ conversation that changes model leaves the earlier model's state behind.
 | `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
 
 `openrouter` gives reasoning in several forms, and none is kept yet. `openai`
-gives none in the Chat Completions format, and neither does an endpoint a
-caller's `url` names under it: Covia can't tell what is there. Its Responses API
-can return encrypted reasoning, which Covia neither asks for nor keeps yet. An endpoint that speaks one of the
+gives none in this format, and neither does an endpoint a caller's `url` names
+under it: Covia can't tell what is there. An endpoint that speaks one of the
 forms above is called through that provider's operation, with its `url`.
 
 The rules for DeepSeek, Gemini and Mistral follow their documentation and have
@@ -710,14 +687,10 @@ may contain `/`. The `models` vector of ids is retained for compatibility;
 }
 ```
 
-Readiness stays caller-relative and is computed per serving profile, since two
-deployments of one vendor can differ. A hosted profile is ready when the
-caller's model calls through it find a usable key: the profile's own key
-reference, resolved with the authority such a call has and for the endpoint it
-goes to. For an agent that is its harness's authority, its controller's (§5.2),
-so a bounded agent reads `ready: true` for a provider it can be configured to
-think with, though it still needs `secret/use` to call that provider as a tool.
-A local server is ready when it can be reached.
+Readiness stays caller-relative (a provider key that the caller's model calls,
+which for an agent are its harness's, may use where the profile's calls go;
+a local server's live reachability) and is
+computed per serving profile, since two deployments of one vendor can differ.
 The endpoint and secret-name convention come from that profile's operation,
 not a provider-name branch in Java.
 

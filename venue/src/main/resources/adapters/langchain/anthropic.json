@@ -140,26 +140,10 @@
 			"bytes": 400000
 		},
 		"byFamily": {
-			"claude-": {
-				"options": {
-					"nativeSystemMessages": true,
-					"thinkingPrefixMismatch": "drop",
-					"cacheTtl": "5m",
-					"automaticCaching": false,
-					"preserveThinking": false,
-					"inlineToolChanges": false,
-					"compaction": false
-				}
-			},
-			"claude-instant": {},
-			"claude-2": {},
-			"claude-3": {},
-			"claude-haiku-4": {},
-			"claude-sonnet-4": {},
-			"claude-opus-4": {},
-			"claude-sonnet-5-20": {},
-			"claude-opus-5-20": {},
-			"claude-fable-5-20": {}
+			"claude-sonnet-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}},
+			"claude-opus-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}},
+			"claude-haiku-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}},
+			"claude-fable-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}}
 		}
 	}
 }

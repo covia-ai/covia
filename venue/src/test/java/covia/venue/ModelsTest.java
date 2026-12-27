@@ -43,23 +43,13 @@ public class ModelsTest {
 		return (model == null) ? null : model.assemblyProfile();
 	}
 
-	/** A model the provider has no entry for takes that of the closest family its id starts with. */
 	@Test
-	public void testAModelWithNoEntryTakesItsFamilys() {
-		AMap<AString, ACell> provider = meta("options", Maps.of("labels", "xml"),
-			"byModel", Maps.of("m-2-plain", Maps.empty()),
-			"byFamily", Maps.of("m-", Maps.of("options", Maps.of("api", "new")),
-				"m-1", Maps.empty(),
-				"m-1-late", Maps.of("options", Maps.of("api", "late"))));
-		AMap<AString, ACell> provided = Maps.of("options", Maps.of("labels", "xml"));
-		assertEquals(Maps.of("options", Maps.of("labels", "xml", "api", "new")),
-			Models.modelProfile(provider, Strings.create("m-2")), "over the provider's options");
-		assertEquals(Maps.of("options", Maps.of("labels", "xml", "api", "late")),
-			Models.modelProfile(provider, Strings.create("m-1-later")), "the longest start wins");
-		assertEquals(provided, Models.modelProfile(provider, Strings.create("m-1-early")), "even when it adds nothing");
-		assertEquals(provided, Models.modelProfile(provider, Strings.create("m-2-plain")), "its own entry, though empty, is all");
-		assertEquals(provided, Models.modelProfile(provider, Strings.create("other-m-2")), "in no family");
-		assertEquals(provided, Models.modelProfile(provider, null));
+	public void testAModelTakesItsFamilysOptionsUnderItsOwn() {
+		AMap<AString, ACell> provider = meta("byFamily", Maps.of("m-", Maps.of("options", Maps.of("responsesApi", CVMBool.TRUE))),
+			"byModel", Maps.of("m-2", Maps.of("options", Maps.of("responsesApi", CVMBool.FALSE))));
+		assertEquals(Maps.of("options", Maps.of("responsesApi", CVMBool.TRUE)), Models.modelProfile(provider, Strings.create("m-1")));
+		assertEquals(Maps.of("options", Maps.of("responsesApi", CVMBool.FALSE)), Models.modelProfile(provider, Strings.create("m-2")));
+		assertEquals(Maps.empty(), Models.modelProfile(provider, Strings.create("other")));
 	}
 
 	@Test
