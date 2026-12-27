@@ -115,9 +115,13 @@ a conflict.
 - `text`: UTF-8 `content`, or an error if the bytes are not valid text.
 - `bytes`: base64 `content` with `encoding: "base64"`.
 - `json`: parsed `value`.
-- `auto`: UTF-8 `content` for text. For binary DLFS content it returns an
-  WebDAV `url` when that URL addresses the caller's own drive;
-  otherwise it returns inline base64.
+- `auto`: UTF-8 `content` for text. A binary file in the caller's own drive
+  answers `encoding: "binary"` and `ref`, its
+  [content reference](#content-references) `dlfs/<drive>/<path>`, instead of
+  the bytes. Any other binary file, on a host root or in another user's drive,
+  answers inline base64 as `bytes` does. A `url` comes with the `ref` only
+  where WebDAV serves the same file: WebDAV is enabled and the caller is the
+  venue's public identity.
 
 ## Metadata
 

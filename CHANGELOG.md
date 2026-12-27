@@ -116,6 +116,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
 - A Claude model the catalogue doesn't list, such as `claude-opus-5-6`, runs with its family's options.
 - `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
