@@ -1709,7 +1709,7 @@ public class LangChainAdapterTest {
 			Fields.DEFAULT, AbstractLLMAdapter.K_MODEL)).toString();
 		assertTrue(OpenAiProvider.isReasoningModel(resolved),
 			"openai's default model (" + resolved + ") must be recognised as a reasoning model, "
-			+ "since every catalogued openai model is gpt-5.x");
+			+ "since OpenAI refuses it tools on Chat Completions otherwise");
 	}
 
 	// ========== #218 — temperature / topP pass-through ==========
@@ -2294,6 +2294,29 @@ public class LangChainAdapterTest {
 			RT.getIn(ollama.meta(), Fields.OPERATION, Fields.DEFAULT, "model").toString(),
 			"Ollama default must be tool-capable qwen2.5 (#788)");
 		assertTrue(LangChainAdapter.provider("mistral").needsApiKey() && LangChainAdapter.provider("openrouter").needsApiKey());
+	}
+
+	/** What a model needs of its provider comes with its catalogue entry. */
+	@Test
+	public void testCurrentModelsCarryTheirProfiles() {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = engine.venueContext();
+		for (String id : List.of("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")) {
+			Asset model = engine.resolveAsset(Strings.create("v/models/openai/" + id), ctx);
+			assertNotNull(model, id);
+			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
+			assertEquals(CVMBool.TRUE, RT.getIn(resolved.executionProfile(), "options", "responsesApi"),
+				id + " reasons with tools only on the Responses API");
+		}
+		for (String id : List.of("anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6",
+				"openai/gpt-6.3-astra", "openai/gpt-6.2-sol")) {
+			Asset model = engine.resolveAsset(Strings.create("v/models/openrouter/" + id), ctx);
+			assertNotNull(model, id);
+			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
+			assertTrue(AbstractLLMAdapter.budgetBytes(resolved.executionProfile(), 0) >= 400000L,
+				id + " has a large model's context budget, not the router's");
+		}
+		assertNotNull(engine.resolveAsset(Strings.create("v/models/anthropic/claude-opus-5-6"), ctx));
 	}
 
 	@Test

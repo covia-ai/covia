@@ -41,6 +41,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `agent:compactSession` takes `keepLoads`, the keys of the agent's own loads (skills, data, tools) to keep: the others are dropped with the compacted conversation and listed in `droppedLoads`. Without it every load stays, as before.
 - A job started by a scheduled event names it in `schedule`, the event's `id` (#701).
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
+- Bundled model catalogue adds `claude-opus-5-6`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`, and OpenRouter's `anthropic/claude-opus-5.6`, `anthropic/claude-sonnet-5.6`, `openai/gpt-6.3-astra` and `openai/gpt-6.2-sol`.
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user acting directly; view at `x/rule`; `venue/docs/RULES.md`).
 - Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
@@ -119,7 +120,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
-- A Claude model the catalogue doesn't list, such as `claude-opus-5-6`, runs with its family's options.
+- A Claude 5 model the catalogue doesn't list runs with its family's options.
 - `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
 - Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.
 - More operations declare their secret fields, which their job records then show as `HIDDEN`: the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`. A caller that starts `crypto:jwt-sign` as a job and reads the job (`POST /api/v1/invoke`, or `grid:run` with another venue) gets `HIDDEN` in place of the token: use `POST /api/v1/run`, which returns the result directly.
