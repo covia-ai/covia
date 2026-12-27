@@ -4948,14 +4948,17 @@ public class AgentAdapter extends AAdapter {
 	/** Whether a tracked call's outcome reached its waiter, and the task that waited on it, or null. */
 	private record CallDelivery(boolean delivered, Blob waitingTask) {}
 
-	/** Fails a parked task with nothing left to wait on or run on ({@link #yieldIsBacked}). */
+	/**
+	 * Fails a parked task with nothing left to wait on or run on
+	 * ({@link #yieldIsBacked}), checked in the transaction that fails it: input
+	 * arriving meanwhile keeps the task.
+	 */
 	private void failIfStranded(AString ownerDID, AString agentId, Blob taskId) {
-		Agent agent = engine.getAgent(ownerDID, agentId);
-		Index<Blob, ACell> tasks = (agent == null) ? null : agent.getTasks();
-		ACell row = (tasks == null) ? null : tasks.get(taskId);
-		if (Task.isParked(row) && !yieldIsBacked(agent, ownerDID, agentId, taskId, row)) {
-			failTask(ownerDID, agentId, taskId, TASK_OUTCOME_UNDELIVERED);
-		}
+		failTask(ownerDID, agentId, taskId, TASK_OUTCOME_UNDELIVERED, agent -> {
+			Index<Blob, ACell> tasks = (agent == null) ? null : agent.getTasks();
+			ACell row = (tasks == null) ? null : tasks.get(taskId);
+			return Task.isParked(row) && !yieldIsBacked(agent, ownerDID, agentId, taskId, row);
+		});
 	}
 
 	/** The principal that made a tracked call: its job's {@code caller}, read against {@code account}, which keeps the job. */
@@ -6182,14 +6185,22 @@ public class AgentAdapter extends AAdapter {
 	 * released after the commit, so it never observes the task still queued.
 	 */
 	private void failTask(AString ownerDID, AString agentId, Blob taskId, String reason) {
+		failTask(ownerDID, agentId, taskId, reason, agent -> true);
+	}
+
+	/** As {@link #failTask(AString, AString, Blob, String)}, only if {@code condition} holds of the draft's agent, null when it is gone. */
+	private void failTask(AString ownerDID, AString agentId, Blob taskId, String reason,
+			java.util.function.Predicate<Agent> condition) {
 		Job pending = engine.jobs().getJob(taskId);
 		List<Runnable> after = engine.getVenueState().transact(draft -> {
 			List<Runnable> work = new ArrayList<>();
 			Agent agent = agentIn(draft, ownerDID, agentId);
+			if (!condition.test(agent)) return null;
 			if (agent != null) agent.removeTask(taskId);
 			settle(draft, pending, work, recorded -> recorded.failIn(draft, reason), live -> live.fail(reason));
 			return work;
 		});
+		if (after == null) return;
 		outputContexts.remove(taskId);
 		after.forEach(Runnable::run);
 	}
