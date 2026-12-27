@@ -171,7 +171,7 @@ class OpenAiResponsesTest {
 	@Test
 	void gpt6StopsReasoningForSamplingWhereItCan() {
 		answer = ended("completed", TEXT);
-		for (String model : new String[] {"gpt-6.1-terra", "gpt-6-luna"}) {
+		for (String model : new String[] {"gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol"}) {
 			run(model, "{\"temperature\":0}");
 			assertEquals("none", String.valueOf(RT.getIn(asked, "reasoning", "effort")), model);
 			run(model, "{}");

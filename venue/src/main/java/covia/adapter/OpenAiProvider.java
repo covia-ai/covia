@@ -15,7 +15,7 @@ import dev.langchain4j.model.openai.OpenAiResponsesStreamingChatModel;
 final class OpenAiProvider extends OpenAiFormatProvider {
 
 	private static final String NO_REASONING = "none";
-	private static final Pattern GPT6_NONE = Pattern.compile("gpt-6(\\.\\d+)?-(terra|luna)\\b.*", Pattern.CASE_INSENSITIVE);
+	private static final Pattern GPT6_NONE = Pattern.compile("(gpt-6(\\.\\d+)?-(terra|luna)|gpt-6-sol)\\b.*", Pattern.CASE_INSENSITIVE);
 
 	OpenAiProvider() {
 		super("openai", "https://api.openai.com/v1");
@@ -36,7 +36,7 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 
 	/**
 	 * GPT-5 and GPT-6 take temperature and top_p only with their reasoning off.
-	 * GPT-6 Astra and Sol refuse to turn it off, so OpenAI answers for those.
+	 * GPT-6 Astra, and Sol from 6.1 on, refuse to turn it off, so OpenAI answers for those.
 	 */
 	@Override
 	void configure(OpenAiResponsesStreamingChatModel.Builder builder, Call call) {

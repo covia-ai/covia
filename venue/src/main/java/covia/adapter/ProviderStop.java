@@ -57,6 +57,8 @@ final class ProviderStop {
 		Map.entry("model_context_window_exceeded", LENGTH),
 		Map.entry("tool_use", TOOL_CALL),
 		Map.entry("refusal", CONTENT_FILTER),
+		// Output that never matched the schema: text and tool calls alike may be cut short
+		Map.entry("schema_enforcement_failed", ERROR),
 		Map.entry("stop", STOP),
 		Map.entry("length", LENGTH),
 		Map.entry("max_output_tokens", LENGTH),

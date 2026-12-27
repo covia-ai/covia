@@ -422,7 +422,9 @@ as no answer. A provider that signals its refusals only by saying nothing gets
 `content_filter` on its serving operation's `model.options`, and a model asset
 or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
-says.
+says. So does Anthropic's `schema_enforcement_failed`, which Claude Opus 5.6 and
+Sonnet 5.6 give when their output never matched the schema: what came of it is
+discarded, and no tool call in it runs.
 
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's
@@ -715,8 +717,8 @@ differ. `ollama` takes `providerOptions` on this API only.
 
 GPT-5 and GPT-6 take `temperature` and `topP` only without reasoning, so on the
 Responses API a call that sets either runs with its reasoning off, unless its
-`providerOptions` set the effort. GPT-6 Astra and Sol can't turn their reasoning
-off, so OpenAI refuses such a call to them.
+`providerOptions` set the effort. GPT-6 Astra, and Sol from 6.1 on, can't turn
+their reasoning off, so OpenAI refuses such a call to them.
 
 ## 6. Discovery
 
