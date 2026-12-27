@@ -7,7 +7,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.A2AError;
@@ -453,7 +458,7 @@ public class A2A extends ACoviaAPI {
 	 * Per-agent {@code SendMessage}: a message without a {@code taskId} is
 	 * submitted to the agent as an {@code agent:request} task — on the session
 	 * a {@code contextId} names, or a fresh one — and the task Job becomes the
-	 * A2A Task (async — the client polls GetTask). A {@code taskId} attaches
+	 * A2A Task, answered once it has an answer ({@link #awaitAnswer}). A {@code taskId} attaches
 	 * input to that exact non-terminal agent task. Every send is therefore its
 	 * own task with its own reply; the per-agent surface never uses
 	 * {@code agent:chat} (#416).
@@ -466,7 +471,7 @@ public class A2A extends ACoviaAPI {
 		}
 		Message incoming = params.message();
 		if (incoming.taskId() != null) {
-			continueAgentTask(ctx, id, incoming, ref, rctx);
+			continueAgentTask(ctx, id, params, ref, rctx);
 			return;
 		}
 
@@ -494,12 +499,14 @@ public class A2A extends ACoviaAPI {
 		Blob taskId = job.getID();
 		AString asker = rctx.getUserDID();
 		recordFirstMessage(taskId, () -> engine().jobs().appendToHistory(taskId, asker, record));
+		awaitAnswer(job, params);
 		writeSent(ctx, id, A2ACodec.toTask(job.getData()));
 	}
 
 	/** Continue one exact non-terminal {@code agent:request} Job of this agent. */
-	private void continueAgentTask(Context ctx, Object id, Message incoming,
+	private void continueAgentTask(Context ctx, Object id, MessageSendParams params,
 			A2ACodec.AgentRef ref, RequestContext rctx) {
+		Message incoming = params.message();
 		TaskRecord task = agentTask(ctx, id, incoming.taskId(), ref, rctx);
 		if (task == null) return;
 		Blob taskId = task.id();
@@ -535,6 +542,7 @@ public class A2A extends ACoviaAPI {
 		}
 		engine().jobs().appendToHistory(taskId, JobManager.accountOf(taskData), record);
 
+		awaitAnswer(engine().jobs().getJob(taskId), params);
 		AMap<AString, ACell> after = engine().jobs().getJobData(taskId, rctx);
 		writeSent(ctx, id, A2ACodec.toTask(after != null ? after : taskData));
 	}
@@ -658,11 +666,14 @@ public class A2A extends ACoviaAPI {
 		AMap<AString, ACell> record = A2ACodec.toMessageRecord(incoming, false);
 		if (incoming.taskId() == null) {
 			Job started = startChatTask(ctx, id, record, rctx);
-			if (started != null) writeSent(ctx, id, A2ACodec.toTask(started.getData()));
+			if (started == null) return;
+			awaitAnswer(started, params);
+			writeSent(ctx, id, A2ACodec.toTask(started.getData()));
 			return;
 		}
 		Blob taskId = deliverToTask(ctx, id, incoming.taskId(), record, rctx);
 		if (taskId == null) return;
+		awaitAnswer(engine().jobs().getJob(taskId), params);
 		writeSent(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx))));
 	}
 
@@ -973,6 +984,52 @@ public class A2A extends ACoviaAPI {
 			if (!(e.getCause() instanceof IllegalArgumentException)) throw e;
 			throw new InvalidInputException(INVALID_PARAMS + rpc.method(), e);
 		}
+	}
+
+	/** The longest a {@code SendMessage} waits for its task (ms), as long as a synchronous {@code /invoke} waits. */
+	static final long MAX_WAIT_MS = CoviaAPI.MAX_WAIT_MS;
+
+	/**
+	 * Waits, as {@code SendMessage} does unless its caller sets
+	 * {@code returnImmediately}, until the task finishes or stops for input or
+	 * sign-in. The wait ends at {@link #MAX_WAIT_MS} whatever the task does, so
+	 * that a caller who has gone, or a task parked for days, cannot hold a
+	 * request open; the caller is then answered with the task as it stands and
+	 * follows it by its id. The task itself is never ended by the wait.
+	 *
+	 * @param job the task's live Job, or null when it is no longer live: there
+	 *        is then nothing to wait for
+	 */
+	private static void awaitAnswer(Job job, MessageSendParams params) {
+		if (job == null) return;
+		if (params.configuration() != null && Boolean.TRUE.equals(params.configuration().returnImmediately())) return;
+		awaitAnswer(job, MAX_WAIT_MS);
+	}
+
+	/** Waits until the job has an answer, or for {@code maxWaitMs}. */
+	static void awaitAnswer(Job job, long maxWaitMs) {
+		CompletableFuture<Void> answered = new CompletableFuture<>();
+		Consumer<Job> listener = updated -> { if (hasAnswer(updated)) answered.complete(null); };
+		// Listening before looking: an update between the two is seen by one of them
+		job.subscribe(listener);
+		try {
+			if (!hasAnswer(job)) answered.get(maxWaitMs, TimeUnit.MILLISECONDS);
+		} catch (TimeoutException e) {
+			// Still working: the caller is told so
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (ExecutionException e) {
+			throw new IllegalStateException(e); // never completed with a failure
+		} finally {
+			job.unsubscribe(listener);
+		}
+	}
+
+	/** Whether a task has finished, or stopped for something only its caller can give. */
+	private static boolean hasAnswer(Job job) {
+		AString status = job.getStatus();
+		return job.isFinished() || covia.grid.Status.INPUT_REQUIRED.equals(status)
+			|| covia.grid.Status.AUTH_REQUIRED.equals(status);
 	}
 
 	/**

@@ -3786,9 +3786,13 @@ The result holds an A2A Task under `task`. Poll its `id` at the same `AGENT_URL`
 The `Authorization` header may be omitted only when the agent accepts
 `"anyone"` and `auth.public.caps` lets anonymous callers ask.
 
-`SendMessage` never waits for the agent turn to finish. It answers with the current
-Task snapshot, `{"task": {...}}`, as soon as the durable Job has been submitted: Task `id` is the
-Job id and `contextId` is the session id. A turn may therefore run for minutes,
+`SendMessage` answers with the Task, `{"task": {...}}`: its `id` is the Job id and
+`contextId` is the session id. As A2A specifies, it waits for the Task to finish,
+or to stop for input or sign-in, for a new Task or a continued one. The wait lasts
+120 seconds at most, and then the answer is the Task as it stands, still working.
+To be answered at once instead, send `"configuration": {"returnImmediately": true}`
+beside `message`. Neither the limit nor a caller who hangs up ends the Task, so a
+turn may run for minutes,
 days, or longer without crossing a protocol timeout or changing identity.
 Reconnect with `GetTask`, whose result is the Task itself, or open `SubscribeToTask` at the same endpoint for
 SSE updates. Both read the same Job record and converge on the same terminal

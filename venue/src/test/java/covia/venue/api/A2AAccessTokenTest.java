@@ -260,11 +260,12 @@ public class A2AAccessTokenTest {
 			caps, null, tokens().administration()).bearer();
 	}
 
-	/** Sends a message, to {@code taskId} or as a new task when null; the id of the task it answers with. */
+	/** Sends a message, to {@code taskId} or as a new task when null, without waiting for the answer; the task's id. */
 	private String send(String endpoint, String bearer, String taskId, String text) throws Exception {
 		Message message = Message.builder().role(Message.Role.ROLE_USER).taskId(taskId)
 			.parts(List.of(new TextPart(text, null))).messageId(UUID.randomUUID().toString()).build();
-		HttpResponse<String> sent = rpc(endpoint, bearer, "SendMessage", new MessageSendParams(message, null, null, ""));
+		HttpResponse<String> sent = rpc(endpoint, bearer, "SendMessage", new MessageSendParams(message,
+			new org.a2aproject.sdk.spec.MessageSendConfiguration(null, null, null, true), null, ""));
 		assertEquals(200, sent.statusCode(), sent.body());
 		return sentTask(sent.body()).id();
 	}
