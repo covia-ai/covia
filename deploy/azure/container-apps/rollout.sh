@@ -3,7 +3,7 @@ set -euo pipefail
 # Rolls the reference venue (covia#752) onto an image already in its ACR, onto
 # a whole app spec, or restarts it unchanged:
 #
-#   rollout.sh coviaref.azurecr.io/covia-ref:<commit>
+#   rollout.sh coviaref.azurecr.io/covia-ref:<commit>-<base-image>
 #   rollout.sh --yaml <app-spec.json>
 #   rollout.sh
 #

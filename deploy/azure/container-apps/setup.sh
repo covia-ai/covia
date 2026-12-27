@@ -186,9 +186,12 @@ assign "$ID_PRINCIPAL" ServicePrincipal AcrPull "$ACR_ID"
 # The base image by digest, and the SQL module from the release built from the
 # same commit: a module must match the venue it loads into.
 read -r BASE_DIGEST BASE_REVISION SQL_URL SQL_SHA256 < <(python3 "$HERE/resolve-image.py" "$IMAGE_REPO" "$IMAGE_TAG" "$MODULE_RELEASE")
-IMAGE="$ACR_SERVER/covia-ref:${BASE_REVISION:0:12}"
-if ! exists az acr repository show -n "$ACR" --image "covia-ref:${BASE_REVISION:0:12}"; then
-  az acr build -r "$ACR" -t "covia-ref:${BASE_REVISION:0:12}" \
+# Named after the commit and the base image, as deploy-azure.yml does.
+BASE_SHA256="${BASE_DIGEST##*:}"
+IMAGE_NAME="covia-ref:${BASE_REVISION:0:12}-${BASE_SHA256:0:12}"
+IMAGE="$ACR_SERVER/$IMAGE_NAME"
+if ! exists az acr repository show -n "$ACR" --image "$IMAGE_NAME"; then
+  az acr build -r "$ACR" -t "$IMAGE_NAME" \
     --build-arg "BASE_IMAGE=$BASE_DIGEST" --build-arg "SQL_MODULE_URL=$SQL_URL" \
     --build-arg "SQL_MODULE_SHA256=$SQL_SHA256" "$HERE" --output none
 fi

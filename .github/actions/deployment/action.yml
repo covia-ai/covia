@@ -2,10 +2,10 @@ name: Resolve published deployment
 description: Read the source SHA and immutable image from a successful publishing run
 inputs:
   run-id:
-    description: Publish Docker image workflow run ID
+    description: Run ID of Publish Docker image or Refresh Docker image Java
     required: true
   branch:
-    description: Required source branch (qa or master)
+    description: Required source branch (develop, qa or master)
     required: true
 outputs:
   sha:
@@ -14,6 +14,9 @@ outputs:
   image:
     description: Published image pinned by digest
     value: ${{ steps.identity.outputs.image }}
+  test-run-id:
+    description: Test run that tested the commit
+    value: ${{ steps.identity.outputs.test-run-id }}
 runs:
   using: composite
   steps:
@@ -26,7 +29,11 @@ runs:
       run: |
         [[ "$RUN_ID" =~ ^[0-9]+$ ]]
         run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
-        jq -e '.path == ".github/workflows/publish-docker.yml" and .event == "workflow_run" and .conclusion == "success"' <<<"$run" > /dev/null
+        jq -e '
+          .conclusion == "success" and (
+            (.path == ".github/workflows/publish-docker.yml" and .event == "workflow_run") or
+            (.path == ".github/workflows/refresh-docker.yml" and .event == "workflow_dispatch" and .head_branch == "develop")
+          )' <<<"$run" > /dev/null
         echo "attempt=$(jq -r .run_attempt <<<"$run")" >> "$GITHUB_OUTPUT"
 
     - name: Download deployment identity
@@ -51,4 +58,5 @@ runs:
         ' "$file" > /dev/null
         echo "sha=$(jq -r .sha "$file")" >> "$GITHUB_OUTPUT"
         echo "image=$(jq -r .image "$file")" >> "$GITHUB_OUTPUT"
+        echo "test-run-id=$(jq -r .test_run_id "$file")" >> "$GITHUB_OUTPUT"
         jq -r '"Deploying \(.sha) from \(.branch): \(.image) (Test run \(.test_run_id))"' "$file" >> "$GITHUB_STEP_SUMMARY"
