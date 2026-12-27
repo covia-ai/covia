@@ -50,6 +50,7 @@ public class RuleAdapter extends AAdapter {
 	public static final String NAME_INVALID = "name is required and must match [a-z0-9-]{1,64}";
 	public static final String RULE_NOT_FOUND = "No rule named %s";
 	public static final String RULE_EXISTS = "A rule named %s already exists: update or delete it";
+	public static final String RULE_CHANGED = "Rule %s changed while this request was checking it: try again";
 	public static final String RULE_MALFORMED = "The rule is malformed: %s";
 	public static final String CAVEAT_REQUIRED = "nb is required: a rule needs a gate or a url caveat for a use to satisfy";
 	public static final String WITH_NOT_OWN = "with must name a resource of your own: %s is another principal's";
@@ -195,11 +196,13 @@ public class RuleAdapter extends AAdapter {
 		requireManage(ctx, name);
 		AMap<AString, ACell> current = RT.ensureMap(records().list(owner).get(name));
 		if (current == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
-		checked(ctx, owner, given(current, input));
-		// Each change is checked again on the record as it then stands
-		AMap<AString, ACell> changed = records().update(owner, name, record -> checked(ctx, owner, given(record, input)));
+		// Checked before the transaction, since a gate's definition may be fetched from another venue
+		AMap<AString, ACell> next = checked(ctx, owner, given(current, input));
+		// Changed only if it is still the rule the checks above were made on
+		AMap<AString, ACell> changed = records().update(owner, name, record -> record.equals(current) ? next : record);
 		if (changed == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
-		return view(name, changed);
+		if (!changed.equals(next)) throw new ConflictException(RULE_CHANGED.formatted(name));
+		return view(name, next);
 	}
 
 	/**
