@@ -118,7 +118,7 @@
 		<dependency>
 			<groupId>com.nimbusds</groupId>
 			<artifactId>oauth2-oidc-sdk</artifactId>
-			<version>11.39</version>
+			<version>11.39.1</version>
 			<exclusions>
 				<!-- json-smart's older ASM must not override Jetty's ASM family. -->
 				<exclusion>
