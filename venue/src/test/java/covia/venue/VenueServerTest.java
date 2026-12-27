@@ -718,6 +718,30 @@ public class VenueServerTest {
 			HttpResponse.BodyHandlers.ofString());
 	}
 
+	/** What the MCP and A2A specifications have a client send and read, a page's client included. */
+	@Test public void testBrowserMcpAndA2aClientsMayUseTheirHeaders() throws Exception {
+		VenueServer server = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.CORS_ORIGINS, Vectors.of(Strings.create("https://app.example"))));
+		try {
+			String origin = "https://app.example";
+			assertHeadersListed(corsPreflight(server, origin, "/mcp"), "access-control-allow-headers",
+				"content-type", "authorization", "mcp-session-id", "mcp-protocol-version", "last-event-id",
+				"mcp-method", "mcp-name");
+			assertHeadersListed(corsPreflight(server, origin, "/a2a/did:web:example/g/agent"), "access-control-allow-headers",
+				"content-type", "authorization", "a2a-version", "a2a-extensions");
+			assertHeadersListed(corsGet(server, origin), "access-control-expose-headers",
+				"mcp-session-id", "www-authenticate");
+		} finally {
+			server.close();
+		}
+	}
+
+	private static void assertHeadersListed(HttpResponse<String> response, String list, String... names) {
+		List<String> listed = List.of(response.headers().firstValue(list).orElse("").toLowerCase().split(", *"));
+		for (String name : names) assertTrue(listed.contains(name), () -> name + " missing from " + list + ": " + listed);
+	}
+
 	private static HttpResponse<String> corsPreflight(VenueServer server, String origin) throws Exception {
 		return corsPreflight(server, origin, "/api/v1/status");
 	}

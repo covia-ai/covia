@@ -1366,6 +1366,25 @@ public class VenueServer {
 	/** Opening of the reason given to a caller over its request rate; the wait follows. */
 	public static final String RATE_LIMITED = "Rate limit exceeded; retry after ";
 
+	/**
+	 * Request headers a page from an allowed origin may send, beyond those the
+	 * browser always lets through. The MCP and A2A ones are what their
+	 * specifications have a client send: {@code Mcp-Method} and {@code Mcp-Name}
+	 * come with an MCP client's first request from revision 2026-07-28 on, before
+	 * it knows which revision the venue speaks. {@code Last-Event-ID} resumes an
+	 * event stream read with {@code fetch}, as one that needs a token has to be.
+	 */
+	private static final String CORS_ALLOWED_HEADERS = String.join(", ",
+		"content-type", "authorization", "last-event-id", "x-covia-ucans",
+		"mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name",
+		"a2a-version", "a2a-extensions");
+
+	/**
+	 * Response headers such a page may read. {@code WWW-Authenticate} tells an
+	 * MCP client where to sign in.
+	 */
+	private static final String CORS_EXPOSED_HEADERS = "ETag, Location, Retry-After, WWW-Authenticate, X-Request-Id, Mcp-Session-Id";
+
 	/** Applies CORS before routing so a denied origin cannot reach a handler. */
 	private void applyCorsPolicy(Context ctx, Config.CorsPolicy policy,
 			boolean allowPrivateNetwork) {
@@ -1377,7 +1396,7 @@ public class VenueServer {
 			// advertise '*'. Specific policies cannot choose a value without Origin.
 			if (policy.anyOrigin()) {
 				ctx.header("Access-Control-Allow-Origin", "*");
-				ctx.header("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-Id, Mcp-Session-Id");
+				ctx.header("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
 				if (allowPrivateNetwork) {
 					ctx.header("Access-Control-Allow-Private-Network", "true");
 				}
@@ -1393,7 +1412,7 @@ public class VenueServer {
 		}
 
 		ctx.header("Access-Control-Allow-Origin", allowed);
-		ctx.header("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-Id, Mcp-Session-Id");
+		ctx.header("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
 		if (!"*".equals(allowed)) ctx.header("Vary", "Origin");
 		// Private Network Access lets a public web origin reach a venue on a
 		// private/loopback address from the browser. Off by default and emitted
@@ -1409,8 +1428,7 @@ public class VenueServer {
 				&& ctx.header("Access-Control-Request-Method") != null) {
 			ctx.status(204);
 			ctx.removeHeader("Content-type");
-			ctx.header("Access-Control-Allow-Headers",
-				"content-type, authorization, x-covia-ucans, mcp-session-id");
+			ctx.header("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS);
 			ctx.header("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");
 			ctx.header("Vary", "Origin, Access-Control-Request-Headers");
 			ctx.skipRemainingHandlers();
