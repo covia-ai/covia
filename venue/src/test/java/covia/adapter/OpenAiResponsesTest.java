@@ -305,5 +305,12 @@ class OpenAiResponsesTest {
 		assertEquals(LangChainAdapter.PROVIDER_ERROR, String.valueOf(run("gpt-6-astra", "{}").getErrorCode()));
 		answer = event("response.output_text.delta", "\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hel\"");
 		assertEquals(LangChainAdapter.NO_RESPONSE, String.valueOf(run("gpt-6-astra", "{}").getErrorCode()));
+
+		answer = event("response.failed", """
+			"response":{"id":"resp_1","status":"failed","instructions":"THE_PROMPT","output":[],"error":{"code":"server_error","message":"Try later"}}""");
+		Job failed = run("gpt-6-astra", "{}");
+		assertEquals("server_error", String.valueOf(RT.getIn(failed.getInfo(), Fields.PROVIDER_CODE)));
+		assertTrue(failed.getErrorMessage().contains("Try later"));
+		assertFalse(failed.getErrorMessage().contains("THE_PROMPT"), "only the error, not the response it stands in");
 	}
 }
