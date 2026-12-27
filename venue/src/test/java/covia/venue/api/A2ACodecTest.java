@@ -422,7 +422,7 @@ public class A2ACodecTest {
 	public void agentCard_buildsFromNameDescriptionProviderAndEndpoint() {
 		AgentProvider provider = new AgentProvider("Covia", "https://covia.ai");
 		String endpoint = "https://venue.example.com/a2a/did:key:z6MkX/g/Alice";
-		AgentCard card = A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, endpoint, false);
+		AgentCard card = A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, endpoint, false, List.of());
 
 		assertEquals("Alice", card.name());
 		assertEquals("A test agent", card.description());
@@ -442,7 +442,7 @@ public class A2ACodecTest {
 		AgentProvider provider = new AgentProvider("Covia", "https://covia.ai");
 		for (boolean signIn : new boolean[] {true, false}) {
 			AMap<AString, ACell> card = RT.ensureMap(JSON.parse(JsonUtil.OBJECT_MAPPER.toJson(
-				A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, "https://venue.example.com/a2a", signIn))));
+				A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, "https://venue.example.com/a2a", signIn, List.of()))));
 			assertEquals(Strings.create("Bearer"),
 				RT.getIn(card, "securitySchemes", "bearer", "httpAuthSecurityScheme", "scheme"), card.toString());
 			assertEquals(signIn ? JSON.parse("[{\"schemes\": {\"bearer\": {\"list\": []}}}]") : null,

@@ -33,7 +33,7 @@ The correspondence:
 | A2A concept | Covia entity |
 | --- | --- |
 | Agent | an `AgentAdapter` agent at `<ownerDID>/g/<agentId>` |
-| Agent Card | the agent's config (name/description) + skills derived from its offered operations |
+| Agent Card | the agent's config (`name`, `description`, `a2a.skills`) |
 | Agent endpoint | a per-agent route encoding the agent's address |
 | Context | the agent **session** |
 | Task | a **task** (unit of work) within a session |
@@ -127,8 +127,8 @@ Three surfaces, each scoped by who is asking:
   404 (already the behaviour when no `a2a` block is configured).
 - **Authenticated catalogue** — the caller's own agents by default. This is A2A's
   authenticated / extended-card discovery path (`GetExtendedAgentCard` in the 1.0
-  binding), implemented in #187: the front-door extended card carries one skill
-  per agent the caller owns, with the skill id = the agent's grid address (which
+  binding), implemented in #187: the front-door extended card carries, after
+  the venue's own skills, one per agent the caller owns, with the skill id = the agent's grid address (which
   is also its endpoint path under `/a2a/`). An anonymous caller gets the plain
   front-door card, no catalogue. Backed by the job-free agent list read (#180)
   — discovery mints no jobs.

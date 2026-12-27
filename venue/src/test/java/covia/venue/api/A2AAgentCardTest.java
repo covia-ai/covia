@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
+import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
@@ -293,6 +294,38 @@ public class A2AAgentCardTest {
 		HttpResponse<String> legacyAsk = post("/a2a/" + ownerDid + "/g/PubLegacy", env, null);
 		assertEquals(200, legacyAsk.statusCode(), legacyAsk.body());
 		assertNull(parse(legacyAsk).get("error"), legacyAsk.body());
+	}
+
+	/** A card lists the skills in {@code a2a.skills}; without them, the agent as one skill. */
+	@Test
+	public void cardListsConfiguredSkills_orTheAgentAsOne() throws Exception {
+		AKeyPair kp = AKeyPair.generate();
+		AString ownerDid = didOf(kp);
+		VenueHTTP client = VenueHTTP.create(URI.create(BASE_URL), VenueAuth.bearer(bearerFor(kp)));
+		client.setTimeout(5000);
+		AMap<AString, ACell> plain = Maps.of(
+			Fields.NAME, "Plain agent", Fields.DESCRIPTION, "Does things",
+			Fields.OPERATION, "v/test/ops/echo", Fields.A2A, Maps.of("public", CVMBool.TRUE));
+		AMap<AString, ACell> skill = Maps.of("id", "quote", "name", "Quotes", "description", "Prices a job");
+		Job created = client.invokeAndWait(Strings.create("v/ops/agent/create"),
+			Maps.of(Fields.AGENT_ID, "Skilled", Fields.CONFIG, plain));
+		assertEquals(Status.COMPLETE, created.getStatus(), created.getErrorMessage());
+
+		assertEquals(List.of(A2ACodec.agentSkill(ownerDid + "/g/Skilled", "Plain agent", "Does things")),
+			cardOf(ownerDid, "Skilled").skills());
+
+		Job updated = client.invokeAndWait(Strings.create("v/ops/agent/update"), Maps.of(Fields.AGENT_ID, "Skilled",
+			Fields.CONFIG, Maps.of(Fields.A2A, Maps.of(CardSkills.SKILLS, Vectors.of(skill)))));
+		assertEquals(Status.COMPLETE, updated.getStatus(), updated.getErrorMessage());
+		List<AgentSkill> skills = cardOf(ownerDid, "Skilled").skills();
+		assertEquals(1, skills.size());
+		assertEquals("quote", skills.get(0).id());
+
+		Job refused = client.invokeAndWait(Strings.create("v/ops/agent/update"), Maps.of(Fields.AGENT_ID, "Skilled",
+			Fields.CONFIG, Maps.of(Fields.A2A, Maps.of(CardSkills.SKILLS, Vectors.of(skill, skill)))));
+		assertEquals(Status.FAILED, refused.getStatus());
+		assertTrue(refused.getErrorMessage().contains(CardSkills.REPEATED_ID.formatted(1, "quote")), refused.getErrorMessage());
+		assertEquals(skills, cardOf(ownerDid, "Skilled").skills(), "a refused update changes nothing");
 	}
 
 	/** An agent's card, as a caller who has not signed in reads it. */

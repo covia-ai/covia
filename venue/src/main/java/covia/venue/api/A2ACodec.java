@@ -145,8 +145,8 @@ public class A2ACodec {
 
 	/**
 	 * Build an A2A Agent Card. Shared by the venue front-door card and per-agent
-	 * cards (COG-14) — only the name, description, and endpoint URL differ, so the
-	 * capabilities / transports / modes stay consistent across both.
+	 * cards (COG-14), so the capabilities / transports / modes stay consistent
+	 * across both.
 	 *
 	 * @param name        the agent's display name
 	 * @param description the agent's description
@@ -154,15 +154,7 @@ public class A2ACodec {
 	 * @param provider    the hosting venue, as the card's {@code provider}
 	 * @param endpointUrl the JSON-RPC endpoint clients POST to (the card's interface)
 	 * @param signIn      whether a caller has to sign in
-	 */
-	public static AgentCard agentCard(String name, String description, String version,
-			AgentProvider provider, String endpointUrl, boolean signIn) {
-		return agentCard(name, description, version, provider, endpointUrl, signIn, List.of());
-	}
-
-	/**
-	 * Build an A2A Agent Card carrying skills. Used by the extended-card catalogue
-	 * (#187), where the venue front-door card lists the caller's agents as skills.
+	 * @param skills      what the agent offers to do, on the venue's extended card the caller's agents too (#187)
 	 */
 	public static AgentCard agentCard(String name, String description, String version,
 			AgentProvider provider, String endpointUrl, boolean signIn, List<AgentSkill> skills) {
@@ -179,8 +171,8 @@ public class A2ACodec {
 	}
 
 	/**
-	 * A catalogue entry for the extended card (#187): one skill per agent the
-	 * caller may see. The skill id is the agent's canonical grid address
+	 * An agent as one skill: its entry in the extended card's catalogue (#187),
+	 * and what its own card lists when its config names no skills. The skill id is the agent's canonical grid address
 	 * ({@code <ownerDID>/g/<agentId>}), which is also its A2A endpoint path —
 	 * a client reaches the agent at {@code <origin>/a2a/<skill.id>} and fetches
 	 * its card at the well-known path below that base.

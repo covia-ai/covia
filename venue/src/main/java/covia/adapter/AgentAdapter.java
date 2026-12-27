@@ -82,6 +82,7 @@ import covia.venue.User;
 import covia.venue.VenueJob;
 import covia.venue.VenueState;
 import covia.venue.Users;
+import covia.venue.api.CardSkills;
 
 /**
  * Adapter for agent lifecycle management.
@@ -6927,6 +6928,8 @@ public class AgentAdapter extends AAdapter {
 		if (admissionProblem != null) {
 			throw new InvalidInputException("config." + admissionProblem);
 		}
+		String skillsProblem = CardSkills.problem(RT.getIn(config, Fields.A2A, CardSkills.SKILLS));
+		if (skillsProblem != null) throw new InvalidInputException("config.a2a.skills" + skillsProblem);
 		requireConfigType(config, K_CONTEXT, AVector.class, "an array of context entries");
 		requireConfigType(config, Fields.LOADS, AMap.class, "a map of path to load options");
 		requireConfigType(config, K_OUTPUTS, AMap.class, "a map of output declarations");

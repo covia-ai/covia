@@ -166,6 +166,12 @@ public class A2A extends ACoviaAPI {
 	private final String agentVersion;
 	private final AgentProvider agentProvider;
 
+	/** What the venue's own card lists: the configured skills, or one for its chat operation. */
+	private final List<AgentSkill> venueSkills;
+
+	/** The id of the skill the venue's card lists when none are configured. */
+	static final String CHAT_SKILL = "chat";
+
 
 	public A2A(Venue venue, AMap<AString, ACell> a2aConfig) {
 		super(venue);
@@ -186,6 +192,9 @@ public class A2A extends ACoviaAPI {
 				engine().getName() != null ? engine().getName().toString() : "Covia");
 		String orgUrl = stringOr(agentInfo, "providerUrl", "https://covia.ai");
 		this.agentProvider = new AgentProvider(orgName, orgUrl);
+		this.venueSkills = CardSkills.of(RT.getIn(agentInfo, CardSkills.SKILLS), (defaultChatOp == null) ? List.of()
+			: List.of(new AgentSkill(CHAT_SKILL, agentName, agentDescription, List.of("covia-venue"),
+				List.of(), List.of(), List.of(), List.of())));
 	}
 
 	public void addRoutes(RoutesConfig routes) {
@@ -231,7 +240,7 @@ public class A2A extends ACoviaAPI {
 		// The venue front-door agent. Per-agent cards share the same builder
 		// (A2ACodec.agentCard), differing only in name/description/endpoint.
 		return A2ACodec.agentCard(agentName, agentDescription, agentVersion, agentProvider, baseUrl + "/a2a",
-			!engine().config().isPublicAccess());
+			!engine().config().isPublicAccess(), venueSkills);
 	}
 
 	/**
@@ -276,7 +285,9 @@ public class A2A extends ACoviaAPI {
 		String name = stringOr(config, "name", ref.agentId());
 		String description = stringOr(config, "description", "Covia agent " + ref.agentId());
 		String endpoint = A2ACodec.agentEndpointUrl(getExternalBaseUrl(ctx, "", engine().config().getTrustedProxies()), ref.ownerDid(), ref.agentId());
-		return A2ACodec.agentCard(name, description, agentVersion, agentProvider, endpoint, !anyoneMayAsk(ref));
+		List<AgentSkill> skills = CardSkills.of(RT.getIn(config, Fields.A2A, CardSkills.SKILLS),
+			List.of(A2ACodec.agentSkill(ref.gridAddress(), name, description)));
+		return A2ACodec.agentCard(name, description, agentVersion, agentProvider, endpoint, !anyoneMayAsk(ref), skills);
 	}
 
 	/** Whether a caller who has not signed in may ask the agent. */
@@ -450,7 +461,7 @@ public class A2A extends ACoviaAPI {
 				}
 				case A2AMethods.GET_EXTENDED_AGENT_CARD_METHOD ->
 					// The access gate already ran; the agent's extended card is
-					// its card — per-agent skills from offered ops are a later pass.
+					// its card.
 					writeResult(ctx, id, perAgentCard(ctx, ref, agent));
 				default ->
 					writeError(ctx, id, A2AErrorCodes.METHOD_NOT_FOUND, METHOD_NOT_FOUND + rpc.method());
@@ -850,15 +861,16 @@ public class A2A extends ACoviaAPI {
 
 	/**
 	 * Front-door {@code GetExtendedAgentCard} (#187): the authenticated agent
-	 * catalogue. An authenticated caller gets the venue card extended with one
-	 * skill per agent they are entitled to see — their own agents, per COG-14 §3.
+	 * catalogue. An authenticated caller gets the venue card, its own skills
+	 * followed by one per agent they are entitled to see — their own agents, per COG-14 §3.
 	 * An anonymous caller sees only the operator front door: the plain card,
 	 * no catalogue (and no error — nothing to disclose, nothing to probe).
 	 */
 	private void doGetExtendedCard(Context ctx, Object id) {
 		RequestContext rctx = AuthMiddleware.callerContext(ctx);
 		String endpoint = getExternalBaseUrl(ctx, "", engine().config().getTrustedProxies()) + "/a2a";
-		List<AgentSkill> skills = isAnonymousCaller(rctx) ? List.of() : catalogueSkills(rctx);
+		List<AgentSkill> skills = new ArrayList<>(venueSkills);
+		if (!isAnonymousCaller(rctx)) skills.addAll(catalogueSkills(rctx));
 		writeResult(ctx, id, A2ACodec.agentCard(agentName, agentDescription, agentVersion,
 				agentProvider, endpoint, !engine().config().isPublicAccess(), skills));
 	}

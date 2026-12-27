@@ -26,6 +26,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.venue.api.CardSkills;
 
 /**
  * Venue configuration instance wrapping an immutable config map.
@@ -924,11 +925,22 @@ public class Config {
 			a2a, Strings.intern("agentInfo"), "a2a.agentInfo");
 		if (info == null) return;
 		validateUnknownFields(info,
-			Set.of("name", "description", "version", "organization", "providerUrl"),
+			Set.of("name", "description", "version", "organization", "providerUrl", "skills"),
 			"a2a.agentInfo", strict);
 		for (String field :
 			List.of("name", "description", "version", "organization", "providerUrl")) {
 			optionalString(info, Strings.intern(field), "a2a.agentInfo." + field);
+		}
+		ACell skills = info.get(CardSkills.SKILLS);
+		String problem = CardSkills.problem(skills);
+		if (problem != null) {
+			throw new ConfigurationException("Invalid configuration: a2a.agentInfo.skills" + problem);
+		}
+		if (skills != null) {
+			AVector<AMap<AString, ACell>> entries = RT.ensureVector(skills);
+			for (long i = 0; i < entries.count(); i++) {
+				validateUnknownFields(entries.get(i), CardSkills.SKILL_FIELDS, "a2a.agentInfo.skills[" + i + "]", strict);
+			}
 		}
 	}
 
