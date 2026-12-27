@@ -1,0 +1,102 @@
+{
+  "name": "Git Commit",
+  "description": "Write and delete files on a branch as one commit. Each file is given whole, not as a patch. Either every change is made or none.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:commit",
+    "toolName": "git_commit",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        },
+        "branch": {
+          "type": "string",
+          "description": "The branch to add the commit to"
+        },
+        "expected": {
+          "type": "string",
+          "description": "The full id of the commit the branch is at, as you last read it. If the branch has moved since, nothing is changed and the operation fails: read it again first"
+        },
+        "message": {
+          "type": "string",
+          "description": "Commit message"
+        },
+        "changes": {
+          "type": "array",
+          "description": "Files to write or delete; files not named stay as they are. Give each file to write in one of content, value, bytes or contentRef",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "File path from the top of the repository"
+              },
+              "content": {
+                "type": "string",
+                "description": "The whole file as text"
+              },
+              "value": {
+                "description": "The whole file as a JSON value"
+              },
+              "bytes": {
+                "type": "string",
+                "description": "The whole file as base64"
+              },
+              "contentRef": {
+                "type": "string",
+                "description": "The whole file by reference, such as dlfs/<drive>/<path> or an asset, read with your own access"
+              },
+              "delete": {
+                "type": "boolean",
+                "description": "True to delete the file, or the folder with everything in it"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        },
+        "author": {
+          "type": "object",
+          "description": "Who the commit is by, kept in its history. When absent, the repository's default author, or else \"Covia\"",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Name"
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address, public to everyone who can read the repository"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "expected",
+        "message",
+        "changes"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "description": "The branch"
+        },
+        "commit": {
+          "type": "string",
+          "description": "The new commit's id: the next 'expected'"
+        }
+      }
+    }
+  }
+}

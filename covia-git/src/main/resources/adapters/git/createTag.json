@@ -1,0 +1,64 @@
+{
+  "name": "Create Git Tag",
+  "description": "Name a commit permanently, such as for a release. A tag cannot be moved or deleted.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:createTag",
+    "toolName": "git_create_tag",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        },
+        "name": {
+          "type": "string",
+          "description": "The tag, such as v1.0"
+        },
+        "at": {
+          "type": "string",
+          "description": "The version: a branch, tags/<tag> or a full commit id. The default branch when absent, which like a commit id takes read access to the whole repository"
+        },
+        "message": {
+          "type": "string",
+          "description": "A message to keep with the tag. When absent the tag is only a name"
+        },
+        "author": {
+          "type": "object",
+          "description": "With a message, who the tag is by, kept in its history. When absent, the repository's default author, or else \"Covia\"",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Name"
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address, public to everyone who can read the repository"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "required": [
+        "repo",
+        "name"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The tag"
+        },
+        "commit": {
+          "type": "string",
+          "description": "Full commit id"
+        }
+      }
+    }
+  }
+}

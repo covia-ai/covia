@@ -88,6 +88,7 @@
 		<module>covia-python-adapter</module>
 		<module>workbench</module>
 		<module>covia-sql</module>
+		<module>covia-git</module>
 		<module>covia-telegram</module>
 		<module>covia-discord</module>
 		<module>covia-whatsapp</module>

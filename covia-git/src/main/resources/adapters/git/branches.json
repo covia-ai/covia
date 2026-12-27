@@ -1,0 +1,65 @@
+{
+  "name": "List Git Branches and Tags",
+  "description": "List a repository's branches and tags with the commit each is at.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:branches",
+    "readOnly": true,
+    "toolName": "git_branches",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name; <user>/git/<name> for another user's that you have a grant on; or file://<root>/<folder> for an ordinary repository in one of the venue's read-only file roots"
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "description": "The default branch"
+        },
+        "branches": {
+          "type": "array",
+          "description": "Branches",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name"
+              },
+              "commit": {
+                "type": "string",
+                "description": "Full commit id"
+              }
+            }
+          }
+        },
+        "tags": {
+          "type": "array",
+          "description": "Tags; pass one elsewhere as tags/<name>",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name"
+              },
+              "commit": {
+                "type": "string",
+                "description": "Full commit id"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

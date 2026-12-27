@@ -1,0 +1,116 @@
+{
+  "name": "Git Merge",
+  "description": "Merge one version into a branch. If the same lines changed on both sides, nothing is changed and the files in conflict are listed: read them on both sides and repeat the merge with 'resolutions' for all of them.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:merge",
+    "toolName": "git_merge",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        },
+        "into": {
+          "type": "string",
+          "description": "The branch to merge into"
+        },
+        "from": {
+          "type": "string",
+          "description": "What to merge: a branch, tags/<tag> or a full commit id"
+        },
+        "expected": {
+          "type": "string",
+          "description": "The full id of the commit 'into' is at, as you last read it. If the branch has moved since, nothing is changed and the operation fails: read it again first"
+        },
+        "message": {
+          "type": "string",
+          "description": "Message of the merge commit, if one is needed"
+        },
+        "resolutions": {
+          "type": "array",
+          "description": "For each file in conflict, the whole merged file, or delete: true",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "File path from the top of the repository"
+              },
+              "content": {
+                "type": "string",
+                "description": "The whole file as text"
+              },
+              "value": {
+                "description": "The whole file as a JSON value"
+              },
+              "bytes": {
+                "type": "string",
+                "description": "The whole file as base64"
+              },
+              "contentRef": {
+                "type": "string",
+                "description": "The whole file by reference, such as dlfs/<drive>/<path> or an asset, read with your own access"
+              },
+              "delete": {
+                "type": "boolean",
+                "description": "True to delete the file, or the folder with everything in it"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        },
+        "author": {
+          "type": "object",
+          "description": "Who the commit is by, kept in its history. When absent, the repository's default author, or else \"Covia\"",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Name"
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address, public to everyone who can read the repository"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "required": [
+        "repo",
+        "into",
+        "from",
+        "expected"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "merged": {
+          "type": "boolean",
+          "description": "False when there are conflicts, and then nothing was changed"
+        },
+        "branch": {
+          "type": "string",
+          "description": "The branch merged into"
+        },
+        "commit": {
+          "type": "string",
+          "description": "The commit it is now at. It is 'expected' when there was nothing to merge, and that of 'from' when the branch only had to catch up"
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Files in conflict that have no resolution yet"
+        }
+      }
+    }
+  }
+}

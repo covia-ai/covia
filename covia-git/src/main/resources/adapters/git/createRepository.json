@@ -1,0 +1,59 @@
+{
+  "name": "Create Git Repository",
+  "description": "Create a Git repository kept in the venue, private to its owner unless they grant access. It starts with one branch holding an empty first commit, whose id is returned: pass that as 'expected' to the first git:commit.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:createRepository",
+    "toolName": "git_create_repository",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Name of the default branch ('main' when absent)"
+        },
+        "author": {
+          "type": "object",
+          "description": "Default author of the repository's commits. When absent, \"Covia\" with no email address",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Name"
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address, public to everyone who can read the repository"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "The repository's name"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Its default branch"
+        },
+        "commit": {
+          "type": "string",
+          "description": "Full commit id"
+        }
+      }
+    }
+  }
+}

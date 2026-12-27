@@ -1,0 +1,39 @@
+{
+  "name": "Delete Git Branch",
+  "description": "Delete a branch. Commits that no other branch or tag leads to are deleted with it, and cannot be recovered. The default branch cannot be deleted.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:deleteBranch",
+    "toolName": "git_delete_branch",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name, or <user>/git/<name> for another user's that you have a grant on"
+        },
+        "branch": {
+          "type": "string",
+          "description": "The branch to delete"
+        },
+        "expected": {
+          "type": "string",
+          "description": "The full id of the commit the branch is at, as you last read it. If the branch has moved since, nothing is changed and the operation fails: read it again first"
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "expected"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

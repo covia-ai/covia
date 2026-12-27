@@ -1,0 +1,73 @@
+{
+  "name": "List Git Folder",
+  "description": "List what a folder holds in one version of a repository.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:list",
+    "readOnly": true,
+    "toolName": "git_list",
+    "input": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Your own repository by name; <user>/git/<name> for another user's that you have a grant on; or file://<root>/<folder> for an ordinary repository in one of the venue's read-only file roots"
+        },
+        "at": {
+          "type": "string",
+          "description": "The version: a branch, tags/<tag> or a full commit id. The default branch when absent, which like a commit id takes read access to the whole repository"
+        },
+        "path": {
+          "type": "string",
+          "description": "Folder path from the top of the repository (the top when absent)"
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "commit": {
+          "type": "string",
+          "description": "Full commit id"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name"
+              },
+              "type": {
+                "type": "string",
+                "description": "Kind",
+                "enum": [
+                  "file",
+                  "directory",
+                  "link",
+                  "submodule"
+                ]
+              },
+              "size": {
+                "type": "integer",
+                "description": "Bytes, for a file or a link"
+              },
+              "commit": {
+                "type": "string",
+                "description": "For a submodule, the commit of the other repository it stands for"
+              }
+            }
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when something was left out to stay within the venue's limits"
+        }
+      }
+    }
+  }
+}

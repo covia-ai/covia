@@ -1,0 +1,39 @@
+{
+  "name": "List Git Repositories",
+  "description": "List your own Git repositories kept in the venue.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "git:listRepositories",
+    "readOnly": true,
+    "toolName": "git_list_repositories",
+    "input": {
+      "type": "object",
+      "properties": {}
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Name"
+              },
+              "default": {
+                "type": "string",
+                "description": "Default branch"
+              },
+              "size": {
+                "type": "integer",
+                "description": "Bytes stored"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
