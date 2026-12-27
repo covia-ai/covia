@@ -227,6 +227,14 @@ venue-2. Its latest attempt must have succeeded and its record must still
 exist. An earlier run selects an older image; restoring incompatible stores also
 requires their matching backup and keys (see [deployment guide](deploy/README.md)).
 
+To give a venue a newer Java without a newer Covia, run *Refresh Docker image
+Java* from `develop` with the publishing run of the build it has. That puts the
+same `covia.jar` on the Java pinned in develop's `Dockerfile`, starts it once,
+pushes it as `:<sha>-java<version>` and leaves the channel tags alone. Its own
+run ID is then a valid `publish_run_id` for the deploy workflows.
+Dependabot checks weekly for a newer image to pin; a new major Java version is
+taken on purpose, not proposed.
+
 ### Repository setup
 
 Configure GitHub separately from the workflows:
