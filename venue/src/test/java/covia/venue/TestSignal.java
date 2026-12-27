@@ -10,8 +10,13 @@ import java.util.function.BooleanSupplier;
  */
 public final class TestSignal {
 
-	/** How long a wait lasts before it fails the test. */
-	public static final long TIMEOUT_MS = 10_000;
+	/**
+	 * How long a wait lasts before it fails the test. A wait that passes takes
+	 * only as long as it needs, so this is far more than any does on a machine
+	 * whose processors are all busy. Other waits on another thread's progress
+	 * use it too.
+	 */
+	public static final long TIMEOUT_MS = 60_000;
 
 	/** Wakes every waiter to check its condition again. */
 	public synchronized void signal() {

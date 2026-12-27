@@ -200,10 +200,10 @@ class RelayTest {
 
 	private CompletableFuture<RelayAnswer> call() { return relay.call(VENUE, ASK); }
 
-	private static <T> T get(CompletableFuture<T> future) throws Exception { return future.get(10, TimeUnit.SECONDS); }
+	private static <T> T get(CompletableFuture<T> future) throws Exception { return future.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS); }
 
 	private static Throwable failure(CompletableFuture<?> future) {
-		return assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS)).getCause();
+		return assertThrows(ExecutionException.class, () -> future.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS)).getCause();
 	}
 
 	private static Ending ending(CompletableFuture<?> future) {

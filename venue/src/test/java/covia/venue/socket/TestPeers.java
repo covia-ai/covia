@@ -31,13 +31,15 @@ import io.javalin.config.JavalinConfig;
 import io.javalin.websocket.WsCloseStatus;
 import io.javalin.websocket.WsConnectContext;
 
+import covia.venue.TestSignal;
+
 /** The other side of a socket under test, and a listener that records what it hears. */
 public final class TestPeers {
 
 	private TestPeers() {}
 
 	public static <T> T take(BlockingQueue<T> queue) throws InterruptedException {
-		T next = queue.poll(10, TimeUnit.SECONDS);
+		T next = queue.poll(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
 		assertNotNull(next, "nothing arrived");
 		return next;
 	}

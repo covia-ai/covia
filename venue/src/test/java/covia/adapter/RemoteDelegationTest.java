@@ -132,11 +132,11 @@ class RemoteDelegationTest {
 			Job parent = new Job(Maps.of(Fields.STATUS, Status.STARTED)) {
 				@Override protected void onCancelled() { child.cancel(); }
 			};
-			java.util.concurrent.CompletableFuture.runAsync(parent::cancel).get(2, TimeUnit.SECONDS);
+			java.util.concurrent.CompletableFuture.runAsync(parent::cancel).get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
 			assertEquals(Status.CANCELLED, child.getStatus());
 			assertTrue(parent.future().isDone());
 			assertTrue(child.future().isDone());
-			assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS));
+			assertTrue(peer.cancelReceived.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertEquals(RemoteJobs.OUTCOME_REQUESTED, convex.core.lang.RT.getIn(child.getData(), Fields.CANCELLATION, RemoteJobs.OUTCOME));
 			peer.cancelResponse.countDown();
 			awaitOutcome(child, RemoteJobs.OUTCOME_ACKNOWLEDGED);
@@ -184,7 +184,7 @@ class RemoteDelegationTest {
 	/** A job whose remote work has failed as the peer says. */
 	private static Job failed(CancellationPeer peer) {
 		Job job = peer.submit();
-		assertThrows(java.util.concurrent.ExecutionException.class, () -> job.future().get(10, TimeUnit.SECONDS));
+		assertThrows(java.util.concurrent.ExecutionException.class, () -> job.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 		assertEquals(Status.FAILED, job.getStatus());
 		return job;
 	}
@@ -201,7 +201,7 @@ class RemoteDelegationTest {
 			awaitRemoteId(running);
 			int sends = peer.sends.get();
 			Thread closer = Thread.ofVirtual().start(peer.engine::close);
-			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TestSignal.TIMEOUT_MS);
 			while (!peer.engine.isClosing()) {
 				assertTrue(System.nanoTime() < deadline, "close never began");
 				Thread.onSpinWait();
@@ -209,7 +209,7 @@ class RemoteDelegationTest {
 			// Work still running inside the window may not hand the peer anything new
 			java.util.concurrent.ExecutionException refused = assertThrows(java.util.concurrent.ExecutionException.class,
 				() -> peer.engine.jobs().invokeInternal(peer.operation(), peer.input(), peer.engine.venueContext())
-					.get(5, TimeUnit.SECONDS));
+					.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertInstanceOf(ShuttingDownException.class, refused.getCause());
 			assertEquals(RemoteJobs.SENDS_CLOSED, refused.getCause().getMessage());
 			if (!protocol.equals("grid")) {
@@ -220,7 +220,7 @@ class RemoteDelegationTest {
 			assertEquals(sends, peer.sends.get());
 			// A cancel still goes out, and its answer is recorded within the window
 			running.cancel();
-			assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS));
+			assertTrue(peer.cancelReceived.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			peer.cancelResponse.countDown();
 			closer.join();
 			assertEquals(RemoteJobs.OUTCOME_ACKNOWLEDGED, convex.core.lang.RT.getIn(running.getData(), Fields.CANCELLATION, RemoteJobs.OUTCOME));
@@ -252,15 +252,15 @@ class RemoteDelegationTest {
 			});
 			try {
 				peer.acceptance.countDown();
-				assertTrue(shown.await(10, TimeUnit.SECONDS), "the record shows the remote job");
+				assertTrue(shown.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS), "the record shows the remote job");
 				Thread closer = Thread.ofVirtual().start(peer.engine::close);
-				long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+				long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TestSignal.TIMEOUT_MS);
 				while (!peer.engine.isClosing()) {
 					assertTrue(System.nanoTime() < deadline, "close never began");
 					Thread.onSpinWait();
 				}
 				running.cancel();
-				assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS), "the cancel reaches the remote venue");
+				assertTrue(peer.cancelReceived.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS), "the cancel reaches the remote venue");
 				carryOn.countDown();
 				peer.cancelResponse.countDown();
 				closer.join();
@@ -279,11 +279,11 @@ class RemoteDelegationTest {
 		try (CancellationPeer peer = new CancellationPeer(protocol)) {
 			peer.acceptance = new CountDownLatch(1);
 			Job job = peer.submit();
-			assertTrue(peer.submitted.await(5, TimeUnit.SECONDS));
+			assertTrue(peer.submitted.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			job.cancel();
 			assertTrue(job.future().isDone());
 			peer.acceptance.countDown();
-			assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS));
+			assertTrue(peer.cancelReceived.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			peer.cancelResponse.countDown();
 			awaitOutcome(job, RemoteJobs.OUTCOME_ACKNOWLEDGED);
 			assertEquals(Strings.create(ID), convex.core.lang.RT.getIn(job.getData(), Fields.CANCELLATION, RemoteJobs.REMOTE_ID));
@@ -361,14 +361,14 @@ class RemoteDelegationTest {
 			Job job = peer.submit();
 			awaitRemoteId(job);
 			job.cancel();
-			assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS));
+			assertTrue(peer.cancelReceived.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertTrue(peer.engine.jobs().deleteJob(job.getID(), peer.engine.venueContext()));
 			CountDownLatch persisted = new CountDownLatch(1);
 			job.subscribe(j -> {
 				if (RemoteJobs.OUTCOME_ACKNOWLEDGED.equals(convex.core.lang.RT.getIn(j.getData(), Fields.CANCELLATION, RemoteJobs.OUTCOME))) persisted.countDown();
 			});
 			peer.cancelResponse.countDown();
-			assertTrue(persisted.await(5, TimeUnit.SECONDS));
+			assertTrue(persisted.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			// The in-memory evidence can change, but the durable row stays deleted.
 			assertNull(peer.engine.jobs().getJobData(job.getID(), peer.engine.venueContext()));
 		}
@@ -392,7 +392,7 @@ class RemoteDelegationTest {
 				second.jobs().recoverJobs();
 				Job recovered = second.jobs().getJob(job.getID(), second.venueContext());
 				recovered.cancel();
-				assertTrue(peer.cancelReceived.await(5, TimeUnit.SECONDS));
+				assertTrue(peer.cancelReceived.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 				peer.cancelResponse.countDown();
 				awaitOutcome(recovered, RemoteJobs.OUTCOME_ACKNOWLEDGED);
 				assertEquals(1, peer.cancels.get());
@@ -457,7 +457,7 @@ class RemoteDelegationTest {
 			first.getVenueState().users().ensure(ownerDID).secrets().store("SHARED", "granted-token",
 				covia.venue.SecretStore.keys(venue.key()));
 			first.jobs().invokeOperation("v/ops/secret/set",
-				Maps.of(Fields.NAME, "DELETED", Fields.VALUE, "deleted-token"), user).awaitResult(5000);
+				Maps.of(Fields.NAME, "DELETED", Fields.VALUE, "deleted-token"), user).awaitResult(TestSignal.TIMEOUT_MS);
 			fromSecret = first.jobs().invokeOperation("v/ops/a2a/raw/send",
 				Maps.of(Fields.URL, url, Fields.BEARER_SECRET, "s/PARTNER", Fields.MESSAGE, message), user);
 			fromLiteral = first.jobs().invokeOperation("v/ops/a2a/raw/send",
@@ -477,7 +477,7 @@ class RemoteDelegationTest {
 			assertFalse(convex.core.util.JSON.toString(first.remoteJobs().connection(fromLiteral)).contains("literal-token"),
 				"the literal token is not kept for recovery");
 			setSecret(first, user, "second-token");
-			first.jobs().invokeOperation("v/ops/secret/delete", Maps.of(Fields.NAME, "DELETED"), user).awaitResult(5000);
+			first.jobs().invokeOperation("v/ops/secret/delete", Maps.of(Fields.NAME, "DELETED"), user).awaitResult(TestSignal.TIMEOUT_MS);
 		} finally { first.close(); }
 		authorizations.clear();
 		Engine second = venue.start();
@@ -533,7 +533,7 @@ class RemoteDelegationTest {
 				"agent", Maps.of(Fields.ADAPTER, "a2a", "endpoint", url + "/a2a", "card", Maps.empty(),
 					"auth", Maps.of("kind", "bearer", "secret", "s/PARTNER")),
 				Fields.CONFIG, Maps.of("caps", Vectors.of(convex.auth.ucan.Capability.create(
-					Strings.create("w/notes/"), convex.auth.ucan.Capability.CRUD_READ)))), user).awaitResult(5000);
+					Strings.create("w/notes/"), convex.auth.ucan.Capability.CRUD_READ)))), user).awaitResult(TestSignal.TIMEOUT_MS);
 			Job task = first.jobs().invokeOperation("v/ops/agent/request",
 				Maps.of(Fields.AGENT_ID, "partner", Fields.INPUT, Maps.of("task", "work")), user);
 			ACell child = RT.getIn(first.jobs().adapterData(task), covia.adapter.agent.ExternalAgents.CHILD);
@@ -555,7 +555,7 @@ class RemoteDelegationTest {
 	/** Stores, or replaces, the caller's secret {@code PARTNER}. */
 	private static void setSecret(Engine engine, RequestContext caller, String value) {
 		engine.jobs().invokeOperation("v/ops/secret/set",
-			Maps.of(Fields.NAME, "PARTNER", Fields.VALUE, value, "overwrite", true), caller).awaitResult(5000);
+			Maps.of(Fields.NAME, "PARTNER", Fields.VALUE, value, "overwrite", true), caller).awaitResult(TestSignal.TIMEOUT_MS);
 	}
 
 	private static void awaitOutcome(Job job, AString outcome) {
@@ -615,7 +615,7 @@ class RemoteDelegationTest {
 			assertEquals(Status.STARTED, job.getStatus());
 			peer.brokenPoll = false;
 			peer.complete.set(true);
-			assertEquals(Strings.create("remote-output"), job.future().get(5, TimeUnit.SECONDS));
+			assertEquals(Strings.create("remote-output"), job.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertEquals(1, peer.submits.get());
 			assertEquals(Strings.create(ID), RemoteJobs.descriptor(job).get(RemoteJobs.REMOTE_ID));
 		}
@@ -662,7 +662,7 @@ class RemoteDelegationTest {
 					RT.getIn(recovered.getData(), RemoteJobs.DELEGATION, RemoteJobs.NOT_FOLLOWED));
 				Engine.addDemoAssets(second);
 				second.getAdapter("grid").recoverJob(recovered);
-				assertEquals(Strings.create("remote-output"), recovered.future().get(5, TimeUnit.SECONDS));
+				assertEquals(Strings.create("remote-output"), recovered.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 				assertEquals(1, peer.submits.get());
 				assertEquals(Maps.of(RemoteJobs.REMOTE_ID, ID, RemoteJobs.REMOTE_STATUS, Status.COMPLETE), RemoteJobs.descriptor(recovered),
 					"followed again, the record no longer says it is not");
@@ -704,7 +704,7 @@ class RemoteDelegationTest {
 
 	/** Waits until {@code job} satisfies {@code condition}, checked as the Job is updated. */
 	private static void await(Job job, java.util.function.Predicate<Job> condition) {
-		TestEngine.awaitJob(job, condition, 10_000, () -> "job did not reach the expected state: " + job.getData());
+		TestEngine.awaitJob(job, condition, TestSignal.TIMEOUT_MS, () -> "job did not reach the expected state: " + job.getData());
 	}
 
 	/** Waits until the remote job's id is bound to {@code job}. */
@@ -723,7 +723,7 @@ class RemoteDelegationTest {
 			AAdapter.defaultRecover(remote);
 			peer.recoveredSnapshot = remote.getData();
 			assertThrows(java.util.concurrent.ExecutionException.class,
-				() -> mirror.future().get(5, TimeUnit.SECONDS));
+				() -> mirror.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertEquals(Status.FAILED, mirror.getStatus());
 			assertEquals(AAdapter.RESTARTED_DURING_EXECUTION, mirror.getErrorMessage());
 			assertEquals(Status.FAILED, RemoteJobs.descriptor(mirror).get(RemoteJobs.REMOTE_STATUS));
@@ -779,7 +779,7 @@ class RemoteDelegationTest {
 			assertFalse(job.future().isDone());
 			assertTrue(returnImmediately.get());
 			complete.set(true);
-			job.future().get(5, TimeUnit.SECONDS);
+			job.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
 			assertEquals(Status.COMPLETE, RemoteJobs.descriptor(job).get(RemoteJobs.REMOTE_STATUS));
 			assertEquals(1, submits.get());
 		} finally { peer.stop(0); }
