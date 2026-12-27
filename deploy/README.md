@@ -95,8 +95,16 @@ venue logs a warning at startup on one). For example:
 
 ```
 sudo apt-get install -y openjdk-25-jdk
-java -version   # must report 25.0.3 or later; otherwise install openjdk-21-jdk
+java -version   # must report 25.0.5.1 or later, or 21.0.13.1 or later for openjdk-21-jdk
 ```
+
+On x64, use 21.0.13.1, 25.0.5.1 or 27.0.1.1, or a later update of one of them.
+Older updates, and Java 22 to 24 and 26, have
+[CVE-2026-114938](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell)
+("java4shell"): on a processor with AVX-512 VBMI, Base64 input, which any
+caller can send, can run code in the venue. Until you can update, start Java
+with `-XX:-UseBASE64Intrinsics`. The venue logs a warning at startup when it
+runs without the fix or that option.
 
 ## Install Caddy
 

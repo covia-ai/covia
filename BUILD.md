@@ -9,6 +9,8 @@ host setup and store backups.
 - JDK 21+; CI and releases use JDK 25, and source targets Java 21.
   **Never test on JDK 25 before 25.0.3:** JDK-8370887 delays timeouts.
   CI and release builds reject affected versions with `-Dcovia.jdk.check=ERROR`.
+  A venue on x64 should run on 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update
+  ([CVE-2026-114938](deploy/README.md#install-java)).
 - Maven 3.7+ and Git. Publishing to Maven Central needs Maven 3.9 or 3.10: the
   Central plugin does not yet work with Maven 4.
 - The root POM pins dependencies. This branch needs an unreleased Convex, the
