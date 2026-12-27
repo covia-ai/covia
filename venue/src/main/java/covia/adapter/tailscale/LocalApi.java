@@ -168,7 +168,7 @@ final class LocalApi {
 	}
 
 	/**
-	 * A Windows named pipe, through {@link WindowsPipe}: tailscaled accepts
+	 * A Windows named pipe, through {@code WindowsPipe}: tailscaled accepts
 	 * only a client that opened its pipe at the identification impersonation
 	 * level, which needs a native call. That class is built only on Java 25 or
 	 * later, so it is loaded reflectively and its absence is a reason, not a

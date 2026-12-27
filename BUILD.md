@@ -403,7 +403,8 @@ mvn clean deploy -Prelease -DskipUpload=true
 ```
 `target/central-publishing/central-bundle.zip` should hold, for each published
 module, its jar, sources, javadoc and POM with their signatures and checksums,
-and nothing else (`unzip -l`).
+and nothing else (`unzip -l`). Check that no javadoc jar is nearly empty: a
+Javadoc error doesn't fail the build, and leaves a jar of a few hundred bytes.
 
 **Publish a release** — only after the GitHub Release for the tag is live:
 ```bash
