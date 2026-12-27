@@ -167,6 +167,33 @@ class OpenAiResponsesTest {
 		assertEquals("low", String.valueOf(RT.getIn(asked, "reasoning", "effort")), "the caller's own choice stands");
 	}
 
+	/** An agent saved while its model used Chat Completions holds that API's names. */
+	@Test
+	void optionsNamedForChatCompletionsGoOutRenamed() {
+		answer = ended("completed", TEXT);
+		ACell question = Maps.of("role", "user", "content", "question");
+		askGpt5("""
+			{"providerOptions":{"reasoning_effort":"low","max_completion_tokens":500,"verbosity":"high","service_tier":"flex","seed":7,
+			 "tool_choice":{"type":"function","function":{"name":"lookup"}},
+			 "response_format":{"type":"json_schema","json_schema":{"name":"Answer","strict":true,"schema":{"type":"object"}}}}}""", question);
+		assertEquals(JSON.parse("{\"effort\":\"low\"}"), RT.getIn(asked, "reasoning"));
+		assertEquals(CVMLong.create(500), RT.getIn(asked, "max_output_tokens"));
+		assertEquals(JSON.parse("""
+			{"verbosity":"high","format":{"type":"json_schema","name":"Answer","strict":true,"schema":{"type":"object"}}}"""), RT.getIn(asked, "text"));
+		assertEquals(JSON.parse("{\"type\":\"function\",\"name\":\"lookup\"}"), RT.getIn(asked, "tool_choice"));
+		assertEquals("flex", String.valueOf(RT.getIn(asked, "service_tier")));
+		assertEquals(CVMLong.create(7), RT.getIn(asked, "seed"), "it has no counterpart, so OpenAI says so");
+		for (String old : new String[] {"reasoning_effort", "max_completion_tokens", "verbosity", "response_format"}) {
+			assertNull(RT.getIn(asked, old), old);
+		}
+
+		askGpt5("{\"providerOptions\":{\"reasoning_effort\":\"low\",\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"}}}", question);
+		assertEquals(JSON.parse("{\"effort\":\"high\",\"summary\":\"auto\"}"), RT.getIn(asked, "reasoning"), "the new form wins");
+
+		askGpt5("{\"temperature\":0,\"providerOptions\":{\"reasoning_effort\":\"low\"}}", question);
+		assertEquals("low", String.valueOf(RT.getIn(asked, "reasoning", "effort")), "the caller's own choice stands");
+	}
+
 	/** OpenAI wants a reply's reasoning back with the results of its tool calls. */
 	@Test
 	void reasoningGoesBackBeforeItsToolCall() {

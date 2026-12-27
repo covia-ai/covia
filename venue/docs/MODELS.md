@@ -435,11 +435,27 @@ A reply on the Responses API may hold commentary as well as its final answer.
 The reply's `content` is then the answer alone; the text so far, in `progress`,
 holds both.
 
-`providerOptions` take the names of the API in use: `reasoning.effort` on the
-Responses API is `reasoning_effort` on Chat Completions. GPT-5 takes
-`temperature` and `topP` only without reasoning, so on the Responses API a call
-that sets either runs with its reasoning off, unless it sets
-`providerOptions.reasoning.effort` itself.
+`providerOptions` take the names of the API in use. On the Responses API, those
+of Chat Completions that have a counterpart are translated, so that an agent
+saved with them goes on working:
+
+| Chat Completions | Responses API |
+|---|---|
+| `reasoning_effort` | `reasoning.effort` |
+| `max_completion_tokens` | `max_output_tokens` |
+| `verbosity` | `text.verbosity` |
+| `response_format` | `text.format`, with the fields of `json_schema` beside its `type` |
+| `tool_choice` naming a function | The same, with `name` beside its `type` (one of type `allowed_tools` is not translated) |
+
+A field given in the new form wins over the old one. `audio`,
+`frequency_penalty`, `function_call`, `functions`, `logit_bias`, `logprobs`,
+`max_tokens`, `modalities`, `n`, `prediction`, `presence_penalty`, `seed`,
+`stop` and `web_search_options` are not translated: they go out as they are, and
+the Responses API doesn't define them, so OpenAI may refuse the call.
+
+GPT-5 takes `temperature` and `topP` only without reasoning, so on the Responses
+API a call that sets either runs with its reasoning off, unless its
+`providerOptions` set the effort.
 
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's

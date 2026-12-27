@@ -68,7 +68,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
-- GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names, such as `reasoning.effort` for `reasoning_effort` (`venue/docs/MODELS.md` §5.3).
+- GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names. The old names that have a counterpart, such as `reasoning_effort`, are translated. **Breaking:** those that have none, such as `seed`, `stop` and `logit_bias`, need taking out of a saved agent (list in `venue/docs/MODELS.md` §5.3).
 - A venue, embedded ones included, warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`.
 - A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
 - An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
