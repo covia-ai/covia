@@ -33,6 +33,7 @@ import convex.lattice.fs.DLPath;
 import convex.lattice.fs.impl.DLFSLocal;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConflictException;
 import covia.exception.ForbiddenException;
 import covia.exception.InvalidDefinitionException;
 import covia.exception.InvalidInputException;
@@ -92,6 +93,11 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	public static final String DRIVE_UNAVAILABLE = "Unable to open or create DLFS drive: ";
 	/** A drive that does not exist or was deleted, named by an operation that does not create one. */
 	public static final String DRIVE_NOT_FOUND = "No such DLFS drive: ";
+	/** A rename to the name of a live drive, the drive's own name included. */
+	public static final String DRIVE_EXISTS = "A DLFS drive already has this name: ";
+	/** A rename of a drive that the venue's configuration names. */
+	public static final String DRIVE_NAME_CONFIGURED = "The venue's configuration names this drive, for Vault or a file root, so it can't be renamed: ";
+	public static final String NEW_NAME_REQUIRED = "'to' is required: the drive's new name";
 	public static final String DRIVE_NAME_CONFLICT = "'drive' and 'name' name different drives";
 	/** Metadata asked of an entry outside a DLFS drive, such as a host file. */
 	public static final String NO_METADATA = "Only an entry in a DLFS drive has metadata";
@@ -101,6 +107,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	private static final AString FIELD_DRIVE = Strings.intern("drive");
 	private static final AString FIELD_PATH = Strings.intern("path");
 	private static final AString FIELD_NAME = Strings.intern("name");
+	private static final AString FIELD_TO = Strings.intern("to");
 	private static final AString FIELD_MODE = Strings.intern("mode");
 
 	private static final AString K_WEBDAV = Strings.intern("webdav");
@@ -165,6 +172,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		installAsset("dlfs/list-drives",  ASSETS_PATH + "listDrives.json");
 		installAsset("dlfs/create-drive", ASSETS_PATH + "createDrive.json");
 		installAsset("dlfs/delete-drive", ASSETS_PATH + "deleteDrive.json");
+		installAsset("dlfs/rename-drive", ASSETS_PATH + "renameDrive.json");
 		installAsset("dlfs/list",         ASSETS_PATH + "list.json");
 		installAsset("dlfs/tree",         ASSETS_PATH + "tree.json");
 		installAsset("dlfs/read",         ASSETS_PATH + "read.json");
@@ -207,6 +215,21 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		AKeyPair key = existingUserKeyPair(ctx);
 		if (key == null) throw new IllegalStateException(NO_USER_KEY);
 		return draft.drives(key);
+	}
+
+	/**
+	 * The context's user's live drives. Never writes: a user with no DLFS key
+	 * has no drives, and is given neither.
+	 *
+	 * <p>Trusted storage access, for venue code and embedders. The context
+	 * selects the owner, and none of its permissions are checked here.</p>
+	 *
+	 * @param ctx The request, whose user owns the drives
+	 * @return The user's drives, or null if the user has no DLFS key
+	 */
+	public DLFSDrives drives(RequestContext ctx) {
+		AKeyPair key = existingUserKeyPair(ctx);
+		return (key == null) ? null : engine.getDLFSDrives(key);
 	}
 
 	/**
@@ -380,12 +403,18 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * Another user needs an account ({@link Engine#admitOwner}).
 	 */
 	private void authoriseNewDrive(RequestContext ctx, DriveTarget target) {
+		authoriseDrive(ctx, target, null, Capability.CRUD_WRITE);
+		if (target.crossUser()) engine.admitOwner(target.ownerDID());
+	}
+
+	/** Checks authority over a drive of the target's owner, or over all their drives if {@code drive} is null. */
+	private void authoriseDrive(RequestContext ctx, DriveTarget target, String drive, AString ability) {
+		AString name = (drive == null) ? null : Strings.create(drive);
 		if (target.crossUser()) {
-			engine.requireLocalAccess(ctx, Strings.create(dlfsResource(target.ownerDID(), null, null)), Capability.CRUD_WRITE);
-			engine.admitOwner(target.ownerDID());
-			return;
+			engine.requireLocalAccess(ctx, Strings.create(dlfsResource(target.ownerDID(), name, null)), ability);
+		} else {
+			engine.requireAuthority(ctx, Strings.create(dlfsResource(null, name, null)), ability);
 		}
-		engine.requireAuthority(ctx, Strings.create(dlfsResource(null, null, null)), Capability.CRUD_WRITE);
 	}
 
 	/**
@@ -417,8 +446,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/** The user's live drive, or null if it is absent or deleted. Never writes. */
 	private DLFSDrive liveDrive(RequestContext ctx, String driveName) {
 		requireValidDriveName(driveName);
-		AKeyPair dlfsKey = existingUserKeyPair(ctx);
-		return (dlfsKey == null) ? null : engine.getDLFSDrives(dlfsKey).drive(driveName);
+		DLFSDrives drives = drives(ctx);
+		return (drives == null) ? null : drives.drive(driveName);
 	}
 
 	private static void requireValidDriveName(String driveName) {
@@ -430,9 +459,9 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 */
 	private AVector<ACell> listDriveNames(RequestContext ctx) {
 		AVector<ACell> names = Vectors.empty();
-		AKeyPair dlfsKey = existingUserKeyPair(ctx);
-		if (dlfsKey == null) return names;
-		for (String name : engine.getDLFSDrives(dlfsKey).driveNames()) {
+		DLFSDrives drives = drives(ctx);
+		if (drives == null) return names;
+		for (String name : drives.driveNames()) {
 			names = names.conj(Strings.create(name));
 		}
 		return names;
@@ -486,7 +515,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		return switch (subOp) {
 			case "list", "tree", "read", "stat", "listDrives" -> Capability.CRUD_READ;
 			case "create", "write", "append", "mkdir", "setMetadata", "createDrive" -> Capability.CRUD_WRITE;
-			case "delete", "deleteDrive" -> Capability.CRUD_DELETE;
+			case "delete", "deleteDrive", "renameDrive" -> Capability.CRUD_DELETE;
 			default -> null;
 		};
 	}
@@ -538,14 +567,14 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/**
 	 * The resource {@code subOp} acts on, which its check names: every drive for
-	 * {@code listDrives}, the drive itself for {@code createDrive} and
-	 * {@code deleteDrive}, and otherwise the path in the drive. A drive operation
+	 * {@code listDrives}, the drive itself for {@code createDrive},
+	 * {@code deleteDrive} and {@code renameDrive}, and otherwise the path in the drive. A drive operation
 	 * ignores any {@code path} or {@code drive} its input carries beyond these.
 	 */
 	private static String opResource(AString ownerDID, String subOp, AString drive, AString path) {
 		return switch (subOp) {
 			case "listDrives" -> dlfsResource(ownerDID, null, null);
-			case "createDrive", "deleteDrive" -> dlfsResource(ownerDID, drive, null);
+			case "createDrive", "deleteDrive", "renameDrive" -> dlfsResource(ownerDID, drive, null);
 			default -> dlfsResource(ownerDID, drive, path);
 		};
 	}
@@ -895,6 +924,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 			case "listDrives" -> handleListDrives(driveCtx);
 			case "createDrive" -> handleCreateDrive(driveCtx, input);
 			case "deleteDrive" -> handleDeleteDrive(driveCtx, input);
+			case "renameDrive" -> handleRenameDrive(driveCtx, ctx, input, target);
 			case "list" -> handleList(driveCtx, input);
 			case "tree" -> handleTree(driveCtx, input);
 			case "read" -> handleRead(driveCtx, input, target.crossUser());
@@ -936,10 +966,51 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		requireValidDriveName(drive);
 
 		// A user without a DLFS key has no drives to delete.
-		AKeyPair dlfsKey = existingUserKeyPair(ctx);
-		if (dlfsKey != null) engine.getDLFSDrives(dlfsKey).deleteDrive(drive);
+		DLFSDrives drives = drives(ctx);
+		if (drives != null) drives.deleteDrive(drive);
 
 		return Maps.of("deleted", CVMBool.TRUE);
+	}
+
+	/**
+	 * Renames a drive in one update of its owner's drives. As {@code file:move}
+	 * does, it needs crud/read and crud/delete on what it moves, the second
+	 * checked already, and what creating the new name needs: without the read,
+	 * a rename would bring a drive under a grant that reads the new name.
+	 *
+	 * @param ctx       drive context, whose user owns the drive
+	 * @param callerCtx the caller's own context, whose authority is checked
+	 */
+	private ACell handleRenameDrive(RequestContext ctx, RequestContext callerCtx,
+			AMap<AString, ACell> input, DriveTarget target) {
+		String from = requireDriveName(input);
+		AString toCell = RT.ensureString(input.get(FIELD_TO));
+		if (toCell == null) throw new InvalidInputException(NEW_NAME_REQUIRED);
+		String to = toCell.toString();
+		requireValidDriveName(to);
+		authoriseDrive(callerCtx, target, from, Capability.CRUD_READ);
+		authoriseDrive(callerCtx, target, to, Capability.CRUD_WRITE);
+		authoriseDrive(callerCtx, target, null, Capability.CRUD_WRITE);
+
+		DLFSDrives drives = drives(ctx);
+		if (drives == null || drives.driveStatus(from) != DLFSDrives.DriveStatus.LIVE) {
+			throw new NotFoundException(DRIVE_NOT_FOUND + from, from);
+		}
+		if (isConfiguredDrive(from)) throw new ConflictException(DRIVE_NAME_CONFIGURED + from);
+		if (from.equals(to) || !drives.renameDrive(from, to)) {
+			// It may have been deleted since the check above
+			if (drives.driveStatus(from) != DLFSDrives.DriveStatus.LIVE) {
+				throw new NotFoundException(DRIVE_NOT_FOUND + from, from);
+			}
+			throw new ConflictException(DRIVE_EXISTS + to);
+		}
+		return Maps.of("renamed", CVMBool.TRUE, "name", to);
+	}
+
+	/** Whether the venue's configuration names this drive, for Vault or a DLFS-backed file root, in every user's space. */
+	private boolean isConfiguredDrive(String drive) {
+		return (engine.getAdapter("vault") instanceof VaultAdapter vault && vault.usesDrive(drive))
+			|| (engine.getAdapter("file") instanceof FileAdapter file && file.usesDrive(drive));
 	}
 
 	/** The bare drive name an operation names in {@code drive}. */

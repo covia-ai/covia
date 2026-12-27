@@ -344,6 +344,26 @@ public class DLFSCrossUserTest {
 	}
 
 	@Test
+	public void testCrossUserRenameDrive() {
+		// Bob's own scope is unrestricted, and renames none of Alice's drives
+		AMap<AString, ACell> rename = Maps.of("drive", ALICE_DID + "/docs", "to", "papers");
+		failure("v/ops/dlfs/rename-drive", rename, BOB);
+		failure("v/ops/dlfs/rename-drive", rename, withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/docs", "crud", 3600)));
+		assertEquals(Vectors.of("docs"), aliceDrives());
+
+		run("v/ops/dlfs/rename-drive", rename, withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs", "crud", 3600)));
+		assertEquals(Vectors.of("papers"), aliceDrives());
+
+		// An owner the venue doesn't know has no drive to rename, and is not admitted
+		assertTrue(failure("v/ops/dlfs/rename-drive", Maps.of("drive", CAROL_DID + "/docs", "to", "papers"),
+			withProofs(BOB, ownerToken(CAROL_KP, BOB_DID, CAROL_DID + "/dlfs", "crud", 3600)))
+			.contains(DLFSAdapter.DRIVE_NOT_FOUND));
+		assertNull(engine.getVenueState().users().user(CAROL_DID));
+	}
+
+	@Test
 	public void testUnrestrictedScopeReachesNoOtherUsersDrives() {
 		// Bob's own scope is unrestricted, and reaches no other user's drives,
 		// known here or not
