@@ -121,7 +121,7 @@ public class A2AAccessTokenTest {
 			.build();
 		HttpResponse<String> sendResp = rpc(endpointA, bearer, "SendMessage", new MessageSendParams(msg, null, null, ""));
 		assertEquals(200, sendResp.statusCode(), sendResp.body());
-		Task created = parseTaskResult(sendResp.body());
+		Task created = sentTask(sendResp.body());
 		assertNotNull(created.id());
 
 		// Once the task has finished, GetTask on the allowed agent answers with it, without job/read
@@ -266,7 +266,7 @@ public class A2AAccessTokenTest {
 			.parts(List.of(new TextPart(text, null))).messageId(UUID.randomUUID().toString()).build();
 		HttpResponse<String> sent = rpc(endpoint, bearer, "SendMessage", new MessageSendParams(message, null, null, ""));
 		assertEquals(200, sent.statusCode(), sent.body());
-		return parseTaskResult(sent.body()).id();
+		return sentTask(sent.body()).id();
 	}
 
 	private Task get(String endpoint, String bearer, String taskId) throws Exception {
@@ -331,6 +331,14 @@ public class A2AAccessTokenTest {
 			.header("Content-Type", "application/json")
 			.header("Accept", "application/json, text/event-stream")
 			.POST(HttpRequest.BodyPublishers.ofString(body)).build();
+	}
+
+	/** The task a {@code SendMessage} answers with, which its result holds under {@code task}. */
+	private Task sentTask(String body) {
+		Map<?, ?> result = (Map<?, ?>) JsonUtil.OBJECT_MAPPER.fromJson(body, Map.class).get("result");
+		assertNotNull(result, "Expected JSON-RPC result, got: " + body);
+		assertEquals(java.util.Set.of("task"), result.keySet());
+		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result.get("task")), Task.class);
 	}
 
 	private Task parseTaskResult(String body) {

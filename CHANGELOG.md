@@ -74,6 +74,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
 - Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
 - **Breaking:** `langchain:openai` with a `url` and no `model` calls that endpoint's Responses API, which GPT-6 needs. Name a model where the endpoint has only Chat Completions.
