@@ -576,6 +576,80 @@ public class DLFSAdapterTest {
 	}
 
 	@Test
+	public void testRenameDriveKeepsItsFiles() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AMap<AString, ACell> file = Maps.of("path", "a/note.txt");
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "old"));
+		run("v/ops/dlfs/mkdir", Maps.of("drive", "old", "path", "a"));
+		run("v/ops/dlfs/write", Maps.of("drive", "old", "path", "a/note.txt", "content", "kept"));
+		run("v/ops/dlfs/set-metadata", Maps.of("drive", "old", "path", "a/note.txt", "metadata", "m"));
+		ACell before = run("v/ops/dlfs/stat", file.assoc(Strings.create("drive"), Strings.create("old")));
+
+		assertEquals(Maps.of("renamed", true, "name", "new"),
+			run("v/ops/dlfs/rename-drive", Maps.of("drive", "old", "to", "new")));
+		assertEquals(Vectors.of("new"), driveNames());
+		assertEquals(before, run("v/ops/dlfs/stat", file.assoc(Strings.create("drive"), Strings.create("new"))));
+		assertEquals("kept", RT.getIn(run("v/ops/file/read", Maps.of("path", "dlfs/new/a/note.txt")), "content").toString());
+		assertTrue(failure("v/ops/dlfs/list", Maps.of("drive", "old"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
+
+		// The old name is free for a new drive, and a deleted drive's name can be taken
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "old"));
+		assertEquals(0, RT.ensureVector(RT.getIn(run("v/ops/dlfs/list", Maps.of("drive", "old")), "entries")).count());
+		run("v/ops/dlfs/delete-drive", Maps.of("drive", "old"));
+		run("v/ops/dlfs/rename-drive", Maps.of("drive", ALICE_DID + "/new", "to", "old"));
+		assertEquals("kept", RT.getIn(run("v/ops/dlfs/read",
+			file.assoc(Strings.create("drive"), Strings.create("old"))), "content").toString());
+		assertEquals(Vectors.of("old"), driveNames());
+	}
+
+	@Test
+	public void testRenameDriveRefusals() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		String rename = "v/ops/dlfs/rename-drive";
+		// Finding no drive gives its user no key
+		assertTrue(failure(rename, Maps.of("drive", "one", "to", "two"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
+		assertNull(((DLFSAdapter) engine.getAdapter("dlfs")).drives(alice));
+
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "one"));
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "two"));
+		assertTrue(failure(rename, Maps.of("drive", "one", "to", "two"), alice).contains(DLFSAdapter.DRIVE_EXISTS));
+		assertTrue(failure(rename, Maps.of("drive", "one", "to", "one"), alice).contains(DLFSAdapter.DRIVE_EXISTS));
+		assertTrue(failure(rename, Maps.of("drive", "gone", "to", "gone"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
+		assertTrue(failure(rename, Maps.of("drive", "one"), alice).contains(DLFSAdapter.NEW_NAME_REQUIRED));
+		for (String to : new String[] {"", "a/b", ALICE_DID + "/three"}) {
+			assertTrue(failure(rename, Maps.of("drive", "one", "to", to), alice)
+				.contains(DLFSAdapter.INVALID_DRIVE_NAME), "to '" + to + "'");
+		}
+
+		// Vault finds its drive by name
+		run("v/ops/vault/write", Maps.of("path", "a.txt", "content", "x"));
+		assertTrue(failure(rename, Maps.of("drive", "vault", "to", "mine"), alice)
+			.contains(DLFSAdapter.DRIVE_NAME_CONFIGURED));
+		assertEquals(java.util.List.of("one", "two", "vault"),
+			((DLFSAdapter) engine.getAdapter("dlfs")).drives(alice).driveNames());
+	}
+
+	@Test
+	public void testRenameDriveNeedsWhatMovingAndCreatingDo() {
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "from"));
+		AMap<AString, ACell> rename = Maps.of("drive", "from", "to", "to");
+		AMap<AString, ACell> read = Capability.create(Strings.create("dlfs/from"), Capability.CRUD_READ);
+		AMap<AString, ACell> delete = Capability.create(Strings.create("dlfs/from"), Capability.CRUD_DELETE);
+		AMap<AString, ACell> write = Capability.create(Strings.create("dlfs"), Capability.CRUD_WRITE);
+		AMap<AString, ACell> writeNewOnly = Capability.create(Strings.create("dlfs/to"), Capability.CRUD_WRITE);
+		for (AVector<ACell> caps : java.util.List.<AVector<ACell>>of(Vectors.of(delete, write), Vectors.of(read, write),
+				Vectors.of(read, delete), Vectors.of(read, delete, writeNewOnly))) {
+			failure("v/ops/dlfs/rename-drive", rename,
+				RequestContext.ofAgent(ALICE_DID, Strings.create("mover")).withCaps(caps));
+			assertEquals(Vectors.of("from"), driveNames(), () -> "with " + caps);
+		}
+		engine.jobs().callOperation("v/ops/dlfs/rename-drive", rename,
+			RequestContext.ofAgent(ALICE_DID, Strings.create("mover"))
+				.withCaps(Vectors.of(read, delete, write))).awaitResult(5000);
+		assertEquals(Vectors.of("to"), driveNames());
+	}
+
+	@Test
 	public void testReadOnlyAgentCannotCreateDrives() {
 		// An agent whose caps allow only crud/read on its owner's drives reads
 		// them, but brings no drive into being, new or deleted.

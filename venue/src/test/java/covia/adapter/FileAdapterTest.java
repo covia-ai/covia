@@ -114,6 +114,18 @@ public class FileAdapterTest {
 	// =========================================================
 
 	@Test
+	public void testADriveBehindARootKeepsItsName() {
+		// The root finds the drive by its configured name, in every user's space
+		RequestContext user = RequestContext.of(TestEngine.uniqueDID("rename-root-drive"));
+		dlfsRoots.jobs().callOperation("v/ops/dlfs/create-drive",
+			Maps.of("drive", "private-drive"), user).awaitResult(5000);
+		Job rename = dlfsRoots.jobs().callOperation("v/ops/dlfs/rename-drive",
+			Maps.of("drive", "private-drive", "to", "mine"), user);
+		assertThrows(RuntimeException.class, () -> rename.awaitResult(5000));
+		assertTrue(rename.getErrorMessage().contains(DLFSAdapter.DRIVE_NAME_CONFIGURED), rename.getErrorMessage());
+	}
+
+	@Test
 	public void testRootDescriptionInRoots() {
 		// Build an isolated engine with description on one root.
 		Engine eng = Engine.createTemp(Maps.of(

@@ -986,6 +986,7 @@ record is an entry no grant of theirs covers.
 | `dlfs:createDrive` | `{ with: "dlfs", can: "crud/write" }` |
 | `dlfs:delete` | `{ with: "dlfs/<drive>/<path>", can: "crud/delete" }` |
 | `dlfs:deleteDrive` | `{ with: "dlfs/<drive>", can: "crud/delete" }` |
+| `dlfs:renameDrive` | `crud/read` and `crud/delete` on `dlfs/<drive>`, `crud/write` on `dlfs/<to>` and on `dlfs` |
 | `secret:list` | `{ with: "s/", can: "crud/read" }` (names only) |
 | `secret:set` | `secret/write` on `s/<name>` |
 | `hitl:list` | `{ with: "h/", can: "crud/read" }` |

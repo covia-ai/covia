@@ -441,6 +441,14 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	record FileTarget(Path base, Path path, String resource,
 			boolean readOnly, AMap<AString, ACell> locators, String rootName, boolean mayCreate) {}
 
+	/** Whether a configured root is backed by this drive. */
+	boolean usesDrive(String drive) {
+		for (Root root : roots.values()) {
+			if (root instanceof DLFSRoot dlfs && dlfs.driveName.equals(drive)) return true;
+		}
+		return false;
+	}
+
 	private DLFSAdapter requireDLFSAdapter() {
 		AAdapter raw = engine.getAdapter("dlfs");
 		if (!(raw instanceof DLFSAdapter dlfs)) {

@@ -185,6 +185,21 @@ Operations name the drive in `drive`: a bare name, or `<ownerDID>/<drive>` for
 another user's drive under their grant. `createDrive` and `deleteDrive` also
 accept `name` as an alias for a bare name.
 
+`renameDrive {drive, to}` gives a drive a new bare name in one update of its
+owner's drives, and answers `{renamed, name}`. The files keep their content,
+metadata and modification times, and nothing is copied. Like `file:move`, it needs `crud/read`
+and `crud/delete` on the drive, and what `createDrive` needs for the new name:
+`crud/write` over `[<owner>/]dlfs`. It changes nothing and fails when:
+
+- the drive is absent or deleted: no such drive;
+- a live drive already has the new name, the drive's own name included: a
+  conflict. The name of a deleted drive can be used;
+- the venue's configuration names the drive, for Vault or a DLFS-backed `file`
+  root, which find it by name: a conflict.
+
+References and grants name a drive, so those to the old name do not follow it.
+The old name is free for a new drive.
+
 A component that names its own drive creates it, as the drive's owner, with
 its first write there. These drives are Vault's configured drive, a DLFS-backed
 `file` root (with its subpath), and the drive a messaging provider or speech

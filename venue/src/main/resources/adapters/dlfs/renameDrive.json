@@ -1,0 +1,25 @@
+{
+  "name": "Rename DLFS Drive",
+  "description": "Rename a DLFS drive. Its files keep their content, metadata and times, and nothing is copied. The new name must not be a drive that exists. References to the files under the old name, dlfs/<old>/..., stop working, and so do grants on it. A drive the venue's configuration names, Vault's or a file root's, can't be renamed.",
+  "creator": "Covia",
+  "operation": {
+    "adapter": "dlfs:renameDrive",
+    "readOnly": false,
+    "toolName": "dlfs_rename_drive",
+    "input": {
+      "type": "object",
+      "properties": {
+        "drive": { "type": "string", "description": "Drive name or authorised DID-scoped drive reference" },
+        "to": { "type": "string", "description": "The new name: a bare drive name, as the drive stays with its owner" }
+      },
+      "required": ["drive", "to"]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "renamed": { "type": "boolean" },
+        "name": { "type": "string", "description": "The drive's new name" }
+      }
+    }
+  }
+}
