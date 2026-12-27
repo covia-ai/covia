@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Flow;
 
+import convex.core.data.ACell;
+import convex.core.data.Maps;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.api.Fields;
@@ -122,7 +124,18 @@ final class ModelStream {
 		if (DONE.equals(event.data())) done = true;
 		body = null;
 		String data = event.data();
-		if (ERROR_EVENT.equals(event.event()) || RESPONSE_FAILED.equals(event.event()) || isError(data)) error = data;
+		if (RESPONSE_FAILED.equals(event.event())) error = failure(data);
+		else if (ERROR_EVENT.equals(event.event()) || isError(data)) error = data;
+	}
+
+	/** The error of a failed response, as other errors come, without the rest of the response it stands in. */
+	private static String failure(String data) {
+		try {
+			ACell error = RT.getIn(JSON.parse(data), "response", Fields.ERROR);
+			return (error == null) ? data : JSON.print(Maps.of(Fields.ERROR, error)).toString();
+		} catch (RuntimeException e) {
+			return data; // not JSON: passed on as it came
+		}
 	}
 
 	/** Whether an event without a name reports an error: alone, or beside the chunk's other fields, as OpenRouter does. */

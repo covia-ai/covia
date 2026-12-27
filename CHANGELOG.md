@@ -115,6 +115,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
 - A Claude model the catalogue doesn't list, such as `claude-opus-5-6`, runs with its family's options.
 - `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
 - Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.

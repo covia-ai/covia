@@ -30,6 +30,7 @@ import convex.core.util.JSON;
 import covia.adapter.LangChainAdapter.ModelTuning;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
+import covia.exception.ModelDeclinedException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.TestEngine;
@@ -187,6 +188,69 @@ class OpenAiResponsesTest {
 		assertEquals(CVMLong.create(2), CVMLong.create(RT.ensureVector(RT.getIn(asked, "input")).count()));
 	}
 
+	/** A reply may reason more than once, and say what it is about to do before it does it. */
+	@Test
+	void everyItemOfAReplyGoesBackInItsPlace() {
+		String more = REASONING.replace("sealed", "sealed too").replace("rs_1", "rs_2");
+		String about = """
+			{"type":"message","id":"msg_2","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Looking"}]}""";
+		String last = REASONING.replace("sealed", "leads nowhere");
+		answer = called(String.join(",", REASONING, about, more, CALL, last));
+		ACell question = Maps.of("role", "user", "content", "question");
+		ACell reply = askGpt5("{}", question);
+		assertEquals("Looking", String.valueOf(RT.getIn(reply, "content")));
+
+		ACell result = Maps.of("role", "tool", "id", "call_2", "name", "lookup", "content", "found");
+		askGpt5("{}", question, reply, result, Maps.of("role", "assistant", "content", "Done"), question);
+		ACell input = RT.getIn(asked, "input");
+		assertEquals("[message, reasoning, message, reasoning, function_call, function_call_output, message, message]",
+			RT.ensureVector(input).stream().map(item -> String.valueOf(RT.getIn(item, "type"))).toList().toString());
+		assertEquals("sealed", String.valueOf(RT.getIn(input, 1L, "encrypted_content")));
+		assertNull(RT.getIn(input, 1L, "id"), "OpenAI stores no item to find by its id");
+		assertEquals("commentary", String.valueOf(RT.getIn(input, 2L, "phase")));
+		assertEquals("Looking", String.valueOf(RT.getIn(input, 2L, "content", 0L, "text")));
+		assertEquals("sealed too", String.valueOf(RT.getIn(input, 3L, "encrypted_content")));
+		assertEquals("call_2", String.valueOf(RT.getIn(input, 4L, "call_id")));
+
+		// A message that no longer says the same goes back without
+		askGpt5("{}", question, RT.ensureMap(reply).assoc(Strings.create("content"), Strings.create("Changed")), result);
+		assertFalse(asked.toString().contains("sealed"));
+		assertEquals("Changed", String.valueOf(RT.getIn(asked, "input", 1L, "content", 0L, "text")));
+	}
+
+	/** GPT-5.6 may say the same in its commentary as in its answer. */
+	@Test
+	void theAnswerLeavesOutTheCommentaryBeforeIt() {
+		String said = """
+			{"type":"message","id":"msg_1","role":"assistant","phase":"%s","content":[{"type":"output_text","text":"Paid"}]}""";
+		answer = ended("completed", said.formatted("commentary") + "," + said.formatted("final_answer"));
+		ACell question = Maps.of("role", "user", "content", "question");
+		ACell reply = askGpt5("{}", question);
+		assertEquals("Paid", String.valueOf(RT.getIn(reply, "content")));
+
+		askGpt5("{}", question, reply, question);
+		assertEquals("commentary", String.valueOf(RT.getIn(asked, "input", 1L, "phase")), "OpenAI gets both back");
+		assertEquals("final_answer", String.valueOf(RT.getIn(asked, "input", 2L, "phase")));
+		assertEquals(4, RT.ensureVector(RT.getIn(asked, "input")).count());
+	}
+
+	@Test
+	void aRefusalFailsTheCallWithoutItsText() {
+		answer = ended("completed", """
+			{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"refusal","refusal":"PROVIDER_FREE_TEXT"}]}""");
+		Job refused = run("gpt-6-astra", "{}");
+		assertEquals(ModelDeclinedException.CODE, refused.getErrorCode());
+		assertEquals(ProviderStop.DECLINED.formatted("openai", "gpt-6-astra", " (refusal)"), refused.getErrorMessage());
+		assertFalse(refused.getData().toString().contains("PROVIDER_FREE_TEXT"));
+	}
+
+	@Test
+	void aReplyCutOffAtItsLimitSaysSo() {
+		answer = ended("incomplete", TEXT).replace("\"status\":\"incomplete\"",
+			"\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}");
+		assertEquals(ProviderStop.LENGTH, RT.getIn(reply("{\"messages\":[{\"role\":\"user\",\"content\":\"question\"}]}"), Fields.FINISH_REASON));
+	}
+
 	/** Chat Completions has no place for it. */
 	@Test
 	void reasoningStaysOutOfChatCompletions() {
@@ -241,5 +305,12 @@ class OpenAiResponsesTest {
 		assertEquals(LangChainAdapter.PROVIDER_ERROR, String.valueOf(run("gpt-6-astra", "{}").getErrorCode()));
 		answer = event("response.output_text.delta", "\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hel\"");
 		assertEquals(LangChainAdapter.NO_RESPONSE, String.valueOf(run("gpt-6-astra", "{}").getErrorCode()));
+
+		answer = event("response.failed", """
+			"response":{"id":"resp_1","status":"failed","instructions":"THE_PROMPT","output":[],"error":{"code":"server_error","message":"Try later"}}""");
+		Job failed = run("gpt-6-astra", "{}");
+		assertEquals("server_error", String.valueOf(RT.getIn(failed.getInfo(), Fields.PROVIDER_CODE)));
+		assertTrue(failed.getErrorMessage().contains("Try later"));
+		assertFalse(failed.getErrorMessage().contains("THE_PROMPT"), "only the error, not the response it stands in");
 	}
 }

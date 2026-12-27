@@ -1,19 +1,15 @@
 package covia.adapter;
 
-import java.util.Map;
 import java.util.Set;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
-import convex.core.data.Maps;
 import convex.core.data.Strings;
-import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.LangChainAdapter.ModelTuning;
-import covia.api.Fields;
 import covia.venue.Models;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.request.ChatRequestParameters;
@@ -26,11 +22,6 @@ import dev.langchain4j.model.openai.OpenAiResponsesStreamingChatModel;
 final class OpenAiProvider extends OpenAiFormatProvider {
 
 	private static final String NO_REASONING = "none";
-	/** LangChain4j's attribute for a message's reasoning, a name it documents as stable. */
-	private static final String REASONING_ATTRIBUTE = "encrypted_reasoning";
-	private static final AString V_REASONING = Strings.intern("reasoning");
-	private static final AString K_ENCRYPTED_CONTENT = Strings.intern("encrypted_content");
-	private static final AString K_SUMMARY = Strings.intern("summary");
 
 	OpenAiProvider() {
 		super("openai", "https://api.openai.com/v1");
@@ -53,7 +44,7 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 		if (!usesResponses(call)) return super.model(call);
 		ModelTuning tuning = call.tuning();
 		AMap<AString, ACell> fields = RT.ensureMap(tuning.providerOptions());
-		if (fields != null) call.http().editing(new AddedFields(fields));
+		call.http().editing(new RequestBody(fields));
 		// GPT-5 takes temperature and top_p only with its reasoning off
 		boolean sampled = tuning.temperature() != null || tuning.topP() != null;
 		String effort = (sampled && isReasoningModel(call.model())) ? NO_REASONING : null;
@@ -69,43 +60,35 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 	}
 
 	/**
-	 * The caller's {@code providerOptions} on each request: langchain4j takes none
-	 * for this API. An object such as {@code text} or {@code reasoning} joins the
-	 * request's own.
+	 * Completes each request to the Responses API: the items of earlier replies go
+	 * back in order, and the caller's {@code providerOptions} are added, since
+	 * langchain4j takes none for this API. An object such as {@code text} or
+	 * {@code reasoning} joins the request's own.
 	 */
-	private record AddedFields(AMap<AString, ACell> fields) implements ModelHttpClientBuilder.BodyEditor {
+	private record RequestBody(AMap<AString, ACell> fields) implements ModelHttpClientBuilder.BodyEditor {
 		@Override public String request(String body) {
-			AMap<AString, ACell> request = RT.ensureMap(JSON.parse(body));
+			AMap<AString, ACell> request = OpenAiResponsesItems.inOrder(RT.ensureMap(JSON.parse(body)));
 			return JSON.print(Models.layer(request, fields)).toString();
 		}
 		@Override public String response(String body) { return body; }
 	}
 
-	// ========== Reasoning ==========
+	// ========== A reply's items ==========
 
-	/** The reasoning of a reply from the Responses API, which OpenAI wants back with the results of the reply's tool calls. */
+	/** The answer alone, where the reply also held commentary on the way to it. */
 	@Override
-	AVector<ACell> continuation(ChatResponse response) {
-		AiMessage message = response.aiMessage();
-		String reasoning = message.attribute(REASONING_ATTRIBUTE, String.class);
-		if (reasoning == null) return null;
-		AMap<AString, ACell> block = Maps.of(Fields.TYPE, V_REASONING, K_ENCRYPTED_CONTENT, Strings.create(reasoning));
-		if (message.thinking() != null) block = block.assoc(K_SUMMARY, Strings.create(message.thinking()));
-		return Vectors.of(block);
+	AMap<AString, ACell> report(AMap<AString, ACell> message, ChatResponse response) {
+		String answer = OpenAiResponsesItems.answer(response);
+		return (answer == null) ? message
+			: message.assoc(LangChainAdapter.K_CONTENT, Strings.create(LangChainAdapter.stripThinkTags(answer)));
 	}
 
-	/** OpenAI refuses reasoning with nothing after it, so a message that says nothing stays empty. */
+	/** Only the Responses API gives any, and wants it back in its place among the reply's items. */
 	@Override
-	AiMessage resume(AVector<ACell> blocks, AiMessage message) {
-		ACell block = (blocks.count() == 1) ? blocks.get(0) : null;
-		AString reasoning = RT.ensureString(RT.getIn(block, K_ENCRYPTED_CONTENT));
-		if (reasoning == null || (message.text() == null && !message.hasToolExecutionRequests())) return message;
-		AString summary = RT.ensureString(RT.getIn(block, K_SUMMARY));
-		return message.toBuilder()
-			.thinking((summary != null) ? summary.toString() : null)
-			.attributes(Map.of(REASONING_ATTRIBUTE, reasoning.toString()))
-			.build();
-	}
+	AVector<ACell> continuation(ChatResponse response) { return OpenAiResponsesItems.order(response); }
+
+	@Override
+	AiMessage resume(AVector<ACell> blocks, AiMessage message) { return OpenAiResponsesItems.carry(blocks, message); }
 
 	/** Chat Completions only: these are that API's parameters, and the Responses model takes no reasoning effort from them. */
 	@Override

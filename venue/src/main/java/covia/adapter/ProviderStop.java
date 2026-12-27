@@ -5,14 +5,17 @@ import java.util.List;
 import java.util.Map;
 
 import convex.core.data.ACell;
+import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
 import covia.exception.ModelDeclinedException;
 import covia.exception.ResponseException;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.OpenAiChatResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiResponsesChatResponseMetadata;
 import dev.langchain4j.model.output.FinishReason;
 
 /**
@@ -32,6 +35,8 @@ final class ProviderStop {
 	static final AString TOOL_CALL = Strings.intern("tool_call");
 	static final AString CONTENT_FILTER = Strings.intern("content_filter");
 	static final AString ERROR = Strings.intern("error");
+	/** OpenAI's name for a refusal, in both its formats, and Anthropic's stop reason for one. */
+	private static final AString REFUSAL = Strings.intern("refusal");
 
 	/** A provider that declined to answer; the note names its reason when known. */
 	public static final String DECLINED = "Model provider %s declined to answer for model %s%s";
@@ -41,7 +46,8 @@ final class ProviderStop {
 	/**
 	 * The providers' own values that have a counterpart: Anthropic's stop
 	 * reasons, then the finish reasons of OpenAI's chat format and the
-	 * providers reached through it. A value not listed has none, and the reply
+	 * providers reached through it, and why its Responses API left a response
+	 * incomplete. A value not listed has none, and the reply
 	 * carries only the provider's value.
 	 */
 	private static final Map<String, AString> PROVIDER_VALUES = Map.ofEntries(
@@ -53,6 +59,7 @@ final class ProviderStop {
 		Map.entry("refusal", CONTENT_FILTER),
 		Map.entry("stop", STOP),
 		Map.entry("length", LENGTH),
+		Map.entry("max_output_tokens", LENGTH),
 		Map.entry("model_length", LENGTH),
 		Map.entry("tool_calls", TOOL_CALL),
 		Map.entry("function_call", TOOL_CALL),
@@ -85,10 +92,26 @@ final class ProviderStop {
 			value = RT.ensureString(RT.getIn(raw, "stop_reason"));
 			category = RT.ensureString(RT.getIn(raw, "stop_details", "category"));
 		} else if (response.metadata() instanceof OpenAiChatResponseMetadata) {
-			value = RT.ensureString(RT.getIn(RawResponse.of(response), "choices", 0L, "finish_reason"));
+			value = refusedInChat(response) ? REFUSAL
+				: RT.ensureString(RT.getIn(RawResponse.of(response), "choices", 0L, "finish_reason"));
+		} else if (response.metadata() instanceof OpenAiResponsesChatResponseMetadata) {
+			ACell raw = RawResponse.of(response);
+			value = OpenAiResponsesItems.refused(raw) ? REFUSAL
+				: RT.ensureString(RT.getIn(raw, "incomplete_details", "reason"));
 		}
 		AString finish = (value != null) ? PROVIDER_VALUES.get(value.toString()) : fromLibrary(response.finishReason());
 		return new ProviderStop(finish, value, category);
+	}
+
+	/** Whether a reply in OpenAI's chat format is a refusal: it ends with {@code stop}, and the refusal stands where the answer would. */
+	private static boolean refusedInChat(ChatResponse response) {
+		AiMessage message = response.aiMessage();
+		if (message.hasToolExecutionRequests() || (message.text() != null && !message.text().isBlank())) return false;
+		for (AMap<AString, ACell> part : RawResponse.messageParts(response)) {
+			AString refusal = RT.ensureString(part.get(REFUSAL));
+			if (refusal != null && !refusal.isEmpty()) return true;
+		}
+		return false;
 	}
 
 	/**
