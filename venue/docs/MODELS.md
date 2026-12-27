@@ -301,7 +301,7 @@ is used by agent assembly and inspection, discovery and the LangChain provider
 edge; those paths do not reconstruct different answers. Its profile chain is:
 
 > **provider facet** (reached through `model.provider`, followed once)
-> **→ provider `byModel[effectiveModelId]` compatibility entry**
+> **→ provider `byModel[effectiveModelId]` compatibility entry, or for an id with none, its `byFamily` entry**
 > **→ model asset facet, only when `effectiveModelId == model.id`**
 > **→ `config.modelProfile`**
 
@@ -312,6 +312,12 @@ model-asset hop is essential: invoking the Sonnet preset with an Opus override
 must not retain Sonnet's budget, labels or tool capability. If neither the
 provider nor another asset describes the override, provider-level facts apply
 and the caller may supply `config.modelProfile`.
+
+`byFamily` describes models the catalog doesn't list, such as one a provider
+released after this build, so that any id the provider serves runs with its
+family's options. Its keys are the starts of model ids, and the longest one the
+id starts with applies. An id with a `byModel` entry takes nothing from its
+family, so a model with an entry states there all that differs for it.
 
 The execution profile stops after the conditional model-asset layer;
 `config.modelProfile` is added only to the assembly profile and cannot change
@@ -422,6 +428,26 @@ as no answer. A provider that signals its refusals only by saying nothing gets
 or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
 says.
+
+`openai` also takes `api`: which of OpenAI's two APIs a call uses. `chat`, the
+default, is Chat Completions; `responses` is the Responses API, which the GPT-6
+family needs to call tools. The `openai` operation's `byFamily` gives
+`responses` to every id that starts with `gpt-6`, a catalog entry states its own,
+and a call's `modelOptions.api` overrides either, for instance for an endpoint
+under `url` that has only the other API. The input and the reply are the same
+through both, and these hold for Responses:
+
+- Each request holds the whole conversation and says `store: false`, so OpenAI
+  keeps no copy of it. `providerOptions.store` overrides that.
+- `providerOptions` are the fields of that API, `reasoning: {effort}` rather than
+  `reasoning_effort`. An object joins what Covia sends under the same name, so
+  `text: {verbosity}` keeps a `responseFormat`.
+- Tools leave the model's reasoning effort alone. Chat Completions sends `none`
+  with them for GPT-5, which OpenAI requires there.
+- `temperature` and `topP` are sent when given. OpenAI refuses them for a model
+  that is reasoning.
+- The reply has no `providerFinishReason`, and the model's reasoning isn't
+  handed back on later calls (§5.4).
 
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's
@@ -645,8 +671,9 @@ conversation that changes model leaves the earlier model's state behind.
 | `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
 
 `openrouter` gives reasoning in several forms, and none is kept yet. `openai`
-gives none in this format, and neither does an endpoint a caller's `url` names
-under it: Covia can't tell what is there. An endpoint that speaks one of the
+gives none in the Chat Completions format, and neither does an endpoint a
+caller's `url` names under it: Covia can't tell what is there. Its Responses API
+can return encrypted reasoning, which Covia neither asks for nor keeps yet. An endpoint that speaks one of the
 forms above is called through that provider's operation, with its `url`.
 
 The rules for DeepSeek, Gemini and Mistral follow their documentation and have

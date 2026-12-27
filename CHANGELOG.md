@@ -14,6 +14,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `langchain:openai` calls GPT-6 models through OpenAI's Responses API, so they can use tools; `modelOptions.api` (`chat` or `responses`) chooses for any model.
 - `p2p/saved`, `p2p/save` and `p2p/forget` keep private node references and optional names per principal, even with networking off.
 - Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
 - `mcp:tools-list` includes each tool's `annotations` (#772).

@@ -61,7 +61,8 @@ abstract class ChatProvider {
 	}
 
 	/** Request parameters this call needs beyond its tools and response format, or null. */
-	ChatRequestParameters parameters(String model, AVector<ACell> messages, Set<Long> cacheMarks, boolean hasTools) {
+	ChatRequestParameters parameters(String model, ModelCallOptions options, AVector<ACell> messages,
+			Set<Long> cacheMarks, boolean hasTools) {
 		return null;
 	}
 

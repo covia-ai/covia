@@ -564,7 +564,7 @@ public class LangChainAdapter extends AAdapter {
 				ACell result;
 				try {
 					result = callModel(provider, resolvedModelName, chatModel, resolvedMessages, tools,
-						responseFormatCell, cacheMarks, tuning.options().emptyResponse());
+						responseFormatCell, cacheMarks, tuning.options());
 				} catch (RuntimeException e) {
 					throw providerFailure(provider, resolvedModelName, key.operators(), ollamaUrl, http.retryAfter(), e);
 				}
@@ -1347,13 +1347,12 @@ public class LangChainAdapter extends AAdapter {
 	 *
 	 * @param responseFormatCell Response format: null (default text), "json" or "text" string,
 	 *        or a map {@code {name: "...", schema: {type: "object", ...}}} for strict schema mode
-	 * @param emptyResponse How a response that says nothing after a normal stop is
-	 *        read: the model's {@code emptyResponse} option
+	 * @param options The model's options, with the call's own over them
 	 */
 	static ACell callModel(String provider, String modelName, ChatModel model, AVector<ACell> messages,
 			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks) {
 		return callModel(provider, modelName, model, messages, tools, responseFormatCell, cacheMarks,
-			ModelCallOptions.DEFAULT.emptyResponse());
+			ModelCallOptions.DEFAULT);
 	}
 
 	/**
@@ -1373,7 +1372,7 @@ public class LangChainAdapter extends AAdapter {
 	}
 
 	static ACell callModel(String provider, String modelName, ChatModel model, AVector<ACell> messages,
-			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks, String emptyResponse) {
+			AVector<ACell> tools, ACell responseFormatCell, Set<Long> cacheMarks, ModelCallOptions options) {
 		List<ChatMessage> chatMessages = toChatMessages(messages, cacheMarks, provider, modelName);
 		ResponseFormat responseFormat = toResponseFormat(responseFormatCell);
 
@@ -1388,7 +1387,7 @@ public class LangChainAdapter extends AAdapter {
 
 		boolean hasTools = tools != null && tools.count() > 0;
 		ChatRequestParameters parameters = (chatProvider == null) ? null
-			: chatProvider.parameters(modelName, messages, cacheMarks, hasTools);
+			: chatProvider.parameters(modelName, options, messages, cacheMarks, hasTools);
 		boolean needsRequest = hasTools || responseFormat != null || parameters != null;
 		ChatResponse response;
 		if (needsRequest) {
@@ -1408,7 +1407,7 @@ public class LangChainAdapter extends AAdapter {
 
 		ProviderStop stop = ProviderStop.of(response);
 		ACell reply = toAssistantMessage(response, provider, modelName, stop);
-		ResponseException noAnswer = stop.noAnswer(provider, modelName, reply, emptyResponse);
+		ResponseException noAnswer = stop.noAnswer(provider, modelName, reply, options.emptyResponse());
 		if (noAnswer != null) throw noAnswer;
 		return reply;
 	}

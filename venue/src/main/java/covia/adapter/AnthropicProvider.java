@@ -173,7 +173,8 @@ final class AnthropicProvider extends ChatProvider {
 
 	/** The automatic breakpoint, where the last cache mark needs it ({@link #cachesTailAutomatically}). */
 	@Override
-	ChatRequestParameters parameters(String model, AVector<ACell> messages, Set<Long> cacheMarks, boolean hasTools) {
+	ChatRequestParameters parameters(String model, ModelCallOptions options, AVector<ACell> messages,
+			Set<Long> cacheMarks, boolean hasTools) {
 		return cachesTailAutomatically(messages, cacheMarks)
 			? AnthropicChatRequestParameters.builder().cacheAutomatically(true).build() : null;
 	}

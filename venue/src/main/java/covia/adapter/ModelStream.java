@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Flow;
 
+import convex.core.data.Maps;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.api.Fields;
@@ -32,6 +33,10 @@ final class ModelStream {
 
 	/** What a stream of OpenAI's format sends last. */
 	static final String DONE = "[DONE]";
+	/** The events that end a reply of OpenAI's Responses API, which sends no {@link #DONE}: whole, cut off with a reason, or failed. */
+	private static final String RESPONSE_COMPLETED = "response.completed";
+	private static final String RESPONSE_INCOMPLETE = "response.incomplete";
+	private static final String RESPONSE_FAILED = "response.failed";
 	/** The name of the event with which a provider reports a failure inside a stream. */
 	private static final String ERROR_EVENT = "error";
 	/** What the data of such an event holds where the format gives events no names, as OpenAI's doesn't. */
@@ -117,10 +122,21 @@ final class ModelStream {
 
 	void event(ServerSentEvent event) {
 		answering = true;
-		if (DONE.equals(event.data())) done = true;
-		body = null;
+		String name = event.event();
 		String data = event.data();
-		if (ERROR_EVENT.equals(event.event()) || isError(data)) error = data;
+		if (DONE.equals(data) || RESPONSE_COMPLETED.equals(name) || RESPONSE_INCOMPLETE.equals(name)) done = true;
+		body = null;
+		if (RESPONSE_FAILED.equals(name)) error = failedResponse(data);
+		else if (ERROR_EVENT.equals(name) || isError(data)) error = data;
+	}
+
+	/** The error a failed response holds, in the shape of an error answer: {@code {error: {code, message}}}. */
+	private static String failedResponse(String data) {
+		try {
+			return JSON.print(Maps.of(Fields.ERROR, RT.getIn(JSON.parse(data), "response", Fields.ERROR))).toString();
+		} catch (RuntimeException e) {
+			return data; // not JSON: it failed all the same
+		}
 	}
 
 	/** Whether an event without a name reports an error: alone, or beside the chunk's other fields, as OpenRouter does. */

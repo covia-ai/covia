@@ -51,6 +51,22 @@
 					"type": "object",
 					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
 				},
+				"modelOptions": {
+					"type": "object",
+					"description": "Overrides of the model's inference options for this call.",
+					"properties": {
+						"api": {
+							"type": "string",
+							"enum": ["chat", "responses"],
+							"description": "Which OpenAI API to call: Chat Completions, or Responses, which the GPT-6 family needs for tools and uses by default. providerOptions are that API's fields."
+						},
+						"emptyResponse": {
+							"type": "string",
+							"enum": ["stop", "content_filter", "error"],
+							"description": "How a response with no text and no tool calls is read: a silent reply, declined by the provider, or no answer."
+						}
+					}
+				},
 				"stream": {
 					"type": "boolean",
 					"description": "Publish the reply as the job's progress while it is written: progress.data holds received, the bytes of response so far, and content, the text so far. The result is the same either way."
@@ -87,6 +103,13 @@
 		},
 		"budget": {
 			"bytes": 500000
+		},
+		"byFamily": {
+			"gpt-6": {
+				"options": {
+					"api": "responses"
+				}
+			}
 		}
 	}
 }
