@@ -15,7 +15,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
+import convex.core.data.AString;
+import convex.core.data.Blob;
+import convex.core.data.Maps;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.CancelTaskParams;
@@ -31,7 +36,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 
+import covia.api.Fields;
+import covia.grid.Job;
+import covia.grid.Status;
 import covia.venue.TestServer;
+import covia.venue.TestSignal;
 
 /**
  * End-to-end tests for the A2A server.
@@ -135,6 +144,26 @@ public class A2ATest {
 		assertTrue(history.get(0).parts().get(0) instanceof TextPart);
 		assertEquals("history-seed-check",
 				((TextPart) history.get(0).parts().get(0)).text());
+	}
+
+	/** The wait for a task's answer ends when it finishes or asks for something, and at its limit. */
+	@Test
+	public void theWaitForAnAnswerEnds() throws Exception {
+		for (AString status : List.of(Status.COMPLETE, Status.FAILED, Status.CANCELLED, Status.REJECTED,
+				Status.INPUT_REQUIRED, Status.AUTH_REQUIRED)) {
+			Job job = startedJob();
+			CompletableFuture<Void> waiting = CompletableFuture.runAsync(() -> A2A.awaitAnswer(job, TestSignal.TIMEOUT_MS));
+			job.setStatus(status);
+			waiting.get(TestSignal.TIMEOUT_MS / 2, TimeUnit.MILLISECONDS);
+		}
+
+		Job parked = startedJob();
+		A2A.awaitAnswer(parked, 1);
+		assertEquals(Status.STARTED, parked.getStatus(), "the limit ends the wait, not the task");
+	}
+
+	private static Job startedJob() {
+		return Job.create(Maps.of(Fields.ID, Blob.createRandom(new java.util.Random(), 16), Fields.STATUS, Status.STARTED));
 	}
 
 	// ============================================================
@@ -350,7 +379,6 @@ public class A2ATest {
 		return o instanceof Map ? (Map<String, Object>) o : null;
 	}
 
-	/** Extract a Task record from a JSON-RPC "result" field by re-serialising it. */
 	/** The task a {@code SendMessage} answers with: its result holds it under {@code task}, and nothing else. */
 	@SuppressWarnings("unchecked")
 	private static Task sentTask(Map<String, Object> rpcResp) {
@@ -360,6 +388,7 @@ public class A2ATest {
 		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result.get("task")), Task.class);
 	}
 
+	/** Extract a Task record from a JSON-RPC "result" field by re-serialising it. */
 	private Task extractTask(Map<String, Object> rpcResp) {
 		Object result = rpcResp.get("result");
 		if (result == null) return null;

@@ -61,6 +61,7 @@ import covia.venue.Admission;
 import covia.venue.Agent;
 import covia.venue.RequestContext;
 import covia.venue.TestServer;
+import covia.venue.TestSignal;
 
 /**
  * #183 — per-agent Agent Card over A2A (COG-14): {@code GET /a2a/<ownerDID>/g/<agentId>}.
@@ -314,13 +315,13 @@ public class A2AAgentCardTest {
 		Task replied = sentTask(parse(post(replier, rpcEnvelope("reply", "SendMessage",
 				new MessageSendParams(userMessage("hello"), null, null)), jwt)));
 		assertNotNull(replied);
-		awaitTask(replier, replied.id(), jwt, TaskState.TASK_STATE_COMPLETED);
+		assertEquals(TaskState.TASK_STATE_COMPLETED, replied.status().state(), "the send waits for the reply");
 
 		String parker = "/a2a/" + ownerDid + "/g/Parker";
 		Task sent;
 		try (covia.venue.AgentWatch watch = covia.venue.AgentWatch.open(TestServer.ENGINE, ownerDid, "Parker")) {
 			sent = sentTask(parse(post(parker, rpcEnvelope("park", "SendMessage",
-					new MessageSendParams(userMessage("write the report"), null, null)), jwt)));
+					new MessageSendParams(userMessage("write the report"), IMMEDIATELY, null)), jwt)));
 			assertNotNull(sent);
 			watch.awaitRest(1);
 		}
@@ -606,7 +607,7 @@ public class A2AAgentCardTest {
 			String endpoint = "/a2a/" + ownerDid + "/g/Continuer";
 			Map<String, Object> initialResponse = parse(post(endpoint,
 				rpcEnvelope("start", "SendMessage",
-					new MessageSendParams(userMessage("first"), null, null)), jwt));
+					new MessageSendParams(userMessage("first"), IMMEDIATELY, null)), jwt));
 			Task initial = sentTask(initialResponse);
 			assertNotNull(initial);
 			assertTrue(gate.awaitEntered(5, TimeUnit.SECONDS),
@@ -620,7 +621,7 @@ public class A2AAgentCardTest {
 				.taskId(initial.id())
 				.build();
 			Object continuationRpc = rpcEnvelope("continue", "SendMessage",
-				new MessageSendParams(continuation, null, null));
+				new MessageSendParams(continuation, IMMEDIATELY, null));
 			Message otherContinuation = Message.builder()
 				.role(Message.Role.ROLE_USER)
 				.parts(List.<Part<?>>of(new TextPart("third", null)))
@@ -629,7 +630,7 @@ public class A2AAgentCardTest {
 				.taskId(initial.id())
 				.build();
 			Object otherContinuationRpc = rpcEnvelope("continue-other", "SendMessage",
-				new MessageSendParams(otherContinuation, null, null));
+				new MessageSendParams(otherContinuation, IMMEDIATELY, null));
 			CompletableFuture<HttpResponse<String>> one = CompletableFuture.supplyAsync(
 				() -> postUnchecked(endpoint, continuationRpc, jwt));
 			CompletableFuture<HttpResponse<String>> two = CompletableFuture.supplyAsync(
@@ -705,7 +706,7 @@ public class A2AAgentCardTest {
 				.contextId(initial.contextId())
 				.build();
 			Task next = sentTask(parse(post(endpoint,
-				rpcEnvelope("next", "SendMessage", new MessageSendParams(nextTurn, null, null)), jwt)));
+				rpcEnvelope("next", "SendMessage", new MessageSendParams(nextTurn, IMMEDIATELY, null)), jwt)));
 			assertNotNull(next);
 			assertNotEquals(initial.id(), next.id());
 			assertEquals(initial.contextId(), next.contextId());
@@ -727,11 +728,11 @@ public class A2AAgentCardTest {
 					.parts(List.<Part<?>>of(new TextPart("sixth", null))).messageId("context-sixth")
 					.contextId(initial.contextId()).build();
 				Task fifth = sentTask(parse(post(endpoint,
-					rpcEnvelope("fifth", "SendMessage", new MessageSendParams(fifthTurn, null, null)), jwt)));
+					rpcEnvelope("fifth", "SendMessage", new MessageSendParams(fifthTurn, IMMEDIATELY, null)), jwt)));
 				assertTrue(queuedGate.awaitEntered(5, TimeUnit.SECONDS),
 					"first queued task did not reach the transition gate");
 				Task sixth = sentTask(parse(post(endpoint,
-					rpcEnvelope("sixth", "SendMessage", new MessageSendParams(sixthTurn, null, null)), jwt)));
+					rpcEnvelope("sixth", "SendMessage", new MessageSendParams(sixthTurn, IMMEDIATELY, null)), jwt)));
 				assertNotEquals(fifth.id(), sixth.id());
 				assertEquals(initial.contextId(), fifth.contextId());
 				assertEquals(initial.contextId(), sixth.contextId());
@@ -745,8 +746,58 @@ public class A2AAgentCardTest {
 	}
 
 	/**
+	 * A2A 1.0 §3.2.2: a {@code SendMessage} waits for the task's answer, a new
+	 * task's or a continued one's, unless told to return immediately.
+	 */
+	@Test
+	public void sendMessageWaitsForTheAnswer() throws Exception {
+		AKeyPair kp = AKeyPair.generate();
+		AString ownerDid = didOf(kp);
+		String jwt = bearerFor(kp);
+		String agentId = "Waited" + Long.toUnsignedString(System.nanoTime());
+		VenueHTTP client = VenueHTTP.create(URI.create(BASE_URL), VenueAuth.bearer(jwt));
+		client.setTimeout(5000);
+
+		try (TestAdapter.TestGate gate = TestAdapter.createGate(agentId)) {
+			Job created = client.invokeAndWait(Strings.create("v/ops/agent/create"), Maps.of(
+				Fields.AGENT_ID, Strings.create(agentId),
+				Fields.CONFIG, Maps.of(
+					Fields.OPERATION, Strings.create("v/test/ops/taskcomplete"),
+					"testGate", Strings.create(agentId), "acceptTasks", CVMBool.TRUE)));
+			assertEquals(Status.COMPLETE, created.getStatus(), created.getErrorMessage());
+			String endpoint = "/a2a/" + ownerDid + "/g/" + agentId;
+
+			CompletableFuture<HttpResponse<String>> sent = CompletableFuture.supplyAsync(() -> postUnchecked(endpoint,
+				rpcEnvelope("waits", "SendMessage", new MessageSendParams(userMessage("first"), null, null)), jwt));
+			assertTrue(gate.awaitEntered(10, TimeUnit.SECONDS), "the task did not reach the gate");
+			// A second task, held behind the first, to continue
+			Task queued = sentTask(parse(post(endpoint, rpcEnvelope("queued", "SendMessage",
+				new MessageSendParams(userMessage("second"), IMMEDIATELY, null)), jwt)));
+			Message more = Message.builder().role(Message.Role.ROLE_USER)
+				.parts(List.<Part<?>>of(new TextPart("more", null))).messageId("more").taskId(queued.id()).build();
+			Job held = TestServer.ENGINE.jobs().getJob(Blob.fromHex(queued.id()));
+			TestSignal updated = new TestSignal();
+			held.subscribe(job -> updated.signal());
+			CompletableFuture<HttpResponse<String>> continued = CompletableFuture.supplyAsync(() -> postUnchecked(endpoint,
+				rpcEnvelope("continues", "SendMessage", new MessageSendParams(more, null, null)), jwt));
+			// The gate stays shut until the task has taken the message: a finished one refuses it
+			updated.await("the continuing message", () -> A2ACodec.toTask(held.getData()).history().size() == 2);
+			assertFalse(sent.isDone(), "answered before the task had an answer");
+			assertFalse(continued.isDone(), "answered before the continued task had an answer");
+			gate.release();
+
+			Task answered = sentTask(parse(sent.join()));
+			assertEquals(TaskState.TASK_STATE_COMPLETED, answered.status().state());
+			assertFalse(answered.artifacts().isEmpty(), "the answer carries the task's artifacts");
+			Task answeredLater = sentTask(parse(continued.join()));
+			assertEquals(queued.id(), answeredLater.id());
+			assertEquals(TaskState.TASK_STATE_COMPLETED, answeredLater.status().state());
+		}
+	}
+
+	/**
 	 * #305 — an A2A turn has no synchronous completion deadline. SendMessage
-	 * returns the ordinary durable task Job immediately; the same id can be
+	 * with returnImmediately returns the ordinary durable task Job at once; the same id can be
 	 * reattached through polling or SSE, and both views converge on one final
 	 * state. The deterministic transition gate keeps the task live while the
 	 * client disconnects from SendMessage and opens a fresh subscription.
@@ -771,12 +822,12 @@ public class A2AAgentCardTest {
 			String endpoint = "/a2a/" + ownerDid + "/g/" + agentId;
 			Task submitted = sentTask(parse(post(endpoint,
 				rpcEnvelope("long-send", "SendMessage",
-					new MessageSendParams(userMessage("long turn"), null, null)), jwt)));
+					new MessageSendParams(userMessage("long turn"), IMMEDIATELY, null)), jwt)));
 			assertNotNull(submitted);
 			assertNotNull(submitted.id(), "SendMessage must return the durable Job id");
 			assertNotNull(submitted.contextId(), "SendMessage must return the session id");
 			assertTrue(!submitted.status().state().isFinal(),
-				"SendMessage must not wait for or manufacture a terminal timeout");
+				"SendMessage must not wait when asked to return immediately, or manufacture a terminal timeout");
 			assertTrue(gate.awaitEntered(5, TimeUnit.SECONDS),
 				"agent transition did not reach its deterministic blocking point");
 
@@ -862,10 +913,14 @@ public class A2AAgentCardTest {
 		assertEquals(A2A.AGENT_TASK_NOT_FOUND, errorMessage(rpc));
 	}
 
+	/** Has {@code SendMessage} answer with the task as it starts, not once it has an answer. */
+	private static final org.a2aproject.sdk.spec.MessageSendConfiguration IMMEDIATELY =
+		new org.a2aproject.sdk.spec.MessageSendConfiguration(null, null, null, true);
+
 	/** An anonymous SendMessage on a per-agent endpoint; the task it created. */
 	private Task publicSend(String endpoint, String text) throws Exception {
 		Map<String, Object> sent = parse(post(endpoint, rpcEnvelope("send-" + text, "SendMessage",
-			new MessageSendParams(userMessage(text), null, null)), null));
+			new MessageSendParams(userMessage(text), IMMEDIATELY, null)), null));
 		assertNull(sent.get("error"), "public send: " + sent.get("error"));
 		Task task = sentTask(sent);
 		assertNotNull(task);
