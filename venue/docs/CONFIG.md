@@ -462,6 +462,12 @@ not URLs with paths. For compatibility with the previous Javalin setting, a
 bare configured host defaults to HTTPS. Invalid or ambiguous configuration
 fails at startup rather than silently widening access.
 
+A page from an allowed origin may send `Authorization`, `X-Covia-Ucans`,
+`Last-Event-ID` and the headers of an MCP or A2A client (`Mcp-Session-Id`,
+`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `A2A-Version`,
+`A2A-Extensions`), and may read `Mcp-Session-Id`, `WWW-Authenticate`,
+`Retry-After`, `Location`, `ETag` and `X-Request-Id`.
+
 `allowPrivateNetwork` emits the browser Private Network Access response header
 (`Access-Control-Allow-Private-Network: true`) after the origin passes the CORS
 policy, so a hosted https page can reach this venue on a loopback/private

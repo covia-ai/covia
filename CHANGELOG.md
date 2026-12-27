@@ -127,6 +127,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
 - A scheduled event that an embedder's own transaction cancels as it comes due stays cancelled. A recurring one could come back.
