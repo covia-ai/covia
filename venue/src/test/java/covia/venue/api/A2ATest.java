@@ -379,7 +379,6 @@ public class A2ATest {
 		return o instanceof Map ? (Map<String, Object>) o : null;
 	}
 
-	/** Extract a Task record from a JSON-RPC "result" field by re-serialising it. */
 	/** The task a {@code SendMessage} answers with: its result holds it under {@code task}, and nothing else. */
 	@SuppressWarnings("unchecked")
 	private static Task sentTask(Map<String, Object> rpcResp) {
@@ -389,6 +388,7 @@ public class A2ATest {
 		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result.get("task")), Task.class);
 	}
 
+	/** Extract a Task record from a JSON-RPC "result" field by re-serialising it. */
 	private Task extractTask(Map<String, Object> rpcResp) {
 		Object result = rpcResp.get("result");
 		if (result == null) return null;

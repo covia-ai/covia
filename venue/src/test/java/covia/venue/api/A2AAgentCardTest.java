@@ -61,6 +61,7 @@ import covia.venue.Admission;
 import covia.venue.Agent;
 import covia.venue.RequestContext;
 import covia.venue.TestServer;
+import covia.venue.TestSignal;
 
 /**
  * #183 — per-agent Agent Card over A2A (COG-14): {@code GET /a2a/<ownerDID>/g/<agentId>}.
@@ -774,8 +775,13 @@ public class A2AAgentCardTest {
 				new MessageSendParams(userMessage("second"), IMMEDIATELY, null)), jwt)));
 			Message more = Message.builder().role(Message.Role.ROLE_USER)
 				.parts(List.<Part<?>>of(new TextPart("more", null))).messageId("more").taskId(queued.id()).build();
+			Job held = TestServer.ENGINE.jobs().getJob(Blob.fromHex(queued.id()));
+			TestSignal updated = new TestSignal();
+			held.subscribe(job -> updated.signal());
 			CompletableFuture<HttpResponse<String>> continued = CompletableFuture.supplyAsync(() -> postUnchecked(endpoint,
 				rpcEnvelope("continues", "SendMessage", new MessageSendParams(more, null, null)), jwt));
+			// The gate stays shut until the task has taken the message: a finished one refuses it
+			updated.await("the continuing message", () -> A2ACodec.toTask(held.getData()).history().size() == 2);
 			assertFalse(sent.isDone(), "answered before the task had an answer");
 			assertFalse(continued.isDone(), "answered before the continued task had an answer");
 			gate.release();
