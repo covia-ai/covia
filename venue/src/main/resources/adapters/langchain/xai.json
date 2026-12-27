@@ -1,6 +1,6 @@
 {
 	"name": "xAI Chat",
-	"description": "Chat with current xAI Grok models via the OpenAI-compatible xAI API. Grok 4.3 is the balanced default, 4.5 targets highest-quality work, and Grok Build is coding-specific.",
+	"description": "Chat with current xAI Grok models via the OpenAI-compatible xAI API. Grok 4.3 is the balanced default, 4.5 targets highest-quality work, and 4.7 is for coding.",
 	"creator": "Covia",
 	"dateCreated": "2026-04-15T00:00:00Z",
 	"keywords": [
@@ -29,7 +29,7 @@
 				},
 				"model": {
 					"type": "string",
-					"description": "Model name (grok-4.3 balanced, grok-4.5 quality, grok-build-0.1 coding).",
+					"description": "Model name (grok-4.3 balanced, grok-4.5 quality, grok-4.7 coding).",
 					"default": "grok-4.3"
 				},
 				"systemPrompt": {
