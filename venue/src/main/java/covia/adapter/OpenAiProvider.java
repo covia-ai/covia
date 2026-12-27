@@ -1,6 +1,7 @@
 package covia.adapter;
 
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -14,6 +15,7 @@ import dev.langchain4j.model.openai.OpenAiResponsesStreamingChatModel;
 final class OpenAiProvider extends OpenAiFormatProvider {
 
 	private static final String NO_REASONING = "none";
+	private static final Pattern GPT6_NONE = Pattern.compile("(gpt-6(\\.\\d+)?-(terra|luna)|gpt-6-sol)\\b.*", Pattern.CASE_INSENSITIVE);
 
 	OpenAiProvider() {
 		super("openai", "https://api.openai.com/v1");
@@ -32,11 +34,14 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 		return (stated != null) ? stated : isReasoningModel(call.model()) && baseUrl.equals(call.baseUrl());
 	}
 
-	/** GPT-5 takes temperature and top_p only with its reasoning off. */
+	/**
+	 * GPT-5 and GPT-6 take temperature and top_p only with their reasoning off.
+	 * GPT-6 Astra, and Sol from 6.1 on, refuse to turn it off, so OpenAI answers for those.
+	 */
 	@Override
 	void configure(OpenAiResponsesStreamingChatModel.Builder builder, Call call) {
 		boolean sampled = call.tuning().temperature() != null || call.tuning().topP() != null;
-		if (sampled && isReasoningModel(call.model())) builder.reasoningEffort(NO_REASONING);
+		if (sampled && canStopReasoning(call.model())) builder.reasoningEffort(NO_REASONING);
 	}
 
 	/** As langchain4j sends it, with the reasoning in the form OpenAI documents for a caller that stores nothing there. */
@@ -69,14 +74,18 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 	 * defaults their reasoning effort to a non-'none' value whenever the
 	 * request omits it, which OpenAI rejects together with function tools
 	 * (see {@link #parameters}).
-	 * Every model this adapter's catalog recommends for {@code provider:
-	 * "openai"} is gpt-5.x (openai.json / HostedProvider "openai"); this check
-	 * is deliberately scoped to that prefix rather than applied to every
+	 * GPT-6 models go to the Responses API (openai.json). This check is
+	 * deliberately scoped to that prefix rather than applied to every
 	 * openai-compatible provider, since {@code reasoning_effort} is an
 	 * OpenAI-specific field an arbitrary compatible endpoint (or an older,
 	 * non-reasoning model a caller names explicitly) may reject outright.
 	 */
 	static boolean isReasoningModel(String modelName) {
 		return modelName != null && modelName.toLowerCase(java.util.Locale.ROOT).startsWith("gpt-5");
+	}
+
+	/** Models that take a reasoning effort of {@code none}. */
+	static boolean canStopReasoning(String modelName) {
+		return isReasoningModel(modelName) || modelName != null && GPT6_NONE.matcher(modelName).matches();
 	}
 }

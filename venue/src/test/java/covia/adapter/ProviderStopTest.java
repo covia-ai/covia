@@ -154,6 +154,19 @@ class ProviderStopTest {
 			failure("openai", GPT, openAi("null", "error"), null));
 	}
 
+	/** Claude 5.6 ends so when its output never matched the schema; what it holds may be cut short. */
+	@Test
+	void outputThatNeverMatchedItsSchemaIsNoAnswer() {
+		String model = "claude-sonnet-5-6";
+		String noAnswer = ProviderStop.NO_ANSWER.formatted("anthropic", model, " (schema_enforcement_failed)");
+		for (String content : new String[] {
+				"[{\"type\":\"text\",\"text\":\"{\\\"total\\\": 12\"}]",
+				"[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"lookup\",\"input\":{}}]",
+				"[]"}) {
+			assertEquals(noAnswer, failure("anthropic", model, anthropic(content, "schema_enforcement_failed", ""), null), content);
+		}
+	}
+
 	/** OpenAI ends a refusal with {@code stop}, whole or streamed. */
 	@Test
 	void openAisRefusalIsNoSilentReply() {

@@ -74,6 +74,12 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
+- Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
+- **Breaking:** `langchain:openai` with a `url` and no `model` calls that endpoint's Responses API, which GPT-6 needs. Name a model where the endpoint has only Chat Completions.
+- **Breaking:** an agent that names no model and sets `thinking` to `between_tools` in `providerOptions` is refused by Claude Sonnet 5.6. Remove the setting, or name `claude-sonnet-5-5`.
+- `temperature` and `topP` on GPT-6 Terra, Luna and the first Sol turn their reasoning off, as on GPT-5.
+- A Claude reply that never matched its schema (`schema_enforcement_failed`) fails the call, and none of its tool calls run.
 - GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names. The old names that have a counterpart, such as `reasoning_effort`, are translated. **Breaking:** those that have none, such as `seed`, `stop` and `logit_bias`, need taking out of a saved agent (list in `venue/docs/MODELS.md` §5.5).
 - A venue, embedded ones included, warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`.
 - A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
