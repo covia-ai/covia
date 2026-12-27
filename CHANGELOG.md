@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
+- A model definition's `responsesApi` option also calls xAI, DeepSeek, Mistral, OpenRouter and Ollama models through their Responses API; their defaults are unchanged (`venue/docs/MODELS.md` §5.5).
 - `p2p/saved`, `p2p/save` and `p2p/forget` keep private node references and optional names per principal, even with networking off.
 - Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
 - `mcp:tools-list` includes each tool's `annotations` (#772).
@@ -68,7 +69,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
-- GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names. The old names that have a counterpart, such as `reasoning_effort`, are translated. **Breaking:** those that have none, such as `seed`, `stop` and `logit_bias`, need taking out of a saved agent (list in `venue/docs/MODELS.md` §5.3).
+- GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names. The old names that have a counterpart, such as `reasoning_effort`, are translated. **Breaking:** those that have none, such as `seed`, `stop` and `logit_bias`, need taking out of a saved agent (list in `venue/docs/MODELS.md` §5.5).
 - A venue, embedded ones included, warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`.
 - A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
 - An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).

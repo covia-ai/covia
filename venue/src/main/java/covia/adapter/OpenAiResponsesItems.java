@@ -1,6 +1,7 @@
 package covia.adapter;
 
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -20,7 +21,8 @@ import dev.langchain4j.model.chat.response.ChatResponse;
  * about to do, reason again and then answer or call tools: which of its
  * messages is the answer ({@link #answer}), and what the provider wants back
  * ({@link #order}). That is every reasoning item, in its place among the
- * messages and calls, and the {@code phase} of each message.
+ * messages and calls, and the {@code phase} of each message. A provider may
+ * seal its reasoning in {@code encrypted_content}, or give it as text.
  *
  * <p>LangChain4j gives back the first reasoning item only, ahead of all the
  * text and then all the calls. So its attribute for that item carries the whole
@@ -35,6 +37,9 @@ final class OpenAiResponsesItems {
 
 	/** LangChain4j's attribute for a message's reasoning, a name it documents as stable. */
 	private static final String REASONING_ATTRIBUTE = "encrypted_reasoning";
+
+	/** What a request's {@code include} names to be given sealed reasoning. */
+	static final String ENCRYPTED_REASONING = "reasoning.encrypted_content";
 
 	private static final AString V_REASONING = Strings.intern("reasoning");
 	private static final AString V_MESSAGE = Strings.intern("message");
@@ -61,11 +66,8 @@ final class OpenAiResponsesItems {
 		for (ACell item : output(RawResponse.of(response))) {
 			ACell type = RT.getIn(item, Fields.TYPE);
 			if (V_REASONING.equals(type)) {
-				ACell sealed = RT.getIn(item, K_ENCRYPTED_CONTENT);
-				if (sealed == null) continue;
-				ACell summary = RT.getIn(item, K_SUMMARY);
-				order = order.conj(Maps.of(Fields.TYPE, V_REASONING, K_ENCRYPTED_CONTENT, sealed,
-					K_SUMMARY, (summary != null) ? summary : Vectors.empty()));
+				// As it came: providers differ in what they look for on it
+				if (isSealed(item) || !items(RT.getIn(item, Fields.CONTENT)).isEmpty()) order = order.conj(item);
 				continue;
 			}
 			if (V_CALL.equals(type)) {
@@ -124,6 +126,11 @@ final class OpenAiResponsesItems {
 
 	// ========== The same reply in a later request ==========
 
+	/** Whether what was kept from a reply is an {@link #order}, rather than what its provider gives on another API. */
+	static boolean isOrder(AVector<ACell> kept) {
+		return !kept.isEmpty() && RT.getIn(kept.get(0), Fields.TYPE) != null;
+	}
+
 	/** {@code message} carrying {@code order}, or {@code message} itself when it no longer says what the reply did. */
 	static AiMessage carry(AVector<ACell> order, AiMessage message) {
 		String text = (message.text() != null) ? message.text() : "";
@@ -156,6 +163,35 @@ final class OpenAiResponsesItems {
 		}
 		return request.assoc(K_INPUT, ordered);
 	}
+
+	/** {@code request} with each reasoning item as OpenAI needs it: sealed, with its summary, and no id, since OpenAI stores no item to find by one. */
+	static AMap<AString, ACell> withSealedReasoning(AMap<AString, ACell> request) {
+		return each(request, item -> {
+			if (!V_REASONING.equals(RT.getIn(item, Fields.TYPE))) return item;
+			if (!isSealed(item)) return null;
+			ACell summary = RT.getIn(item, K_SUMMARY);
+			return Maps.of(Fields.TYPE, V_REASONING, K_ENCRYPTED_CONTENT, RT.getIn(item, K_ENCRYPTED_CONTENT),
+				K_SUMMARY, (summary != null) ? summary : Vectors.empty());
+		});
+	}
+
+	/** {@code request} with the text of each assistant message as a string. */
+	static AMap<AString, ACell> withPlainText(AMap<AString, ACell> request) {
+		return each(request, item -> LangChainAdapter.ROLE_ASSISTANT.equals(RT.getIn(item, LangChainAdapter.K_ROLE))
+			? RT.ensureMap(item).assoc(Fields.CONTENT, Strings.create(text(item))) : item);
+	}
+
+	/** {@code request} with every item of its input changed, or left out where {@code change} gives null. */
+	private static AMap<AString, ACell> each(AMap<AString, ACell> request, UnaryOperator<ACell> change) {
+		AVector<ACell> changed = Vectors.empty();
+		for (ACell item : items(request.get(K_INPUT))) {
+			ACell now = change.apply(item);
+			if (now != null) changed = changed.conj(now);
+		}
+		return request.assoc(K_INPUT, changed);
+	}
+
+	private static boolean isSealed(ACell reasoning) { return RT.getIn(reasoning, K_ENCRYPTED_CONTENT) != null; }
 
 	private static ACell message(ACell place) {
 		AMap<AString, ACell> message = Maps.of(Fields.TYPE, V_MESSAGE, LangChainAdapter.K_ROLE, LangChainAdapter.ROLE_ASSISTANT,

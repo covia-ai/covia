@@ -424,39 +424,6 @@ or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
 says.
 
-OpenAI ids that start with `gpt-6` use the Responses API, since some GPT-6
-models take tools only there. So do those that start with `gpt-5` at OpenAI's
-own endpoint, since Chat Completions gives them tools only with their reasoning
-off. At an endpoint a `url` names, such as Azure's, which may not have that API,
-GPT-5 stays on Chat Completions and doesn't reason when it has tools. A catalog
-entry's `responsesApi` option can say otherwise, either way.
-
-A reply on the Responses API may hold commentary as well as its final answer.
-The reply's `content` is then the answer alone; the text so far, in `progress`,
-holds both.
-
-`providerOptions` take the names of the API in use. On the Responses API, those
-of Chat Completions that have a counterpart are translated, so that an agent
-saved with them goes on working:
-
-| Chat Completions | Responses API |
-|---|---|
-| `reasoning_effort` | `reasoning.effort` |
-| `max_completion_tokens` | `max_output_tokens` |
-| `verbosity` | `text.verbosity` |
-| `response_format` | `text.format`, with the fields of `json_schema` beside its `type` |
-| `tool_choice` naming a function | The same, with `name` beside its `type` (one of type `allowed_tools` is not translated) |
-
-A field given in the new form wins over the old one. `audio`,
-`frequency_penalty`, `function_call`, `functions`, `logit_bias`, `logprobs`,
-`max_tokens`, `modalities`, `n`, `prediction`, `presence_penalty`, `seed`,
-`stop` and `web_search_options` are not translated: they go out as they are, and
-the Responses API doesn't define them, so OpenAI may refuse the call.
-
-GPT-5 takes `temperature` and `topP` only without reasoning, so on the Responses
-API a call that sets either runs with its reasoning off, unless its
-`providerOptions` set the effort.
-
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's
 own name for the kind of decline (Anthropic gives one) and is absent when there
@@ -678,15 +645,77 @@ conversation that changes model leaves the earlier model's state behind.
 | `deepseek` | `reasoning_content`, text | The text. When the request offers tools and thinking is on, every other assistant message carries an empty one, since DeepSeek answers 400 to a message without it |
 | `gemini` | `extra_content` on a reply's first tool call, holding a signature | The same on the same call. A call without one, which another model or the venue made, carries `skip_thought_signature_validator`, the value Google documents for it; Gemini 1 and 2 have no signatures and get neither |
 | `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
-| `openai`, on the Responses API | Encrypted reasoning, once or more in a reply, with a summary if the call asked for one, and on some messages a `phase` | All of it, in its place among the reply's messages and tool calls, while the stored message still says what the reply did. LangChain4j keeps only the first reasoning item, so Covia puts them in the request itself |
+| Any, on the Responses API (§5.5) | Reasoning, sealed or as text, once or more in a reply, and on some messages a `phase` | All of it, in its place among the reply's messages and tool calls, while the stored message still says what the reply did. Each reasoning item goes back as it came; to `openai`, as its sealed content and summary. LangChain4j keeps only the first sealed one, so Covia puts them in the request itself |
 
-`openrouter` gives reasoning in several forms, and none is kept yet. `openai`
-on Chat Completions gives none, and neither does an endpoint a caller's `url`
+The rows for one provider are for Chat Completions, or Anthropic's own API. What
+one API gave is left out of a call on the other. `openrouter` gives reasoning in
+several forms on Chat Completions, and none is kept yet. `openai` gives none there, and neither does an endpoint a caller's `url`
 names under it: Covia can't tell what is there. An endpoint that speaks one of
 the forms above is called through that provider's operation, with its `url`.
 
-The rules for OpenAI, DeepSeek, Gemini and Mistral follow their documentation
-and have been tested against local servers that answer as it describes.
+These rules, and those of §5.5, follow the providers' documentation and
+published schemas, and have been tested against local servers that answer as
+those describe.
+
+### 5.5 The Responses API
+
+A provider with an endpoint in OpenAI's format has Chat Completions, and may
+also have the newer Responses API. `model.options.responsesApi`, of a model
+definition or of the serving operation it names, says which one a model's calls
+use; a call's `modelOptions` can't. Anyone can author such a definition (§4.4)
+and run an agent on it:
+
+```json
+"model": {
+  "id": "grok-4.5",
+  "provider": "v/ops/langchain/xai",
+  "options": { "responsesApi": true }
+}
+```
+
+| Provider | Responses API | When the option isn't set |
+|---|---|---|
+| `openai` | Yes | Used for ids that start with `gpt-6`, since some of those models take tools only there, and at OpenAI's own endpoint for ids that start with `gpt-5`, since Chat Completions gives them tools only with their reasoning off. At an endpoint a `url` names, such as Azure's, which may not have it, GPT-5 stays on Chat Completions and doesn't reason when it has tools |
+| `xai` | Yes. xAI calls its Chat Completions deprecated | Chat Completions |
+| `deepseek` | Yes | Chat Completions |
+| `mistral` | Yes, a public preview | Chat Completions |
+| `openrouter` | Yes | Chat Completions |
+| `ollama` | Yes | Ollama's own API |
+| `anthropic`, `gemini` | No: a call to a model whose definition asks for it fails, saying so | Their present APIs |
+
+Everything §5.3 says of a call holds on either API: tools, streaming and
+progress, structured output, images, failures and their codes, and how a reply
+that was declined or cut off is read. Ollama is the exception: it reports every
+reply there as complete, so one cut off at its limit has the `finishReason`
+`stop`, not `length`.
+
+Each call sends the whole conversation with `store: false`, so that the provider
+keeps none of it. A reply may hold commentary as well as its final answer. Its
+`content` is then the answer alone; the text so far, in `progress`, holds both.
+
+`providerOptions` take the names of the API in use. On the Responses API, those
+of Chat Completions that have a counterpart are translated, so that an agent
+saved with them goes on working:
+
+| Chat Completions | Responses API |
+|---|---|
+| `reasoning_effort` | `reasoning.effort` |
+| `max_completion_tokens`, or else `max_tokens` | `max_output_tokens` |
+| `verbosity` | `text.verbosity` |
+| `response_format` | `text.format`, with the fields of `json_schema` beside its `type` |
+| `tool_choice` naming a function | The same, with `name` beside its `type` (one of type `allowed_tools` is not translated) |
+| `thinking: {"type": "disabled"}`, for `deepseek` | `reasoning.effort`: `none` |
+
+A field given in the new form wins over the old one. `audio`,
+`frequency_penalty`, `function_call`, `functions`, `logit_bias`, `logprobs`,
+`modalities`, `n`, `prediction`, `presence_penalty`, `seed`, `stop` and
+`web_search_options` are not translated: they go out as they are, and OpenAI's
+Responses API doesn't define them, so it may refuse the call. Other providers
+differ. `ollama` takes `providerOptions` on this API only.
+
+GPT-5 takes `temperature` and `topP` only without reasoning, so on the Responses
+API a call that sets either runs with its reasoning off, unless its
+`providerOptions` set the effort.
 
 ## 6. Discovery
 

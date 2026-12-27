@@ -50,6 +50,9 @@ abstract class ChatProvider {
 	 */
 	abstract StreamedChatModel model(Call call);
 
+	/** Whether the provider also has OpenAI's Responses API, which a model definition's {@code responsesApi} option asks for. */
+	boolean hasResponsesApi() { return false; }
+
 	/** Whether the response format is fixed on the model rather than set on each request. */
 	boolean responseFormatOnModel() { return false; }
 
