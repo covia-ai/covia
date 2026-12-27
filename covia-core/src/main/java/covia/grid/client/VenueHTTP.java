@@ -34,6 +34,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import convex.core.util.ThreadUtils;
 import covia.api.Fields;
 import covia.exception.InvalidStateException;
 import covia.exception.NotFoundException;
@@ -69,7 +70,7 @@ public class VenueHTTP extends Venue {
 	 * all applied per request. One pool serves every caller, reusing
 	 * connections instead of accumulating them.</p>
 	 */
-	private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+	private static final HttpClient HTTP_CLIENT = HttpClients.newBuilder()
 		.connectTimeout(Duration.ofSeconds(10))
 		.build();
 
@@ -160,7 +161,7 @@ public class VenueHTTP extends Venue {
 		this.ucans = v;
 	}
 
-	// Package-private test seams (deterministic retry tests):
+	// Package-private test seams (deterministic retry and polling tests):
 	void setSleeper(Sleeper s) { this.sleeper = s; }
 	void setClock(LongSupplier c) { this.clock = c; }
 	void setRng(DoubleSupplier r) { this.rng = r; }
@@ -316,9 +317,9 @@ public class VenueHTTP extends Venue {
 		long deadline = clock.getAsLong() + retryPolicy.maxTotalWaitMs();
 		Semaphore p = requestPermits;
 		if (p == null) return dispatchAttempt(req, handler, 1, deadline);
-		// Client-side concurrency limit: acquire off the caller thread, hold the
+		// Client-side concurrency limit: acquire on a thread that may block, hold the
 		// permit across this request's retries, release when it finally settles.
-		return CompletableFuture.runAsync(p::acquireUninterruptibly)
+		return CompletableFuture.runAsync(p::acquireUninterruptibly, ThreadUtils.getVirtualExecutor())
 			.thenCompose(x -> dispatchAttempt(req, handler, 1, deadline))
 			.whenComplete((r, e) -> p.release());
 	}
@@ -351,7 +352,7 @@ public class VenueHTTP extends Venue {
 				resp.headers().firstValue("Retry-After").orElse(null), now);
 			long delay = retryPolicy.retryDelayMs(attempt, retryAfterMs, deadline - now, rng.getAsDouble());
 			if (delay < 0) return CompletableFuture.failedFuture(rateLimited(retryAfterMs));
-			Executor delayed = CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS);
+			Executor delayed = CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, ThreadUtils.getVirtualExecutor());
 			return CompletableFuture.supplyAsync(() -> null, delayed)
 				.thenCompose(x -> dispatchAttempt(req, handler, attempt + 1, deadline));
 		});
@@ -415,7 +416,7 @@ public class VenueHTTP extends Venue {
 			.POST(HttpRequest.BodyPublishers.ofString(JSON.printPretty(meta).toString()))
 			.build();
 		
-		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response -> {
+		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
 			if (response.statusCode() != 201) {
 				throw new ResponseException("Failed to add asset: HTTP " + response.statusCode(), response);
 			}
@@ -466,7 +467,7 @@ public class VenueHTTP extends Venue {
 			.GET()
 			.build();
 		
-		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response-> {
+		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApply(response-> {
 			if (response.statusCode()!=200) return null;
 			return response.body();
 		});
@@ -482,7 +483,7 @@ public class VenueHTTP extends Venue {
 			.GET()
 			.build();
 		
-		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response-> {
+		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApply(response-> {
 			int code=response.statusCode();
 			if (code!=200) {
 				throw new ResponseException("getStatus returned code: "+code,response);
@@ -874,8 +875,9 @@ public class VenueHTTP extends Venue {
 			try {
 				waitForFinish(job);
 			} catch (InterruptedException e) {
+				// The poller stopping says nothing of the Job, which runs on at its venue
 				Thread.currentThread().interrupt();
-				job.cancel();
+				job.pollingFailed(e);
 			} catch (covia.exception.ResponseException e) {
 				// Polling stopped before the Job reached a terminal state
 				// (timeout or transport error). Do NOT mark the Job as
@@ -925,9 +927,9 @@ public class VenueHTTP extends Venue {
 		Blob id=job.getID();
 		if (id==null) throw new IllegalStateException("Job has no ID");
 		long currentDelay = INITIAL_POLL_DELAY;
-		long deadline = System.currentTimeMillis() + timeoutMs;
+		long deadline = clock.getAsLong() + timeoutMs;
 		while (!job.isFinished()) {
-			if (System.currentTimeMillis() > deadline) {
+			if (clock.getAsLong() > deadline) {
 				throw new ResponseException("Job polling timed out after "+timeoutMs+"ms for job: "+id);
 			}
 			try {
@@ -936,7 +938,7 @@ public class VenueHTTP extends Venue {
 			} catch (ExecutionException | TimeoutException e) {
 				throw new ResponseException("Job status polling failed", (Throwable) e);
 			}
-			Thread.sleep(currentDelay);
+			sleeper.sleep(currentDelay);
 			currentDelay = Math.min((long) (currentDelay * BACKOFF_FACTOR), MAX_POLL_DELAY);
 		}
 		return job.isComplete();
@@ -975,7 +977,7 @@ public class VenueHTTP extends Venue {
 			.PUT(contentBody(content))
 			.build();
 		
-		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response -> {
+		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
 			if (response.statusCode() == 200 || response.statusCode() == 201) {
 				ACell json=JSON.parse(response.body());
 				if (json instanceof AString hashString) {
@@ -1181,7 +1183,8 @@ public class VenueHTTP extends Venue {
 	}
 
 	/**
-	 * Deletes a job from the connected venue
+	 * Deletes a job from the connected venue, which cancels it first if it
+	 * has not finished
 	 * @param jobId The job ID to delete
 	 * @return Future that completes when the job is successfully deleted, or completes exceptionally if the job doesn't exist
 	 */
@@ -1243,7 +1246,6 @@ public class VenueHTTP extends Venue {
 		Blob jobID=job.getID();
 		CompletableFuture<AMap<AString, ACell>> future = getJobData(jobID).thenApply(data->{
 			job.updateData(data);
-			// System.out.println(JSONUtils.toJSONPretty(data));
 			return data;
 		});
 		future.get(5,TimeUnit.SECONDS);

@@ -5,6 +5,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,6 +26,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.venue.api.CardSkills;
 
 /**
  * Venue configuration instance wrapping an immutable config map.
@@ -68,8 +70,25 @@ public class Config {
 	 */
 	public static final AString STORE = Strings.intern("store");
 
-	/** Key for venue identity seed (Ed25519, 32-byte hex string). */
+	/**
+	 * Key for the venue identity seed (Ed25519, 32 bytes): hex, or read from
+	 * {@code {"env": name}} or {@code {"file": path}} (see {@link #resolveKeySource}).
+	 */
 	public static final AString SEED = Strings.intern("seed");
+
+	/** A key source naming the environment variable that holds the key as hex. */
+	private static final AString KEY_ENV = Strings.intern("env");
+	/** A key source naming the file that holds the key as hex. */
+	private static final AString KEY_FILE = Strings.intern("file");
+
+	/** What a key source ({@code seed}, {@code etch.key}) must be. */
+	public static final String KEY_SOURCE_SHAPE = "must be a 32-byte hex string, {\"env\": name} or {\"file\": path}";
+	/** A key source names an environment variable that is not set: the variable. */
+	public static final String KEY_SOURCE_ENV_UNSET = "environment variable %s is not set";
+	/** A key source names a file that cannot be read: the file, then why. */
+	public static final String KEY_SOURCE_FILE_UNREADABLE = "cannot read key file %s: %s";
+	/** A key source whose value is not 32 bytes of hex. */
+	public static final String KEY_SOURCE_SIZE = "must resolve to exactly 32 bytes of hex";
 
 	/**
 	 * Key for the venue identity keystore block (#208): a PKCS12 keystore in the
@@ -115,6 +134,9 @@ public class Config {
 
 	/** Key for the venue default tool-call iteration limit per agent transition. */
 	public static final AString MAX_TOOL_ITERATIONS = Strings.intern("maxToolIterations");
+
+	/** The venue's time zone ({@link #getTimeZone}). */
+	public static final AString TIMEZONE = Fields.TIMEZONE;
 
 	/** Key for venue port */
 	public static final AString PORT = Strings.intern("port");
@@ -366,9 +388,27 @@ public class Config {
 	// ========== Server config keys ==========
 
 	/** Key for CORS allowed origins. Accepts a string, vector of strings, or
-	 * {@code false}; default is {@code "*"}. The {@code "loopback"} sentinel
-	 * matches literal localhost/127.0.0.1/::1 origins on any port. */
+	 * {@code false}; default is {@code "loopback"}, {@link #COVIA_APP_ORIGINS} and
+	 * the origin of {@code baseUrl} for a local venue (loopback bind, no {@code trustedProxies}) and {@code "*"}
+	 * otherwise. The {@code "loopback"} sentinel matches literal
+	 * localhost/127.0.0.1/::1 origins on any port. */
 	public static final AString CORS_ORIGINS = Strings.intern("corsOrigins");
+
+	/**
+	 * The origins of Covia's hosted apps, allowed by a local venue's default
+	 * {@code corsOrigins} so that a person can use their own venue from them:
+	 * the production app and the preview app that QA and test use. Each is
+	 * named exactly, never by a {@code covia.ai} wildcard, since other
+	 * covia.ai hosts serve content their users upload.
+	 */
+	public static final List<String> COVIA_APP_ORIGINS = List.of(
+		"https://app.covia.ai", "https://preview.covia.ai");
+
+	/** Key for the host names the venue answers to ({@code Host} header):
+	 * an array of names, or {@code "*"} to answer any. Checked by default on a
+	 * local venue (loopback bind, no trustedProxies), against DNS rebinding
+	 * (security#60). */
+	public static final AString ALLOWED_HOSTS = Strings.intern("allowedHosts");
 
 	/** Key for the Private Network Access opt-in (default: false). */
 	public static final AString ALLOW_PRIVATE_NETWORK = Strings.intern("allowPrivateNetwork");
@@ -439,11 +479,11 @@ public class Config {
 		"port", "bindAddress", "trustedProxies", "baseUrl", "rateLimit", "acceptQueueSize",
 		"httpSelectors", "httpAcceptors", "mcp", "a2a", "adapters",
 		"modules", "dynamicModules", "users", "store", "seed", "keystore", "storage", "etch",
-		"maxContentSize", "auth", "webdav", "file", "corsOrigins",
+		"maxContentSize", "auth", "webdav", "file", "corsOrigins", "allowedHosts",
 		"allowPrivateNetwork", "securityHeaders", "enablePrivateJobs", "recordReadOnlyOperations",
 		"recordToolCalls", "fixMcpStrings",
 		"outputValidation", "secrets", "strictAssets", "strictConfig", "scheduler",
-		"shutdown", "logging", "tray");
+		"shutdown", "logging", "tray", "timezone");
 
 	/**
 	 * Create a Config wrapping the given venue config map.
@@ -512,10 +552,14 @@ public class Config {
 		optionalString(config, HOSTNAME, "hostname");
 		optionalString(config, DEFAULT_LLM_OPERATION, "defaultLlmOperation");
 		optionalString(config, DEFAULT_TRANSITION_OP, "defaultTransitionOp");
+		optionalString(config, TIMEZONE, "timezone");
+		if (config.get(TIMEZONE) != null && TimeZones.parse(config.get(TIMEZONE)) == null) {
+			throw malformed("timezone", TimeZones.problem(config.get(TIMEZONE)));
+		}
 		optionalString(config, BIND_ADDRESS, "bindAddress");
 		optionalString(config, STORE, "store");
 		validateEtch();
-		optionalString(config, SEED, "seed");
+		getSeed();
 
 		optionalLong(config, MAX_TOOL_ITERATIONS, "maxToolIterations", 1, Integer.MAX_VALUE);
 		optionalLong(config, PORT, "port", 0, 65_535);
@@ -555,6 +599,7 @@ public class Config {
 
 		// Reuse the canonical parser so malformed CORS never silently widens.
 		getCorsPolicy();
+		getHostPolicy();
 
 		AString outputValidation = optionalString(
 			config, OUTPUT_VALIDATION, "outputValidation");
@@ -880,11 +925,22 @@ public class Config {
 			a2a, Strings.intern("agentInfo"), "a2a.agentInfo");
 		if (info == null) return;
 		validateUnknownFields(info,
-			Set.of("name", "description", "version", "organization", "providerUrl"),
+			Set.of("name", "description", "version", "organization", "providerUrl", "skills"),
 			"a2a.agentInfo", strict);
 		for (String field :
 			List.of("name", "description", "version", "organization", "providerUrl")) {
 			optionalString(info, Strings.intern(field), "a2a.agentInfo." + field);
+		}
+		ACell skills = info.get(CardSkills.SKILLS);
+		String problem = CardSkills.problem(skills);
+		if (problem != null) {
+			throw new ConfigurationException("Invalid configuration: a2a.agentInfo.skills" + problem);
+		}
+		if (skills != null) {
+			AVector<AMap<AString, ACell>> entries = RT.ensureVector(skills);
+			for (long i = 0; i < entries.count(); i++) {
+				validateUnknownFields(entries.get(i), CardSkills.SKILL_FIELDS, "a2a.agentInfo.skills[" + i + "]", strict);
+			}
 		}
 	}
 
@@ -1170,14 +1226,13 @@ public class Config {
 	}
 
 	/**
-	 * Venue default LLM operation for new agents that declare a systemPrompt
-	 * but no explicit llmOperation. Operator-configurable so a venue can choose
-	 * a different model or provider without code changes.
+	 * The LLM operation an agent whose config names none runs on. An agent
+	 * created with a systemPrompt keeps the one in force then.
 	 * @return configured op, or the venue's balanced Anthropic model preset if unset
 	 */
 	public AString getDefaultLlmOperation() {
 		AString v = RT.ensureString(config.get(DEFAULT_LLM_OPERATION));
-		return (v != null) ? v : Strings.intern("v/models/anthropic/claude-sonnet-5-5");
+		return (v != null) ? v : Models.DEFAULT_LLM_OPERATION;
 	}
 
 	/**
@@ -1188,6 +1243,23 @@ public class Config {
 	public AString getDefaultTransitionOp() {
 		AString v = RT.ensureString(config.get(DEFAULT_TRANSITION_OP));
 		return (v != null) ? v : Strings.intern("v/ops/llmagent/chat");
+	}
+
+	/**
+	 * The venue's time zone: how it shows a date to a reader with no zone of
+	 * their own, such as an agent whose owner has set none. Every time the
+	 * venue keeps is an instant, which no zone changes.
+	 *
+	 * @return the configured zone, or the host's when none is configured
+	 */
+	public ZoneId getTimeZone() {
+		ZoneId zone = TimeZones.parse(config.get(TIMEZONE));
+		return (zone != null) ? zone : ZoneId.systemDefault();
+	}
+
+	/** Whether the venue's time zone is configured, rather than the host's. */
+	public boolean isTimeZoneConfigured() {
+		return TimeZones.parse(config.get(TIMEZONE)) != null;
 	}
 
 	/** Venue default tool-call iteration limit per agent transition — the
@@ -1222,6 +1294,19 @@ public class Config {
 	private boolean isLoopbackBind() {
 		String b = getBindAddress();
 		return b != null && (b.equals("127.0.0.1") || b.equalsIgnoreCase("localhost") || b.equals("::1"));
+	}
+
+	/**
+	 * True for a venue on a person's own machine: bound to loopback with no
+	 * {@code trustedProxies}. Any page the person visits can make their browser
+	 * call it, so its CORS and Host defaults are strict (security#60). A
+	 * loopback venue behind a reverse proxy (the production profile) is a
+	 * public venue and keeps the public defaults.
+	 */
+	private boolean isLocalVenue() {
+		if (!isLoopbackBind()) return false;
+		ACell proxies = config.get(TRUSTED_PROXIES);
+		return proxies == null || (proxies instanceof AVector<?> v && v.count() == 0);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1598,45 +1683,57 @@ public class Config {
 
 	/** Resolves the {@code etch.key} source to the raw 32-byte encryption key. */
 	private byte[] resolveEtchKey(ACell keySource) {
+		return resolveKeySource(keySource, "etch.key");
+	}
+
+	/**
+	 * Resolves a 32-byte key as {@code seed} and {@code etch.key} take it: a hex
+	 * string in the config itself, {@code {"env": name}} for hex in an
+	 * environment variable, or {@code {"file": path}} for hex in a file, such as
+	 * a mounted Kubernetes Secret. What is read from a variable or file is
+	 * trimmed, as a value written there often ends with a newline. Fail-closed:
+	 * anything else, an unset variable, an unreadable file or a value that is
+	 * not 32 bytes of hex is a configuration error.
+	 *
+	 * @param source The configured source
+	 * @param field The setting's path, for the error
+	 * @return The key's 32 bytes
+	 */
+	static byte[] resolveKeySource(ACell source, String field) {
 		String hex;
-		if (keySource instanceof AString s) {
+		if (source instanceof AString s) {
 			hex = s.toString();
 		} else {
-			AMap<AString, ACell> m = RT.castMap(keySource);
-			AString env = (m != null) ? RT.ensureString(m.get(Strings.intern("env"))) : null;
-			AString file = (m != null) ? RT.ensureString(m.get(Strings.intern("file"))) : null;
+			AMap<AString, ACell> m = (source instanceof AMap<?, ?>) ? RT.castMap(source) : null;
+			AString env = (m != null) ? RT.ensureString(m.get(KEY_ENV)) : null;
+			AString file = (m != null) ? RT.ensureString(m.get(KEY_FILE)) : null;
 			if (env != null) {
-				hex = System.getenv(env.toString());
-				if (hex == null) {
-					throw malformed("etch.key", "environment variable " + env + " is not set");
-				}
+				String value = System.getenv(env.toString());
+				if (value == null) throw malformed(field, KEY_SOURCE_ENV_UNSET.formatted(env));
+				hex = value.trim();
 			} else if (file != null) {
 				try {
-					hex = java.nio.file.Files.readString(
-						java.nio.file.Path.of(file.toString())).trim();
+					hex = java.nio.file.Files.readString(java.nio.file.Path.of(file.toString())).trim();
 				} catch (java.io.IOException e) {
-					throw malformed("etch.key",
-						"cannot read key file " + file + ": " + e.getMessage());
+					throw malformed(field, KEY_SOURCE_FILE_UNREADABLE.formatted(file, e.getMessage()));
 				}
 			} else {
-				throw malformed("etch.key",
-					"must be a 32-byte hex string, {\"env\": name} or {\"file\": path}");
+				throw malformed(field, KEY_SOURCE_SHAPE);
 			}
 		}
 		convex.core.data.Blob key = convex.core.data.Blob.fromHex(hex);
-		if (key == null || key.count() != 32) {
-			throw malformed("etch.key", "must resolve to exactly 32 bytes of hex");
-		}
+		if (key == null || key.count() != 32) throw malformed(field, KEY_SOURCE_SIZE);
 		return key.getBytes();
 	}
 
 	/**
-	 * Get the venue identity seed (Ed25519, 32-byte hex).
+	 * Get the venue identity seed (Ed25519, 32 bytes) from the {@code seed}
+	 * setting, read from its environment variable or file when it names one.
 	 * @return Hex seed string, or null if not configured
 	 */
 	public String getSeed() {
-		AString seedVal = RT.ensureString(config.get(SEED));
-		return (seedVal != null) ? seedVal.toString() : null;
+		ACell source = config.get(SEED);
+		return (source == null) ? null : convex.core.data.Blob.wrap(resolveKeySource(source, "seed")).toHexString();
 	}
 
 	/**
@@ -1736,13 +1833,13 @@ public class Config {
 	 * }
 	 * </pre>
 	 *
-	 * <p>If the {@code roots} map is absent or empty, the FileAdapter
-	 * defaults to creating a single ephemeral {@code tmp} root that is
-	 * deleted recursively on JVM exit.
+	 * <p>If the {@code roots} map is absent or empty, the FileAdapter has no
+	 * roots.
 	 *
 	 * <p>A per-root entry may also be {@code {"temp": true, "prefix": "...",
 	 * "path": "..."}} to materialise a fresh temp directory at startup
-	 * (with optional prefix and parent dir) that is cleaned up at exit.
+	 * (with optional prefix and parent dir) that is deleted when the root is
+	 * removed or the adapter closes.
 	 * A DLFS entry may specify a provider-relative {@code subpath}; that subtree
 	 * is created lazily and becomes the root's logical path and capability jail.
 	 *
@@ -2182,9 +2279,47 @@ public class Config {
 	}
 
 	/**
+	 * Whether a page of the given browser origin may open a WebSocket here: one
+	 * {@link #getCorsPolicy} allows, or the venue's own, as its configured
+	 * {@code baseUrl} names it. The request's {@code Host} says nothing, since
+	 * a page can have its own name resolve to this venue.
+	 */
+	public boolean allowsSocketOrigin(String origin) {
+		if (getCorsPolicy().allowedOriginHeader(origin) != null) return true;
+		String own = ownOrigin();
+		if (own == null) return false;
+		try {
+			return ParsedOrigin.parse(own, "baseUrl").equals(ParsedOrigin.parse(origin, "Origin header"));
+		} catch (IllegalArgumentException e) {
+			return false;
+		}
+	}
+
+	/** The origin of the venue's own pages, as its configured {@code baseUrl} names it, or null if none does. */
+	private String ownOrigin() {
+		AString base = RT.ensureString(config.get(BASE_URL));
+		if (base == null) return null;
+		try {
+			URI own = URI.create(base.toString());
+			String origin = own.getScheme() + "://" + own.getRawAuthority();
+			ParsedOrigin.parse(origin, "baseUrl");
+			return origin;
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	/**
 	 * Parse {@code corsOrigins}. Supported forms:
 	 * <ul>
-	 *   <li>omitted or {@code "*"}: allow every valid HTTP(S) origin</li>
+	 *   <li>omitted: {@code "loopback"}, {@link #COVIA_APP_ORIGINS} and the
+	 *       origin of {@code baseUrl} for a local venue (loopback bind, no
+	 *       {@code trustedProxies}), otherwise
+	 *       {@code "*"} (security#60). A local venue is reachable from any page
+	 *       the person visits, so by default only pages served from their own
+	 *       machine and Covia's own apps may read its responses; any other
+	 *       hosted page that should reach it must be listed.</li>
+	 *   <li>{@code "*"}: allow every valid HTTP(S) origin</li>
 	 *   <li>one origin string: allow that origin</li>
 	 *   <li>an array: allow all listed origins; may include {@code "loopback"}</li>
 	 *   <li>{@code "loopback"}: literal localhost / IPv4 / IPv6 loopback, any port</li>
@@ -2194,7 +2329,14 @@ public class Config {
 	 */
 	public CorsPolicy getCorsPolicy() {
 		ACell raw = config.get(CORS_ORIGINS);
-		if (raw == null) return new CorsPolicy(true, true, false, List.of());
+		if (raw == null) {
+			if (!isLocalVenue()) return new CorsPolicy(true, true, false, List.of());
+			ArrayList<String> origins = new ArrayList<>(COVIA_APP_ORIGINS);
+			// A browser sends the Origin of the venue's own page on a POST too
+			String own = ownOrigin();
+			if (own != null) origins.add(own);
+			return new CorsPolicy(true, false, true, origins);
+		}
 		if (CVMBool.FALSE.equals(raw)) return new CorsPolicy(false, false, false, List.of());
 
 		ArrayList<String> values = new ArrayList<>();
@@ -2237,6 +2379,124 @@ public class Config {
 			return new CorsPolicy(false, false, false, List.of());
 		}
 		return new CorsPolicy(true, any, loopback, new ArrayList<>(exact));
+	}
+
+	/**
+	 * Which host names the venue answers to, from the {@code Host} header (and
+	 * {@code X-Forwarded-Host} from a trusted proxy). A DNS-rebinding page points
+	 * its own name at the venue's address and then makes same-origin requests,
+	 * which CORS never sees; refusing names the venue was not configured under
+	 * closes that (security#60).
+	 *
+	 * <p>An IP literal is always accepted, since rebinding needs a name the
+	 * attacker controls, and so are {@code localhost} and {@code *.localhost},
+	 * which browsers resolve to loopback themselves. Beyond those the venue
+	 * accepts its {@code hostname}, the host of {@code baseUrl}, and any name in
+	 * {@code allowedHosts}.</p>
+	 *
+	 * @param enforced whether the check runs at all
+	 * @param names lower-case names accepted beyond IP literals and localhost
+	 */
+	public record HostPolicy(boolean enforced, Set<String> names) {
+		public HostPolicy {
+			names = Set.copyOf(names);
+		}
+
+		/**
+		 * Whether a request naming this host may be answered.
+		 * @param hostHeader a {@code Host} or {@code X-Forwarded-Host} value,
+		 *        with or without a port; null or blank is allowed (not a browser)
+		 */
+		public boolean allows(String hostHeader) {
+			if (!enforced || hostHeader == null || hostHeader.isBlank()) return true;
+			String host = hostOf(hostHeader);
+			if (host == null) return false;
+			if (isIpLiteral(host)) return true;
+			if (host.equals("localhost") || host.endsWith(".localhost")) return true;
+			return names.contains(host);
+		}
+
+		/** The host of a {@code Host} value, lower case without port or brackets, or null if malformed. */
+		static String hostOf(String hostHeader) {
+			String h = hostHeader.trim().toLowerCase(Locale.ROOT);
+			// A forwarded header may list several hops; the first is the client's.
+			int comma = h.indexOf(',');
+			if (comma >= 0) h = h.substring(0, comma).trim();
+			if (h.startsWith("[")) {
+				int end = h.indexOf(']');
+				if (end < 0) return null;
+				String rest = h.substring(end + 1);
+				if (!rest.isEmpty() && !rest.matches(":[0-9]{1,5}")) return null;
+				return h.substring(1, end);
+			}
+			int colon = h.indexOf(':');
+			if (colon >= 0) {
+				if (!h.substring(colon).matches(":[0-9]{1,5}")) return null;
+				h = h.substring(0, colon);
+			}
+			if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+			if (h.isEmpty() || !h.matches("[a-z0-9._-]+")) return null;
+			return h;
+		}
+
+		static boolean isIpLiteral(String host) {
+			if (host.indexOf(':') >= 0) return host.matches("[0-9a-f:.]+");
+			return host.matches("(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+				+ "(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}");
+		}
+	}
+
+	/**
+	 * Parse {@code allowedHosts} into the venue's {@link HostPolicy}:
+	 * <ul>
+	 *   <li>omitted: checked for a local venue (loopback bind, no
+	 *       {@code trustedProxies}), where the only legitimate names are
+	 *       loopback ones and the venue's own; not checked on a LAN or public
+	 *       bind or behind a proxy, whose names the venue cannot know</li>
+	 *   <li>{@code "*"}: never checked</li>
+	 *   <li>an array of host names: checked on any bind, accepting these names
+	 *       as well as the venue's {@code hostname} and {@code baseUrl} host</li>
+	 * </ul>
+	 */
+	public HostPolicy getHostPolicy() {
+		ACell raw = config.get(ALLOWED_HOSTS);
+		if (raw instanceof AString s && s.toString().equals("*")) {
+			return new HostPolicy(false, Set.of());
+		}
+		LinkedHashSet<String> names = new LinkedHashSet<>();
+		boolean enforced;
+		if (raw == null) {
+			enforced = isLocalVenue();
+		} else if (raw instanceof AVector<?> vector) {
+			enforced = true;
+			for (long i = 0; i < vector.count(); i++) {
+				AString value = RT.ensureString(vector.get(i));
+				String host = (value == null) ? null : HostPolicy.hostOf(value.toString());
+				if (host == null || value.toString().contains(",")) {
+					throw new ConfigurationException(
+						"allowedHosts entries must be host names, got: " + vector.get(i));
+				}
+				names.add(host);
+			}
+		} else {
+			throw new ConfigurationException(
+				"allowedHosts must be an array of host names or \"*\"");
+		}
+		String hostname = HostPolicy.hostOf(getHostname());
+		if (hostname != null) names.add(hostname);
+		AString baseUrl = RT.ensureString(config.get(BASE_URL));
+		if (baseUrl != null) {
+			try {
+				String host = new URI(baseUrl.toString()).getHost();
+				if (host != null) {
+					String h = HostPolicy.hostOf(host);
+					if (h != null) names.add(h);
+				}
+			} catch (URISyntaxException e) {
+				// validateBaseUrl reports it
+			}
+		}
+		return new HostPolicy(enforced, names);
 	}
 
 	/**

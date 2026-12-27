@@ -66,7 +66,7 @@ class ModelCallOptionsTest {
 				"{\"context_management\":{\"edits\":[{\"type\":\"compact_20260112\"}]}}")) {
 			var tuning = LangChainAdapter.extractTuning(Maps.of("maxTokens", 100,
 				"providerOptions", JSON.parse(raw)));
-			var error = assertThrows(UnsupportedException.class, () -> LangChainAdapter.buildAnthropicModel(
+			var error = assertThrows(UnsupportedException.class, () -> ProviderModels.anthropic(
 				"key", "https://api.anthropic.com/v1/", "model", Duration.ofSeconds(5), tuning));
 			assertEquals("compaction" + ModelCallOptions.UPSTREAM_REQUIRED, error.getMessage());
 		}
@@ -78,9 +78,9 @@ class ModelCallOptionsTest {
 		var context = engine.venueContext();
 		var preset = engine.resolveAsset(Strings.create("v/models/anthropic/claude-sonnet-5-5"), context);
 		var provider = engine.resolveAsset(Strings.create("v/ops/langchain/anthropic"), context);
-		for (var asset : List.of(preset, provider)) {
-			var selected = AbstractLLMAdapter.resolveModel(engine, asset,
-				Strings.create("claude-haiku-5-5"), null, context);
+		for (var asset : List.of(preset, provider)) for (String model : List.of("claude-haiku-5-5", "claude-sonnet-5-6",
+				"claude-opus-5-6", "claude-opus-5-99" /* not in the catalogue */)) {
+			var selected = AbstractLLMAdapter.resolveModel(engine, asset, Strings.create(model), null, context);
 			var options = ModelCallOptions.resolve(selected.executionProfile(), Maps.empty());
 			assertTrue(options.nativeSystemMessages());
 			assertEquals("drop", options.thinkingPrefixMismatch());
@@ -98,18 +98,111 @@ class ModelCallOptionsTest {
 			 {"role":"assistant","content":"answer"},{"role":"system","content":"update"},
 			 {"role":"user","content":"second"}]
 			"""));
-		var nativeMessages = LangChainAdapter.normaliseNativeSystemMessages(messages, Set.of(1L, 4L), Labels.BRACKET);
+		var nativeMessages = AnthropicProvider.placeNatively(messages, Set.of(1L, 4L), Labels.BRACKET);
 		assertEquals("second", RT.getIn(nativeMessages.messages(), 3L, "content").toString());
 		assertEquals("system", RT.getIn(nativeMessages.messages(), 4L, "role").toString());
 		assertEquals(Set.of(1L, 3L), nativeMessages.cacheMarks());
 		assertEquals("update", RT.getIn(messages, 3L, "content").toString());
 
 		// With no turn of the caller's after it, it takes the portable form in place
-		var lastAfterAnswer = LangChainAdapter.normaliseNativeSystemMessages(messages.subVector(0, 4), Set.of(), Labels.BRACKET)
+		var lastAfterAnswer = AnthropicProvider.placeNatively(messages.subVector(0, 4), Set.of(), Labels.BRACKET)
 			.messages();
 		assertEquals(4, lastAfterAnswer.count());
 		assertEquals("user", RT.getIn(lastAfterAnswer, 3L, "role").toString());
 		assertEquals(Labels.wrapSystem(Labels.BRACKET, "update"), RT.getIn(lastAfterAnswer, 3L, "content").toString());
+	}
+
+	/** A tool loop whose last step loaded a skill: the body and the tool notice end it. */
+	private static final String SKILL_LOAD_LOOP = """
+		[{"role":"system","content":"head"},{"role":"user","content":"question"},
+		 {"role":"assistant","content":"","toolCalls":[{"id":"c1","name":"skill_load","arguments":{}}]},
+		 {"role":"tool","id":"c1","name":"skill_load","content":"loaded"},
+		 {"role":"system","content":"skill body"},{"role":"system","content":"tool notice"}]
+		""";
+
+	/**
+	 * A mark on a late system message stays on it when it ends the request
+	 * where it was placed, for the provider call to carry (#726). A turn of
+	 * the caller's after it moves it later, so the mark falls back to the
+	 * message before it, never forward onto that turn.
+	 */
+	@Test
+	void aMarkOnALateSystemMessageStaysWhenItEndsTheRequestInPlace() {
+		AVector<ACell> loop = RT.ensureVector(JSON.parse(SKILL_LOAD_LOOP));
+		assertEquals(Set.of(1L, 5L),
+			AnthropicProvider.placeNatively(loop, Set.of(1L, 5L), Labels.BRACKET).cacheMarks());
+
+		AVector<ACell> withTurn = loop.conj(JSON.parse("{\"role\":\"user\",\"content\":\"task\"}"));
+		var placed = AnthropicProvider.placeNatively(withTurn, Set.of(5L), Labels.BRACKET);
+		assertEquals("task", RT.getIn(placed.messages(), 4L, "content").toString());
+		assertEquals("tool notice", RT.getIn(placed.messages(), 6L, "content").toString());
+		assertEquals(Set.of(3L), placed.cacheMarks());
+
+		// Not at the end: the mark goes to the message before the system messages
+		AVector<ACell> answered = loop.conj(JSON.parse("{\"role\":\"assistant\",\"content\":\"answer\"}"));
+		assertEquals(Set.of(3L),
+			AnthropicProvider.placeNatively(answered, Set.of(5L), Labels.BRACKET).cacheMarks());
+	}
+
+	/**
+	 * Anthropic takes no cache marker on an inline system message through
+	 * LangChain4j, so a request ending in a marked one uses the automatic
+	 * breakpoint, which lands on its last block, in place of that explicit
+	 * mark: the request still holds at most four breakpoints (#726).
+	 */
+	@Test
+	void aRequestEndingInAMarkedSystemMessageCachesItAutomatically() throws Exception {
+		AtomicReference<ACell> request = new AtomicReference<>();
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/v1/messages", exchange -> {
+			request.set(JSON.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+			byte[] response = """
+				{"id":"msg","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+				 "content":[{"type":"text","text":"done"}],"stop_reason":"end_turn",
+				 "usage":{"input_tokens":10,"output_tokens":2}}
+				""".getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("content-type", "application/json");
+			exchange.sendResponseHeaders(200, response.length);
+			try (var out = exchange.getResponseBody()) { out.write(response); }
+		});
+		server.start();
+		try {
+			String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/";
+			ACell input = JSON.parse("""
+				{"maxTokens":1024,"modelOptions":{"cacheTtl":"5m","nativeSystemMessages":true}}
+				""");
+			var tuning = LangChainAdapter.extractTuning(input);
+			var model = ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
+			AVector<ACell> tools = RT.ensureVector(JSON.parse("[{\"name\":\"lookup\",\"description\":\"Look up data\"}]"));
+			AVector<ACell> loop = RT.ensureVector(JSON.parse(SKILL_LOAD_LOOP));
+
+			var ending = AnthropicProvider.placeNatively(loop, Set.of(1L, 5L), Labels.BRACKET);
+			LangChainAdapter.callModel("anthropic", "claude-sonnet-5-5", model, ending.messages(), tools, null,
+				ending.cacheMarks());
+			ACell wire = request.get();
+			assertEquals("ephemeral", RT.getIn(wire, "cache_control", "type").toString(), wire.toString());
+			assertNotNull(RT.getIn(wire, "messages", 0L, "content", 0L, "cache_control"), "the conversation start keeps its mark");
+			assertNull(RT.getIn(wire, "messages", 2L, "content", 0L, "cache_control"),
+				"the tool result is not marked in place of the skill body");
+			assertEquals("system", RT.getIn(wire, "messages", 4L, "role").toString());
+			assertEquals(4, breakpoints(wire), wire.toString());
+
+			// A request ending in a marked turn of the conversation keeps explicit marks only
+			AVector<ACell> toResult = loop.subVector(0, 4);
+			LangChainAdapter.callModel("anthropic", "claude-sonnet-5-5", model, toResult, tools, null, Set.of(1L, 3L));
+			assertNull(RT.getIn(request.get(), "cache_control"), request.get().toString());
+			assertNotNull(RT.getIn(request.get(), "messages", 2L, "content", 0L, "cache_control"));
+		} finally {
+			server.stop(0);
+		}
+	}
+
+	/** Cache breakpoints in a request as sent: every {@code cache_control} field. */
+	private static int breakpoints(ACell wire) {
+		String json = JSON.print(wire).toString();
+		int count = 0;
+		for (int i = json.indexOf("\"cache_control\""); i >= 0; i = json.indexOf("\"cache_control\"", i + 1)) count++;
+		return count;
 	}
 
 	/** A turn after a reply that said nothing: that reply is never sent, so the
@@ -151,6 +244,27 @@ class ModelCallOptionsTest {
 			""");
 		String pinned = Labels.wrapSystem(Labels.BRACKET, "pinned one") + "\n\n" + Labels.wrapSystem(Labels.BRACKET, "pinned two");
 		assertTrue(texts(wire).contains(pinned), "the pinned context is sent in place, in the portable form: " + wire);
+	}
+
+	/** Arguments the model got wrong go back inside an object: Anthropic refuses
+	 *  a request with a past call whose input is anything else. */
+	@Test
+	void pastBadArgumentsAreSentAsAnObject() throws Exception {
+		AVector<ACell> wire = sentNatively("""
+			[{"role":"system","content":"head"},
+			 {"role":"user","content":"first"},
+			 {"role":"assistant","toolCalls":[
+			  {"id":"cut","name":"save","arguments":"{\\"title\\":\\"x\\""},
+			  {"id":"list","name":"save","arguments":[1]},
+			  {"id":"good","name":"save","arguments":{"title":"y"}}]},
+			 {"role":"tool","id":"cut","name":"save","content":"Error: not valid JSON"},
+			 {"role":"tool","id":"list","name":"save","content":"Error: not an object"},
+			 {"role":"tool","id":"good","name":"save","content":"saved"}]
+			""");
+		ACell calls = RT.getIn(wire.get(1), "content");
+		assertEquals(Maps.of("invalid_arguments", "{\"title\":\"x\""), RT.getIn(calls, 0L, "input"));
+		assertEquals(Maps.of("invalid_arguments", Vectors.of(1)), RT.getIn(calls, 1L, "input"));
+		assertEquals(Maps.of("title", "y"), RT.getIn(calls, 2L, "input"));
 	}
 
 	/**
@@ -248,7 +362,7 @@ class ModelCallOptionsTest {
 				 "providerOptions":{"output_config":{"effort":"low"}}}
 				""");
 			var tuning = LangChainAdapter.extractTuning(input);
-			var model = LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
+			var model = ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), tuning);
 			AVector<ACell> canonical = RT.ensureVector(JSON.parse("""
 				[{"role":"system","content":"head"},{"role":"user","content":"question"},
 				 {"role":"system","content":"late instruction"}]
@@ -281,7 +395,7 @@ class ModelCallOptionsTest {
 					"modelOptions", Maps.of("automaticCaching", true, "cacheTtl", "1h"));
 				var automatic = LangChainAdapter.extractTuning(automaticInput);
 				assertTrue(LangChainAdapter.cacheMarksOf(automaticInput, automatic).isEmpty());
-				LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), automatic)
+				ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5), automatic)
 					.chat(ChatRequest.builder().messages(LangChainAdapter.toChatMessages(canonical,
 						LangChainAdapter.cacheMarksOf(automaticInput, automatic))).toolSpecifications(tool).build());
 				if (cache) assertEquals("1h", RT.getIn(request.get(), "cache_control", "ttl").toString());
@@ -333,7 +447,7 @@ class ModelCallOptionsTest {
 						case "enabled" -> "claude-haiku-4-5";
 						default -> "claude-sonnet-5-5";
 					};
-					LangChainAdapter.buildAnthropicModel("key", url, model, Duration.ofSeconds(5),
+					ProviderModels.anthropic("key", url, model, Duration.ofSeconds(5),
 						LangChainAdapter.extractTuning(input, profile)).chat(ChatRequest.builder().messages(messages).build());
 					ACell thinking = RT.getIn(request.get(), "thinking");
 					assertEquals(type, RT.getIn(thinking, "type").toString());
@@ -357,7 +471,7 @@ class ModelCallOptionsTest {
 				"providerOptions", Maps.of("thinking", explicitThinking));
 			ACell input = AbstractLLMAdapter.buildL3Input(configured,
 				convex.core.data.Vectors.of(Maps.of("role", "user", "content", "question")), null);
-			LangChainAdapter.buildAnthropicModel("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5),
+			ProviderModels.anthropic("key", url, "claude-sonnet-5-5", Duration.ofSeconds(5),
 				LangChainAdapter.extractTuning(input, profile)).chat(ChatRequest.builder().messages(messages).build());
 			assertEquals(explicitThinking, RT.getIn(request.get(), "thinking"));
 			assertTrue(beta.get().contains(ModelCallOptions.BINDING_BETA));

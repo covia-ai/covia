@@ -269,7 +269,7 @@ Loads are lexically scoped to frames. Children inherit parent loads. On pop, the
 // Root loads methodology
 context_load({path: "w/notes/methodology", budget: 200})
 
-// Child frame inherits it -- no action needed
+// Child frame inherits it, read again as the child starts -- no action needed
 // Visible in child's loaded data section
 ```
 
@@ -303,7 +303,7 @@ Four virtual namespaces, each with a distinct lifetime and scope, forming a hier
 | `w/` | Permanent | User | User lattice `w/` | Curated outputs: notes, drafts, refs. Survives everything. |
 | `n/` | Permanent | Agent | `g/<agentId>/n/` | Agent workspace — persistent per-agent scratch and notes. |
 | `c/` | Session | Session | `g/<agentId>/sessions/<sid>/c/` | Session-scoped scratch — survives across turns within the same session. |
-| `t/` | Job | Transition | `j/<jobId>/temp/` | Per-transition temp — shared across subgoals and tool calls within a single Job. Gone at transition end. |
+| `t/` | Job | Transition | The Job's scratch, kept by the venue while the Job is unfinished | Per-transition temp — shared across subgoals and tool calls within a single Job. Gone at transition end. |
 
 All existing `covia:*` operations work with each prefix transparently — agents write `c/draft` or `t/scratch` without knowing the full lattice path. The resolver rewrites the keys based on the `RequestContext` (`agentId`, `sessionId`, `jobId`).
 

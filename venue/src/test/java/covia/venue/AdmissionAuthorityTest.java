@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 import convex.auth.ucan.Capability;
+import convex.auth.ucan.UCAN;
+import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -13,6 +15,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import covia.api.Abilities;
+import covia.adapter.rule.RuleAdapter;
 import covia.api.Fields;
 import covia.grid.Principals;
 
@@ -73,6 +76,34 @@ class AdmissionAuthorityTest {
 		RequestContext dan = RequestContext.of(TestEngine.uniqueDID("AdmitUserDan"));
 		assertFalse(mayAsk(dan, desk));
 		assertTrue(refusal(dan, desk).contains(Engine.ACCEPTS_NOT_ADMITTED));
+	}
+
+	/** An accepts of "owner" is the owner alone: a rule on the agent, which
+	 * binds the owner's own agents and whoever holds a grant, as any rule does. */
+	@Test void ownerIsTheOwnerAloneAndBindsTheirAgentsAndAGrantsHolder() {
+		AKeyPair keys = AKeyPair.generate();
+		AString carol = UCAN.toDIDKey(keys.getAccountKey());
+		AKeyPair bobKeys = AKeyPair.generate();
+		AString bob = UCAN.toDIDKey(bobKeys.getAccountKey());
+		engine.getVenueState().users().ensure(bob);
+		AString desk = desk(carol, Admission.OWNER);
+		AString open = Strings.create(carol + "/g/open");
+		create(carol, "open", carol, null);
+		RequestContext free = agent(carol, "free", carol, null);
+		AString grant = UCAN.create(keys, bobKeys.getAccountKey(), System.currentTimeMillis() / 1000 + 3600,
+			Vectors.of(Capability.create(Strings.create(carol + "/g/"), REQUEST)), Vectors.empty()).toJWT(keys);
+		RequestContext granted = engine.withTransportGrants(RequestContext.of(bob), Vectors.of(grant));
+
+		assertTrue(mayAsk(RequestContext.of(carol), desk));
+		assertFalse(mayAsk(free, desk), "the owner's own agent is not the owner");
+		assertTrue(refusal(free, desk).contains(RuleAdapter.NOT_THE_OWNER.formatted(carol)), "and the owner gate says so");
+		assertFalse(engine.authorityCovers(free, desk, Abilities.AGENT_MESSAGE), "messaging is closed as asking is");
+		assertTrue(engine.authorityCovers(free, desk, Capability.CRUD_READ), "the policy is about talking only");
+		assertFalse(mayAsk(granted, desk), "a grant gets nobody past it");
+
+		assertTrue(mayAsk(free, open), "an agent that states no accepts takes its owner's agents as before");
+		assertTrue(mayAsk(granted, open), "and a grant's holder");
+		assertTrue(mayAsk(free, desk(carol, "ours", Vectors.of(carol))), "naming the owner admits what acts for them");
 	}
 
 	/** Why {@code ctx} may not ask the agent at {@code desk}, as it is told. */

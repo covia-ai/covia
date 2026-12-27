@@ -90,7 +90,6 @@ public class ContextChain {
 	 * empty; a non-map value or a non-map spec is a configuration error and
 	 * throws loudly (a malformed declaration must not be silently dropped).
 	 */
-	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> declaredLoads(ACell raw, String which) {
 		return declaredLoads(raw, which, null);
 	}
@@ -118,7 +117,6 @@ public class ContextChain {
 	 * @param missingTs the time, from the venue's clock, stamped on an entry
 	 *        that has none; null leaves such entries unstamped
 	 */
-	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> declaredLoads(ACell raw, String which,
 			CVMLong missingTs) {
 		return declaredLoads(raw, which, missingTs, false);

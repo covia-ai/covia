@@ -18,16 +18,18 @@ We don't have a formal code of conduct. We expect **professional, good-faith beh
 
 ## Prerequisites
 
-- **Java 21 to 24, or 25.0.3 and later**
+- **Java 21 to 24, or 25.0.3 and later**. To run a venue on x64, use 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update ([CVE-2026-114938](deploy/README.md#install-java))
 - **Maven 3.7+** (enforced by `maven-enforcer-plugin`)
 - **Git**
 - For the documentation sites: **Node.js 18+** and **pnpm**
 
 ## Building
 
-All dependencies — including [Convex](https://github.com/Convex-Dev/convex) — resolve from Maven Central, so a clean clone builds in one command:
+Dependencies resolve from Maven Central. The exception is [Convex](https://github.com/Convex-Dev/convex) while `convex.version` in the root `pom.xml` is a snapshot, when the first command builds the pinned commit:
 
 ```bash
+.github/scripts/install-convex.sh
+
 # Build Covia (all modules) and run the tests
 mvn clean install
 
@@ -85,7 +87,7 @@ By contributing, you agree that your contributions are your own work and are lic
 - **Prefer editing** existing files over adding new ones; fix or extend an existing operation before introducing a new class or abstraction.
 - **Commit messages:** describe what changed in plain terms — no internal step/phase labels in the subject line.
 
-Adding an adapter or working in the venue module? See the *"Adding a New Adapter"* section of `AGENTS.md` and `venue/CLAUDE.md`.
+Adding an adapter or working in the venue module? See the *"Adding a New Adapter"* section of `AGENTS.md` and `venue/AGENTS.md`.
 
 ## Working with a coding assistant
 

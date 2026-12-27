@@ -18,6 +18,8 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.api.Abilities;
+import covia.exception.JobFailedException;
+import covia.exception.ModelDeclinedException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.test.IntegrationTest;
@@ -78,6 +80,48 @@ class JobAdapterTest {
 			assertThrows(Exception.class, () -> invoke("message", target(chat)
 				.assoc(Fields.MESSAGE, Maps.of(Fields.CONTENT, "again"))).awaitResult(5000));
 		} finally { chat.cancel(); }
+	}
+
+	@Test void aWaitOrARunFailsAsItsJobDid() {
+		AMap<AString, ACell> info = Maps.of("attempt", 2);
+		Job failed = task("never", Maps.empty());
+		failed.fail("test:failure", "Broken", info);
+		Job plain = task("never", Maps.empty());
+		plain.fail("Broken");
+		for (String op : new String[] {"v/ops/job/result", "v/ops/grid/job-result"}) {
+			for (AMap<AString, ACell> wait : java.util.List.of(target(failed), target(failed).assoc(Fields.TIMEOUT, CVMLong.create(60_000)))) {
+				assertFailure(engine.jobs().invokeOperation(op, wait, ctx), "Broken", "test:failure", info);
+			}
+			assertFailure(engine.jobs().invokeOperation(op, target(plain), ctx), "Broken", null, null);
+		}
+		// A run of a job that declines
+		Job run = engine.jobs().invokeOperation("v/ops/grid/run", Maps.of(Fields.OPERATION, "v/test/ops/failllm",
+			Fields.INPUT, Maps.of(Fields.MODEL, "declined")), ctx);
+		assertThrows(JobFailedException.class, () -> run.awaitResult(5000));
+		assertEquals(ModelDeclinedException.CODE, run.getErrorCode());
+		assertEquals(Maps.of("provider", "test", "model", "declined"), run.getInfo());
+	}
+
+	private static void assertFailure(Job job, String error, String code, ACell info) {
+		assertThrows(JobFailedException.class, () -> job.awaitResult(5000));
+		assertEquals(Status.FAILED, job.getStatus());
+		assertEquals(error, job.getErrorMessage());
+		assertEquals(code, job.getErrorCode());
+		assertEquals(info, job.getInfo());
+	}
+
+	@Test void cancellingARunCancelsWhatItStarted() throws Exception {
+		Job run = engine.jobs().invokeOperation("v/ops/grid/run", Maps.of(Fields.OPERATION, "v/test/ops/never",
+			Fields.INPUT, Maps.empty()), ctx);
+		Job started = null;
+		for (var entry : engine.jobs().getJobs(ctx).entrySet()) {
+			if (!entry.getKey().equals(run.getID())) started = engine.jobs().getJob(entry.getKey(), ctx);
+		}
+		assertNotNull(started);
+		run.cancel();
+		Job ended = started;
+		assertThrows(java.util.concurrent.CancellationException.class, () -> ended.awaitResult(5000));
+		assertEquals(Status.CANCELLED, ended.getStatus());
 	}
 
 	@Test void cancellingAResultWaitLeavesTheTargetAndItsFutureAlone() {

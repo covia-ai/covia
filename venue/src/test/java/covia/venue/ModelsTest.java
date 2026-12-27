@@ -37,18 +37,82 @@ public class ModelsTest {
 	/** The profile an agent with {@code config} is assembled to, its references looked up by {@code lookup}. */
 	private static AMap<AString, ACell> profile(AMap<AString, ACell> config,
 			java.util.function.Function<AString, AMap<AString, ACell>> lookup) {
-		AMap<AString, ACell> selected = lookup.apply(Models.llmOperation(config));
+		AMap<AString, ACell> selected = lookup.apply(Models.llmOperation(config, Models.DEFAULT_LLM_OPERATION));
 		if (selected == null) return null;
 		Models.Resolved model = Models.resolve(selected, RT.ensureString(config.get(Models.K_MODEL)), config, lookup);
 		return (model == null) ? null : model.assemblyProfile();
 	}
 
 	@Test
+	public void testAModelTakesItsFamilysOptionsUnderItsOwn() {
+		AMap<AString, ACell> provider = meta("byFamily", Maps.of("m-", Maps.of("options", Maps.of("responsesApi", CVMBool.TRUE))),
+			"byModel", Maps.of("m-2", Maps.of("options", Maps.of("responsesApi", CVMBool.FALSE))));
+		assertEquals(Maps.of("options", Maps.of("responsesApi", CVMBool.TRUE)), Models.modelProfile(provider, Strings.create("m-1")));
+		assertEquals(Maps.of("options", Maps.of("responsesApi", CVMBool.FALSE)), Models.modelProfile(provider, Strings.create("m-2")));
+		assertEquals(Maps.empty(), Models.modelProfile(provider, Strings.create("other")));
+	}
+
+	@Test
 	public void testLlmOperationDefaultsWhenTheConfigNamesNone() {
 		assertEquals(Strings.create("v/ops/langchain/ollama"),
-			Models.llmOperation(Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/ollama")));
-		assertEquals(Models.DEFAULT_LLM_OPERATION, Models.llmOperation(Maps.of(Models.K_MODEL, "gpt-4o")));
-		assertEquals(Models.DEFAULT_LLM_OPERATION, Models.llmOperation(null));
+			Models.llmOperation(Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/ollama"), PROVIDER));
+		assertEquals(PROVIDER, Models.llmOperation(Maps.of(Models.K_MODEL, "gpt-4o"), PROVIDER));
+		assertEquals(PROVIDER, Models.llmOperation(null, PROVIDER));
+	}
+
+	/** An agent set up for one provider: its model, endpoint, key, native options and profile, and how it uses them. */
+	private static final AMap<AString, ACell> OPENAI_AGENT = Maps.of(
+		Models.K_LLM_OPERATION, "v/ops/langchain/openai", Models.K_MODEL, "gpt-5.6-terra",
+		Models.K_URL, "https://proxy.example/v1", Models.K_API_KEY, "s/PROXY_KEY",
+		Models.K_PROVIDER_OPTIONS, Maps.of("store", CVMBool.FALSE),
+		Models.K_MODEL_PROFILE, Maps.of("budget", Maps.of("bytes", 100000)),
+		"maxTokens", 4000, "temperature", 0.2, "systemPrompt", "Be brief");
+
+	@Test
+	public void testAnotherOperationInheritsOnlyTheUseOfAModel() {
+		AMap<AString, ACell> inherited = Models.inheritedBy(OPENAI_AGENT,
+			Maps.of(Models.K_LLM_OPERATION, "v/models/anthropic/claude-opus-5-5"), PROVIDER);
+		assertEquals(OPENAI_AGENT.dissoc(Models.K_MODEL).dissoc(Models.K_URL).dissoc(Models.K_API_KEY)
+			.dissoc(Models.K_PROVIDER_OPTIONS).dissoc(Models.K_MODEL_PROFILE), inherited);
+	}
+
+	@Test
+	public void testTheSameOperationOrAModelAloneInheritsEverything() {
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT, Maps.of(Models.K_MODEL, "gpt-5.4-mini"), PROVIDER));
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT,
+			Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/openai", Models.K_MODEL, "gpt-5.4-mini"), PROVIDER));
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT, Maps.of("temperature", 0.9), PROVIDER));
+		assertSame(OPENAI_AGENT, Models.inheritedBy(OPENAI_AGENT, null, PROVIDER));
+	}
+
+	@Test
+	public void testAnAgentPassesOnItsModelButNeverAWrittenOutKey() {
+		AMap<AString, ACell> byReference = OPENAI_AGENT.assoc(Models.K_API_KEY, Strings.create("s/OPENAI_API_KEY"));
+		AMap<AString, ACell> passed = Models.passedOn(byReference);
+		assertEquals(byReference.get(Models.K_LLM_OPERATION), passed.get(Models.K_LLM_OPERATION));
+		assertEquals(byReference.get(Models.K_API_KEY), passed.get(Models.K_API_KEY));
+		assertNull(passed.get(Strings.create("systemPrompt")), "only the model");
+		assertEquals(Maps.empty(), Models.passedOn(OPENAI_AGENT.assoc(Models.K_API_KEY, Strings.create("a-written-out-key"))));
+		assertEquals(Maps.empty(), Models.passedOn(Maps.of(Models.K_MODEL, "claude-opus-5-5")), "no operation, no model of its own");
+	}
+
+	/** An address or a key of the agent's own keeps the controller's from being sent there. */
+	@Test
+	public void testNamingWhereCallsGoIsNamingARoute() {
+		assertTrue(Models.namesRoute(Maps.of(Models.K_LLM_OPERATION, PROVIDER)));
+		assertTrue(Models.namesRoute(Maps.of(Models.K_URL, "https://example.com")));
+		assertTrue(Models.namesRoute(Maps.of(Models.K_API_KEY, "s/KEY")));
+		assertFalse(Models.namesRoute(Maps.of(Models.K_MODEL, "claude-opus-5-5")));
+		assertFalse(Models.namesRoute(null));
+	}
+
+	@Test
+	public void testAnAgentOnTheDefaultOperationComparesWithTheDefault() {
+		AMap<AString, ACell> onDefault = Maps.of(Models.K_MODEL, "claude-opus-5-5");
+		assertSame(onDefault, Models.inheritedBy(onDefault,
+			Maps.of(Models.K_LLM_OPERATION, PROVIDER), PROVIDER));
+		assertEquals(Maps.empty(), Models.inheritedBy(onDefault,
+			Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/openai"), PROVIDER));
 	}
 
 	@Test

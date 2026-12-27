@@ -22,6 +22,7 @@ import covia.adapter.webhook.WebhookResponse;
 import covia.adapter.webhook.WebhookSignatures;
 import covia.exception.AuthException;
 import covia.exception.ResponseException;
+import covia.venue.Credentials;
 
 /** Optional Slack Events API and Socket Mode module for DMs and explicitly admitted channel mentions. */
 public final class SlackAdapter extends AWebhookMessagingAdapter<BotSpec> {
@@ -30,7 +31,7 @@ public final class SlackAdapter extends AWebhookMessagingAdapter<BotSpec> {
 	public static final String API_ERROR = "Slack rejected the message";
 	public static final String INVALID_RESPONSE = "Slack did not return a message timestamp; delivery may be uncertain";
 	public static final String CONNECTION_REFUSED = "Slack did not open a Socket Mode connection";
-	/** Socket Mode ping cadence; a connection silent for two intervals is replaced. */
+	/** Socket Mode ping cadence; a connection silent through two pings is replaced. */
 	public volatile long keepaliveMillis = 30_000;
 	private final SharedConnections<BotSpec> sockets = new SharedConnections<>();
 	@Override public String getName() { return NAME; }
@@ -108,7 +109,8 @@ public final class SlackAdapter extends AWebhookMessagingAdapter<BotSpec> {
 	 * single-use URL authorised by that token.
 	 */
 	@Override protected MessagingConnection openConnection(WebhookBot<BotSpec> bot) throws Exception {
-		return sockets.lease(bot, bot.credential(BotSpec.APP_TOKEN), (token, members) -> {
+		String appToken = Credentials.sendable(bot.credential(BotSpec.APP_TOKEN), MessagingSettings.required(bot.spec().settings(), BotSpec.APP_TOKEN));
+		return sockets.lease(bot, appToken, (token, members) -> {
 			requireOutboundHttp(bot, "POST", apiUrl() + "/apps.connections.open");
 			ACell opened = MessagingHttp.post(apiUrl() + "/apps.connections.open", token, Maps.empty());
 			AString url = RT.ensureString(RT.getIn(opened, MessagingSettings.key("url")));

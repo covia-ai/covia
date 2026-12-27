@@ -75,7 +75,7 @@ Venue state (lattice, agents, secrets, DLFS) is persisted via Etch store:
 ```
 
 - `store`: `"temp"` (default, deleted on exit), `"memory"`, or file path
-- `seed`: Ed25519 hex seed for stable venue identity. If omitted with a persistent store, auto-generated and saved to `venue.key` alongside the store file. On POSIX filesystems this raw seed is created with owner-only permissions (`0600`), and existing key-file permissions are repaired on each launch. On non-POSIX filesystems it inherits the platform ACL policy.
+- `seed`: Ed25519 seed for stable venue identity, as 32 bytes of hex, or read from where the operator keeps it: `{"env": "VAR"}` or `{"file": "/secrets/seed"}`, as for `etch.key` below (a value read from either is trimmed). If omitted with a persistent store, auto-generated and saved to `venue.key` alongside the store file. On POSIX filesystems this raw seed is created with owner-only permissions (`0600`), and existing key-file permissions are repaired on each launch. On non-POSIX filesystems it inherits the platform ACL policy.
 
 ### Garbage collection at startup (`etch.gc.onStart`)
 
@@ -92,18 +92,29 @@ safe and the reclaimed space comes back at once:
 }
 ```
 
-The venue drives Convex's own cycle (`startGC → transferGC → verifyGC →
-completeGC`; see `convex-core/docs/ETCH_GC.md`): everything reachable from the
-root is copied into `<store>~`, both files are cleanly closed, and the
-collected file is installed under the original name (where memory mappings
-still pin the old file — Windows — the venue opens the collected file directly
-and the rename completes on a later start). Before and after sizes are logged
-at INFO. The cycle needs free disk of roughly the current file size while it
-runs.
+Everything reachable from the root is copied into a new file and checked
+(Convex's `exportCheckpoint`), the store is closed, and the new file takes its
+place in one rename, with the same access permissions. Before and after sizes
+are logged at INFO. Collection needs free disk for what is kept, up to the
+current file size, and a filesystem with hard links.
 
-Collection is maintenance and never stops a venue from starting: a failure
-before cutover cancels the cycle and boots on the untouched original (logged
-at ERROR). `temp`/`memory` stores and a store with no root yet are skipped.
+Collection is maintenance and never stops a venue from starting:
+
+| If the start-up is cut short or fails | The venue then runs on |
+|---|---|
+| while copying, or before the rename | the store as it was; the unfinished copy is removed |
+| after the rename | the collected store |
+
+A crash, a power cut or a kill needs no repair: the next start opens the store
+with everything its last flush wrote, whether or not it collects, and clears
+what was left in the working directory `<store>.collecting/`. A failure is
+logged at ERROR and the same start carries on with the store as it was. That
+includes a rename that Windows refuses because the old file is still mapped,
+which the next start tries again. `temp`/`memory` stores and a store with no
+root yet are skipped, as is a file an [online
+collection](#store-garbage-collection-online) made that has still to take the
+store's name.
+
 The flag pairs with `venue:restart` — restart with it set and the successor
 process collects on its way up. Collecting a **running** venue without a
 restart is `v/ops/venue/gc` — see [Store garbage collection
@@ -133,8 +144,9 @@ the venue's store — including **encrypted Etch v3**:
   wrote, and one that crashes with writes since that flush needs repair before
   it opens ([PERSISTENCE.md](PERSISTENCE.md)).
 - `key` is Covia-side: the 32-byte store encryption key as hex, sourced from
-  `{"env": "VAR"}`, `{"file": "path"}` (operator-secured file), or an inline
-  hex string (dev/test only — never commit key material).
+  `{"env": "VAR"}`, `{"file": "path"}` (operator-secured file, such as a
+  mounted Kubernetes Secret), or an inline hex string (dev/test only — never
+  commit key material). A value read from a variable or file is trimmed.
 - **Key identity** (consistent with venue key management): the master key is
   treated as an Ed25519 seed and identified by its derived public key — the
   same identifier scheme as venue identity keys and keystore aliases. New
@@ -144,9 +156,10 @@ the venue's store — including **encrypted Etch v3**:
   with a precise identification error, never a decrypt failure.
 - The store key is **independent of the venue identity `seed`** — rotate and
   guard them separately. For an encrypted store, configure the identity via
-  `seed`/`keystore` rather than relying on the auto-generated plaintext
-  `venue.key` beside the store (the venue warns about that combination:
-  encrypted data with the identity readable off the same disk).
+  `seed` (from a file or variable kept off the store's disk) or `keystore`
+  rather than relying on the auto-generated plaintext `venue.key` beside the
+  store (the venue warns about that combination: encrypted data with the
+  identity readable off the same disk).
 - For an encrypted **vault**, keep content in the store: with
   `storage.content: file`, asset content bytes are written outside the
   encrypted store as plaintext files (the venue warns). The lattice default
@@ -182,6 +195,13 @@ persistent store → freshly generated. A venue on an ephemeral store
 (`temp`/`memory`) without `seed`/`keystore` gets a **new DID every start —
 by design** (#208): a stable identity is something the operator pins
 explicitly, not something the venue persists behind their back.
+
+`seed` takes the identity from wherever the operator keeps it: inline hex,
+an environment variable (`{"env": "COVIA_SEED"}`) or a file (`{"file":
+"/secrets/seed"}`), each holding 32 bytes of hex. A source that cannot be
+read, or does not hold a seed, fails the start. A store belongs to the key
+that created it, so moving an existing venue's identity off its volume means
+putting the hex from its `venue.key` in the variable or file `seed` names.
 
 For managed keys, point the venue at a PKCS12 keystore in the Convex format
 (so keys are created/listed with the Convex CLI — `convex key generate`):
@@ -247,6 +267,25 @@ An embedder may use `SecretStore` directly, passing
 The deprecated `SecretStore.deriveKey` returns the version 1 key, which reads
 version 1 secrets only.
 
+## Time zone (`timezone`)
+
+```json
+{ "timezone": "Europe/London" }
+```
+
+The zone the venue shows a date in for a reader with no zone of their own:
+today, the date its agents are told when their owner has set no `timezone`
+of their own (`user:update-config`; [AGENT_CONTEXT.md](AGENT_CONTEXT.md)
+§5.11). It is anything Java's `ZoneId` reads: a region such as
+`Europe/London`, which keeps its clock changes, or an offset such as `+01:00`
+or `UTC`. A value it cannot read fails at start. Omitted, it is the host's
+zone, which the JVM reads when it starts: the system's zone on a desktop or
+server, and usually `UTC` in a container, which normally sets none. The venue
+logs the zone at start and reports it as `timezone` in `/api/v1/status`.
+
+No time the venue keeps depends on it: jobs, sessions, turns and schedules
+are instants, in epoch milliseconds.
+
 ## Production profile
 
 The defaults suit a venue on a developer's machine. A venue other people reach
@@ -269,7 +308,9 @@ should set at least:
 - `trustedProxies` naming that proxy, so rate limiting and the
   authentication throttle see the real client (*Trusted proxies*). A venue
   that receives `X-Forwarded-For` without this set logs one warning.
-- `corsOrigins`: the default `"*"` is right for a public venue — the venue
+- `hostname`: the public name the proxy forwards in `Host`. A loopback venue
+  checks that name when `allowedHosts` is set (*Host names*).
+- `corsOrigins`: `"*"` (the default once `trustedProxies` is set) is right for a public venue — the venue
   never allows credentialed cross-origin requests, so a page on another site
   can only make a visitor's browser do what an anonymous caller could. Set an
   explicit list for a venue whose anonymous reads are not meant for the whole
@@ -286,7 +327,7 @@ should set at least:
 - Rate limiting is on by default for a non-loopback bind; leave it on.
 
 At startup the venue logs its posture in one line (`Posture: bind …, public
-access …, CORS …, security headers …, rate limit …, trusted proxies …`), so a
+access …, CORS …, hosts …, security headers …, rate limit …, trusted proxies …`), so a
 deployment can be checked from its log.
 
 ## Logging
@@ -315,7 +356,9 @@ Per venue (`logging`, both default `false`):
   `secret.extract`, names and outcomes only), held keys put into, removed
   from or used from a keyring (`keyring.add`, `keyring.remove`,
   `keyring.use`, by holder and public key), and venue administration
-  (`venue.gc`, `venue.restart`, `venue.admin`). Events carry DIDs, the client
+  (`venue.gc`, `venue.restart`, `venue.admin`). An event made through a
+  callable names it and who called it in `calledThrough`
+  ([CALLABLES.md](CALLABLES.md#who-called)). Events carry DIDs, the client
   address, names, outcomes and refusal reasons — never a token, secret value,
   email or content — so they can be kept longer than operational logs.
 - `access` — one line per HTTP request on the logger `ACCESS`: method, path
@@ -393,8 +436,17 @@ frontend explicitly:
 
 Supported forms:
 
-- Omitted or `"*"` — allow every valid HTTP(S) origin. This remains the
-  compatibility default, but is permissive for venues holding private data.
+- Omitted — for a **local venue** (a loopback `bindAddress` and no
+  `trustedProxies`), `["loopback", "https://app.covia.ai",
+  "https://preview.covia.ai"]` and the origin of its `baseUrl`, which its own
+  pages have; otherwise `"*"`. Any web page the person
+  visits can make their browser call a venue on their own machine, so by
+  default only pages served from that machine or by the venue itself, and
+  Covia's own apps, may read its responses (security#60). Any other hosted page that should reach a local
+  venue must be listed, and a list given replaces the default, e.g.
+  `["loopback", "https://app.covia.ai", "https://tools.example"]`.
+- `"*"` — allow every valid HTTP(S) origin. The default for a LAN or public
+  venue, but permissive for venues holding private data.
 - One origin string — allow exactly that browser origin.
 - An array of origin strings — allow any listed origin.
 - `"loopback"` — allow literal `localhost`, `127.0.0.1`, or `::1` on any
@@ -409,6 +461,12 @@ allow-origin header. Entries should be origins only (`scheme://host[:port]`),
 not URLs with paths. For compatibility with the previous Javalin setting, a
 bare configured host defaults to HTTPS. Invalid or ambiguous configuration
 fails at startup rather than silently widening access.
+
+A page from an allowed origin may send `Authorization`, `X-Covia-Ucans`,
+`Last-Event-ID` and the headers of an MCP or A2A client (`Mcp-Session-Id`,
+`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `A2A-Version`,
+`A2A-Extensions`), and may read `Mcp-Session-Id`, `WWW-Authenticate`,
+`Retry-After`, `Location`, `ETag` and `X-Request-Id`.
 
 `allowPrivateNetwork` emits the browser Private Network Access response header
 (`Access-Control-Allow-Private-Network: true`) after the origin passes the CORS
@@ -427,10 +485,46 @@ dev venue (accepting that a public origin may then reach it across the private
 network), or `false` to refuse them even on loopback. The checked-in
 `local-dev.json` binds loopback, so the demo flow works without setting it.
 
+A preflight from an origin the CORS policy refuses gets no PNA header either,
+so on a local venue with the default CORS policy only loopback pages get it.
+
 > **Safari caveat:** Safari has no PNA opt-in and blocks localhost-from-https
 > regardless of this header. The universal answer for a hosted page reaching a
 > local venue is an https venue (or a tunnel); the header unblocks the
 > Chrome/Edge/Firefox majority only.
+
+## Host names (`allowedHosts`)
+
+CORS stops another site reading responses, but a DNS-rebinding page
+(`attacker.example` re-pointed at `127.0.0.1`) makes same-origin requests that
+CORS never sees. They still carry the attacker's name in `Host`, so the venue
+refuses a request naming a host it does not answer to with **421 Misdirected
+Request**, before any route or CORS header (security#60). The same holds for
+opening a WebSocket.
+
+```json
+{
+  "allowedHosts": ["venue.lan", "venue-alias.example.com"]
+}
+```
+
+- Omitted — checked for a local venue (loopback `bindAddress`, no
+  `trustedProxies`), not checked otherwise, since a LAN or public venue's
+  names cannot be known in advance.
+- An array of host names (no scheme, port optional and ignored) — checked on
+  any bind. `[]` turns the check on with no extra names.
+- `"*"` — never checked.
+
+When checked, the venue always accepts an IP literal (rebinding needs a
+name), `localhost` and `*.localhost` (browsers resolve these to loopback
+themselves), its `hostname`, and the host of `baseUrl`, plus the listed
+names. From a trusted proxy (`trustedProxies`) `X-Forwarded-Host` must pass
+too. A refused request is logged with the name it carried, so a missing
+entry shows up in the log.
+
+A venue that binds loopback and is reached through a tunnel is a local venue
+unless it sets `trustedProxies`. Set its `baseUrl` to the tunnel's address, and
+both the tunnel's name and the venue's own pages there are accepted.
 
 ## Browser security headers (`securityHeaders`)
 
@@ -453,6 +547,12 @@ calls `SecurityHeaders.response` from an after-handler it registers.
 Set `false` to turn them off. `Strict-Transport-Security` is deliberately not
 among them: add it at the TLS terminator (`deploy/Caddyfile` or equivalent),
 which knows the origin is https.
+
+`corsOrigins` also decides which pages may open a WebSocket on the venue, on any
+route: browsers do not stop a page opening one to another site, so the venue
+refuses an `Origin` that the setting does not allow with 403. The venue's own
+pages are allowed by the origin of its configured `baseUrl`. A client that sends
+no `Origin`, which is any client but a browser, is unaffected.
 
 The startup posture line shows the effective `corsOrigins`; `"*"` is the right
 value for a public venue (see *Production profile*).
@@ -763,6 +863,9 @@ handler verifies the credential and mapping, then publishes the result with
 `AuthMiddleware.setRequestIdentity(ctx, authenticatedIdentity, venueUserDID)`.
 That method only attributes the request: it does not verify credentials, admit
 a user, or persist anything.
+
+These features apply to WebSocket routes too, except `LATTICE_SYNC`; see
+[EMBEDDING.md](EMBEDDING.md#websocket-routes).
 
 Native Covia REST, MCP, and A2A routes carry internal policy roles and retain
 their normal admission, rate-limit, and sync behavior. Application routes do
@@ -1338,7 +1441,11 @@ provide direct self-sovereign authentication as the stable named DID.
 
 The `file` adapter exposes operator-configured logical roots. A root may be a
 host directory, an ephemeral temporary directory, or a caller-owned DLFS
-drive. DLFS roots may be clamped to a provider-relative subtree:
+drive; a venue with none configured has none. A temporary root,
+`{ "temp": true }` with an optional `prefix` and parent `path`, is a fresh
+directory made when the root is configured and deleted with its files when the
+root is removed or the adapter closes. DLFS roots may be clamped to a
+provider-relative subtree:
 
 ```json
 {
@@ -1369,6 +1476,18 @@ implementation boundary, not part of the client path: callers use
 stores the file at `vault/agent-output/report.pdf`. Because this is DLFS data,
 capabilities name the canonical DID-scoped resource
 `dlfs/vault/agent-output/report.pdf`, not the configured `file://` alias.
+
+`adapters.file.roots`, in the same shape, replaces `file.roots` when it is
+set. Because it is adapter configuration, `v/ops/venue/adapter/configure`
+can add, change or remove roots on a running venue: the new roots apply from
+the next request, and a root whose configuration is unchanged keeps its
+instance, so a temp root keeps its directory and files. A removed temp root's
+directory is deleted. A `roots` value that is
+not an object is refused, and the roots stay as they were.
+
+```json
+{ "name": "file", "config": { "roots": { "workspace": "/srv/agent-workspace" } } }
+```
 
 File operations may also address an authorised DLFS path directly without a
 configured root: use `dlfs/<drive>/<path>` for the caller's own drive, or
@@ -1467,23 +1586,36 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
-  (default `peer.convex.live:18888`; `host:port`, `tcp://host:port` or
-  `tls://host:port`). It is the operator's choice, so it does not pass the
-  outbound guard: a local peer such as `localhost:18888` works.
+  (default `peer.convex.live:18888`). Choose `local` for the
+  [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or
+  `host:port`, `tcp://host:port` or `tls://host:port` for a network client.
+  The operator's endpoint bypasses the outbound guard, so a separate
+  peer such as `localhost:18888` works.
 - `convex.anyPeer` — whether the venue relays to a peer a call names (default
   `false`). Off, a call that names any other peer, in its input or in its
   operation's metadata, is refused. On, the venue relays, and the peer's host
-  passes the outbound guard (see `http.allowedHosts`).
+  passes the outbound guard (see `http.allowedHosts`). Only the operator
+  can select `local`. A caller may repeat that selection.
 - `convex.timeoutMillis` — how long `convex:query` and `convex:transact` wait
   for the peer's result, in milliseconds (default `20000`, the Convex client's
   own default). A call with no result by then completes with Convex's
   `TIMEOUT` error code; a transaction that timed out may still be applied.
   The Convex client limits the time spent connecting on its own.
+  In-process queries execute synchronously within the CVM juice limit.
 - `hitl.maxGrantLifetimeSecs` — optional positive lifetime ceiling for grants
   minted after HITL approval. It is absent by default, so the venue imposes no
   maximum and permits an explicit `exp: null`. With a finite ceiling, null and
   later expiries are rejected before the request reaches the approver. A grant
   that omits `exp` uses the shorter of the seven-day default and this ceiling.
+- `hitl.defaultTimeoutSecs` — how long a human request that names no
+  `timeout` stays open, in seconds (default `604800`, 7 days). It then
+  expires: its job fails and the person asked is told they missed it.
+  `null` lets such a request wait without end. A request's own `timeout`
+  always wins, shorter or longer. Changing the setting leaves open requests
+  as they are.
+- `notify.maxUnread` — the most [notifications](AGENT_NOTIFICATIONS.md) one
+  agent may have waiting unread with its owner (default `20`). One more is
+  refused until the owner reads some or the agent replaces or withdraws one.
 - `preferences.maxBytes` — the most one user's preferences (`x/preferences`)
   may hold, measured as the map's Convex storage size (default `4096`). An
   edit that would go over it is refused unless it makes the preferences
@@ -1492,6 +1624,10 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   be positive integers. The venue limit is published at
   `v/adapters/preferences/config`; per-user limits are not. See
   [PREFERENCES.md](PREFERENCES.md).
+- `websocket.maxPerUser` — the most WebSockets one user and their agents may
+  keep open (default `20`), a positive integer. Lowering it closes none.
+  Addresses pass the outbound guard (see `http.allowedHosts`). See
+  [adapters/WEBSOCKET.md](adapters/WEBSOCKET.md).
 - `orchestrator.maxItems` — maximum number of elements accepted by one
   `foreach` step (default `50`). The complete input is rejected before any
   iteration starts when this limit is exceeded. Set explicitly to `null` for no
@@ -1764,7 +1900,7 @@ principal has none.
           "params": { "audience": "https://api.example" }
         }
       },
-      "returnTo": ["brightside://connected"],
+      "returnTo": ["tau://connected"],
       "pendingTtlSecs": 600
     }
   }
@@ -2123,6 +2259,11 @@ entity**; the server is just where it lives. Two management styles:
   best-effort per server; one that is down logs a warning and the last-known
   catalog persists.
 
+The venue keeps its connection to a server, one for each credential, for later
+calls. It closes one that has gone unused for five minutes, and all of a
+mirrored server's when it is removed or refreshed, once the calls running over
+them have finished; the next call connects again.
+
 `v/ops/mcp/refresh` follows the same split: `{name}` reconciles a mirror
 fully (vanished tools deleted); `{path}` refreshes curated tools in place —
 schemas/annotations update, name/description untouched, vanished tools
@@ -2168,22 +2309,26 @@ take `{"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}}`.
 `1h`), `automaticCaching`, and `thinkingPrefixMismatch` (`provider`, `error`,
 `drop`) through LangChain4j. Current Claude presets use native system messages,
 five-minute explicit caching, and dropping thinking whose signed prefix no
-longer matches. `cache:false` disables all caching. Compaction, inline tool
+longer matches. Claude models through OpenRouter are cached with OpenRouter's
+automatic caching. `cache:false` disables all caching. Compaction, inline tool
 changes and full cross-turn thinking preservation remain disabled pending
 upstream support. See [MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)
 for defaults and the upstream audit. These are presets and call parameters;
 use a capability gate for limits.
 
 `defaultLlmOperation` selects the operation used when an agent config does not
-name one; the built-in fallback is the model operation
-`v/models/anthropic/claude-sonnet-5-5`. Standard agent templates are
+name one, with or without a `systemPrompt`. An agent created with a `systemPrompt`,
+or with no config, by anyone but an agent, has the default of that moment written into its config, so
+changing the setting later moves only agents whose config still names none. One an agent creates runs on
+its creator's model instead ([MODELS.md](./MODELS.md), §3). The built-in fallback is the model operation
+`v/models/anthropic/claude-sonnet-5-6`. Standard agent templates are
 provider-neutral, so a later config layer can choose any provider or model
 operation without copying the template. `v/ops/langchain/models` walks the
 `v/models/` catalog and reports caller-relative provider readiness, model
 operation paths, balanced defaults, and workload recommendations (for example
 `economical`, `quality`, or `coding`).
-The built-in balanced defaults are Sonnet 5.5, GPT-5.6 Terra, Gemini 3.6 Flash,
-DeepSeek V4 Flash, Grok 4.3, Mistral Medium (`mistral-medium-latest`) and, for
+The built-in balanced defaults are Sonnet 5.6, GPT-6.1 Terra, Gemini Helium,
+DeepSeek Flash, Grok 4.3, Mistral Large (`mistral-large-latest`) and, for
 OpenRouter, `openrouter/auto` (any vendor-prefixed OpenRouter model id works).
 These choices live in `adapters/langchain/model-catalog.json`; they are
 operation presets, not allowlists, so callers may still override the model id.
@@ -2197,11 +2342,13 @@ typically needs `http://host.docker.internal:11434`, with Ollama started as
 `OLLAMA_HOST=0.0.0.0 ollama serve`). A connect failure names the resolved
 URL and this knob instead of a bare ConnectException.
 
-Agent-side bounds: each level-3 LLM call is bounded by the agent's
-`llmTimeoutMs` (default 120s), and is cancelled at it, interrupting the
-in-flight provider call; that fails the work the agent was doing, and the
-agent carries on with the rest. A provider that keeps failing after the
-provider library's own retries, or a refused key or missing model, suspends
+Agent-side bounds: a level-3 LLM call may be silent for the agent's
+`llmTimeoutMs` (default 300s, minimum 1s), and is cancelled then, closing the
+connection to the provider; that fails the work the agent was doing, and the
+agent carries on with the rest. Provider bytes restart the count, including
+keep-alives. Downstream disconnect probes on a marked SSE relay are excluded
+(see [MODELS.md](MODELS.md), `Covia-Relay-Probe`). A model operation called without
+an agent has no limit of its own. A refused key or missing model suspends
 the agent with its queued work kept (`docs/AGENT_LOOP.md` §3.4). Each tool
 call is bounded by `toolCallTimeoutMs`
 (default 300s, minimum 1s). A tool call still running at its limit is not
@@ -2604,8 +2751,9 @@ comes from a principal, and the binding identifies which.
   A binding's media and reply operations receive it. The agent records the
   binding as where the turn started, with the sender's and chat's ids, beside
   the turn and never in the message, so nothing typed can pose as it, and an
-  LLM agent's context shows it as a `[From (venue-verified): …]` element
-  whenever who is talking changes (AGENT_CONTEXT.md §1.2). The message itself is the sender's text,
+  LLM agent's context shows it as a `[From …]` element before every message
+  from anyone but the owner, and before the owner's whenever where it comes
+  from changes (AGENT_CONTEXT.md §1.2). The message itself is the sender's text,
   or `{text, attachments, content?}` when it carries media.
 - **The agent acts as itself**, whoever asked: its tool calls under its own
   `config.caps`, its harness with its controller's authority (UCAN.md §5.4).
@@ -2922,7 +3070,9 @@ uses Discord channel snowflakes and Discord's 2000-character message limit.
 Create the application and bot in the Discord Developer Portal, enable the
 **Message Content Intent**, invite it with permissions to view channels, read
 message history, and send messages, then store its token as a venue/user
-secret. `MESSAGE_CONTENT` is required for ordinary guild message content;
+secret. The module accepts the token bare or as `Bot <token>`. The venue's
+Discord connection skill sends the secret whole as its `Authorization` header
+and so needs `Bot <token>`; stored that way, one secret serves both. `MESSAGE_CONTENT` is required for ordinary guild message content;
 DMs and direct mentions alone are not a substitute for enabling it when the
 bot is expected to process guild text.
 
@@ -3136,6 +3286,307 @@ adapter, never a call): `addDirs`, `mcpConfig`, `strictMcpConfig`,
 (`v/skills/adapters/claudecode`). Jobs have no framework timeout — a Claude Code run
 may take many minutes; clients poll and reconnect by job id.
 
+### Kubernetes (covia-kubernetes)
+
+The **covia-kubernetes** module (`kubernetes` adapter) lets agents inspect and
+manage workloads on Kubernetes clusters the operator declares. It uses the
+official Kubernetes Java client, so a cluster is reached as `kubectl` reaches
+it: through a kubeconfig file (certificates, tokens, or exec credential
+plugins such as `gke-gcloud-auth-plugin`), or, for a venue running in a pod,
+through the pod's own service account. Its design is in
+[adapters/KUBERNETES.md](adapters/KUBERNETES.md).
+
+```json
+{
+  "modules": ["modules/covia-kubernetes-<version>-module.jar"],
+  "adapters": {
+    "kubernetes": {
+      "clusters": {
+        "dev": {
+          "kubeconfig": "/etc/covia/kubeconfig",
+          "context": "gke_covia_dev",
+          "user": "venue",
+          "namespaces": ["covia-test"],
+          "description": "Dev cluster for hosted venues"
+        },
+        "here": { "inCluster": true, "user": "u:ops" }
+      }
+    }
+  }
+}
+```
+
+Per cluster (`adapters.kubernetes.clusters.<name>`, name `[A-Za-z0-9_-]+`):
+
+- `kubeconfig` — a kubeconfig file, read at configuration; relative
+  certificate paths in it are taken from its folder. Or `inCluster: true`.
+  One of the two is required.
+- `context` — the kubeconfig context to use (default: its
+  `current-context`).
+- `user` — the cluster's owner, as for Claude Code projects: a DID, `u:<name>`,
+  `"public"` or `"venue"` (the default). That principal and their agents may
+  use it; anyone else needs a delegation from them.
+- `namespaces` — the only namespaces the venue reaches on this cluster,
+  whatever a caller holds. With a list, cluster-wide objects (nodes,
+  namespaces, CRDs, cluster roles) are out of reach. Without one, everything
+  the venue's credentials allow is.
+- `description` — shown to callers by `kubernetes:clusters`.
+
+A call names no namespace to use the cluster's default: the kubeconfig
+context's namespace (or the pod's, in-cluster) when the allow-list admits it,
+else the first allowed namespace, else `default`.
+
+**Authority.** `kubernetes/read` (get, list, logs, kinds, wait, overview, health) and
+`kubernetes/write` (apply, delete, secret, scale, restart) on `<owner>/kubernetes/<cluster>/<namespace>`
+for objects in a namespace, or on `<owner>/kubernetes/<cluster>` for
+cluster-wide objects, which also covers every namespace; `kubernetes` covers
+both abilities. A call is refused before anything is sent to the cluster unless
+its caller holds a grant on the cluster, its default namespace, an allow-listed
+one, or a namespace the call names (in `namespace`, or in the objects of a
+manifest). So a caller granted only some other namespace names it in every call,
+and `clusters` does not list the cluster to them. Every request to the API
+server also needs the caller's outbound HTTP authority for its URL
+(`outbound/http/<method>`, see [OUTBOUND.md](OUTBOUND.md)); the API server is
+the operator's endpoint, so it passes the address policy. Redirects are not
+followed. The venue's own Kubernetes credentials are the ceiling: grants divide
+what that account may do. Write access to a namespace lets a caller run any pod
+the account may create there, and so reach that namespace's Secrets, so give the
+venue an account limited to what any granted caller may do.
+
+**A limited account.** A ServiceAccount bound to the `edit` role in one
+namespace may manage workloads there and nothing elsewhere. Its long-lived
+token, and the cluster's CA certificate, come from a Secret the cluster fills
+in:
+
+```bash
+kubectl create namespace covia-test
+kubectl -n covia-test create serviceaccount covia-venue
+kubectl -n covia-test create rolebinding covia-venue-edit --clusterrole=edit --serviceaccount=covia-test:covia-venue
+kubectl apply -f - <<'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: covia-venue-token
+  namespace: covia-test
+  annotations:
+    kubernetes.io/service-account.name: covia-venue
+type: kubernetes.io/service-account-token
+EOF
+```
+
+Then build the venue's kubeconfig from that Secret alone, so it holds no
+other credentials:
+
+```bash
+kubectl -n covia-test get secret covia-venue-token -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+kubectl --kubeconfig covia.kubeconfig config set-cluster k8s --embed-certs --certificate-authority=ca.crt \
+  --server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+kubectl --kubeconfig covia.kubeconfig config set-credentials covia-venue \
+  --token="$(kubectl -n covia-test get secret covia-venue-token -o jsonpath='{.data.token}' | base64 -d)"
+kubectl --kubeconfig covia.kubeconfig config set-context covia --cluster=k8s --user=covia-venue --namespace=covia-test
+kubectl --kubeconfig covia.kubeconfig config use-context covia
+```
+
+Name `covia.kubeconfig` as the cluster's `kubeconfig`, with
+`"namespaces": ["covia-test"]`, so the venue asks for nothing the account
+cannot do.
+
+Operations (`v/ops/kubernetes/…`; `cluster` may be left out when the caller
+can use only one):
+
+- `clusters {}` — the clusters the caller may use, with default namespace,
+  allow-list (`"all"` when none), and whether each answers now with its
+  version, or why not.
+- `resources {cluster?, filter?, refresh?}` — the kinds a cluster serves,
+  custom resources included, from its API discovery (cached for five
+  minutes; a kind it does not know is looked for again in a fresh discovery
+  once the cached one is more than 30 seconds old; `refresh: true` forces
+  one).
+- `get {kind, name, namespace?, apiVersion?}` — one object.
+- `list {kind, namespace?, allNamespaces?, labelSelector?, fieldSelector?,
+  limit?, continue?, full?}` — the server's table, the columns `kubectl get`
+  prints (`columns` and `rows`, with a Namespace column when the list spans
+  namespaces), or the objects with `full: true`. At most 500 a page (default
+  100); `continue` fetches the next. `allNamespaces` (or `namespace: "all"`)
+  lists the whole cluster for a caller who may read all of it, otherwise each
+  namespace the caller may read (`namespaces`), found as `overview` finds
+  them: up to `limit` objects from each, and `note` names those that have
+  more, since no one token continues several lists.
+- `logs {pod, namespace?, container?, tail?, since?, previous?, timestamps?}`
+  — a container's last lines (default 200, at most 10 000, cut at 256 KiB).
+  `pod` may name a workload as `kind/name` (Deployment, StatefulSet,
+  DaemonSet, ReplicaSet, Job, ReplicationController, Service): its newest
+  ready pod is read and the others are listed in `otherPods`.
+- `apply {manifest, namespace?, dryRun?, force?}` — server-side apply under
+  field manager `covia`. `manifest` is YAML or JSON text of one or more
+  documents, an object, an array, or a `List`, at most 100 objects;
+  Namespaces and CRDs are applied first. What the server owns
+  (`status`, `resourceVersion`, `uid`, `managedFields` and the like) is left
+  out, so an object read with `get` can be applied back. Every object is
+  resolved and authorised before any is sent; the first failure stops the
+  apply, and its message names what was applied before it and what was not
+  attempted. Each object reports `created` or `configured`.
+- `delete {kind, name, namespace?, propagation?, dryRun?}` — background
+  propagation by default. Deleting an object that is not there succeeds with
+  `deleted: false`.
+- `secret {name, namespace?, type?, generate?, values?, from?, rotate?}` —
+  creates or updates a Secret without its values passing through the caller.
+  Each of `generate`, `values` and `from` maps Secret keys to what goes in
+  them, and a key may appear in only one. `generate` makes a value in the
+  venue: `password` (32 letters and digits), `token` (32 random bytes as hex)
+  or `ed25519-seed` (a seed as hex, the form of a venue's `seed` setting).
+  `values` stores text the caller gives. `from` copies one of the caller's
+  own secrets (`s/NAME`), resolved with `secret/use` for the API server as
+  destination; another principal's secret is refused, since a value in a
+  Secret can be read back from the cluster. The cluster is the only store:
+  nothing is kept in the venue or written to a secret store. Keys already in
+  the Secret are kept, a generated key is made again only when `rotate` names
+  it (`true` for all), and nothing is written when nothing changes. Writes
+  use the field manager `covia-secret`, apart from `apply`'s `covia`, and
+  never overwrite what another writer did after the Secret was read: a new
+  Secret is a create, refused if it already exists, and an existing one is a
+  server-side apply carrying every key and the `resourceVersion` the keys
+  were read at, refused if the Secret has changed since. Either refusal is a
+  conflict whose message says to call again. A new Secret's `type` defaults to `Opaque`; an existing one's cannot change. The
+  result is `{cluster, namespace, name, type, result: created | updated |
+  unchanged, keys}`, describing each key by `bytes` and `source`
+  (`generated`, `kept`, `value` or `from`), and an `ed25519-seed` key by the
+  `accountKey` and `did` its seed makes, reported again whenever the seed is
+  kept, or by a `note` when the value kept there is not a seed. No value is
+  ever returned.
+- `scale {kind, name, replicas, namespace?}` — sets a workload's replica
+  count (0 to 100 000) through its `scale` subresource, as `kubectl scale`
+  does: a merge patch under field manager `covia-scale`, so the count never
+  becomes part of what `apply` owns. Kinds without a scale subresource are
+  refused with those that have one. Asking for the count it already has
+  writes nothing (`result: unchanged`); otherwise `result: scaled`, with
+  `previous`.
+- `restart {kind, name, namespace?}` — replaces the pods of a Deployment,
+  StatefulSet or DaemonSet, as `kubectl rollout restart` does: the pod
+  template's `kubectl.kubernetes.io/restartedAt` annotation is set to the
+  venue's time by a merge patch under field manager `covia-restart`, and the
+  controller rolls the pods out by its update strategy. A paused Deployment
+  says so in `note`.
+- `wait {kind, name, namespace?, for?, timeout?}` — waits until an object is
+  `ready` (the default), `deleted`, or has `condition=<Type>` (or
+  `condition=<Type>=<Status>`; the type is matched without regard to case),
+  by watching it, and answers `{met: true, for, state}`. Ready is judged as
+  `kubectl rollout status` judges it: a Deployment, StatefulSet or DaemonSet
+  whose rollout is complete (one whose update strategy is `OnDelete` only needs
+  its pods ready, as nothing replaces them until they are deleted; a paused
+  one says so), a ReplicaSet with its replicas ready, a Pod whose
+  Ready condition is True, a complete Job, a bound PersistentVolumeClaim, a
+  Service with an address (a LoadBalancer's external one), and any other kind
+  with a Ready condition that is True. `timeout` is a duration (`30s`, `5m`,
+  `1h`) or seconds, default 4 minutes (inside an agent's default
+  `toolCallTimeoutMs`), at most an hour; `0` looks once. On
+  timeout the job fails with `UnavailableException` saying where the object
+  stands and, for a workload, up to five of its pods that are not ready and
+  why (a container waiting and its reason, how its last run ended, a pod that
+  cannot be scheduled, a Ready condition that is False though the containers
+  are ready). What will not change by itself fails at once with
+  `InvalidStateException`: a rollout past its progress deadline, a failed Job
+  or Pod, a Pod that has run to completion. An object deleted while awaited is
+  `NotFoundException`. Each watch lasts at most 50 seconds, within the
+  client's read timeout, and a longer wait watches again from where it was.
+- `overview {namespace?, allNamespaces?}` — what a cluster looks like, from
+  one survey of what the caller may read. Without a `namespace` that is the
+  whole cluster for a caller who may read all of it (on a cluster without an
+  allow-list), otherwise each namespace the caller may read within the
+  allow-list; on a cluster without one, those namespaces are found by
+  listing the cluster's with the venue's account. The survey reads nodes,
+  namespaces, storage classes, pods, Services, claims, Warning events,
+  Deployments, StatefulSets, DaemonSets, ReplicaSets (their metadata only),
+  Jobs, CronJobs, EndpointSlices and Ingresses, never Secrets. It reads every
+  list to its end, in pages of 500, up to 5000 objects of a kind in a
+  namespace, eight lists at a time. What it cannot read is listed in
+  `unchecked` as `{what, why}`: a kind the cluster does not serve, a list its
+  RBAC refuses, the cluster-wide kinds when the caller may not read the whole
+  cluster, or a list cut at 5000. The call fails only when nothing could be
+  read. The result has `server`, `version`, the scope (`allNamespaces` or
+  `namespace`), `nodes` (`count`, `ready`, `cordoned`, `roles`, allocatable
+  `cpu` and `memory`, `kubeletVersions`, and, when every pod was read,
+  `cpuRequested` and `memoryRequested`: what the unfinished pods placed on
+  nodes request, as the scheduler reckons it), `namespaces` (a table with a row
+  per namespace counting its Deployments, StatefulSets, DaemonSets, Jobs,
+  CronJobs, pods, Services, Ingresses, claims and problems, null where a kind
+  could not be read), `extensions` (each API group beyond Kubernetes' own,
+  with up to ten of its kinds), `managers` (each field manager that writes
+  Deployments, StatefulSets, DaemonSets or CronJobs, with how many; Kubernetes'
+  own controllers and status or scale writers are left out),
+  `storageClasses`, and the `problems` and `inProgress` counts that `health`
+  gives.
+- `health {namespace?, allNamespaces?, since?}` — what is wrong, from the
+  same survey and scope as `overview`, judged from each object's state, so a
+  fault is reported on every call until it is fixed. `problems` and
+  `inProgress` list `{kind, namespace, name, owner?, problem, for?, pods?}`.
+  Pods are judged with the Deployment (through its ReplicaSets, or their
+  template hash when those were not read), StatefulSet, DaemonSet or Job that
+  owns them, with up to five that explain the finding; `owner` names a
+  controller that was not judged instead. Each holds at most 50, and `note`
+  says how many there are. Problems are:
+  - a workload past its progress deadline, or with a pod whose container
+    waits for a reason that does not clear by itself (`CrashLoopBackOff`,
+    `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`,
+    `InvalidImageName`, `CreateContainerConfigError`,
+    `CreateContainerError`, `RunContainerError`);
+  - a pod stuck terminating more than 10 minutes past its grace period;
+  - a failed Job, named with its CronJob, until that CronJob succeeds again,
+    or a running one whose pods cannot run;
+  - a pod of its own that failed (an eviction says why) or fails as above;
+  - a claim whose volume is lost;
+  - a Service with no ready endpoint whose selector matches no pod, saying so
+    when its workload is scaled to 0, or whose pods could not be read; and one
+    whose ready pods have no container port of the name its `targetPort` gives
+    (a wrong port number cannot be told from the cluster's state);
+  - a node that is not Ready, is under memory, disk or PID pressure, has its
+    network unavailable, or is cordoned;
+  - pods restarted within `since`.
+
+  These are `inProgress` for 10 minutes (Kubernetes' default progress
+  deadline), then problems:
+  - a workload rolling out;
+  - a pod starting or waiting to be scheduled;
+  - a claim waiting for a volume from a storage class that binds at once or
+    does not exist (a class that binds on first use waits for a pod, which is
+    judged itself);
+  - a LoadBalancer waiting for an address;
+  - a Service with no ready endpoint whose matching pods are not ready yet, or
+    are ready and not yet among its endpoints.
+
+  For a workload the 10 minutes count from the first of these that is known:
+  its longest-unready pod, a pod of it being replaced, a Deployment's last
+  progress, or the last change recorded on the object (its `managedFields`
+  times); a workload with none of them stays in progress. For a pod they
+  count from when it stopped being ready, for a Service from its pods, and
+  for a claim or LoadBalancer from its creation. `warnings` are the newest 50 Warning
+  events last seen within `since` (from `series.lastObservedTime`,
+  `lastTimestamp` or `eventTime`), each `{object, reason, message, count,
+  last}`. `since` is a duration or seconds, default 1 hour, the cluster's
+  default event lifetime. `checked` counts the workloads, jobs, pods, nodes,
+  claims and services judged, leaving out any that could not be read, and
+  `checkedAt` is the venue's time. Custom
+  resources are not judged.
+
+Written for agents: a kind may be named as `kubectl` names it (`Deployment`,
+`deploy`, `deployments`, `deployments.apps`) and a name may carry its kind
+(`deployment/web`). Names are letters, digits and `. _ : -`, and an
+`apiVersion`'s version a DNS label, so nothing a caller writes can change the
+request's path; common alternative field names are taken (`ns`,
+`labels`, `tailLines`…) and a field an operation does not take is refused
+with those it does. Objects come back without `managedFields` or kubectl's
+last-applied copy, and a Secret's values are replaced by their sizes, so they
+never reach a model. A refusal says what was attempted in the venue's words,
+then what the cluster said (`Kubernetes says: …`): the cluster's 401 is a
+`ConfigurationException`, 403 a `ForbiddenException` naming its RBAC, 404
+`NotFoundException`, 409 `ConflictException` (suggesting `force: true` on
+apply), 400 and 422 `InvalidInputException`, 429 and 5xx or an unreachable
+server `UnavailableException`. The module ships a family of agent skills at
+`v/skills/kubernetes`: `kubernetes`, also at `v/skills/root/kubernetes` so
+general agents see it, which opens `kubernetes-deploy`,
+`kubernetes-troubleshoot`, `kubernetes-monitoring`, `kubernetes-operations`,
+`kubernetes-secrets`, `kubernetes-networking` and `kubernetes-venue`.
+
 ## Agent-visible effective configuration
 
 `GET /api/v1/status` and `v/ops/venue/show-config` include `access.publicCaps`:
@@ -3189,7 +3640,7 @@ above is intentionally outside this administrative group:
 | `v/ops/venue/adapters` | Registry view: every registered adapter (active **and** disabled) with `enabled`, `status` (`running`, `failed` or `disabled`), a failed adapter's `reason`, `kernel`, owning `module`, effective `config` and `operations`, plus loaded `modules` |
 | `v/ops/venue/adapter/disable {name}` | Remove an adapter from live dispatch and `v/info/adapters/<name>`, and stop its workers: a messaging adapter's bots close their polls and connections. Durable catalog metadata remains; the instance is retained and in-flight jobs finish |
 | `v/ops/venue/adapter/enable {name}` | Restore it and start its workers again (offering its settings and installing it first if it never was, having refused them). Its jobs are already its own: enabling does not recover them again. If it refuses its settings or fails to start, it stays enabled but failed and the call fails with the reason |
-| `v/ops/venue/adapter/configure {name, config, merge?}` | Apply a new effective configuration (`adapters.<name>` shape). The adapter may refuse it with an error, and it is offered its previous configuration again; if it refuses that too, it is stopped and left failed |
+| `v/ops/venue/adapter/configure {name, config, merge?}` | Apply a new effective configuration (`adapters.<name>` shape). The adapter may refuse it with an error, and it is offered its previous configuration again; if it refuses that too, it is stopped and left failed. The caller gets the configuration now in force; the job's record shows `config` as hidden |
 | `v/ops/venue/adapter/restart {name}` | Stop an enabled adapter, running or failed, offer it its effective configuration again and start it. If it fails again, it stays failed and the call fails with the reason |
 | `v/ops/venue/module/load {module, sha256?}` | Load a module jar; its adapters and declarations overwrite existing names and paths, and each adapter takes its settings from `adapters.<name>` as they stand, so `adapter/configure` can set them before a reload. A setting an adapter refuses fails the load with a configuration error and leaves nothing of the module loaded |
 | `v/ops/venue/module/unload {name}` | Remove a module's live adapters and introspection, close resources and its classloader; catalog metadata remains |
@@ -3250,7 +3701,11 @@ state and may remain until overwritten or explicitly deleted.
       "name": "My Venue Agent",
       "description": "What this agent does",
       "organization": "Acme",
-      "providerUrl": "https://acme.example"
+      "providerUrl": "https://acme.example",
+      "skills": [
+        {"id": "quote", "name": "Quotes", "description": "Prices a job",
+         "tags": ["sales"], "examples": ["Price a kitchen"]}
+      ]
     }
   }
 }
@@ -3267,6 +3722,20 @@ registered **only** when an `a2a` block is present. Without it, `POST /a2a` and
   point it at an `llmagent`/`agent` chat op for a real agent.
 - `agentInfo` — surfaced in the agent card (`name`/`description`, plus
   `organization`/`providerUrl` for the card's `provider`). All optional.
+- `agentInfo.skills` — the `skills` the card lists: each has a unique `id`, a
+  `name` and a `description`, and may have `tags` and `examples`. Left out, the
+  card lists one skill, `chat`, made from its name and description, or none when
+  there is no `defaultChatOp`; `[]` lists none.
+
+An agent's own card takes its name and description from the agent's config, and
+its skills from `a2a.skills` there, in the same shape. Left out, it lists the
+agent as one skill. These describe the agent to other agents and grant nothing;
+they are not the config's `skills`, which the agent itself loads.
+
+Every card names the bearer token a caller signs in with in `securitySchemes`,
+and has `securityRequirements` when nobody can use it without one: the venue's
+card while public access is off, an agent's card unless the agent admits
+`"anyone"`.
 
 **Auth note:** `SendMessage` calls the configured `defaultChatOp` as the
 calling identity. It is a bound endpoint, so no generic `invoke` grant is
@@ -3330,18 +3799,33 @@ curl -sS "$AGENT_URL" \
   }'
 ```
 
-The result is an A2A Task. Poll its `id` at the same `AGENT_URL` with
+The result holds an A2A Task under `task`. Poll its `id` at the same `AGENT_URL` with
 `{"jsonrpc":"2.0","id":"get-1","method":"GetTask","params":{"id":"<task-id>"}}`.
 The `Authorization` header may be omitted only when the agent accepts
 `"anyone"` and `auth.public.caps` lets anonymous callers ask.
 
-`SendMessage` never waits for the agent turn to finish. It returns the current
-Task snapshot as soon as the durable Job has been submitted: Task `id` is the
-Job id and `contextId` is the session id. A turn may therefore run for minutes,
-days, or longer without crossing a protocol timeout or changing identity.
-Reconnect with `GetTask`, or open `SubscribeToTask` at the same endpoint for
-SSE updates. Both read the same Job record and converge on the same terminal
-state; closing an HTTP request or SSE connection does not fail or cancel it.
+`SendMessage` answers with the Task, `{"task": {...}}`: its `id` is the Job id and
+`contextId` is the session id. As A2A 1.0 (§3.2.2) specifies, it waits for the Task
+to finish, or to stop for input or sign-in, for a new Task or a continued one. To be
+answered at once instead, send `"configuration": {"returnImmediately": true}` beside
+`message`.
+
+The wait lasts 120 seconds at most, as for `/invoke?wait=true`, and the answer is then
+the Task as it stands, still working. This departs from A2A, which sets no limit: an
+agent may leave a Task open for days, and a caller whose connection is cut while
+waiting never learns the Task's `id`, without which it can't ask for the answer. So a
+client treats a Task that is still working as an ordinary answer, and follows it.
+
+`historyLength`, in that `configuration` or in `GetTask`'s parameters, limits the
+Task's `history` in the answer to that many of the most recent messages; `0` leaves
+them out. The Task keeps them all.
+
+Neither the limit on the wait nor a caller who hangs up ends the Task, so a turn may run for
+minutes, days, or longer without crossing a protocol timeout or changing identity.
+Follow it with `GetTask`, whose result is the Task itself, or open `SubscribeToTask`
+at the same endpoint for SSE updates. Both read the same Job record and converge on
+the same terminal state; closing an HTTP request or SSE connection does not fail or
+cancel it.
 
 Outbound calls use imported A2A agent Assets. Import with
 `v/ops/a2a/import-agent`, then invoke `agent-card`, `send`, `get-task`, or
@@ -3352,6 +3836,67 @@ caller-owned `s/NAME` SecretStore reference and support card-declared API-key
 and HTTP-Bearer schemes. UCAN authority is not relayed over A2A; use native Grid
 operations for Covia-to-Covia authority and identity. All outbound URLs pass
 the HTTP adapter's SSRF checks and operator allow/block lists.
+
+## Embedded Convex peer (`adapters.convex-peer`)
+
+Run a temporary, single-peer consensus network inside this venue for
+testing. The peer is off by default. This example also selects it for
+the venue's ordinary Convex client operations.
+
+```json
+{
+  "adapters": {
+    "convex-peer": { "testNetwork": true },
+    "convex": { "peer": "local" }
+  }
+}
+```
+
+Listener-free launch and explicit loopback binding need Convex 0.8.21.
+
+- `testNetwork: true` starts a fresh network with an in-memory store and
+  a new peer key. There is no upstream sync, outbound peering or faucet.
+  Its genesis is independent of Protonet. Never use this ledger to
+  validate a Protonet account or infer trust in a lattice P2P node.
+- Omit `port` to open no network socket. An explicit integer from 0 to
+  65535 opens plaintext Convex TCP on `127.0.0.1` only. Zero requests an
+  available port. Other processes on this machine can then use the
+  Convex protocol directly, outside venue access checks.
+- Optional `genesisKey` is the 64-digit hexadecimal **public** account key
+  for the funded genesis account (`#11`). Use a dedicated test key.
+  Keep its seed in the signer's secret store. With no setting, the new
+  peer key controls genesis and the client has no access to that key.
+
+Starting the peer leaves the client's configured target unchanged.
+With `convex.peer: "local"`, call `v/ops/convex/query` with
+`{"source":"(+ 20 22)"}` to check that the peer answers. Transactions
+through `v/ops/convex/transact` still require the caller's signer. A
+stopped or disabled local peer fails the call without trying another
+network. To test TCP against the same ledger, configure the client with
+`127.0.0.1:<port>` using the actual port reported by status.
+
+### Agent controls
+
+The skill `v/skills/convex/convex-peer` provides three tools. Grant
+`invoke` on the relevant operations and the listed abilities on
+`<venue DID>/convex-peer`. Loading the skill grants no authority.
+
+| Operation | Ability | Behaviour |
+|---|---|---|
+| `v/ops/convex-peer/status` | `convex-peer/read` | Takes `{}`. Reports `configured` and `running`. A peer also reports `networkId` (full genesis hash), `peerKey` (public key), `statePosition` (executed transitions), `finalityPoint`, `stateTime` (consensus timestamp in epoch milliseconds), `inboundConnections` and, when listening, `port`. Both identifiers are lowercase hex. |
+| `v/ops/convex-peer/start` | `convex-peer/manage` | Takes `{}`. Starts only the configured test network. Leaves a running peer unchanged. Returns `{"running":true}`. |
+| `v/ops/convex-peer/stop` | `convex-peer/manage` | Pass `{"discardNetwork":"<networkId>"}` to **permanently discard** the ledger. A mismatched ID leaves the peer running. Returns `{"running":false}` when stopped. |
+
+Read status before stopping. If the network ID changed, review the new
+network before deciding whether to discard it. Management alone does
+not grant status access. Neither operation can choose keys, ports or a
+remote source. Stop before changing peer settings. Reapplying identical
+settings leaves the current lifecycle state alone.
+
+Venue shutdown, adapter disable, removal and administrative restart also
+discard the temporary ledger. A subsequent launch creates a new network
+ID even if the same genesis account key is configured. Keep venue-wide
+adapter administration separate from a peer manager's grants.
 
 ## P2P network (`adapters.p2p`)
 
@@ -3377,9 +3922,17 @@ DID as `alsoKnownAs` (a claim, not a verified identity). It keeps its own
 in-memory store and serves only the network's node and identity records, so
 no venue state is replicated.
 
-- `join` — run the node.
+- `join` — set to `true` to participate. Registering or enabling the adapter,
+  setting a port or configuring a relay alone leaves the node off.
+- `relay` — a joined node advertises itself as a relay and forwards signed
+  Convex point messages by default. Set `false` for discovery without forwarding.
+  This applies to existing `join: true` configurations too. Forwarding uses
+  established authenticated routes, including on outbound-only nodes.
+  It opens no additional port. The bootstrap list does not restrict whose
+  messages the node may forward.
 - `peers` — bootstrap nodes dialled at start, each `{did, address}` with a
-  `did:key` and `host:port`. Convex keeps redialling them.
+  `did:key` and `host:port`. Convex keeps redialling them. A list that names
+  one node twice is refused.
 - `port` — listen for inbound connections. Without it the node only dials
   out, which suits a venue behind NAT; peers then reach it over its own
   connection. `0` takes any free port. The listener binds every interface,
@@ -3391,20 +3944,115 @@ no venue state is replicated.
   (default 1000). Changes to what nodes publish raise one as soon as they
   replicate.
 
-The node dials nodes it learns about from its peers, as Convex P2P does.
-`p2p/peers` (read-only) lists them with whether each is connected and how it
-is reached; `p2p/connect` connects to one more for the life of the node, not
-across restarts. Connection state is the venue's own and is never published:
-what a node shares is only its signed records. The adapter is network
-infrastructure; social follows belong to the social layer, not here. Both are venue-owned: they need `p2p/read` or `p2p/manage`
-on `<venue DID>/p2p`. An embedding host subscribes to peer changes with
-`engine.findAdapter(P2PAdapter.class).subscribe(listener)`; `findAdapter`
-returns null while the adapter is disabled or failed. Disabling the
+Relaying consumes bandwidth. Convex limits point messages to 256 KiB,
+eight hops and up to three next-hop relays. It tracks 4,096 recent message
+hashes and rate-limits incoming point messages to 64 per connection and
+1,024 per node per second. These are forwarding limits. They provide
+neither a bandwidth quota nor a bound on the separate identity registry.
+The relay keeps no message archive, starts no jobs and grants no access
+to venue operations. Routing metadata is visible to relays. Private messages
+encrypt the body for the destination node. The [venue request relay](RELAY.md)
+is configured separately.
+
+Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
+venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+`v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
+peer to dial for the life of the node, unless its job is cancelled before it
+connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
+peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
+`findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node
 that cannot launch, such as on a port in use, leaves the adapter failed with
 the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
+
+### Private saved peers
+
+An authenticated user, venue or agent has its own directory of saved
+node keys. An agent keeps its own choices even when it has all its owner's
+permissions. Public and anonymous callers have no directory. The active
+principal selects the directory. No operation accepts an owner argument.
+
+Grant each ability on `<account DID>/x/p2p` in addition to permission to
+invoke the operation. For an agent this resource is in its owner's account.
+Venue-wide `p2p/read` and `p2p/manage` give no access to the directory.
+
+| Operation | Ability | Input and result |
+|---|---|---|
+| `v/ops/p2p/saved` | `p2p/saved/read` | `{}` returns `{"peers":[{"did":"…","name":"Desk"}]}` sorted by DID. An unnamed entry omits `name`. |
+| `v/ops/p2p/save` | `p2p/saved/save` | `{"did":"…","name":"Desk"}` saves the key and replaces its local name. Omit the name or supply an empty string to clear it. Returns `{"saved":true}`. |
+| `v/ops/p2p/forget` | `p2p/saved/forget` | `{"did":"…"}` removes the key and label. Returns `{"removed":true}` if present, otherwise `{"removed":false}`. |
+
+Use a canonical Ed25519 `did:key`. Names are trimmed plain text up to
+64 Unicode code points. Control and format characters and a leading
+`<html>` in any case are refused. Names are private display preferences.
+Treat them as untrusted text.
+
+The directory is private venue state and survives restarts. It works with
+`join: false`. Disabling the adapter takes all its operations offline.
+Deleting an agent removes its directory. Deleting the account removes all
+its directories. Saving or forgetting never dials, changes trust, grants
+permission or publishes data. Neither saved membership nor local names
+appear in the venue's peer snapshot or peer events. Recorded edits hide
+the input key and label. Normal job history rules apply to operation
+results, including a recorded list. Embedded hosts can use the
+[job-free interface](EMBEDDING.md#private-saved-peers).
+
+### P2P responsibilities
+
+Use the Covia adapter as the normal interface to Convex Lattice P2P for
+both headless venues and embedded applications.
+
+| Layer | Responsibilities |
+|---|---|
+| Convex Lattice P2P | Discover nodes, validate and replicate signed records, maintain routes and transport messages. General-purpose peer directories, relay selection and future NAT traversal such as hole punching belong here. |
+| Covia | Manage the node with the venue's key and settings. Enforce permissions and expose operations, snapshots and change events. Covia defines the meaning of venue and agent offers, admission and job execution. |
+| Embedding application, such as [Tau](https://github.com/covia-ai/tau) | Use the private directory for saved peers and local labels. Choose which peers and routes to display and keep visibility settings local. |
+
+For a capability useful to any lattice node, reuse the Convex component
+or request it upstream, then expose it through the adapter as needed.
+For example, Convex should interpret advertised relay IDs so each host
+can use the same result without parsing raw lattice records.
+
+An application can save a `did:key` privately without dialling the node,
+publishing the key or creating a social follow. Adding a peer to bootstrap
+settings causes the venue to dial it. Publishing a directory requires
+explicit opt-in and a separate choice about what to share.
+
+The venue keeps connection state local. `connected: true` reports an
+authenticated connection to the node key. `relay: true` is an
+offer to forward messages. `reach: "relay"` means a disconnected node
+listed a point of presence. The snapshot exposes neither the relay IDs
+nor the path a message took. Discovery alone verifies no venue alias or
+agent identity and grants no permission to invoke a service.
+
+## Tailscale (`adapters.tailscale`)
+
+```json
+{
+  "adapters": {
+    "tailscale": { "socket": "/var/run/tailscale/tailscaled.sock" }
+  }
+}
+```
+
+Reads the Tailscale daemon on the venue's host: `tailscale:status`,
+`tailscale:peers` and `tailscale:whois`, each venue-owned and requiring
+`tailscale/read` on `<venue DID>/tailscale`. The venue does not join a
+tailnet itself: install Tailscale on the host and log it in, and the venue's
+port is reachable from the tailnet unless `bindAddress` keeps it on loopback.
+The operations fail as unavailable while the daemon is not running. Design,
+answer shapes and platform notes are in
+[adapters/TAILSCALE.md](adapters/TAILSCALE.md).
+
+- `socket` — the daemon's LocalAPI socket: a Unix domain socket path, or a
+  Windows named pipe (`\\.\pipe\...`). Defaults to the daemon's standard one
+  for the platform; set it for a daemon run with `--socket`.
+
+On Windows the pipe needs Java 25 or later; run the venue with
+`--enable-native-access=ALL-UNNAMED` (as for the Python adapter) to keep the
+JVM from warning about the native call that opens it.
 
 ## Secrets bootstrap
 

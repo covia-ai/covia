@@ -9,4 +9,8 @@ public class ErrorResponse {
 	int status;
 	String detail;
 	String error;
+	/** For a failed run, the code its job recorded, when it has one. */
+	String errorCode;
+	/** For a failed run, the structured facts its job recorded, when it has any. */
+	Object info;
 }

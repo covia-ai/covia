@@ -1,128 +1,52 @@
 package covia.adapter;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
-import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.model.chat.response.ChatResponse;
 
 /**
- * Pure conversion at the provider boundary for optional assistant-message
- * continuation state. The durable conversation treats {@code providerState}
- * as opaque; this class is the only code that knows how a supported provider
- * represents it in LangChain4j.
+ * What a provider wants back with a reply on later calls, sealed as the
+ * {@code providerState} of the stored message (AGENT_CONTEXT.md §1.1): whose it
+ * is, and blocks that only that provider's {@link ChatProvider} reads. It goes
+ * back to the provider and model that gave it and to no other.
  */
 final class ProviderState {
 
-	private static final String ANTHROPIC = "anthropic";
-	// LangChain4j documents these AiMessage attribute names as stable for
-	// backward compatibility. Keep the internal mapper out of production code.
-	private static final String THINKING_SIGNATURE_ATTRIBUTE = "thinking_signature";
-	private static final String REDACTED_THINKING_ATTRIBUTE = "redacted_thinking";
 	private static final AString K_BLOCKS = Strings.intern("blocks");
-	private static final AString K_THINKING = Strings.intern("thinking");
-	private static final AString K_SIGNATURE = Strings.intern("signature");
-	private static final AString K_DATA = Strings.intern("data");
-	private static final AString V_THINKING = Strings.intern("thinking");
-	private static final AString V_REDACTED_THINKING = Strings.intern("redacted_thinking");
 
 	private ProviderState() {}
 
-	/**
-	 * Captures supported continuation state on every assistant turn.
-	 * Text and tool calls stay in their canonical fields and are not duplicated.
-	 */
-	static AMap<AString, ACell> capture(String provider, String model, AiMessage message) {
-		if (!ANTHROPIC.equals(provider) || model == null) return null;
-
-		AVector<ACell> blocks = Vectors.empty();
-		String thinking = message.thinking();
-		Object rawSignature = message.attributes().get(THINKING_SIGNATURE_ATTRIBUTE);
-		String signature = (rawSignature instanceof String s) ? s : null;
-		if (thinking != null || signature != null) {
-			AMap<AString, ACell> block = Maps.of(Fields.TYPE, V_THINKING);
-			if (thinking != null) block = block.assoc(K_THINKING, Strings.create(thinking));
-			if (signature != null) block = block.assoc(K_SIGNATURE, Strings.create(signature));
-			blocks = blocks.conj(block);
-		}
-
-		Object rawRedacted = message.attributes().get(REDACTED_THINKING_ATTRIBUTE);
-		if (rawRedacted instanceof List<?> redacted) {
-			for (Object value : redacted) {
-				if (value instanceof String data) {
-					blocks = blocks.conj(Maps.of(
-						Fields.TYPE, V_REDACTED_THINKING,
-						K_DATA, Strings.create(data)));
-				}
-			}
-		}
-
-		if (blocks.isEmpty()) return null;
+	/** The state of a reply, or null when its provider wants nothing back. */
+	static AMap<AString, ACell> capture(ChatProvider provider, String model, ChatResponse response) {
+		if (provider == null || model == null) return null;
+		AVector<ACell> blocks = provider.continuation(response);
+		if (blocks == null) return null;
 		return Maps.of(
-			Fields.PROVIDER, Strings.create(provider),
+			Fields.PROVIDER, Strings.create(provider.name),
 			Fields.MODEL, Strings.create(model),
 			K_BLOCKS, blocks);
 	}
 
 	/**
-	 * Restores state only for the exact provider/model that produced it.
-	 * Missing, legacy, malformed, future, or non-matching state is ignored.
+	 * {@code message} with its state restored. Missing, malformed or another
+	 * provider's or model's state leaves {@code message} itself.
 	 */
-	static AiMessage restore(String provider, String model, ACell state, AiMessage message) {
-		if (!ANTHROPIC.equals(provider) || model == null
-				|| !(state instanceof AMap<?, ?>)) return message;
+	static AiMessage restore(ChatProvider provider, String model, ACell state, AiMessage message) {
+		if (provider == null || model == null || !(state instanceof AMap<?, ?>)) return message;
 		AString storedProvider = RT.ensureString(RT.getIn(state, Fields.PROVIDER));
 		AString storedModel = RT.ensureString(RT.getIn(state, Fields.MODEL));
 		AVector<ACell> blocks = RT.ensureVector(RT.getIn(state, K_BLOCKS));
 		if (storedProvider == null || storedModel == null || blocks == null
-				|| !provider.equals(storedProvider.toString()) || !model.equals(storedModel.toString())) {
+				|| !provider.name.equals(storedProvider.toString()) || !model.equals(storedModel.toString())) {
 			return message;
 		}
-
-		String thinking = null;
-		String signature = null;
-		List<String> redacted = new ArrayList<>();
-		boolean seenRedacted = false;
-		for (long i = 0; i < blocks.count(); i++) {
-			ACell block = blocks.get(i);
-			AString type = RT.ensureString(RT.getIn(block, Fields.TYPE));
-			if (V_THINKING.equals(type)) {
-				// LangChain4j 1.23 can faithfully send one signed thinking
-				// block followed by redacted blocks. Refuse to reinterpret any wider
-				// provider shape; a later codec can add support without migrating state.
-				if (thinking != null || seenRedacted) return message;
-				AString text = RT.ensureString(RT.getIn(block, K_THINKING));
-				AString sig = RT.ensureString(RT.getIn(block, K_SIGNATURE));
-				if ((text == null || text.toString().isBlank()) && (sig == null || sig.toString().isBlank())) return message;
-				thinking = text == null ? "" : text.toString();
-				signature = (sig != null) ? sig.toString() : null;
-			} else if (V_REDACTED_THINKING.equals(type)) {
-				seenRedacted = true;
-				AString data = RT.ensureString(RT.getIn(block, K_DATA));
-				if (data == null) return message;
-				redacted.add(data.toString());
-			} else {
-				return message;
-			}
-		}
-		if (thinking == null && redacted.isEmpty()) return message;
-
-		Map<String, Object> attributes = new LinkedHashMap<>(message.attributes());
-		if (signature != null) attributes.put(THINKING_SIGNATURE_ATTRIBUTE, signature);
-		if (!redacted.isEmpty()) attributes.put(REDACTED_THINKING_ATTRIBUTE, List.copyOf(redacted));
-		return message.toBuilder()
-			.thinking(thinking)
-			.attributes(attributes)
-			.build();
+		return provider.resume(blocks, message);
 	}
 }

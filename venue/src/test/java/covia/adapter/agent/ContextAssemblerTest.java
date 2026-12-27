@@ -156,7 +156,7 @@ public class ContextAssemblerTest {
 		assertEquals("user", role(p.messages().get(1)));
 		assertEquals("Do something", content(p.messages().get(1)));
 		assertEquals("system", role(p.messages().get(2)));
-		assertTrue(tail(p).contains("Current date: " + java.time.LocalDate.now()), tail(p));
+		assertTrue(tail(p).contains("Current date: " + today()), tail(p));
 		// Band marks: the head ends after one message; the conversation after two.
 		assertEquals(1, p.marks().get(ContextAssembler.Band.HEAD));
 		assertEquals(1, p.marks().get(ContextAssembler.Band.LIVE));
@@ -232,8 +232,13 @@ public class ContextAssemblerTest {
 		assertNull(RT.getIn(p.toL3Input(null), "cacheMarks"));
 	}
 
+	/**
+	 * A band ending in system messages, such as a loaded skill's body, is
+	 * marked at its last message: the provider edge decides how a mark on a
+	 * system message is carried (#726).
+	 */
 	@Test
-	public void testCacheBoundaryEndingInSystemUsesPrecedingConversationMessage() {
+	public void testCacheBoundaryEndingInSystemMarksTheBandsLastMessage() {
 		Prompt p = new Prompt(10_000);
 		p.add(Maps.of("role", "user", "content", "request"));
 		p.add(Maps.of("role", "assistant", "content", "answer"));
@@ -241,7 +246,7 @@ public class ContextAssemblerTest {
 		p.add(Maps.of("role", "system", "content", "second event"));
 		p.mark(ContextAssembler.Band.CONVERSATION);
 
-		assertEquals(Vectors.of(CVMLong.create(1)), p.cacheMarks());
+		assertEquals(Vectors.of(CVMLong.create(3)), p.cacheMarks());
 	}
 
 	@Test
@@ -373,6 +378,38 @@ public class ContextAssemblerTest {
 		assertFalse(head(p).contains("Covia Lattice"));
 	}
 
+	/** Today on the venue's held clock, in the zone the test user sees dates in. */
+	private java.time.LocalDate today() {
+		return java.time.Instant.ofEpochMilli(engine.currentTimestamp().longValue())
+			.atZone(engine.timeZoneOf(ctx.getUserDID())).toLocalDate();
+	}
+
+	/**
+	 * The date an agent is told is its owner's: in the zone the owner set,
+	 * named with its offset then, else in the venue's zone, named the same way.
+	 */
+	@Test
+	public void testDateIsInTheOwnersZoneAndNamesIt() {
+		java.time.Instant now = java.time.Instant.ofEpochMilli(engine.currentTimestamp().longValue());
+		java.time.ZoneId venue = engine.timeZone();
+		assertTrue(tail(ContextAssembler.assemble(spec(Maps.empty(), null, null, Vectors.empty(), false)))
+			.contains("Current date: " + now.atZone(venue).toLocalDate() + " ("
+				+ covia.venue.TimeZones.describe(venue, now) + ")."), "the venue's zone when the owner set none");
+
+		java.time.ZoneId sydney = java.time.ZoneId.of("Australia/Sydney");
+		engine.getVenueState().users().ensure(ctx.getUserDID())
+			.updateConfig(c -> c.assoc(Fields.TIMEZONE, Strings.create("Australia/Sydney")));
+		try {
+			String line = "Current date: " + now.atZone(sydney).toLocalDate() + " ("
+				+ covia.venue.TimeZones.describe(sydney, now) + ").";
+			assertTrue(tail(ContextAssembler.assemble(spec(Maps.empty(), null, null, Vectors.empty(), false)))
+				.contains(line), line);
+			assertTrue(line.contains("(Australia/Sydney, UTC+1"), line);
+		} finally {
+			engine.getVenueState().users().ensure(ctx.getUserDID()).updateConfig(c -> c.dissoc(Fields.TIMEZONE));
+		}
+	}
+
 	@Test
 	public void testHeadCarriesVenueAndModelWhileSessionAndDateStayInTail() {
 		Spec s = new Spec(engine, ctx, null, Maps.of(Strings.intern("model"), Strings.create("gpt-4.1-mini")),
@@ -384,8 +421,8 @@ public class ContextAssemblerTest {
 		assertFalse(head(p).contains("00aa00aa00aa00aa00aa00aa00aa00aa"), head(p));
 		assertTrue(tail(p).contains("Session: 0x00aa00aa00aa00aa00aa00aa00aa00aa"), tail(p));
 		// CACHE GUARD: the date must never creep into the cached prefix.
-		assertFalse(head(p).contains(java.time.LocalDate.now().toString()), head(p));
-		assertTrue(tail(p).contains(java.time.LocalDate.now().toString()), tail(p));
+		assertFalse(head(p).contains(today().toString()), head(p));
+		assertTrue(tail(p).contains(today().toString()), tail(p));
 
 		assertEquals("beef0001", ContextAssembler.idText(Strings.create("beef0001")));
 		assertNull(ContextAssembler.idText(null));
@@ -825,13 +862,17 @@ public class ContextAssemblerTest {
 
 	@Test
 	public void testJobTemporaryPathLoadsThroughVirtualNamespace() {
-		Job scope = engine.jobs().invokeOperation("v/test/ops/echo", Maps.of("scope", "temp-load"), ctx);
-		scope.awaitResult(5000);
-		RequestContext jobCtx = ctx.withJobId(scope.getID());
-		engine.jobs().invokeOperation("v/ops/covia/write",
-			Maps.of("path", "t/live-note", "value", "TEMP_LOAD_VISIBLE"), jobCtx).awaitResult(5000);
-		AMap<AString, ACell> loads = Maps.of(Strings.create("t/live-note"), Maps.of("budget", 500L));
-		assertTrue(allContent(Loads.elements(engine, jobCtx, loads, Labels.BRACKET)).contains("TEMP_LOAD_VISIBLE"));
+		// Held open: a job's scratch lasts while the job is unfinished
+		Job scope = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), ctx);
+		try {
+			RequestContext jobCtx = ctx.withJobId(scope.getID());
+			engine.jobs().invokeOperation("v/ops/covia/write",
+				Maps.of("path", "t/live-note", "value", "TEMP_LOAD_VISIBLE"), jobCtx).awaitResult(5000);
+			AMap<AString, ACell> loads = Maps.of(Strings.create("t/live-note"), Maps.of("budget", 500L));
+			assertTrue(allContent(Loads.elements(engine, jobCtx, loads, Labels.BRACKET)).contains("TEMP_LOAD_VISIBLE"));
+		} finally {
+			scope.cancel();
+		}
 	}
 
 	@Test
@@ -1441,7 +1482,7 @@ public class ContextAssemblerTest {
 		// Ordinary DIDs show exactly as they are
 		for (String did : new String[] {"did:web:venue.example%3A8080:u:alice", "did:key:z6MkBob:g:helper-2",
 				engine.publicPrincipal().toString(), engine.getDIDString().toString()}) {
-			assertEquals(did, TurnProvenance.shownDid(Strings.create(did)));
+			assertEquals(did, covia.venue.Provenance.shownDid(Strings.create(did)));
 			assertNotEquals(TurnProvenance.Relationship.UNKNOWN, TurnProvenance.relationship(engine, ctx, Strings.create(did)), did);
 		}
 		// A caller that is not a DID, or too long to show, is unreadable and never rendered
@@ -1578,7 +1619,7 @@ public class ContextAssemblerTest {
 				null, null, 0, dialect,
 				Vectors.of((ACell) HarnessTools.DEF_CONTEXT_LOAD), null, null,
 				Vectors.of((ACell) frame), null, null, true, null, null, null, null,
-				java.time.LocalDate.of(2026, 1, 1));
+				java.time.ZonedDateTime.of(2026, 1, 1, 9, 0, 0, 0, java.time.ZoneOffset.UTC));
 			ContextAssembler.Rendered cached = ContextAssembler.initialise(base);
 			AMap<AString, ACell> legacy = GoalTreeContext.withRenderedContext(frame, cached);
 			AMap<AString, ACell> equivalent = GoalTreeContext.migrateFrame(legacy);

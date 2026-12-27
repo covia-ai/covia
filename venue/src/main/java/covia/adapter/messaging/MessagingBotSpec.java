@@ -16,7 +16,7 @@ public interface MessagingBotSpec {
 	String operation();
 	ACell reply();
 
-	String PUBLIC_ACCESS_DISABLED = " acts as public but public access is disabled";
+	String PUBLIC_ACCESS_DISABLED = "the bot acts as public but public access is disabled";
 
 	/**
 	 * The principal the binding acts for: its {@code user}, a short form
@@ -24,11 +24,11 @@ public interface MessagingBotSpec {
 	 * venue's public principal, which needs public access on.
 	 */
 	default AString userDID(Engine engine) {
-		if (!"public".equals(userRef())) return engine.configuredPrincipal("bot '" + name() + "' user", Strings.create(userRef()));
-		if (engine == null || !engine.config().isPublicAccess()) {
-			throw new ConfigurationException("bot '" + name() + "'" + PUBLIC_ACCESS_DISABLED);
+		if (!"public".equals(userRef())) return engine.configuredPrincipal("the bot's user", Strings.create(userRef()));
+		if (!engine.config().isPublicAccess()) {
+			throw new ConfigurationException(PUBLIC_ACCESS_DISABLED);
 		}
-		return Strings.create(engine.getDIDString() + ":public");
+		return engine.publicPrincipal();
 	}
 
 	/** The binding's {@code relay} settings when it relays to principals ({@link RelayBinding}); null otherwise. */

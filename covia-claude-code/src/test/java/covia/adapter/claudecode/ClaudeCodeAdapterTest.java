@@ -39,8 +39,8 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.api.Fields;
-import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
@@ -120,6 +120,23 @@ public class ClaudeCodeAdapterTest {
 
 	// ------------------------------------------------------------ config parsing
 
+	@Test
+	void aRefusalNeverRepeatsWhatWasTyped() {
+		String typed = "xq7typed";
+		for (AMap<AString, ACell> config : List.<AMap<AString, ACell>>of(Maps.of(typed, typed), Maps.of("maxSessions", typed),
+				Maps.of("env", typed), Maps.of("env", Maps.of(typed, 1)), Maps.of("defaults", typed), Maps.of("defaults", Maps.of(typed, 1)),
+				Maps.of("defaults", Maps.of("permissionMode", typed)), Maps.of("defaults", Maps.of("effort", typed)),
+				Maps.of("projects", typed), Maps.of("projects", Maps.of(typed + " x", "/tmp")), Maps.of("projects", Maps.of(typed, "/" + typed + "/absent")),
+				Maps.of("projects", Maps.of(typed, typed + "\0")), Maps.of("projects", Maps.of(typed, Maps.of("path", "/tmp", typed, 1))),
+				Maps.of("projects", Maps.of(typed, Maps.of("path", "/tmp", "user", typed))),
+				Maps.of("projects", Maps.of(typed, Maps.of("path", "/tmp", "options", Maps.of(typed, 1)))))) {
+			ConfigurationException refused = assertThrows(ConfigurationException.class, () -> new ClaudeCodeAdapter().configure(config, true), config::toString);
+			for (Throwable t = refused; t != null; t = t.getCause()) {
+				assertFalse(String.valueOf(t.getMessage()).contains(typed), config + ": " + t.getMessage());
+			}
+		}
+	}
+
 	@Test void agentFacetChatResumesThroughCommonSessionId() throws Exception {
 		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "coding-facet",
 			"agent", Maps.of(Fields.ADAPTER, "claudecode", "project", "alpha"),
@@ -139,22 +156,84 @@ public class ClaudeCodeAdapterTest {
 		assertNotEquals(sid, providerId);
 	}
 
+	/**
+	 * Claude Code is told who sent an agent's turn as a native agent is, by the
+	 * venue's line before the turn's text: anyone but its owner going on as before
+	 * is named. A message sent while a turn runs is refused, so no turn reaches it
+	 * without that line.
+	 */
+	@Test void agentFacetTurnsSayWhoSentThem() throws Exception {
+		RequestContext guest = RequestContext.of(Strings.create("did:test:claudecode:guest"));
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "told-facet",
+			"agent", Maps.of(Fields.ADAPTER, "claudecode", "project", "alpha"),
+			Fields.CONFIG, Maps.of(Config.CAPS, Config.UNRESTRICTED, Fields.ACCEPTS, Vectors.of(guest.getUserDID()))),
+			OWNER_CTX).awaitResult(5000);
+		AString address = Strings.create(OWNER + "/g/told-facet");
+		AMap<AString, ACell> first = run(OWNER_CTX, "v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.MESSAGE, "owner turn"));
+		assertEquals("echo: owner turn", RT.getIn(first, Fields.RESPONSE).toString());
+		ACell sid = first.get(Fields.SESSION_ID);
+		// A session is its opener's alone until its own accepts says who else may join
+		run(OWNER_CTX, "v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid,
+			"set", Maps.of(Fields.ACCEPTS, Vectors.of(guest.getUserDID()))));
+		AMap<AString, ACell> told = run(guest, "v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "guest turn"));
+		String line = fromLine("told-facet", sid);
+		assertTrue(line.contains(guest.getUserDID().toString()), line);
+		assertEquals("echo: " + line + ClaudeCodeAdapter.FROM_SEPARATOR + "guest turn", RT.getIn(told, Fields.RESPONSE).toString());
+		var state = engine.getVenueState().users().user(OWNER).agent(Strings.create("told-facet"));
+		AVector<ACell> turns = covia.adapter.agent.GoalTreeContext.activeConversation(state.session(Job.parseID(sid)).rootFrame());
+		assertEquals(Strings.create("guest turn"), RT.getIn(turns.get(turns.count() - 2), Agent.K_CONTENT),
+			"the session keeps the turn as sent");
+		AMap<AString, ACell> back = run(OWNER_CTX, "v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "owner again"));
+		assertEquals("echo: " + fromLine("told-facet", sid) + ClaudeCodeAdapter.FROM_SEPARATOR + "owner again",
+			RT.getIn(back, Fields.RESPONSE).toString(), "the owner after a guest is named");
+
+		Job running = engine.jobs().invokeOperation("v/ops/agent/chat",
+			Maps.of(Fields.AGENT_ID, address, Fields.SESSION_ID, sid, Fields.MESSAGE, "tool 10000"), OWNER_CTX);
+		try {
+			await(() -> running.getData().get(Fields.PROGRESS) != null, 10_000);
+			Job message = engine.jobs().invokeOperation("v/ops/agent/message", Maps.of(Fields.AGENT_ID, address,
+				Fields.SESSION_ID, sid, Fields.MESSAGE, "while it runs"), guest);
+			assertThrows(Exception.class, () -> message.awaitResult(5000));
+			assertEquals(covia.adapter.remote.RemoteInteraction.MESSAGE_UNSUPPORTED, message.getErrorMessage());
+		} finally {
+			running.cancel();
+		}
+	}
+
+	/** The line a native agent sees before the latest incoming turn of agent {@code id}'s session {@code sid}. */
+	private static String fromLine(String id, ACell sid) {
+		var state = engine.getVenueState().users().user(OWNER).agent(Strings.create(id));
+		AVector<ACell> turns = covia.adapter.agent.GoalTreeContext.activeConversation(state.session(Job.parseID(sid)).rootFrame());
+		AMap<AString, ACell> turn = null;
+		for (long i = turns.count() - 1; turn == null; i--) {
+			AMap<AString, ACell> t = RT.ensureMap(turns.get(i));
+			if (Agent.ROLE_USER.equals(t.get(Agent.K_ROLE))) turn = t;
+		}
+		RequestContext reader = engine.harnessContext(OWNER, Strings.create(id));
+		return covia.adapter.agent.Labels.renderSentence(covia.adapter.agent.Labels.BRACKET,
+			covia.adapter.agent.Labels.Kind.FROM_ROUTE,
+			covia.venue.Provenance.of(turn).text(covia.venue.Provenance.Reader.of(engine, reader)));
+	}
+
 	@Test
 	public void testProjectSpecValidation() {
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("user", "did:test:a"), true,
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("user", "did:test:a"), true,
 			ProjectSpec.Managed.CONFIG, "venue"), "path required");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("path", alphaDir.resolve("nope").toString()),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("path", alphaDir.resolve("nope").toString()),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "directory must exist");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("bad name", Maps.of("path", alphaDir.toString()),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "bad name", Maps.of("path", alphaDir.toString()),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "name charset");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("path", alphaDir.toString(), "user", "alice"),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("path", alphaDir.toString(), "user", "alice"),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "user must be a DID/public/venue");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x", Maps.of("path", alphaDir.toString(), "colour", "red"),
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x", Maps.of("path", alphaDir.toString(), "colour", "red"),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "unknown key in strict mode");
-		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("x",
+		assertThrows(IllegalArgumentException.class, () -> ProjectSpec.parse("at", "x",
 			Maps.of("path", alphaDir.toString(), "options", Maps.of("permissionMode", "yolo")),
 			true, ProjectSpec.Managed.CONFIG, "venue"), "permission mode enum");
-		ProjectSpec plain = ProjectSpec.parse("x", Strings.create(alphaDir.toString()), true, ProjectSpec.Managed.CONFIG, "venue");
+		ProjectSpec plain = ProjectSpec.parse("at", "x", Strings.create(alphaDir.toString()), true, ProjectSpec.Managed.CONFIG, "venue");
 		assertEquals("venue", plain.userRef());
 		assertEquals(engine.getDIDString(), plain.userDID(engine));
 		assertEquals(alphaDir.toAbsolutePath().normalize(), plain.path());
@@ -186,7 +265,7 @@ public class ClaudeCodeAdapterTest {
 			assertThrows(ConfigurationException.class, () -> a.configure(Maps.of("maxSessions", 0), true)).getMessage());
 		assertEquals(ClaudeCodeAdapter.COMMAND_NOT_ARGV,
 			assertThrows(ConfigurationException.class, () -> a.configure(Maps.of("command", Vectors.empty()), true)).getMessage());
-		assertEquals(ClaudeCodeAdapter.UNKNOWN_SETTING.formatted("bogus"),
+		assertEquals("adapters.claudecode: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "command, defaults, enabled, env, idleSeconds, maxSessions, projects"),
 			assertThrows(ConfigurationException.class, () -> a.configure(Maps.of("bogus", 1), true)).getMessage());
 		// The project parser also reads create input, so its refusal is rethrown here as configuration:
 		// a well-formed path that is no directory on this venue is refused the same way
@@ -664,7 +743,11 @@ public class ClaudeCodeAdapterTest {
 		String session = str(out, "session");
 		assertNotNull(session);
 		assertEquals(Strings.create(session), job.getData().get(ClaudeCodeAdapter.K_SESSION), "session recorded on the job");
-		assertEquals(Strings.create("alpha"), job.getData().get(ClaudeCodeAdapter.K_PROJECT));
+		AMap<AString, ACell> kept = engine.jobs().adapterData(job);
+		assertEquals(Strings.create("alpha"), kept.get(ClaudeCodeAdapter.K_PROJECT), "the adapter keeps what restores the conversation");
+		assertEquals(ClaudeCodeAdapter.KIND_SESSION, kept.get(ClaudeCodeAdapter.K_KIND));
+		assertNull(job.getData().get(ClaudeCodeAdapter.K_PROJECT), "and the job's record does not carry it");
+		assertNull(job.getData().get(ClaudeCodeAdapter.K_KIND));
 
 		// A message is the next turn (REST wraps a bare body as {content}).
 		engine.jobs().deliverMessage(job.getID(), Maps.of("content", "count"), OWNER_CTX);
@@ -706,7 +789,7 @@ public class ClaudeCodeAdapterTest {
 		Job job = engine.jobs().invokeOperation("v/ops/claudecode/session", Maps.of("project", "alpha", "prompt", "count"), OWNER_CTX);
 		await(() -> Status.INPUT_REQUIRED.equals(job.getStatus()), 30_000);
 		String session = str(output(job), "session");
-		// Simulate the venue forgetting the live state (restart): the adapter rebuilds it from the job record.
+		// Simulate the venue forgetting the live state (restart): the adapter rebuilds it from what it kept for the job.
 		adapter.forgetSessionJobForTest(job.getID());
 		run(OWNER_CTX, "v/ops/claudecode/stop", Maps.of("session", session));
 		engine.jobs().deliverMessage(job.getID(), Maps.of("content", "count"), OWNER_CTX);
@@ -884,12 +967,6 @@ public class ClaudeCodeAdapterTest {
 
 	private static long pidOf(RequestContext ctx, String session) {
 		return ((CVMLong) sessionStatus(ctx, session).get(ClaudeSession.K_PID)).longValue();
-	}
-
-	private static int liveInProject(String project) {
-		int n = 0;
-		for (ClaudeSession s : adapter.knownSessions()) if (s.isLive() && s.project.name().equals(project)) n++;
-		return n;
 	}
 
 	private static int liveTotal() {

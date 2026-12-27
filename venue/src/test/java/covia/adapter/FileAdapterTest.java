@@ -28,6 +28,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Engine;
@@ -67,6 +68,7 @@ public class FileAdapterTest {
 			"file", Maps.of("roots", Maps.of(
 				"docs", Maps.of("dlfs", "docs-drive"),
 				"reports", Maps.of("dlfs", "work", "subpath", "out/reports"),
+				"filed", Maps.of("dlfs", "work", "subpath", "filed"),
 				"private", Maps.of("dlfs", "private-drive"),
 				"shared", Maps.of("dlfs", "ro-drive", "subpath", "docs", "readOnly", true)
 			))
@@ -110,6 +112,18 @@ public class FileAdapterTest {
 	}
 
 	// =========================================================
+
+	@Test
+	public void testADriveBehindARootKeepsItsName() {
+		// The root finds the drive by its configured name, in every user's space
+		RequestContext user = RequestContext.of(TestEngine.uniqueDID("rename-root-drive"));
+		dlfsRoots.jobs().callOperation("v/ops/dlfs/create-drive",
+			Maps.of("drive", "private-drive"), user).awaitResult(5000);
+		Job rename = dlfsRoots.jobs().callOperation("v/ops/dlfs/rename-drive",
+			Maps.of("drive", "private-drive", "to", "mine"), user);
+		assertThrows(RuntimeException.class, () -> rename.awaitResult(5000));
+		assertTrue(rename.getErrorMessage().contains(DLFSAdapter.DRIVE_NAME_CONFIGURED), rename.getErrorMessage());
+	}
 
 	@Test
 	public void testRootDescriptionInRoots() {
@@ -1248,6 +1262,47 @@ public class FileAdapterTest {
 	}
 
 	@Test
+	public void copyRejectsADescendantAcrossAliasAndCanonicalHandles() throws IOException {
+		Engine eng = dlfsRoots;
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID("file-alias-containment"));
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"root", "reports", "path", "quarter"), ctx).awaitResult(5000);
+		Job copy = eng.jobs().callOperation("v/ops/file/copy", Maps.of(
+			"root", "reports", "from", "quarter", "to", "dlfs/work/out/reports/quarter/child"), ctx);
+		assertThrows(Exception.class, () -> copy.awaitResult(5000));
+		assertEquals(Status.FAILED, copy.getStatus());
+		var drive = ((DLFSAdapter) eng.getAdapter("dlfs")).getDrive(ctx, "work");
+		assertFalse(Files.exists(drive.getPath("/out/reports/quarter/child")));
+	}
+
+	@Test
+	public void transfersBetweenAliasesUseTheAuthorisedDestination() throws Exception {
+		Engine eng = dlfsRoots;
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID("file-alias-transfer"));
+		eng.jobs().callOperation("v/ops/file/write", Maps.of(
+			"root", "reports", "path", "draft.txt", "content", "report"), owner).awaitResult(5000);
+		// Both possible parents exist. Only the destination at the drive root is writable.
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"root", "reports", "path", "filed"), owner).awaitResult(5000);
+		eng.jobs().callOperation("v/ops/file/mkdir", Maps.of(
+			"path", "dlfs/work/filed"), owner).awaitResult(5000);
+		RequestContext scoped = owner.withCaps(Vectors.of(
+			Capability.create(Strings.create("dlfs/work/out/reports/draft.txt"), Capability.CRUD_READ),
+			Capability.create(Strings.create("dlfs/work/out/reports/draft.txt"), Capability.CRUD_DELETE),
+			Capability.create(Strings.create("dlfs/work/filed/"), Capability.CRUD_WRITE)));
+		var drive = ((DLFSAdapter) eng.getAdapter("dlfs")).getDrive(owner, "work");
+		for (String op : new String[] { "copy", "move" }) {
+			String name = op + ".txt";
+			eng.jobs().callOperation("v/ops/file/" + op, Maps.of(
+				"root", "reports", "from", "draft.txt", "toRoot", "filed", "to", name), scoped)
+				.awaitResult(5000);
+			assertFalse(Files.exists(drive.getPath("/out/reports/filed/" + name)));
+			assertEquals("report", Files.readString(drive.getPath("/filed/" + name)));
+		}
+		assertFalse(Files.exists(drive.getPath("/out/reports/draft.txt")));
+	}
+
+	@Test
 	public void testDLFSSubpathRootConfinesPathsAndUsesCanonicalCapabilities() {
 		Engine eng = Engine.createTemp(Maps.of(
 			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
@@ -1423,27 +1478,49 @@ public class FileAdapterTest {
 	}
 
 	@Test
-	public void testDefaultEngineHasTempRoot() {
-		// With no file.roots configured, the adapter defaults to creating an
-		// ephemeral 'tmp' root. Agents get a usable scratch space immediately.
-		Engine bare = TestEngine.ENGINE;
-		convex.core.data.AString did = TestEngine.uniqueDID("FileAdapterTest-temp-root");
+	public void aVenueWithNoConfiguredRootsHasNone() throws Exception {
+		Engine bare = Engine.createTemp(Maps.empty());
+		Engine.addDemoAssets(bare);
+		try {
+			ACell result = bare.jobs().callOperation("v/ops/file/roots", Maps.empty(), bare.venueContext()).awaitResult(2000);
+			assertEquals(0, RT.ensureVector(RT.getIn(result, "roots")).count());
+		} finally {
+			bare.close();
+		}
+	}
 
-		Job rootsJob = bare.jobs().callOperation(
-			"v/ops/file/roots", Maps.empty(), RequestContext.of(did));
-		rootsJob.awaitResult(2000);
-		assertEquals(Status.COMPLETE, rootsJob.getStatus());
-		AVector<?> roots = RT.ensureVector(RT.getIn(rootsJob.getOutput(), "roots"));
-		assertEquals(1, roots.count());
-		assertTrue(roots.toString().contains("tmp"));
+	/** A temp root's directory goes with the root: when configuration removes it, and when the adapter closes. */
+	@Test
+	public void aTempRootIsDeletedWhenRemovedAndWhenTheAdapterCloses() throws Exception {
+		AMap<AString, ACell> kept = Maps.of("temp", true);
+		Engine eng = Engine.createTemp(Maps.of(Config.FILE, Maps.of(Config.ROOTS,
+			Maps.of("removed", Maps.of("temp", true, "prefix", "removed-"), "kept", kept))));
+		Engine.addDemoAssets(eng);
+		Path removed;
+		Path stays;
+		try {
+			removed = tempRootPath(eng, "removed");
+			stays = tempRootPath(eng, "kept");
+			assertTrue(Files.isDirectory(removed) && Files.isDirectory(stays));
+			eng.jobs().callOperation("v/ops/file/write",
+				Maps.of("root", "removed", "path", "f.txt", "content", "x"), eng.venueContext()).awaitResult(2000);
 
-		// Default temp root is writable.
-		Job writeJob = bare.jobs().callOperation(
-			"v/ops/file/write",
-			Maps.of("root", "tmp", "path", "scratch.txt", "content", "ok"),
-			RequestContext.of(did));
-		writeJob.awaitResult(2000);
-		assertEquals(Status.COMPLETE, writeJob.getStatus());
+			((FileAdapter) eng.getAdapter("file")).configure(Maps.of(Config.ROOTS, Maps.of("kept", kept)), false);
+			assertFalse(Files.exists(removed), "a removed temp root's directory is deleted with its files");
+			assertTrue(Files.isDirectory(stays), "an unchanged temp root keeps its directory");
+		} finally {
+			eng.close();
+		}
+		assertFalse(Files.exists(stays), "closing the adapter deletes its temp roots");
+	}
+
+	private static Path tempRootPath(Engine eng, String name) {
+		AVector<?> roots = RT.ensureVector(RT.getIn(eng.jobs().callOperation(
+			"v/ops/file/roots", Maps.empty(), eng.venueContext()).awaitResult(2000), "roots"));
+		for (ACell root : roots) {
+			if (name.equals(RT.getIn(root, "name").toString())) return Path.of(RT.getIn(root, "path").toString());
+		}
+		throw new AssertionError("no root " + name + " in " + roots);
 	}
 
 	@Test
@@ -1485,5 +1562,87 @@ public class FileAdapterTest {
 		} finally {
 			tempEng.close();
 		}
+	}
+
+	// ==================== Reconfiguring roots ====================
+
+	@Test
+	public void testReconfigureChangesRootsWithoutRestart() {
+		Engine eng = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			"file", Maps.of("roots", Maps.of("work", workspace.toAbsolutePath().toString()))
+		));
+		Engine.addDemoAssets(eng);
+		try {
+			eng.configureAdapter("file", Maps.of("roots", Maps.of(
+				"work", workspace.toAbsolutePath().toString(),
+				"extra", Maps.of("path", other.toAbsolutePath().toString(), "readOnly", true))));
+			AMap<AString, ACell> extra = listedRoot(eng, "extra");
+			assertNotNull(extra, "an added root is listed at once");
+			assertTrue(RT.bool(extra.get(Strings.create("readOnly"))));
+
+			eng.configureAdapter("file", Maps.of("roots", Maps.of(
+				"extra", other.toAbsolutePath().toString())));
+			assertNull(listedRoot(eng, "work"), "a removed root is gone at once");
+			assertFalse(RT.bool(listedRoot(eng, "extra").get(Strings.create("readOnly"))),
+				"a changed root takes its new settings");
+
+			Job write = eng.jobs().callOperation("v/ops/file/write",
+				Maps.of("root", "work", "path", "gone.txt", "content", "x"),
+				RequestContext.of(Strings.create(DID)));
+			try { write.awaitResult(2000); } catch (RuntimeException expected) { }
+			assertEquals(Status.FAILED, write.getStatus(), "a removed root can no longer be used");
+		} finally {
+			eng.close();
+		}
+	}
+
+	@Test
+	public void testReconfigureKeepsUnchangedTempRoot() {
+		Engine eng = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			"file", Maps.of("roots", Maps.of("scratch", Maps.of("temp", true)))
+		));
+		Engine.addDemoAssets(eng);
+		try {
+			ACell before = listedRoot(eng, "scratch").get(Strings.create("path"));
+			eng.configureAdapter("file", Maps.of("roots", Maps.of(
+				"scratch", Maps.of("temp", true),
+				"work", workspace.toAbsolutePath().toString())));
+			assertEquals(before, listedRoot(eng, "scratch").get(Strings.create("path")),
+				"an unchanged temp root keeps its directory and so its files");
+			assertNotNull(listedRoot(eng, "work"));
+		} finally {
+			eng.close();
+		}
+	}
+
+	@Test
+	public void testReconfigureRefusesRootsThatAreNotAnObject() {
+		Engine eng = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			"file", Maps.of("roots", Maps.of("work", workspace.toAbsolutePath().toString()))
+		));
+		Engine.addDemoAssets(eng);
+		try {
+			ConfigurationException refused = assertThrows(ConfigurationException.class,
+				() -> eng.configureAdapter("file", Maps.of("roots", "not an object")));
+			assertEquals(FileAdapter.ROOTS_NOT_A_MAP, refused.getMessage());
+			assertNotNull(listedRoot(eng, "work"), "a refused change leaves the roots as they were");
+		} finally {
+			eng.close();
+		}
+	}
+
+	/** The named root as {@code file:roots} lists it, or null when it is not listed. */
+	private static AMap<AString, ACell> listedRoot(Engine eng, String name) {
+		Job job = eng.jobs().callOperation("v/ops/file/roots", Maps.empty(),
+			RequestContext.of(Strings.create(DID)));
+		AVector<?> listed = RT.ensureVector(RT.getIn(job.awaitResult(2000), "roots"));
+		for (long i = 0; i < listed.count(); i++) {
+			AMap<AString, ACell> root = RT.ensureMap(listed.get(i));
+			if (name.equals(RT.getIn(root, "name").toString())) return root;
+		}
+		return null;
 	}
 }

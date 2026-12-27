@@ -1,6 +1,6 @@
 {
 	"name": "HITL Request",
-	"description": "Ask a human for decisions, approvals or information. Delivers a durable request into the target user's h/ inbox. From a sessioned agent tool call it returns the durable request id immediately with INPUT_REQUIRED; the answer, rejection or expiry later arrives as a verified message in the same session and wakes the agent. External callers receive the standard Job, which stays INPUT_REQUIRED until the human answers (Job COMPLETE), rejects, or the request expires (Job FAILED). Asks are typed: text, approval, choice, or checkboxes. Approval asks and options may offer capability grants ({with, can, exp?}) issued only when the human makes that choice and explicitly echoes the grant. Omit user to ask your own owner. Set timeout (seconds) for time-sensitive asks.",
+	"description": "Ask a human for decisions, approvals or information. Delivers a durable request into the target user's h/ inbox. From a sessioned agent tool call it returns the durable request id immediately with INPUT_REQUIRED; the answer, rejection or expiry later arrives as a verified message in the same session and wakes the agent. External callers receive the standard Job, which stays INPUT_REQUIRED until the human answers (Job COMPLETE), rejects, or the request expires (Job FAILED). Asks are typed: text, approval, choice, or checkboxes. Approval asks and options may offer capability grants ({with, can, exp?}) issued only when the human makes that choice and explicitly echoes the grant. Omit user to ask your own owner. The person asked is notified. To tell someone something that needs no answer, send a notification instead.",
 	"creator": "Covia",
 	"operation": {
 		"adapter": "hitl:request",
@@ -18,7 +18,7 @@
 					"description": "One or more asks. Each: {id, type: text|approval|choice|checkboxes, prompt, required?, comment?, options? (choice/checkboxes: [{id, label, description?, grants?}]), grants? (approval only)}.",
 					"items": { "type": "object" }
 				},
-				"timeout": { "type": "integer", "description": "Seconds until the request expires (Job FAILED, record status 'expired'). Omit for no expiry." }
+				"timeout": { "type": "integer", "description": "Seconds until the request expires (Job FAILED, record status 'expired'). Set it to when an answer stops being useful, leaving the person time to see the request: less than a day only when an answer would be worthless after that. Left out, the venue's default applies, normally 7 days." }
 			},
 			"required": ["title", "asks"]
 		},

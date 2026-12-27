@@ -1,6 +1,6 @@
 {
 	"name": "Test Allow Gate",
-	"description": "Capability gate that always passes (#216). A grant carrying nb: {gate: 'v/test/ops/allowgate'} behaves like an ungated grant — useful for wiring tests and as the reference example of the gate input shape {operation, input, caller}.",
+	"description": "Capability gate that always passes (#216). A grant carrying nb: {gate: 'v/test/ops/allowgate'} behaves like an ungated grant — useful for wiring tests and as the reference example of a gate, which is told the use being authorised and the request making it (UCAN.md, 'The gate's input').",
 	"dateCreated": "2026-07-16T00:00:00Z",
 	"operation": {
 		"adapter": "test:allowgate",

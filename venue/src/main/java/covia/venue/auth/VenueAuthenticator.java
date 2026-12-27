@@ -31,6 +31,7 @@ import covia.venue.Auth;
 import covia.venue.Engine;
 import covia.venue.UcanJwtValidator;
 import io.javalin.http.Context;
+import io.javalin.websocket.WsContext;
 
 /**
  * Public authentication service for venue embedders.
@@ -262,6 +263,26 @@ public final class VenueAuthenticator {
 	/** Returns the effective local venue user bound to the request. */
 	public AString authenticatedUser(Context context) {
 		return context.attribute(VENUE_USER_ATTR);
+	}
+
+	/** As {@link #authenticatedIdentity(Context)}, as it was when this WebSocket opened. */
+	public AString authenticatedIdentity(WsContext socket) {
+		return socket.attribute(AUTHENTICATED_IDENTITY_ATTR);
+	}
+
+	/** As {@link #authenticatedUser(Context)}, as it was when this WebSocket opened. */
+	public AString authenticatedUser(WsContext socket) {
+		return socket.attribute(VENUE_USER_ATTR);
+	}
+
+	/** As {@link #engineOf(Context)}, for an open WebSocket. */
+	public static Engine engineOf(WsContext socket) {
+		return socket.attribute(ENGINE_ATTR);
+	}
+
+	/** As {@link #resultOf(Context)}, as it was when this WebSocket opened. */
+	public static AuthResult resultOf(WsContext socket) {
+		return socket.attribute(AUTH_RESULT_ATTR);
 	}
 
 	/** Returns the immutable set of JWT audiences accepted by this venue. */

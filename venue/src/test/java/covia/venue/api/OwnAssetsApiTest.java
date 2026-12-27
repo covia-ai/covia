@@ -109,6 +109,40 @@ public class OwnAssetsApiTest {
 	}
 
 	@Test
+	public void testScopeOwnCanExpandMetadata() throws Exception {
+		// Without metadata a client can't tell a content artifact from a
+		// reference: the summary has no content descriptor (frontend#584).
+		HttpResponse<String> r = get("assets?scope=own&expand=metadata", true);
+		assertEquals(200, r.statusCode(), r.body());
+		AVector<?> items = (AVector<?>) RT.getIn(JSON.parse(r.body()), "items");
+		assertNotNull(items, r.body());
+		for (long i = 0; i < items.count(); i++) {
+			ACell item = items.get(i);
+			ACell metadata = RT.getIn(item, "metadata");
+			assertNotNull(metadata, "expanded own listing carries metadata: " + item);
+			assertEquals(RT.getIn(item, "name"), RT.getIn(metadata, "name"), item.toString());
+			assertEquals(RT.getIn(item, "id"), Strings.create(metadata.getHash().toHexString()),
+				"expanded metadata must hash to its listed id: " + item);
+		}
+		assertTrue(listHasName(JSON.parse(r.body()), storedName), r.body());
+	}
+
+	@Test
+	public void testScopeOwnWithoutExpandHasNoMetadata() throws Exception {
+		HttpResponse<String> r = get("assets?scope=own", true);
+		assertEquals(200, r.statusCode(), r.body());
+		AVector<?> items = (AVector<?>) RT.getIn(JSON.parse(r.body()), "items");
+		for (long i = 0; i < items.count(); i++) {
+			assertNull(RT.getIn(items.get(i), "metadata"), items.get(i).toString());
+		}
+	}
+
+	@Test
+	public void testScopeOwnRejectsUnknownExpansion() throws Exception {
+		assertEquals(400, get("assets?scope=own&expand=everything", true).statusCode());
+	}
+
+	@Test
 	public void testDefaultListingIsVenueCatalogNotOwnAssets() throws Exception {
 		// The default /assets remains the venue catalog (bare hash ids), which does
 		// not carry the caller's own asset under a 'name' — the two are distinct.
@@ -219,9 +253,16 @@ public class OwnAssetsApiTest {
 		assertEquals(200, r.statusCode(), r.body());
 		AVector<?> items = (AVector<?>) RT.getIn(JSON.parse(r.body()), "items");
 		assertEquals(5, items.count());
-		assertEquals(listTotal("assets?kind=operation") + listTotal("assets?kind=data"),
-			RT.ensureLong(RT.getIn(JSON.parse(r.body()), "total")).longValue(),
-			"an unfiltered listing still totals the whole catalogue");
+		long total = RT.ensureLong(RT.getIn(JSON.parse(r.body()), "total")).longValue();
+		// Other tests publish assets concurrently and the catalogue only grows,
+		// so the kinds counted after this listing lie between its total and a
+		// later one.
+		long operations = listTotal("assets?kind=operation");
+		long data = listTotal("assets?kind=data");
+		long after = listTotal("assets");
+		assertTrue(total <= operations + data && operations + data <= after,
+			"an unfiltered listing still totals the whole catalogue: " + total + ".." + after
+				+ ", kinds " + operations + " + " + data);
 	}
 
 	@Test

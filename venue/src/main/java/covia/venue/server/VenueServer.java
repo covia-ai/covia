@@ -9,6 +9,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,8 +59,8 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
-import covia.lattice.Covia;
 import covia.venue.Config;
+import covia.venue.TrustedProxies;
 import covia.venue.CoviaApplication;
 import covia.venue.Engine;
 import covia.venue.VenueClock;
@@ -73,6 +74,9 @@ import covia.venue.api.A2A;
 import covia.venue.api.ApiErrors;
 import covia.venue.api.CoviaAPI;
 import covia.venue.api.MCP;
+import covia.venue.relay.RelayAnswer;
+import covia.venue.relay.RelayRequest;
+import covia.venue.relay.RelaySettings;
 import covia.venue.api.UserAPI;
 import covia.venue.auth.LoginProviders;
 import covia.venue.auth.VenueAuthenticator;
@@ -81,6 +85,7 @@ import io.javalin.config.JavalinConfig;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.BadRequestResponse;
 import io.javalin.http.Context;
+import io.javalin.http.Handler;
 import io.javalin.http.HttpResponseException;
 import io.javalin.http.InternalServerErrorResponse;
 import io.javalin.http.staticfiles.Location;
@@ -99,7 +104,7 @@ import io.javalin.router.exception.HttpResponseExceptionMapper;
  */
 public class VenueServer {
 	
-	public static Logger log=LoggerFactory.getLogger(VenueServer.class);;
+	public static Logger log=LoggerFactory.getLogger(VenueServer.class);
 
 	/** POSIX mode for the raw venue seed: readable and writable only by its owner. */
 	private static final Set<PosixFilePermission> OWNER_ONLY_KEY_PERMISSIONS =
@@ -179,6 +184,9 @@ public class VenueServer {
 	 * route registrars; empty by default.
 	 */
 	protected final List<Consumer<RoutesConfig>> extraRouteRegistrars = new ArrayList<>();
+
+	/** What applies to every WebSocket route; set when the routes are registered. */
+	private WebSocketPolicy webSockets;
 
 	/** Per-caller request rate limiter; null when rate limiting is disabled. */
 	private RateLimiter rateLimiter;
@@ -327,6 +335,11 @@ public class VenueServer {
 		log.info("Using persistent Etch store: {}{}", f,
 			(etchConfig != null) ? " (configured Etch policy)" : "");
 		EtchStore opened = (etchConfig != null) ? EtchStore.create(f, etchConfig) : EtchStore.create(f);
+		try {
+			StartupCollection.clearInterrupted(f);
+		} catch (IOException e) {
+			log.warn("Could not clear what an interrupted collection left beside {}; the next start tries again", f, e);
+		}
 		if (config.isEtchGcOnStart()) {
 			return collectAtStartup(opened, f, etchConfig, config.isEtchGcRetainSuperseded());
 		}
@@ -336,28 +349,22 @@ public class VenueServer {
 	/**
 	 * Garbage-collects a freshly opened persistent store before anything holds
 	 * a reference into it (covia#451): the one point where collection is
-	 * trivially safe — no {@code RefSoft} is bound to the old file yet and no
-	 * write is in flight — and where the reclaimed space comes back at once.
+	 * trivially safe, with no {@code RefSoft} bound to the old file yet and no
+	 * write in flight, and where the reclaimed space comes back at once.
 	 *
-	 * <p>Drives Convex's own cycle ({@code startGC → transferGC → verifyGC →
-	 * completeGC}; {@code convex-core/docs/ETCH_GC.md}), closes <em>both</em>
-	 * handles — Etch v3 records clean-close, and an unclosed successor would be
-	 * refused on the next open — and reopens through the normal path, whose
-	 * recovery installs the collected file under the original name or, where
-	 * mappings still pin files (Windows), opens it directly and finishes the
-	 * rename on a later start.</p>
-	 *
-	 * <p>Collection is maintenance and never stops a venue from starting: a
-	 * failure before cutover cancels the cycle and boots on the untouched
-	 * original. A failure after cutover surfaces — the collected file is
-	 * durable and adopted on the next start.</p>
+	 * <p>What the root reaches is copied into a new file, which then replaces
+	 * the store's in one step. Collection is maintenance and never stops a venue
+	 * from starting: a failure leaves it on the store as it was, and a crash at
+	 * any point leaves a store the next start opens, as it was or collected
+	 * (covia#614; CONFIG.md "Garbage collection at startup").</p>
 	 *
 	 * <p>Embedders that adopt a caller-opened store may run this on it before
-	 * {@link #launch(AMap, AStore)} — the same "nothing holds a reference yet"
+	 * {@link #launch(AMap, AStore)}: the same "nothing holds a reference yet"
 	 * condition must hold.</p>
 	 *
-	 * @return the store to run on: the reopened collected store, or the
-	 *         original when there was nothing to collect or the cycle failed
+	 * @return the store to run on, open: {@code store} itself when there was
+	 *         nothing to collect or the copy failed, otherwise {@code file}
+	 *         reopened and {@code store} closed
 	 */
 	public static EtchStore collectAtStartup(EtchStore store, File file, EtchConfig etchConfig) throws IOException {
 		return collectAtStartup(store, file, etchConfig, false);
@@ -366,60 +373,14 @@ public class VenueServer {
 	/** Startup collection with optional retention of the superseded file. */
 	public static EtchStore collectAtStartup(EtchStore store, File file, EtchConfig etchConfig,
 			boolean retainSuperseded) throws IOException {
-		Ref<ACell> root = store.getRootRef();
-		if (root == null || root.getValue() == null) {
-			log.info("Etch GC at startup skipped: {} has no root data yet", file);
-			return store;
-		}
-		long started = System.currentTimeMillis();
-		long before = store.getEtch().getDataLength();
-		File backup = null;
-		EtchStore collected;
-		try {
-			if (retainSuperseded) backup = store.validateGCBackup(checkpointFile(file));
-			store.startGC();
-			store.transferGC();
-			List<Hash> missing = store.verifyGC();
-			if (!missing.isEmpty()) {
-				throw new IOException(missing.size()
-					+ " value(s) reachable from the root are missing from the collected file");
-			}
-			collected = store.completeGC(backup);
-		} catch (IOException | RuntimeException e) {
-			// The original file is untouched: roll the cycle back and boot on it.
-			log.error("Etch GC at startup failed for {}; continuing on the uncollected store", file, e);
-			if (store.isGCInProgress()) {
-				try {
-					store.cancelGC();
-				} catch (IOException | RuntimeException cancelFailure) {
-					log.warn("Etch GC cancel failed for {} (recovery rolls an abandoned cycle"
-						+ " forward on a later start)", file, cancelFailure);
-				}
-			}
-			return store;
-		}
-		long after = collected.getEtch().getDataLength();
-		store.close();     // deletes the superseded original, or defers while pinned
-		collected.close(); // clean-close the successor: a dirty v3 file is refused on open
-		if (backup != null) log.info("Etch GC startup checkpoint ready: {}; retained until operator removal", backup);
-		EtchStore reopened = (etchConfig != null) ? EtchStore.create(file, etchConfig) : EtchStore.create(file);
-		long reclaimed = Math.max(0, before - after);
-		log.info("Etch GC at startup: {} -> {} bytes ({}% reclaimed) in {} ms; store file {}",
-			before, after, (before > 0) ? (100 * reclaimed / before) : 0,
-			System.currentTimeMillis() - started, reopened.getFile());
-		return reopened;
-	}
-
-	/** Unique ordinary filename, outside Convex's GC recovery naming scheme. */
-	private static File checkpointFile(File source) {
-		return new File(source.getAbsoluteFile().getParentFile(), source.getName()
-			+ ".checkpoint-" + System.currentTimeMillis() + "-" + java.util.UUID.randomUUID() + ".etch");
+		return new StartupCollection(store, file, etchConfig, retainSuperseded, step -> { }).run();
 	}
 
 	/**
 	 * Resolves the venue identity keypair from config or key file.
 	 * <ol>
-	 *   <li>Config {@code "seed"} — explicit hex seed (32 bytes)</li>
+	 *   <li>Config {@code "seed"} — a 32-byte hex seed, inline or read from an
+	 *       environment variable or file ({@link Config#resolveKeySource})</li>
 	 *   <li>Config {@code "keystore"} — PKCS12 keystore in the Convex format (#208);
 	 *       any load failure is fatal, never a silent fallback to a generated key</li>
 	 *   <li>Key file next to store — auto-persisted on first run</li>
@@ -500,8 +461,8 @@ public class VenueServer {
 		EtchConfig ec = config.getEtchConfig();
 		if (ec != null && ec.getCipherMode() != EtchConfig.CipherMode.NONE) {
 			log.warn("Venue identity seed sits in plaintext at {} beside an ENCRYPTED Etch store — "
-				+ "disk theft still yields the venue identity. Prefer 'seed' or a 'keystore' "
-				+ "in configuration, and remove the key file.", keyFile);
+				+ "disk theft still yields the venue identity. Prefer 'seed' (from a file or "
+				+ "environment variable kept off this disk) or a 'keystore', and remove the key file.", keyFile);
 		}
 	}
 
@@ -712,7 +673,24 @@ public class VenueServer {
 	public static VenueServer launch(AMap<AString,ACell> config, AStore store,
 			List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock) {
-		return launchInternal(config, store, extraRoutes, beforeStart, null, Objects.requireNonNull(clock, "clock"));
+		return launch(config, store, extraRoutes, beforeStart, clock, null);
+	}
+
+	/**
+	 * Launches with an MCP server of the caller's choosing in place of the
+	 * venue's own. The rest is as for
+	 * {@link #launch(AMap, AStore, List, Function, VenueClock)}.
+	 *
+	 * @param mcp Makes what serves {@code /mcp}: a subclass of {@link MCP}, as
+	 *        EMBEDDING.md describes, or null for the venue's own. Called once, before
+	 *        adapters are installed, when the config has an {@code mcp} block.
+	 * @return Launched Venue Server instance.
+	 */
+	public static VenueServer launch(AMap<AString,ACell> config, AStore store,
+			List<Consumer<RoutesConfig>> extraRoutes,
+			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock,
+			Function<Engine, ? extends MCP> mcp) {
+		return launchInternal(config, store, extraRoutes, beforeStart, null, Objects.requireNonNull(clock, "clock"), mcp);
 	}
 
 	/** Launches on a virtual thread; completes when the venue is serving requests. */
@@ -734,7 +712,7 @@ public class VenueServer {
 	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config,
 			List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
-		return launchAsyncInternal(config, null, extraRoutes, beforeStart);
+		return launchAsyncInternal(config, null, extraRoutes, beforeStart, VenueClock.SYSTEM, null);
 	}
 
 	/**
@@ -744,17 +722,30 @@ public class VenueServer {
 	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config, AStore store,
 			List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
-		return launchAsyncInternal(config, Objects.requireNonNull(store, "store"), extraRoutes, beforeStart);
+		return launchAsyncInternal(config, Objects.requireNonNull(store, "store"), extraRoutes, beforeStart, VenueClock.SYSTEM, null);
+	}
+
+	/**
+	 * Async launch with everything a caller may choose, as
+	 * {@link #launch(AMap, AStore, List, Function, VenueClock, Function)}.
+	 * @see #launchAsync(AMap, List, Function)
+	 */
+	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config, AStore store,
+			List<Consumer<RoutesConfig>> extraRoutes,
+			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock,
+			Function<Engine, ? extends MCP> mcp) {
+		return launchAsyncInternal(config, store, extraRoutes, beforeStart, Objects.requireNonNull(clock, "clock"), mcp);
 	}
 
 	private static CompletableFuture<VenueServer> launchAsyncInternal(AMap<AString,ACell> config,
 			AStore adoptedStore, List<Consumer<RoutesConfig>> extraRoutes,
-			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
+			Function<Engine, ? extends CompletionStage<?>> beforeStart, VenueClock clock,
+			Function<Engine, ? extends MCP> mcp) {
 		CompletableFuture<VenueServer> ready = new CompletableFuture<>();
 		CompletableFuture<Void> cancelled = new CompletableFuture<>();
 		Thread startup = Thread.ofVirtual().name("venue-startup").unstarted(() -> {
 			try {
-				VenueServer server = launchInternal(config, adoptedStore, extraRoutes, beforeStart, cancelled, VenueClock.SYSTEM);
+				VenueServer server = launchInternal(config, adoptedStore, extraRoutes, beforeStart, cancelled, clock, mcp);
 				// Cancellation can race the final listener start. Never orphan a server.
 				if (!ready.complete(server)) server.close();
 			} catch (Throwable failure) {
@@ -773,13 +764,13 @@ public class VenueServer {
 	private static VenueServer launchInternal(AMap<AString,ACell> config,
 			AStore adoptedStore, List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart) {
-		return launchInternal(config, adoptedStore, extraRoutes, beforeStart, null, VenueClock.SYSTEM);
+		return launchInternal(config, adoptedStore, extraRoutes, beforeStart, null, VenueClock.SYSTEM, null);
 	}
 
 	private static VenueServer launchInternal(AMap<AString,ACell> config,
 			AStore adoptedStore, List<Consumer<RoutesConfig>> extraRoutes,
 			Function<Engine, ? extends CompletionStage<?>> beforeStart,
-			CompletableFuture<?> cancelled, VenueClock clock) {
+			CompletableFuture<?> cancelled, VenueClock clock, Function<Engine, ? extends MCP> mcp) {
 		if (config==null) {
 			config=Maps.of(
 					Fields.NAME,"Test Venue",
@@ -799,6 +790,7 @@ public class VenueServer {
 			server = new VenueServer(config, adoptedStore, clock);
 			checkCancellation(cancelled);
 			if (extraRoutes != null) server.extraRouteRegistrars.addAll(extraRoutes);
+			if (mcp != null && server.mcp != null) server.mcp = Objects.requireNonNull(mcp.apply(server.engine), "mcp");
 
 			// Complete every fallible bootstrap phase before publishing an HTTP
 			// listener. A caller must never observe a half-populated venue.
@@ -879,10 +871,12 @@ public class VenueServer {
 		start(javalin,port);
 		log.info("Venue server started on port: "+javalin.port());
 		// One line an operator can check a deployment's posture from (#537).
-		log.info("Posture: bind {}, public access {}, CORS {}, security headers {}, rate limit {}, trusted proxies {}",
+		Config.HostPolicy hosts = config.getHostPolicy();
+		log.info("Posture: bind {}, public access {}, CORS {}, hosts {}, security headers {}, rate limit {}, trusted proxies {}",
 			(config.getBindAddress() != null) ? config.getBindAddress() : "0.0.0.0 (all interfaces)",
 			config.isPublicAccess() ? "on" : "off",
 			describe(config.getCorsPolicy()),
+			hosts.enforced() ? "IP literals, localhost, " + String.join(", ", hosts.names()) : "any",
 			config.isSecurityHeaders() ? "on" : "off",
 			config.isRateLimitEnabled() ? "on" : "off",
 			config.getTrustedProxies());
@@ -954,13 +948,13 @@ public class VenueServer {
 	private void mountDLFSWebDAV(RoutesConfig routes) {
 		if (!config.isWebDAVEnabled()) return;
 
-		// Wrap the adapter's lattice drives as a DLFSDriveManager for WebDAV.
+		// WebDAV opens trusted storage handles directly. The venue mounts no
+		// request grant checks here. Operators control access in front of /dlfs/.
 		// Unauthenticated requests use the venue's public DID (must match
 		// AuthMiddleware's ":public" suffix so WebDAV and REST share a drive).
-		String publicDID = engine.getDIDString().toString() + ":public";
-		// Convex 0.8.13 removed the no-arg DLFSDriveManager (router) constructor;
-		// give the base an empty in-memory registry — every drive access is
-		// overridden below to delegate to the dlfs adapter, so the base store is unused.
+		String publicDID = engine.publicPrincipal().toString();
+		// The adapter opens the live owner mount on demand. Keep the manager's
+		// anonymous registry empty so startup and reads never mint a DLFS key.
 		DLFSDriveManager webdavManager = new DLFSDriveManager(DLFSDrives.create()) {
 			private String resolveIdentity(String identity) {
 				return (identity != null) ? identity : publicDID;
@@ -1134,11 +1128,13 @@ public class VenueServer {
 			? this.config.getHostname() : String.valueOf(engine.getDIDString());
 		requestLog = new RequestLog(this.config.getTrustedProxies(), venueName);
 		final boolean logAccess = this.config.isAccessLogging();
+		webSockets = new WebSocketPolicy(this.config);
 		Javalin app = Javalin.create(config -> {
 			addOpenApiPlugins(config);
 			// Runs after every request whatever its outcome: writes the access
 			// line when logging.access is on, and always clears the request id.
 			config.requestLogger.http((ctx, ms) -> requestLog.end(ctx, ms, logAccess));
+			config.requestLogger.ws(ws -> ws.onUpgrade((ctx, ms) -> requestLog.end(ctx, ms, logAccess)));
 
 			config.staticFiles.add(staticFiles -> {
 				staticFiles.hostedPath = "/";
@@ -1200,9 +1196,17 @@ public class VenueServer {
 	private void addHandlers(RoutesConfig routes) {
 		final Config.CorsPolicy corsPolicy = this.config.getCorsPolicy();
 		final boolean allowPrivateNetwork = this.config.isAllowPrivateNetwork();
+		final Config.HostPolicy hostPolicy = this.config.getHostPolicy();
 
 		// First, so every later handler and log line sees the request's id.
 		routes.before(requestLog::begin);
+		WebSocketPolicy.before(routes, requestLog::begin);
+
+		// Before CORS and every route: a DNS-rebinding page's requests are
+		// same-origin, so CORS never sees them; only the name they carry
+		// gives them away (security#60).
+		routes.before(ctx -> applyHostPolicy(ctx, hostPolicy));
+		WebSocketPolicy.before(routes, ctx -> applyHostPolicy(ctx, hostPolicy));
 
 		routes.exception(HttpResponseException.class, (e, ctx) -> {
 			// A status a route raised itself, such as BadRequestResponse
@@ -1242,6 +1246,7 @@ public class VenueServer {
 		// origin with 400 and then add an allow header anyway. A parsed policy also
 		// lets the loopback sentinel match literal hosts on any port without DNS.
 		routes.before(ctx -> applyCorsPolicy(ctx, corsPolicy, allowPrivateNetwork));
+		webSockets.register(routes);
 
 		// Browser hardening headers are not applied here, or anywhere globally:
 		// the venue's own sign-in page and content endpoints set them as
@@ -1269,11 +1274,13 @@ public class VenueServer {
 		// short-circuits with 429 + Retry-After before any handler runs.
 		if (config.isRateLimitEnabled()) {
 			rateLimiter = new RateLimiter(config.getRateLimitBurst(), config.getRateLimitRps());
-			routes.beforeMatched(ctx -> {
+			Handler limit = ctx -> {
 				if (VenueRouteFeature.usesRateLimit(ctx.routeRoles())) {
 					enforceRateLimit(ctx);
 				}
-			});
+			};
+			routes.beforeMatched(limit);
+			WebSocketPolicy.before(routes, limit);
 			log.info("Rate limiting enabled: {} req/s, burst {} per caller",
 				(long) config.getRateLimitRps(), (long) config.getRateLimitBurst());
 			log.info("Authentication throttle: {} failures/min (burst {}) and {} in flight per client address; "
@@ -1331,11 +1338,52 @@ public class VenueServer {
 
 	/** Reason given to an origin the CORS policy refuses. */
 	public static final String CORS_ORIGIN_DENIED = "CORS origin denied";
+	/** Reason given to a request naming a host the venue does not answer to (security#60). */
+	public static final String HOST_DENIED = "Host not served by this venue";
+
+	/**
+	 * Refuses a request whose {@code Host}, or {@code X-Forwarded-Host} from a
+	 * trusted proxy, is not a name this venue answers to, with 421 Misdirected
+	 * Request, before any handler or CORS header.
+	 */
+	private void applyHostPolicy(Context ctx, Config.HostPolicy policy) {
+		if (!policy.enforced()) return;
+		String host = ctx.header("Host");
+		String forwarded = null;
+		TrustedProxies proxies = config.getTrustedProxies();
+		if (proxies != null && proxies.trusts(ctx.ip())) {
+			forwarded = ctx.header("X-Forwarded-Host");
+		}
+		if (policy.allows(host) && policy.allows(forwarded)) return;
+		log.warn("Refused a request for host {} (forwarded {}) from {}: not a name this venue answers to; "
+			+ "list it in allowedHosts if it should be", host, forwarded, ctx.ip());
+		ApiErrors.write(ctx, 421, HOST_DENIED);
+		ctx.skipRemainingHandlers();
+	}
 
 	/** What failed, when the venue fails handling a request: its method, path and id ({@link RequestLog}) follow. */
 	public static final String REQUEST = "Request %s %s (id %s)";
 	/** Opening of the reason given to a caller over its request rate; the wait follows. */
 	public static final String RATE_LIMITED = "Rate limit exceeded; retry after ";
+
+	/**
+	 * Request headers a page from an allowed origin may send, beyond those the
+	 * browser always lets through. The MCP and A2A ones are what their
+	 * specifications have a client send: {@code Mcp-Method} and {@code Mcp-Name}
+	 * come with an MCP client's first request from revision 2026-07-28 on, before
+	 * it knows which revision the venue speaks. {@code Last-Event-ID} resumes an
+	 * event stream read with {@code fetch}, as one that needs a token has to be.
+	 */
+	private static final String CORS_ALLOWED_HEADERS = String.join(", ",
+		"content-type", "authorization", "last-event-id", "x-covia-ucans",
+		"mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name",
+		"a2a-version", "a2a-extensions");
+
+	/**
+	 * Response headers such a page may read. {@code WWW-Authenticate} tells an
+	 * MCP client where to sign in.
+	 */
+	private static final String CORS_EXPOSED_HEADERS = "ETag, Location, Retry-After, WWW-Authenticate, X-Request-Id, Mcp-Session-Id";
 
 	/** Applies CORS before routing so a denied origin cannot reach a handler. */
 	private void applyCorsPolicy(Context ctx, Config.CorsPolicy policy,
@@ -1348,7 +1396,7 @@ public class VenueServer {
 			// advertise '*'. Specific policies cannot choose a value without Origin.
 			if (policy.anyOrigin()) {
 				ctx.header("Access-Control-Allow-Origin", "*");
-				ctx.header("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-Id, Mcp-Session-Id");
+				ctx.header("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
 				if (allowPrivateNetwork) {
 					ctx.header("Access-Control-Allow-Private-Network", "true");
 				}
@@ -1364,7 +1412,7 @@ public class VenueServer {
 		}
 
 		ctx.header("Access-Control-Allow-Origin", allowed);
-		ctx.header("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-Id, Mcp-Session-Id");
+		ctx.header("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
 		if (!"*".equals(allowed)) ctx.header("Vary", "Origin");
 		// Private Network Access lets a public web origin reach a venue on a
 		// private/loopback address from the browser. Off by default and emitted
@@ -1380,8 +1428,7 @@ public class VenueServer {
 				&& ctx.header("Access-Control-Request-Method") != null) {
 			ctx.status(204);
 			ctx.removeHeader("Content-type");
-			ctx.header("Access-Control-Allow-Headers",
-				"content-type, authorization, x-covia-ucans, mcp-session-id");
+			ctx.header("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS);
 			ctx.header("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");
 			ctx.header("Vary", "Origin, Access-Control-Request-Headers");
 			ctx.skipRemainingHandlers();
@@ -1400,7 +1447,7 @@ public class VenueServer {
 		if ("OPTIONS".equalsIgnoreCase(ctx.method().toString())) return;
 		AString did = AuthMiddleware.getVenueUserDID(ctx);
 		String key = (did != null) ? did.toString()
-			: "ip:" + config.getTrustedProxies().clientIp(ctx.ip(), ctx.header("X-Forwarded-For"));
+			: "ip:" + RelayedRequests.clientAddress(ctx, config.getTrustedProxies());
 		if (!rateLimiter.tryAcquire(key)) {
 			long retry = rateLimiter.retryAfterSeconds(key);
 			ctx.header("Retry-After", Long.toString(retry));
@@ -1502,6 +1549,28 @@ public class VenueServer {
 	}
 
 	/**
+	 * What answers MCP requests that come through a relay, for a
+	 * {@link covia.venue.relay.RelayClient} to be given: it passes each to this
+	 * venue's own {@code /mcp}, whichever server that has. Such a request always
+	 * signs in, is counted apart from requests of this machine's, and says in
+	 * its route that a relay carried it. The listening GET is refused, and an
+	 * answer is always whole.
+	 *
+	 * @param settings the relay client's settings
+	 */
+	public Function<RelayRequest, RelayAnswer> relayedMcp(RelaySettings settings) {
+		return RelayedRequests.mcp(this::localMcp, settings);
+	}
+
+	/** The address of this venue's MCP endpoint from this machine. */
+	private URI localMcp() {
+		String host = config.getBindAddress();
+		if (host == null || host.equals("0.0.0.0")) host = "127.0.0.1";
+		if (host.equals("::")) host = "::1";
+		return URI.create("http://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + port() + "/mcp");
+	}
+
+	/**
 	 * Full shutdown: stops the HTTP server, closes the application, which
 	 * unmounts the venue and so closes its engine with a final flush, then
 	 * closes NodeServer, the lattice host and the store.
@@ -1558,6 +1627,11 @@ public class VenueServer {
 		Javalin app = javalin;
 		javalin = null;
 		if (app != null) {
+			try {
+				webSockets.close(); // their handlers see the close against a live engine
+			} catch (RuntimeException e) {
+				recordCloseFailure(launchFailure, "WebSocket close failed", e);
+			}
 			try {
 				app.stop();
 			} catch (RuntimeException e) {
@@ -1658,7 +1732,7 @@ public class VenueServer {
 			}
 			// Reject occupied/reserved paths before starting a cycle. Convex
 			// validates again and creates the link without replacing anything.
-			File requested = backupFile == null ? (retain ? checkpointFile(file) : null) : new File(backupFile);
+			File requested = backupFile == null ? (retain ? StartupCollection.checkpointFile(file) : null) : new File(backupFile);
 			requireNoBackup(requested);
 			File backup = requested == null ? null : etch.validateGCBackup(requested);
 			synchronized (cycleLock) {

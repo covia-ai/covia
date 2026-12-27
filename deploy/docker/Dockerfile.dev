@@ -1,5 +1,5 @@
 ################################################
-# Build stage — compile Covia using released dependencies from Maven Central
+# Build stage — compile Covia, and Convex too while Covia pins an unreleased one
 FROM maven:3.9-eclipse-temurin-21 AS build
 
 WORKDIR /build
@@ -8,7 +8,7 @@ WORKDIR /build
 COPY covia/ /build/covia/
 
 # Build Covia
-RUN cd /build/covia && mvn clean install -DskipTests -q
+RUN cd /build/covia && .github/scripts/install-convex.sh && mvn clean install -DskipTests -q
 
 ################################################
 # Run stage

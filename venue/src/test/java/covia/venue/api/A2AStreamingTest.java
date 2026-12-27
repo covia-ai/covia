@@ -18,6 +18,7 @@ import java.util.concurrent.TimeoutException;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.Message;
+import org.a2aproject.sdk.spec.MessageSendConfiguration;
 import org.a2aproject.sdk.spec.MessageSendParams;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.TextPart;
@@ -70,6 +71,14 @@ public class A2AStreamingTest {
 		Map<String, Object> status = castMap(task.get("status"));
 		assertNotNull(status);
 		assertNotNull(status.get("state"));
+	}
+
+	@Test
+	public void sendStreamingMessage_firstFrameHonoursHistoryLength() throws Exception {
+		List<Map<String, Object>> frames = readFrames(rpcEnvelope("stream-history", "SendStreamingMessage",
+			new MessageSendParams(userMessage("not sent back"), new MessageSendConfiguration(null, 0, null, null), null)), 1, 3000);
+		Map<String, Object> task = castMap(castMap(frames.get(0).get("result")).get("task"));
+		assertEquals(List.of(), task.get("history"));
 	}
 
 	@Test

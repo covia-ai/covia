@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
 import convex.core.data.ACell;
-import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
@@ -40,7 +39,7 @@ public class AuthenticatedPublicAccessTest {
 
 	@BeforeEach
 	public void setup(TestInfo info) {
-		PUBLIC_DID = Strings.create(engine.getDIDString().toString() + ":public");
+		PUBLIC_DID = Strings.create(engine.publicPrincipal().toString());
 		PUBLIC = RequestContext.of(PUBLIC_DID);
 		ALICE_DID = TestEngine.uniqueDID(info);
 		ALICE = RequestContext.of(ALICE_DID);

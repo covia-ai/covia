@@ -52,7 +52,7 @@ Release the history-aware SDK (1.24.1 or later) and update clients before deploy
 the venue's version-1 agent history format. Clients should use the SDK session
 transcript accessor, not read a frame's storage fields directly.
 
-The Azure and EC2 dev-venue deploy scripts take a one-time stopped-store backup
+The Azure and EC2 QA-venue deploy scripts take a one-time stopped-store backup
 under `/home/azureuser/covia-before-history-v1/data` or
 `/home/ec2-user/covia-before-history-v1/data` before starting the upgraded venue.
 The private backup includes the complete data directory and identity/encryption
@@ -66,12 +66,22 @@ the current data separately: restoring the backup loses changes since it was
 taken. Prefer fixing forward when possible. See
 [agent context migration](../venue/docs/AGENT_CONTEXT.md#13-append-only-history-and-active-context-597).
 
+### Store upgrades
+
+A new version may upgrade the store on its first start, and an older version then
+refuses to open it: 0.13 does this to a store from 0.12. Before upgrading, stop
+the venue and back up its data directory with its identity and encryption keys.
+To roll back, stop the venue, restore that backup and start the old version;
+what was written since the upgrade is lost. See
+[Venue Migration](../venue/docs/MIGRATE.md).
+
 ### Host prerequisites
 
-Have a VM instance with a modern Linux distribution, such as Ubuntu 25, from any
+Have a VM instance with a supported Linux distribution, such as Ubuntu 24.04 LTS, from any
 provider (an EC2 instance, an Azure VM or a DigitalOcean Droplet all work). To
 run the container image `ghcr.io/covia-ai/covia` instead, see the
-[GCP guide](gcp/README.md), whose `docker run` works on any host with Docker.
+[GCP guide](gcp/README.md), whose `deploy.sh` works on any host with Docker.
+To run a venue on a Kubernetes cluster, see [Venues on Kubernetes](kubernetes/README.md).
 
 ```
 sudo apt update
@@ -85,8 +95,16 @@ venue logs a warning at startup on one). For example:
 
 ```
 sudo apt-get install -y openjdk-25-jdk
-java -version   # must report 25.0.3 or later; otherwise install openjdk-21-jdk
+java -version   # must report 25.0.5.1 or later, or 21.0.13.1 or later for openjdk-21-jdk
 ```
+
+On x64, use 21.0.13.1, 25.0.5.1 or 27.0.1.1, or a later update of one of them.
+Older updates, and Java 22 to 24 and 26, have
+[CVE-2026-114938](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell)
+("java4shell"): on a processor with AVX-512 VBMI, Base64 input, which any
+caller can send, can run code in the venue. Until you can update, start Java
+with `-XX:-UseBASE64Intrinsics`. The venue logs a warning at startup when it
+runs without the fix or that option.
 
 ## Install Caddy
 
@@ -140,7 +158,7 @@ curl -fLo covia.jar https://github.com/covia-ai/covia/releases/download/${COVIA_
 # Latest stable release
 curl -fLo covia.jar https://github.com/covia-ai/covia/releases/download/latest/covia.jar
 
-# Or the latest snapshot (the build the dev venues run)
+# Or the latest snapshot (the build the QA venues run)
 curl -fLo covia.jar https://github.com/covia-ai/covia/releases/download/latest-snapshot/covia.jar
 ```
 

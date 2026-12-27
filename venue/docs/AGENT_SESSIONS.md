@@ -26,7 +26,7 @@ A **session** is a scoped interaction between parties with its own history and c
 - **Own history / context** — turns, tool calls, tool results, pinned context entries
 - **Jointly owned** — every listed party holds read/append capability; neither is subordinate
 
-`meta.parties` records *who is present*. Each user turn records *who sent it*: `caller`, the principal that asked: the `authority` of the request that asked, which the venue verified (the owner, another agent, a stranger, or the venue's public principal). That need not be who signed in, the request's `origin` ([AUTHORITY.md](./AUTHORITY.md#the-fields)): for a request a callable's call makes it is the callable's issuer, whose work the call is ([CALLABLES.md](./CALLABLES.md)), and under `admin/sudo` it is the user. It is identity, not namespace: an agent asking is recorded as itself, not as its owner. The turn also records its route, where the request started and each handover that brought it (a sign-in, an access token, a binding, a callable, `admin/sudo`, the scheduler), venue-internal and never a bearer ([AGENT_CONTEXT.md §1.2](./AGENT_CONTEXT.md#12-instruction-labels-and-data-boundaries)); a turn stored before routes may carry its channel's `authentication` record instead (AUTH.md §5.3). The envelope and task record a turn is built from carry the same fields, from the request context only. Assistant turns carry none of these (they are the agent's own output). The LLM runtimes' context assembly renders them as a `From` element (AGENT_CONTEXT.md §1.2, COG-20 §4) before a turn whenever who is talking, or how, changes, except while the owner chats directly.
+`meta.parties` records *who is present*. Each user turn records *who sent it*: `caller`, the principal that asked: the `authority` of the request that asked, which the venue verified (the owner, another agent, a stranger, or the venue's public principal). That need not be who signed in, the request's `origin` ([AUTHORITY.md](./AUTHORITY.md#the-fields)): for a request a callable's call makes it is the callable's issuer, whose work the call is ([CALLABLES.md](./CALLABLES.md)), and under `admin/sudo` it is the user. It is identity, not namespace: an agent asking is recorded as itself, not as its owner. The turn also records its route, where the request started and each handover that brought it (a direct start, a sign-in, an access token, a binding, the scheduler, a callable, `admin/sudo`), venue-internal and never a bearer ([AUTHORITY.md](./AUTHORITY.md#provenance)); a turn stored before routes may carry its channel's `authentication` record instead (AUTH.md §5.3). The envelope and task record a turn is built from carry the same fields, from the request context only. Assistant turns carry none of these (they are the agent's own output). The LLM runtimes' context assembly renders them as a `From` element (AGENT_CONTEXT.md §1.2, COG-20 §4) before every incoming turn except the owner's when where it came from has not changed.
 
 Sessions live at `g/<agent>/sessions/<sid>/` in the agent's lattice namespace. The hosting venue mints the id; counterparties echo it on subsequent requests, exactly as in MCP.
 
@@ -56,7 +56,17 @@ replace this public Covia ID.
 
 Each turn sent to an external agent is recorded in its Covia session with its
 `caller` and the request's `route`, from the request context only, as a native
-agent's user turn is. The backend itself receives only the turn's content.
+agent's user turn is. Claude Code is also told who sent the turn: its prompt is
+the `From` line a native agent would see before the turn
+([AGENT_CONTEXT.md §1.2](./AGENT_CONTEXT.md#12-instruction-labels-and-data-boundaries),
+in the `bracket` dialect), a blank line, then the turn's content. Where a
+native agent would see no line, the prompt is the content alone. Continuity is
+measured against what the backend has answered: a backend conversation not yet
+begun is the start of the conversation, and the previous turn counts only when
+the backend replied to it, so the owner's turn after one it did not answer is
+named. The session keeps the content as sent. A2A endpoints and Covia venue
+proxies receive the content alone: the line names the venue's users and
+routes, which are not for a service outside the venue.
 
 | Implementation | Provider conversation identity |
 |---|---|
@@ -99,7 +109,8 @@ retained for later calls.
 
 **Current limits.** Native session mutations, including compaction, deletion,
 renaming, context reload and task cancellation through native agent operations,
-are rejected for external agents. Use Job cancellation for active external work.
+are rejected for external agents. Stop active external work by cancelling its Job,
+or with `agent:cancelTurn`, which cancels the one its session is running.
 The native session behaviour documented below remains unchanged.
 
 ---
@@ -141,6 +152,7 @@ g/<agent>/
         historyVersion — storage version (1)
         history        — append-only turns and summary references
         contextStart   — first position selected for model context
+        declined       — entries a model provider declined, by position
       pending         — messages queued for next transition (§5.5.2)
       c/              — session-scoped user scratch (the `c/` shorthand)
       summaries       — instruction → latest timestamped summary result (§5.1.2)
@@ -153,11 +165,11 @@ this document does not repeat them.
 
 Other framework-managed fields on the agent record (status, scheduling, error, caps, timeline entries) are documented where they are authoritative — see [GRID_LATTICE_DESIGN.md §4.3](./GRID_LATTICE_DESIGN.md) for the top-level shape, and [AGENT_LOOP.md](./AGENT_LOOP.md) for wake state (§4.6) and timeline entry structure.
 
-**User scratch space** for the agent, session, and task lives in the virtual namespaces `n/`, `c/`, and `t/` respectively — see [GRID_LATTICE_DESIGN.md §4.5](./GRID_LATTICE_DESIGN.md). Task scratch is stored once on the task Job at `j/<taskId>/temp/`; it is not duplicated on the transient `g/<agent>/tasks` queue row. These are for arbitrary user data; framework-managed state (status, `wakeTime`, task input/result, etc.) is accessed through dedicated APIs, not via these shortcuts.
+**User scratch space** for the agent, session, and task lives in the virtual namespaces `n/`, `c/`, and `t/` respectively — see [GRID_LATTICE_DESIGN.md §4.5](./GRID_LATTICE_DESIGN.md). Task scratch is the task Job's own, kept once with that Job while the task is open ([JOBS.md](./JOBS.md#scratch)); it is not duplicated on the transient `g/<agent>/tasks` queue row. These are for arbitrary user data; framework-managed state (status, `wakeTime`, task input/result, etc.) is accessed through dedicated APIs, not via these shortcuts.
 
 Tasks and sessions are **orthogonal**. A task is a Covia job assigned to the agent; a session is a conversational scope. A task MAY reference a session it was spawned from (via `sessionId` inside its taskdata) but does not live under it. A session MAY reference the tasks it spawned, but its history doesn't require one.
 
-**Data persists forever** (subject to user deletion). The scope lifecycle only governs *where writes are directed based on the current context*, not when data is removed. Task completion, session archive, and agent termination do not wipe the corresponding scratch — it remains at the full lattice path as audit data.
+**Agent and session scratch persist** (subject to user deletion). For `n/` and `c/` the scope lifecycle only governs *where writes are directed based on the current context*, not when data is removed: session archive and agent termination do not wipe the corresponding scratch, which remains at the full lattice path as audit data. **Task scratch does not**: `t/` is the working state of the task's Job and goes when the task ends, so whatever is to outlast the task belongs in its result or in `c/`, `n/` or `w/`.
 
 ### 4.1 User-scratch shorthands
 
@@ -185,7 +197,26 @@ Resolution rules, lifetimes, scoping inheritance, and the split between user scr
 }
 ```
 
-The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendered as hex at API boundaries. `parties` records participants, title is optional and human-facing, and `updated` ratchets from persisted turn timestamps. Authorisation is capability-based; `parties` is not an ambient permission grant.
+The id is the enclosing Index key: an opaque, venue-minted 16-byte value rendered as hex at API boundaries. `parties` records participants, title is optional and human-facing, and `updated` ratchets from persisted turn timestamps. `parties` grants nothing beyond the session itself: it decides who may add to the session, not what anyone may do elsewhere.
+
+**Who may add to a session** (security#52). Admission (`config.accepts`) decides who may ask the agent at all. A caller that names an existing session — `sessionId` on `agent_request`, `agent_chat` or `agent_message`, or A2A `contextId` — must also act for one of these, as admission means acting for ([AUTHORITY.md](./AUTHORITY.md): a principal itself, or an agent whose controller chain leads to it):
+
+- the agent's owner, or its controller;
+- the agent itself;
+- whoever the session's own `accepts` (§4.4) admits, when it has one; otherwise one of the session's `parties` (its starter). A session's `accepts` replaces its parties, so it may leave out the one who started it.
+
+Anyone else gets `agent:unknown-session`, worded as for a session that does not exist, so the refusal says nothing about whose sessions exist. A session the venue chose rather than the caller takes any sender: a channel binding's conversation (the binding keeps the conversation's session and authenticates its members), and the venue's own deliveries into the session that asked (a HITL answer, a tracked call's outcome). A message continuing a task is gated by access to the task's Job instead.
+
+### 4.4 Session settings
+
+A session may carry its own settings, `config` on its record: agent config keys whose values apply in that session in place of the agent's, composed over the agent's config as `agent:update` composes a change, so a map-valued setting states only the keys it changes. Every setting is optional; one the session does not carry is the agent's, so a session without settings runs on the agent's config exactly. The settable keys are a fixed list (`Session.SETTINGS`), so a setting the venue reads only from the agent's record, such as `caps`, cannot be given a session value it would not enforce.
+
+| Setting | In the session |
+|---------|----------------|
+| `accepts` | Who may talk to the agent in this session and add to it, in the grammar of the agent's `config.accepts` (`"owner"`, `"venue"`, `"anyone"`, or an array of principal DIDs). It stands for the agent's `accepts` there, wider or narrower: talking within a named session is checked against the session's resource `<owner>/g/<id>/sessions/<sid>`, which a grant or caps over the agent also cover ([UCAN.md](./UCAN.md) §3.1). It replaces the session's parties too, so it can close a session to the one who started it. `"owner"` closes the session to all but the agent's owner, the owner's other agents included, as it does on an agent, and only the owner in person, which a request through an access token of their own is, replaces or clears it, or widens a session of an agent whose own `accepts` is `"owner"` ([RULES.md](./RULES.md#an-agents-accepts)). Without it, the agent's `accepts` admits callers and only those §4.3 lists may add to the session. |
+| `llmOperation`, `model`, `url`, `apiKey`, `modelOptions`, `modelProfile`, `providerOptions` | The model the session runs on: its cycles, queries, summaries and `agent:context` use it, and the agent's other sessions keep the agent's. A session naming another `llmOperation` does not inherit the agent's model, endpoint, key, provider options or profile ([MODELS.md](./MODELS.md) §3). A model that cannot be used fails only that session's work, not the agent ([AGENT_LOOP.md](./AGENT_LOOP.md) §3.4). A session of an external agent cannot set them: its backend chooses its model. |
+
+Settings are given when a session is created, as `sessionConfig` on `agent_request` or `agent_chat`, and changed later with `agent:updateSession {agentId, sessionId, set?, remove?}`: each setting `set` gives replaces the session's, each `remove` names is cleared, so the agent's applies again, and the rest are kept. A setting's value is never null, and a setting cannot be both set and removed. Either needs what changing the agent's config needs: `agent/write` on the agent and its controller's authority, checked against the controller the record holds as the change is made. Whoever may reconfigure the agent could change its own `accepts` anyway, so letting them open or close one session gives them nothing new; where the `accepts` in force is `"owner"`, only the owner in person, their own access tokens included, opens either ([RULES.md](./RULES.md#an-agents-accepts)). The config a session would run with is validated, and warned about, as `agent:update` validates the agent's. An external agent's sessions (§2.2) take `agent:updateSession` too: the venue, not the backend, decides who may talk in them.
 
 ---
 
@@ -211,15 +242,16 @@ agent_trigger   agentId=X  sessionId=Y?                 — wake the agent. No p
 
 An agent may end a turn without a reply: a final message with nothing in it. That is an outcome, not a failure — the chat completes with an empty `response`, and the turn stays in the conversation as the agent's, so a later reader can see a message went unanswered. It is never sent back to a model as an empty message, which providers reject; the next inference simply sees the messages either side of it.
 
-Session ids are always venue-minted — callers never supply their own. Per-op rules are detailed in §5.5; summary:
+A caller may name the id of a session it creates (`agent_request`, `agent_message`), or let the venue mint one. Per-op rules are detailed in §5.5; summary:
 
 Session-id inputs take the form every id does ([OPERATIONS.md](OPERATIONS.md)). Operation responses use canonical hexadecimal.
 
 - `sessionId` supplied + session known → continue that session (caller echoes the id, A2A/MCP-style)
-- `sessionId` supplied + session unknown → error
+- `sessionId` supplied + session unknown → `agent_request` and `agent_message` create the session under that id; `agent_chat` refuses it
+- `sessionId` supplied + a session the caller may not add to → `agent:unknown-session`, worded as for one that does not exist (see *Who may add to a session*)
 - `sessionId` omitted on `agent_request` / `agent_chat` → venue mints a new session, returns the id
 - `sessionId` omitted on `agent_message` → **error** (messages require a session)
-- `session={title: ..., parties: [...]}` on `agent_request` → create new session with explicit metadata; the response includes the minted id
+- `sessionConfig={...}` on `agent_request` / `agent_chat` → the created session's own settings (§4.4). Creation-time only, like `loads`; change them later with `agent:updateSession`
 - `loads={...}` on `agent_request` / `agent_chat` → declared loads on the minted session's root frame ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §7.2): skills to pre-load, notes, re-run operations, job results, extra tools and skill sources. Mint-time only; the A2A front door and `agent_message` cannot pass it — pre-mint a session with `agent_request`/`agent_chat` and hand out its id
 
 **Why three ops, not flags on one op.** Each op encodes a distinct caller intent (long-running task vs. wait-for-reply vs. notify). The agent doesn't have to declare its mode — the framework already knows what to do with the agent's response based on which queue picked the work. This eliminates the "is this response a task completion or a chat reply or both?" ambiguity that comes from a single intake op + per-call flags.
@@ -358,7 +390,7 @@ A compaction summary stands for the range in its `historyRange`. In an agent's c
 
 `agent:sessionRead` is the legacy read for existing callers; new callers use `agent:history`. It returns `{found, sessionId, title?, created, updated, turnCount, messages, truncated, older}`, holding completed user and final-assistant turns and compaction summaries, each summary marked `compacted` with the `turns` it stands for and their `from` and `to`. Tool calls, tool results, diagnostics, unanswered turns and provider continuation data are left out. `maxTurns` (default 20, at most 100) and `maxChars` (default 8000, at most 100000) bound the result, keeping the newest; `skip` passes over that many of the newest messages and `older` says whether earlier ones remain; `archiveDepth` (at most 8) opens nested compaction records. The caller's current session and unfinished sessions return exactly `{"found":false}`. With `current: true`, an agent instead reads the session it is in, only what is no longer in its context, with `from` and `to` naming the turns of a summary, both included.
 
-`agent:compactSession` is the explicit owner management surface and requires agent-write authority. It only mutates a quiescent session. It keeps the session's last `keep` exchanges (default: the agent's `compactKeep`, 5 if unset) as their incoming messages and answers, without their tool calls and results, so the summary should cover what comes before them; a session of that many exchanges or fewer is left unchanged ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §5.6 defines an exchange). Versioned frames append a summary with `historyRange` coverage of the replaced entries, repeat the kept messages and answers after it and advance `contextStart` to the summary; legacy frames retain the replaced vector under `items`. Provenance is stamped on the summary, and the Job returns only bounded metadata rather than a second copy of the transcript: `compacted`, `archivedTurns` (the entries replaced), `keptExchanges` and `turnCount`. Future turns append after the kept exchanges normally. The in-band `compact` harness tool applies the same transform from either built-in LLM runtime, with the agent's `compactKeep`.
+`agent:compactSession` is the explicit owner management surface and requires agent-write authority. It only mutates a quiescent session. It keeps the session's last `keep` exchanges (default: the agent's `compactKeep`, 5 if unset) as their incoming messages and answers, without their tool calls and results, so the summary should cover what comes before them; a session of that many exchanges or fewer is left unchanged ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §5.6 defines an exchange). Versioned frames append a summary with `historyRange` coverage of the replaced entries, repeat the kept messages and answers after it and advance `contextStart` to the summary; legacy frames retain the replaced vector under `items`. Provenance is stamped on the summary, and the Job returns only bounded metadata rather than a second copy of the transcript: `compacted`, `archivedTurns` (the entries replaced), `keptExchanges` and `turnCount`. What the agent loaded stays loaded, unless `keepLoads` lists the keys to keep: the same update then drops its other loads, and the result names them in `droppedLoads` ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §5.6). Future turns append after the kept exchanges normally. The in-band `compact` harness tool applies the same transform from either built-in LLM runtime, with the agent's `compactKeep`.
 
 `agent:reloadContext` is the explicit same-config refresh operation. It requires
 agent-write authority and a quiescent session, and delegates entirely to the
@@ -468,9 +500,9 @@ The four intake ops play different roles, so they have different rules for missi
 
 | Op | `sessionId` absent | `sessionId` present and known | `sessionId` present and unknown |
 |----|--------------------|-------------------------------|---------------------------------|
-| `agent_request` | Mint new session, return id with task result | Continue that session | Error |
+| `agent_request` | Mint new session, return id with task result | Continue that session | Create the session under that id |
 | `agent_chat` | Mint new session, return id with response | Continue that session | Error |
-| `agent_message` | **Error** — messages require a session | Append to session history, wake agent if sleeping | Error |
+| `agent_message` | **Error** — messages require a session | Append to session history, wake agent if sleeping | Create the session under that id |
 | `agent_trigger` | Wake agent (no session scope) | Wake agent scoped to that session | Error |
 
 **Why the asymmetry.** `agent_request` and `agent_chat` can both mint on missing — but for `agent_chat` that's the *first turn* case, not the typical one. The normal case for `agent_chat` is **continuing an existing session** (sessionId supplied) — that's what conversational interaction looks like once it's underway. Mint-on-missing exists so first contact doesn't require a separate "start session" call. By contrast, `agent_message` is inherently conversational and a message without a conversation doesn't make sense, so it errors on missing.
@@ -516,7 +548,7 @@ The rest waits for later cycles, so the messages before a chat are read with it,
 
 **The agent's queue.** Each cycle takes the oldest work the agent has: a ready task, or a session's queued envelopes, whichever arrived first, a task winning a tie. A task stands in the queue by its request Job id, a chat by its chat Job id, and a message by the `queued` value stamped on it at intake; all three come from the venue's one increasing sequence, so the queue is in order of arrival across tasks and sessions. A task that parks ([AGENT_TASKS.md](./AGENT_TASKS.md) §6) goes to the back of the queue: `queued` on its row records where it stood when it parked, and it is taken from there when it is ready again, so a task that keeps coming back cannot hold up the rest.
 
-**Chats are not serialised.** A session may hold several `agent_chat` calls awaiting at once — a caller sending three messages before a reply arrives is never rejected. Each is a waiter: an envelope in `pending` carrying its chat Job id, and the Job, PENDING while the envelope is queued. Taking a chat's message makes its Job STARTED, and the reply of the cycle that took it completes it: one reply per chat, each to its own message. A cycle that ends without a reply has said nothing, which is an outcome, not a failure: its chat completes with no `response`. Only a failed cycle fails its chat, with the reason. Cancelling a chat Job stops that caller awaiting; the message was still delivered. `deleteSession` fails every waiter on the session. The in-memory waiter set is a convenience: the durable record is the envelope and the chat Job, and a chat whose envelope is still queued is registered again at boot ([AGENT_LOOP.md §6.1](./AGENT_LOOP.md)).
+**Chats are not serialised.** A session may hold several `agent_chat` calls awaiting at once — a caller sending three messages before a reply arrives is never rejected. Each is a waiter: an envelope in `pending` carrying its chat Job id, and the Job, PENDING while the envelope is queued. Taking a chat's message makes its Job STARTED, and the reply of the cycle that took it completes it: one reply per chat, each to its own message. A cycle that ends without a reply has said nothing, which is an outcome, not a failure: its chat completes with no `response`. Only a failed cycle fails its chat, with the reason. Cancelling a chat Job withdraws its message while it is still queued, and stops the turn answering it once a cycle has taken it; the message then stays in the conversation ([AGENT_LOOP.md §2.5.2](./AGENT_LOOP.md)). `deleteSession` fails every waiter on the session. The in-memory waiter set is a convenience: the durable record is the envelope and the chat Job, and a chat whose envelope is still queued is registered again at boot ([AGENT_LOOP.md §6.1](./AGENT_LOOP.md)).
 
 #### 5.5.3 Agent-to-agent messages (pipelines)
 
@@ -524,7 +556,7 @@ When one agent messages another as part of a shared pipeline run, the orchestrat
 
 When agents correspond outside an orchestration (Bob asks Carol a question on his own initiative), each participant's `agent_message` / `agent_request` still follows the mint-on-missing rule: the first outbound call mints a session, subsequent calls echo the id. The two agents share one session because they share the id, not because of any special "agent-to-agent" machinery.
 
-Across users, the target decides. An agent may talk to another user's agent when the target's owner has admitted it — `config.accepts` on the target record: `"venue"` for the venue operator and what acts for it, `"anyone"` for every caller, or a list of principal DIDs, each admitting that principal and the agents acting for it, such as `<userDID>` or `<userDID>:g:<agentId>`, each as far as the asking agent's caps cover asking — or when the caller presents a delegation for `agent/request` / `agent/message` on `<ownerDID>/g/<id>` (UCAN.md §5.3, #447). Either way the request stays the caller's own Job and the target agent runs as itself; the target sees who asked as venue-verified turn provenance (`relationship=other-user-agent:<id>; user=<did>; venue=<did>`), never as a claim inside the message.
+Across users, the target decides. An agent may talk to another user's agent when the target's owner has admitted it — `config.accepts` on the target record: `"venue"` for the venue operator and what acts for it, `"anyone"` for every caller, or a list of principal DIDs, each admitting that principal and the agents acting for it, such as `<userDID>` or `<userDID>:g:<agentId>`, each as far as the asking agent's caps cover asking — or when the caller presents a delegation for `agent/request` / `agent/message` on `<ownerDID>/g/<id>` (UCAN.md §5.3, #447). Either way the request stays the caller's own Job and the target agent runs as itself; the target sees who asked in its turn's `From` element, such as `agent <ownerDID>/g/<id> via agent` ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.2), never as a claim inside the message.
 
 Shared pipeline sessions already have >2 parties in practice; formalising multi-party semantics is a future question (§9.3).
 
@@ -582,7 +614,7 @@ If the return value is non-null, the framework appends it as the terminal turn i
 | `agent:fail-task` (input: `error`) | Job → FAILED with `error`, task entry removed |
 | `agent:park-task` (input: `delay`, `reason?`) | Task stays open and comes back after `delay` ms, or sooner on new input ([AGENT_TASKS.md](./AGENT_TASKS.md) §6) |
 
-All three are refused once the cycle's claim is revoked ([AGENT_LOOP.md §2.5.1](./AGENT_LOOP.md)): a stopped cycle's task stays queued.
+All three are refused once the cycle's claim is revoked ([AGENT_LOOP.md §2.5.1](./AGENT_LOOP.md)): a suspended agent's task stays queued, and a stopped turn's is cancelled.
 
 There is no `agent:complete_chat` op — chat completes via the return value.
 
@@ -627,7 +659,7 @@ A task cycle that exits with its task neither completed nor failed leaves it ope
 
 **Iteration budget.** A task presented for a run's whole iteration budget without resolving is failed ([AGENT_LOOP.md §4.4](./AGENT_LOOP.md)).
 
-**Technical errors.** If the transition adapter throws or returns an `error` (e.g., a request the provider refused, an LLM call past `llmTimeoutMs`), the framework catches it. If a task or chat was picked, the Job is failed with a *technical* error (distinct from `agent:fail-task`'s semantic failure), and the agent carries on with its other work. The difference is recorded in the Job's failure reason. When the agent cannot continue (its model setup is wrong, its provider cannot be reached, or the venue fails), the agent is suspended instead and the picked task stays queued for after resume ([AGENT_LOOP.md §3.4](./AGENT_LOOP.md)).
+**Technical errors.** If the transition adapter throws or returns an `error` (e.g., a request the provider refused, a provider that did not answer, a model silent for `llmTimeoutMs`), the framework catches it. If a task or chat was picked, the Job is failed with a *technical* error (distinct from `agent:fail-task`'s semantic failure), and the agent carries on with its other work. The difference is recorded in the Job's failure reason. A request the model's provider declined fails with the code `model:declined`, and the session stays usable: its declined content is kept for the people who read it and replaced by a notice for models ([AGENT_CONTEXT.md §1.4](./AGENT_CONTEXT.md#14-entries-a-model-provider-declined)). When the agent cannot continue (its model setup is wrong, or the venue fails), the agent is suspended instead and the picked task stays queued for after resume ([AGENT_LOOP.md §3.4](./AGENT_LOOP.md)).
 
 **Layering: framework vs tool loop.** The framework only sees venue ops being invoked (`agent:complete-task`, `agent:fail-task`, `agent:park-task`) and the adapter's return value. There is no LLM-specific concept at the framework layer. Inside an LLM adapter, the tool loop wraps these as named tools the LLM can call:
 
@@ -719,8 +751,8 @@ Semantics and caveats:
   session starts empty.
 - **What deletion does not cover** — job records (see above) and content
   persisted elsewhere by the agent (workspace writes, timeline snapshots
-  referencing the response). Suppressing job-content persistence up-front
-  ("private" job variants) is tracked in #192.
+  referencing the response). A private run keeps no job record in the first
+  place ([CONFIG.md](CONFIG.md#explicit-private-runs)).
 
 ---
 
@@ -761,7 +793,7 @@ A single session with multiple counterparties (e.g. a group chat). If supported,
 ## 10. Open Questions
 
 1. **Session creation authority** — can callers, the framework, and the agent all create sessions? Who owns the id namespace?
-2. **Caps scope** — does each session have its own caps scope, or inherit from agent? Probably inherit by default, with optional per-session attenuation.
+2. **Caps scope** — does each session have its own caps scope, or inherit from agent? Sessions inherit the agent's caps; `caps` is not a session setting (§4.4).
 3. **Sub-sessions** — can a session spawn sub-sessions (e.g. a support session branching to a specialist)? Or is the relationship flat with `meta.parent` references?
 4. **Multi-party** — one session, multiple counterparties? See §9.3.
 5. **Storage limits** — per-session size cap? Per-agent total cap? Auto-archive on overflow?

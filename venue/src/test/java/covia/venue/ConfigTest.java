@@ -6,8 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import org.junit.jupiter.api.Test;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -43,7 +50,7 @@ public class ConfigTest {
 	@Test
 	public void testDefaultLlmOperationFallback() {
 		// Unset → the built-in balanced model preset.
-		assertEquals("v/models/anthropic/claude-sonnet-5-5",
+		assertEquals("v/models/anthropic/claude-sonnet-5-6",
 			new Config(null).getDefaultLlmOperation().toString());
 	}
 
@@ -72,6 +79,17 @@ public class ConfigTest {
 			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(0))));
 	}
 
+	/** The venue's time zone is the one it is given, else the host's; one Java cannot read fails at start. */
+	@Test
+	public void testTimeZoneIsConfiguredOrTheHosts() {
+		assertEquals(java.time.ZoneId.systemDefault(), new Config(Maps.empty()).getTimeZone());
+		assertFalse(new Config(Maps.empty()).isTimeZoneConfigured());
+		Config sydney = new Config(Maps.of(Config.TIMEZONE, Strings.create("Australia/Sydney")));
+		assertEquals(java.time.ZoneId.of("Australia/Sydney"), sydney.getTimeZone());
+		assertTrue(sydney.isTimeZoneConfigured());
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(Config.TIMEZONE, Strings.create("Sydney"))));
+	}
+
 	@Test
 	public void testDynamicModulesPolicy() {
 		// Off by default, staging dir "modules", staging-only.
@@ -98,6 +116,21 @@ public class ConfigTest {
 		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
 			Config.STRICT_CONFIG, CVMBool.TRUE,
 			Config.DYNAMIC_MODULES, Maps.of(Strings.create("anypath"), CVMBool.TRUE))));
+	}
+
+	@Test
+	public void testA2ACardSkills() {
+		AMap<AString, ACell> skill = Maps.of("id", "quote", "name", "Quotes", "description", "Prices a job");
+		new Config(cardSkills(Vectors.of(skill)).assoc(Config.STRICT_CONFIG, CVMBool.TRUE));
+		// Malformed always fails; an unknown field fails under strictConfig.
+		assertThrows(ConfigurationException.class, () -> new Config(cardSkills(Vectors.of(Maps.of("id", "quote")))));
+		AMap<AString, ACell> unknown = cardSkills(Vectors.of(skill.assoc(Strings.create("tag"), Strings.create("x"))));
+		new Config(unknown);
+		assertThrows(ConfigurationException.class, () -> new Config(unknown.assoc(Config.STRICT_CONFIG, CVMBool.TRUE)));
+	}
+
+	private static AMap<AString, ACell> cardSkills(ACell skills) {
+		return Maps.of(Config.A2A, Maps.of("agentInfo", Maps.of("skills", skills)));
 	}
 
 	@Test
@@ -283,6 +316,48 @@ public class ConfigTest {
 				Strings.create("sessionDelete"), convex.core.data.prim.CVMBool.FALSE))));
 		assertEquals(convex.core.data.prim.CVMBool.FALSE,
 			c.getAdapterConfig("agent").get(Strings.create("sessionDelete")));
+	}
+
+	// ========== Key sources: seed and etch.key ==========
+
+	private static final String SEED_HEX = "51".repeat(32);
+
+	@Test
+	public void testSeedComesFromConfigOrAFile(@TempDir Path dir) throws Exception {
+		assertNull(new Config(null).getSeed());
+		assertEquals(SEED_HEX, new Config(Maps.of(Config.SEED, SEED_HEX)).getSeed());
+		Path file = dir.resolve("seed");
+		Files.writeString(file, SEED_HEX + "\n");
+		assertEquals(SEED_HEX, new Config(Maps.of(Config.SEED, Maps.of("file", file.toString()))).getSeed(),
+			"a file's value is trimmed, as a mounted Secret's may end with a newline");
+	}
+
+	@Test
+	public void testSeedSourceMistakesAreRefusedAtConfiguration(@TempDir Path dir) {
+		String unset = "COVIA_TEST_UNSET_" + Long.toHexString(System.nanoTime());
+		assertTrue(refusal(Maps.of(Config.SEED, Maps.of("env", unset))).endsWith(Config.KEY_SOURCE_ENV_UNSET.formatted(unset)));
+		String missing = dir.resolve("missing").toString();
+		assertTrue(refusal(Maps.of(Config.SEED, Maps.of("file", missing))).contains(Config.KEY_SOURCE_FILE_UNREADABLE.formatted(missing, "")));
+		assertTrue(refusal(Maps.of(Config.SEED, "51".repeat(16))).endsWith(Config.KEY_SOURCE_SIZE));
+		assertTrue(refusal(Maps.of(Config.SEED, Maps.of("vault", "x"))).endsWith(Config.KEY_SOURCE_SHAPE));
+		assertTrue(refusal(Maps.of(Config.SEED, 42)).endsWith(Config.KEY_SOURCE_SHAPE));
+	}
+
+	@Test
+	public void testStoreKeyTakesTheSameSources(@TempDir Path dir) throws Exception {
+		Path file = dir.resolve("store.key");
+		Files.writeString(file, "62".repeat(32) + "\n");
+		Config c = new Config(Maps.of(Config.ETCH,
+			Maps.of("version", 3, "cipher", "aes-256-ctr", "key", Maps.of("file", file.toString()))));
+		assertTrue(c.hasEncryptedEtchPolicy());
+		assertTrue(refusal(Maps.of(Config.ETCH,
+			Maps.of("version", 3, "cipher", "aes-256-ctr", "key", "62".repeat(8)))).endsWith(Config.KEY_SOURCE_SIZE));
+	}
+
+	private static String refusal(convex.core.data.AMap<?, ?> config) {
+		@SuppressWarnings("unchecked")
+		var cfg = (convex.core.data.AMap<convex.core.data.AString, convex.core.data.ACell>) config;
+		return assertThrows(ConfigurationException.class, () -> new Config(cfg)).getMessage();
 	}
 
 	@Test

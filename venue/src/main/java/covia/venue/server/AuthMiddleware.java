@@ -13,6 +13,7 @@ import convex.core.data.AVector;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.adapter.A2AAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
@@ -32,7 +33,9 @@ import covia.venue.auth.AuthResult;
 import covia.venue.auth.VenueAuthenticator;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
+import io.javalin.security.Roles;
 import io.javalin.security.RouteRole;
+import io.javalin.websocket.WsContext;
 
 /**
  * Middleware for extracting caller identity from JWT bearer tokens.
@@ -59,6 +62,7 @@ public class AuthMiddleware {
 	/** The reference of the access token a request presented, when it presented one. */
 	static final String TOKEN_ATTR = "accessToken";
 	private static final AString HTTP = Strings.intern("http");
+	private static final AString RELAY = Strings.intern("relay");
 	private static final AString MCP = Strings.intern("mcp");
 	private static final AString A2A = Strings.intern("a2a");
 	private static final AString ACCESS_TOKEN = Strings.intern("accessToken");
@@ -83,7 +87,7 @@ public class AuthMiddleware {
 	private AuthMiddleware(Engine engine, VenueAuthenticator authenticator) {
 		this.engine = engine;
 		this.authenticator = authenticator;
-		this.publicDID = Strings.create(engine.getDIDString() + ":public");
+		this.publicDID = engine.publicPrincipal();
 		Auth auth = engine.getAuth();
 		this.publicAccessEnabled = auth.isPublicAccessEnabled();
 		Config config = engine.config();
@@ -114,6 +118,7 @@ public class AuthMiddleware {
 			VenueAuthenticator authenticator) {
 		AuthMiddleware mw = new AuthMiddleware(engine, authenticator);
 		routes.beforeMatched(mw::extractMatchedIdentity);
+		WebSocketPolicy.before(routes, mw::extractMatchedIdentity);
 		return mw;
 	}
 
@@ -137,8 +142,11 @@ public class AuthMiddleware {
 			extractIdentity(ctx, true, null, true);
 			return;
 		}
-		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_API)
-				|| VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A)) {
+		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A)) {
+			extractIdentity(ctx, publicAccessEnabled, null, true, A2AAdapter.ACCESS_POINT);
+			return;
+		}
+		if (VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_API)) {
 			extractIdentity(ctx, publicAccessEnabled, null, true);
 			return;
 		}
@@ -178,9 +186,12 @@ public class AuthMiddleware {
 	}
 
 	private void extractMCPIdentity(Context ctx, boolean required, Set<String> allowedDids) {
-		String resourceMetadata = ACoviaAPI.getExternalBaseUrl(ctx, null, engine.config().getTrustedProxies())
-			+ "/.well-known/oauth-protected-resource/mcp";
-		extractIdentity(ctx, !required && publicAccessEnabled, resourceMetadata,
+		// Through a relay a caller always signs in: it may be anyone, and this venue's address means nothing to it
+		boolean relayed = RelayedRequests.isRelayed(ctx);
+		String resourceMetadata = relayed ? null
+			: ACoviaAPI.getExternalBaseUrl(ctx, null, engine.config().getTrustedProxies())
+				+ "/.well-known/oauth-protected-resource/mcp";
+		extractIdentity(ctx, !required && publicAccessEnabled && !relayed, resourceMetadata,
 			true, MCPAdapter.ACCESS_POINT);
 		AString venueUserDID = getVenueUserDID(ctx);
 		if (venueUserDID == null) return; // authentication already rejected the request
@@ -245,7 +256,7 @@ public class AuthMiddleware {
 		// A credential is presented: charge its address (covia#539). Over budget
 		// means no verification at all; otherwise take the address's in-flight
 		// slot so it cannot fan out DID resolution in parallel.
-		String ip = engine.config().getTrustedProxies().clientIp(ctx.ip(), ctx.header("X-Forwarded-For"));
+		String ip = RelayedRequests.clientAddress(ctx, engine.config().getTrustedProxies());
 		Audit audit = engine.audit();
 		Semaphore slot = null;
 		if (throttle != null) {
@@ -299,6 +310,7 @@ public class AuthMiddleware {
 		if (!token.accepts(point) || TokenAdapter.accessPoint(engine, point) == null) {
 			throw new AuthException(TOKEN_NOT_ACCEPTED.formatted(point));
 		}
+		tokens.used(token, engine.currentTimestamp().longValue());
 		ctx.attribute(TOKEN_ATTR, reference);
 		setRequestIdentity(ctx, token.issuer(), token.owner());
 		return token.owner();
@@ -383,7 +395,7 @@ public class AuthMiddleware {
 	 * layered on after. Null-safe: a null Javalin context (e.g. an MCP call with
 	 * no HTTP context) or a request with no caller yields
 	 * {@link RequestContext#ANONYMOUS}.
-	 * The first route record retains HTTP transport, the endpoint's protocol
+	 * The first route record retains the transport, the endpoint's protocol
 	 * where known, and the verified credential class. These are provenance,
 	 * not additional authority or evidence of personal approval.
 	 *
@@ -393,18 +405,36 @@ public class AuthMiddleware {
 	 */
 	public static RequestContext callerContext(Context ctx) {
 		if (ctx == null) return RequestContext.ANONYMOUS;
-		AString caller = getCallerDID(ctx);
+		return callerContext(getCallerDID(ctx), VenueAuthenticator.engineOf(ctx), getToken(ctx),
+			VenueAuthenticator.resultOf(ctx), RelayedRequests.isRelayed(ctx) ? RELAY : HTTP, ctx.routeRoles());
+	}
+
+	/**
+	 * As {@link #callerContext(Context)}, for a message on an open WebSocket.
+	 * The caller is whoever the request that opened it proved to be; that
+	 * credential is not checked again, and may have expired since. What the
+	 * caller may do is worked out now, so a handler asks for this each time it
+	 * acts and never keeps it.
+	 *
+	 * @param socket the socket's context
+	 * @return the caller's request context with its grant scope applied
+	 */
+	public static RequestContext callerContext(WsContext socket) {
+		Roles roles = socket.endpoint().metadata(Roles.class);
+		return callerContext(socket.attribute(CALLER_DID_ATTR), VenueAuthenticator.engineOf(socket),
+			socket.attribute(TOKEN_ATTR), VenueAuthenticator.resultOf(socket), HTTP,
+			(roles == null) ? Set.of() : roles.getRoles());
+	}
+
+	private static RequestContext callerContext(AString caller, Engine engine, AMap<AString, ACell> token,
+			AuthResult result, AString transport, Set<RouteRole> roles) {
 		if (caller == null) return RequestContext.ANONYMOUS;
-		Engine engine = VenueAuthenticator.engineOf(ctx);
 		if (engine == null) throw new ConfigurationException(NO_VENUE);
-		AMap<AString, ACell> token = getToken(ctx);
-		AuthResult result = VenueAuthenticator.resultOf(ctx);
 		AString credentialType = (token != null) ? ACCESS_TOKEN
 			: (result == null || result.credential() == null) ? null : result.credential().type();
-		Set<RouteRole> roles = ctx.routeRoles();
 		AString protocol = VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_MCP) ? MCP
 			: VenueRouteFeature.has(roles, VenueRouteFeature.COVIA_A2A) ? A2A : null;
-		return engine.requestContext(caller, token, HTTP, protocol, credentialType);
+		return engine.requestContext(caller, token, transport, protocol, credentialType);
 	}
 
 	/** Why a request's caller has no context: no venue's middleware or authenticator bound it. */

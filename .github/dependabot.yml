@@ -14,3 +14,16 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  # The venue image's Java (the digest pinned in Dockerfile). The cooldown
+  # leaves time for a bad release to be noticed; a new major Java version is
+  # taken on purpose.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]

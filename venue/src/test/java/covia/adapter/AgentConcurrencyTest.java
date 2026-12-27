@@ -2,10 +2,12 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,9 +16,7 @@ import org.junit.jupiter.api.TestInfo;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
-import convex.core.data.AVector;
 import convex.core.data.Blob;
-import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -27,6 +27,8 @@ import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.AgentEvents;
+import covia.venue.AgentWatch;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.test.Rendezvous;
@@ -123,7 +125,7 @@ public class AgentConcurrencyTest {
 		Blob secondTask = Blob.fromHex("1002");
 		java.util.function.BiFunction<Blob, String, Agent.SessionIntake> intake = (task, marker) ->
 			agent.addTaskInSession(sid, ALICE_DID,
-				Maps.of("load", marker), task, Maps.of("marker", marker));
+				new Agent.Mint(Maps.of("load", marker), null, null), task, Maps.of("marker", marker), true, null);
 		List<Agent.SessionIntake> raced = Rendezvous.all(
 			() -> intake.apply(firstTask, "first"),
 			() -> intake.apply(secondTask, "second"));
@@ -131,8 +133,8 @@ public class AgentConcurrencyTest {
 		Agent.SessionIntake b = raced.get(1);
 		assertEquals(1, (a == Agent.SessionIntake.APPLIED ? 1 : 0)
 			+ (b == Agent.SessionIntake.APPLIED ? 1 : 0));
-		assertEquals(1, (a == Agent.SessionIntake.LOADS_ON_EXISTING ? 1 : 0)
-			+ (b == Agent.SessionIntake.LOADS_ON_EXISTING ? 1 : 0));
+		assertEquals(1, (a == Agent.SessionIntake.MINT_ON_EXISTING ? 1 : 0)
+			+ (b == Agent.SessionIntake.MINT_ON_EXISTING ? 1 : 0));
 		assertEquals(1, agent.getTasks().count());
 		assertNotNull(agent.session(sid).getRecord());
 	}
@@ -145,26 +147,26 @@ public class AgentConcurrencyTest {
 		ACell firstEnvelope = Maps.of("content", "first");
 
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.appendSessionPending(sid, ALICE_DID, null, firstEnvelope, false));
+			agent.appendSessionPending(sid, ALICE_DID, null, firstEnvelope, false, null));
 		assertNull(agent.session(sid).getRecord(),
 			"a supplied/strict session path must not mint a missing session");
 
 		AMap<AString, ACell> loads = Maps.of("seed", Strings.create("initial"));
 		assertEquals(Agent.SessionIntake.APPLIED,
-			agent.appendSessionPending(sid, ALICE_DID, loads, firstEnvelope, true));
+			agent.appendSessionPending(sid, ALICE_DID, new Agent.Mint(loads, null, null), firstEnvelope, true, null));
 		assertEquals(Strings.create("initial"), RT.getIn(agent.session(sid).getRecord(),
 			Agent.KEY_FRAMES, CVMLong.ZERO, Fields.LOADS, "seed"));
 		assertEquals(1, agent.session(sid).pending().count());
 
-		assertEquals(Agent.SessionIntake.LOADS_ON_EXISTING,
-			agent.appendSessionPending(sid, ALICE_DID, Maps.empty(),
-				Maps.of("content", "rejected"), true));
+		assertEquals(Agent.SessionIntake.MINT_ON_EXISTING,
+			agent.appendSessionPending(sid, ALICE_DID, new Agent.Mint(Maps.empty(), null, null),
+				Maps.of("content", "rejected"), true, null));
 		assertEquals(1, agent.session(sid).pending().count(),
 			"loads against an existing session reject the whole append");
 
 		assertEquals(Agent.SessionIntake.APPLIED,
 			agent.appendSessionPending(sid, ALICE_DID, null,
-				Maps.of("content", "second"), false));
+				Maps.of("content", "second"), false, null));
 		assertEquals(2, agent.session(sid).pending().count());
 	}
 
@@ -176,17 +178,17 @@ public class AgentConcurrencyTest {
 		Blob task = Blob.fromHex("1003");
 		List<Object> raced = Rendezvous.all(
 			() -> agent.terminate(),
-			() -> agent.addTaskInSession(sid, ALICE_DID, null, task, Maps.of("input", "work")));
+			() -> agent.addTaskInSession(sid, ALICE_DID, null, task, Maps.of("input", "work"), true, null));
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> before = (AMap<AString, ACell>) raced.get(0);
 		boolean givenBack = RT.getIn(before, Agent.KEY_TASKS, task) != null;
 		boolean refused = raced.get(1) == Agent.SessionIntake.MISSING;
 		assertTrue(givenBack != refused, "the task is in the record termination gives back, or intake refused it");
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.addTaskInSession(sid, ALICE_DID, null, Blob.fromHex("1004"), Maps.of("input", "late")),
+			agent.addTaskInSession(sid, ALICE_DID, null, Blob.fromHex("1004"), Maps.of("input", "late"), true, null),
 			"a terminated agent takes no task");
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.appendSessionPending(sid, ALICE_DID, null, Maps.of("content", "late"), true),
+			agent.appendSessionPending(sid, ALICE_DID, null, Maps.of("content", "late"), true, null),
 			"nor a message");
 	}
 
@@ -470,6 +472,45 @@ public class AgentConcurrencyTest {
 		assertFalse(agent.sessions().hasPending(), "All messages should be processed");
 	}
 
+	/**
+	 * A trigger that lands as a run ends, after its last cycle and before the
+	 * run lets go of the agent, runs a cycle of its own: its wake is on the
+	 * agent, where the run's exit re-check finds it. The run is held inside its
+	 * {@code run:end} event, which its listeners receive on the run's thread,
+	 * while the trigger lands.
+	 */
+	@Test
+	public void testATriggerAsARunEndsRunsItsCycle() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, "late-trigger", Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo")),
+			ctx).awaitResult(5000);
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("late-trigger");
+		AMap<AString, ACell> trigger = Maps.of(Fields.AGENT_ID, "late-trigger", Fields.WAIT, CVMBool.FALSE);
+
+		CountDownLatch ending = new CountDownLatch(1);
+		CountDownLatch triggered = new CountDownLatch(1);
+		AtomicBoolean first = new AtomicBoolean(true);
+		try (AgentWatch watch = AgentWatch.open(engine, ALICE_DID, "late-trigger");
+				AgentEvents.Subscription hold = engine.agentEvents().subscribe(ALICE_DID, agent.getAgentId(), e -> {
+					if (AgentEvents.RUN_END.equals(e.type()) && first.compareAndSet(true, false)) {
+						ending.countDown();
+						try {
+							triggered.await(10, TimeUnit.SECONDS);
+						} catch (InterruptedException interrupted) {
+							Thread.currentThread().interrupt();
+						}
+					}
+				})) {
+			engine.jobs().invokeOperation("v/ops/agent/trigger", trigger, ctx).awaitResult(5000);
+			assertTrue(ending.await(10, TimeUnit.SECONDS), "the first run should reach its end");
+			engine.jobs().invokeOperation("v/ops/agent/trigger", trigger, ctx).awaitResult(5000);
+			triggered.countDown();
+			watch.awaitRest(2);
+		}
+		assertEquals(2, agent.getTimeline().count(), "each trigger ran a cycle");
+	}
+
 	@Test
 	public void testTriggerWaitFalseThenTriggerOverlapping() {
 		// Pattern that surfaced the ForkedLatticeCursor.sync() bug.
@@ -650,6 +691,36 @@ public class AgentConcurrencyTest {
 		assertEquals(Agent.SLEEPING, agent.getStatus());
 		assertEquals(0, agent.getTasks().count(), "All tasks should be processed");
 		assertTrue(agent.getTimeline().count() >= 1, "At least one run loop should have executed");
+	}
+
+	/**
+	 * A request's record says which agent and session it asked however soon it
+	 * is answered: a loop already running may take the task, and finish the
+	 * job, the moment the task is queued.
+	 */
+	@Test
+	public void testARequestAnsweredAtOnceStillNamesItsSession() {
+		engine.jobs().invokeOperation("v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, "at-once",
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true)),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+		List<CompletableFuture<List<Job>>> callers = new ArrayList<>();
+		for (int c = 0; c < 4; c++) {
+			callers.add(CompletableFuture.supplyAsync(() -> {
+				List<Job> asked = new ArrayList<>();
+				for (int i = 0; i < 100; i++) {
+					Job job = engine.jobs().invokeOperation("v/ops/agent/request",
+						Maps.of(Fields.AGENT_ID, "at-once", Fields.INPUT, Maps.of("task", i)), RequestContext.of(ALICE_DID));
+					job.awaitResult(10000);
+					asked.add(job);
+				}
+				return asked;
+			}));
+		}
+		for (var caller : callers) for (Job job : caller.join()) {
+			assertNotNull(job.getData().get(Fields.SESSION_ID), () -> "no session in " + job.getData());
+			assertEquals(Strings.create("at-once"), job.getData().get(Fields.AGENT_ID));
+		}
 	}
 
 	// ========== Integration: resume auto-wake ==========

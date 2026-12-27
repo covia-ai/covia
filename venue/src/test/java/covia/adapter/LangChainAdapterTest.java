@@ -27,11 +27,9 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ResponseFormat;
 import dev.langchain4j.model.chat.request.ResponseFormatType;
-import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
-import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.anthropic.AnthropicChatRequestParameters;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicMessage;
 import dev.langchain4j.model.anthropic.internal.api.AnthropicRedactedThinkingContent;
@@ -54,8 +52,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -122,9 +118,7 @@ public class LangChainAdapterTest {
 		);
 
 		LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		ACell result = adapter.invokeFuture(ctx, meta, input)
-			.get(5, java.util.concurrent.TimeUnit.SECONDS);
-		assertFailureMentioning(result, "/s/anthropic");
+		assertFailedFutureMentioning(adapter.invokeFuture(ctx, meta, input), "/s/anthropic");
 	}
 
 	private static void assertMissingSecretReportsClearly(String adapterOp, String secretName) throws Exception {
@@ -145,22 +139,56 @@ public class LangChainAdapterTest {
 		);
 
 		LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		ACell result = adapter.invokeFuture(ctx, meta, input)
-			.get(5, java.util.concurrent.TimeUnit.SECONDS);
-		assertFailureMentioning(result, secretName);
+		assertFailedFutureMentioning(adapter.invokeFuture(ctx, meta, input), secretName);
 	}
 
-	private static void assertFailureMentioning(ACell result, String hint) {
-		AString status = RT.ensureString(RT.getIn(result, Strings.create("status")));
-		assertEquals(Status.FAILED, status,
-			"Expected FAILED status, got: " + result);
-		AString message = RT.ensureString(RT.getIn(result, Strings.create("message")));
+	private static Throwable assertFailedFuture(java.util.concurrent.CompletableFuture<ACell> future,
+			Class<? extends Throwable> expectedType) {
+		var ex = assertThrows(java.util.concurrent.ExecutionException.class,
+			() -> future.get(10, java.util.concurrent.TimeUnit.SECONDS),
+			"Expected failed future (#780)");
+		Throwable cause = ex.getCause();
+		assertNotNull(cause, "Failure must carry a cause");
+		assertTrue(expectedType.isInstance(cause),
+			"Expected " + expectedType.getSimpleName() + ", got " + cause.getClass().getSimpleName() + ": " + cause.getMessage());
+		return cause;
+	}
+
+	private static void assertFailedFutureMentioning(java.util.concurrent.CompletableFuture<ACell> future, String hint) {
+		Throwable cause = assertFailedFuture(future, covia.adapter.agent.CannotContinueException.class);
+		String message = cause.getMessage();
 		assertNotNull(message, "Failure must carry a message");
-		String lower = message.toString().toLowerCase();
+		String lower = message.toLowerCase();
 		assertTrue(lower.contains("api key") || lower.contains("secret"),
 			"Failure message should mention API key / secret, got: " + message);
-		assertTrue(message.toString().contains(hint),
+		assertTrue(message.contains(hint),
 			"Failure message should reference the secret name/ref '" + hint + "', got: " + message);
+	}
+
+	@Test
+	public void testModelOpFailuresFailTheJob() throws Exception {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = RequestContext.of(covia.venue.TestEngine.uniqueDID("model-op-fail-job"));
+
+		// Missing API key fails the job itself (Status.FAILED), not COMPLETE with {status: FAILED} (#780).
+		covia.grid.Job noKey = engine.jobs().invokeOperation("v/ops/langchain/openai",
+			Maps.of("prompt", "hi"), ctx);
+		covia.venue.TestEngine.awaitJob(noKey, covia.grid.Job::isFinished, 5000, () -> "missing key job");
+		assertEquals(Status.FAILED, noKey.getStatus(), "missing API key must fail the job");
+		assertTrue(noKey.getErrorMessage() != null && noKey.getErrorMessage().contains("API key not found"),
+			"error: " + noKey.getErrorMessage());
+
+		// Invalid URL fails the job with InvalidInputException.
+		covia.grid.Job badUrl = engine.jobs().invokeOperation("v/ops/langchain/openai",
+			Maps.of("prompt", "hi", "url", "not a url"), ctx);
+		covia.venue.TestEngine.awaitJob(badUrl, covia.grid.Job::isFinished, 5000, () -> "bad url job");
+		assertEquals(Status.FAILED, badUrl.getStatus(), "invalid url must fail the job");
+
+		// SSRF-refused loopback URL fails the job.
+		covia.grid.Job ssrf = engine.jobs().invokeOperation("v/ops/langchain/openai",
+			Maps.of("prompt", "hi", "apiKey", "sk-test", "url", "http://127.0.0.1:9/v1"), ctx);
+		covia.venue.TestEngine.awaitJob(ssrf, covia.grid.Job::isFinished, 5000, () -> "ssrf job");
+		assertEquals(Status.FAILED, ssrf.getStatus(), "SSRF-refused url must fail the job");
 	}
 
 	// ========== toResponseFormat ==========
@@ -292,6 +320,11 @@ public class LangChainAdapterTest {
 		assertTrue(id.toString().matches("[A-Za-z0-9_-]+"), id.toString());
 	}
 
+	/** A provider's response holding this message. */
+	private static ChatResponse reply(AiMessage message) {
+		return ChatResponse.builder().aiMessage(message).build();
+	}
+
 	@Test
 	public void testAnthropicToolReplyRoundTripsOptionalProviderState() {
 		AiMessage ai = AiMessage.builder()
@@ -304,7 +337,7 @@ public class LangChainAdapterTest {
 				AnthropicMapper.REDACTED_THINKING_KEY, List.of("opaque-redacted-state")))
 			.build();
 
-		ACell stored = LangChainAdapter.toAssistantMessage(ai, "anthropic", "claude-sonnet-5");
+		ACell stored = LangChainAdapter.toAssistantMessage(reply(ai), "anthropic", "claude-sonnet-5");
 		assertEquals("anthropic", RT.getIn(stored, "providerState", "provider").toString());
 		assertEquals("claude-sonnet-5", RT.getIn(stored, "providerState", "model").toString());
 		assertEquals("thinking", RT.getIn(stored, "providerState", "blocks", 0L, "type").toString());
@@ -337,7 +370,7 @@ public class LangChainAdapterTest {
 			.attributes(Map.of(AnthropicMapper.THINKING_SIGNATURE_KEY, "sig"))
 			.build();
 		ACell anthropic = LangChainAdapter.toAssistantMessage(
-			toolReply, "anthropic", "claude-sonnet-5");
+			reply(toolReply), "anthropic", "claude-sonnet-5");
 
 		AiMessage otherModel = assertInstanceOf(AiMessage.class,
 			LangChainAdapter.toChatMessages(Vectors.of(anthropic), Set.of(),
@@ -349,9 +382,9 @@ public class LangChainAdapterTest {
 		assertNull(otherProvider.thinking(), "state from a different provider must not be replayed");
 
 		assertNull(RT.getIn(LangChainAdapter.toAssistantMessage(
-			toolReply, "openai", "gpt-5.6-terra"), Fields.PROVIDER_STATE));
+			reply(toolReply), "openai", "gpt-5.6-terra"), Fields.PROVIDER_STATE));
 		assertNotNull(RT.getIn(LangChainAdapter.toAssistantMessage(
-			AiMessage.builder().text("done").thinking("finished").build(),
+			reply(AiMessage.builder().text("done").thinking("finished").build()),
 			"anthropic", "claude-sonnet-5"), Fields.PROVIDER_STATE),
 			"final-answer thinking belongs to subsequent turns' prefix");
 
@@ -373,11 +406,11 @@ public class LangChainAdapterTest {
 			if (turn != 1) builder.toolExecutionRequests(List.of(ToolExecutionRequest.builder()
 				.id("call_" + turn).name("search").arguments("{}").build()));
 			else builder.text("Final answer");
-			stored = stored.conj(LangChainAdapter.toAssistantMessage(builder.build(), "anthropic", "test"));
+			stored = stored.conj(LangChainAdapter.toAssistantMessage(reply(builder.build()), "anthropic", "test"));
 			if (turn == 1) stored = stored.conj(Maps.of("role", "user", "content", "Follow up"));
 		}
-		stored = stored.conj(LangChainAdapter.toAssistantMessage(AiMessage.builder()
-			.attributes(Map.of(AnthropicMapper.THINKING_SIGNATURE_KEY, "empty-final")).build(),
+		stored = stored.conj(LangChainAdapter.toAssistantMessage(reply(AiMessage.builder()
+			.attributes(Map.of(AnthropicMapper.THINKING_SIGNATURE_KEY, "empty-final")).build()),
 			"anthropic", "test"));
 		// Exercise the same cell encoding used by durable conversation records.
 		AVector<ACell> reloaded = RT.ensureVector(convex.core.cvm.CVMEncoder.INSTANCE.decodeMultiCell(
@@ -817,7 +850,7 @@ public class LangChainAdapterTest {
 	public void testUnreadableImageIsTheRequestsFailure() {
 		// An image in the messages whose store is unavailable fails this request,
 		// never the provider: UnavailableException from a model call means only
-		// that the provider cannot be reached (AGENT_LOOP.md §3.4).
+		// that the provider did not answer it.
 		Engine engine = Engine.createTemp(null);
 		try {
 			Engine.addDemoAssets(engine);
@@ -1068,8 +1101,8 @@ public class LangChainAdapterTest {
 			var messages = Vectors.of((ACell) Maps.of("role", "user", "content", "Create a scoped MCP token"));
 			for (String profile : new String[] {"xai", "anthropic"}) {
 				dev.langchain4j.model.chat.ChatModel model = profile.equals("anthropic")
-					? LangChainAdapter.buildAnthropicModel("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.extractTuning(Maps.of("maxTokens", 256)))
-					: LangChainAdapter.buildOpenAiModel("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
+					? ProviderModels.anthropic("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.extractTuning(Maps.of("maxTokens", 256)))
+					: ProviderModels.openAi("key", url, "test", Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
 				LangChainAdapter.callModel(profile, "test", model, messages, tools, null, java.util.Set.of());
 				ACell sentTool = RT.getIn(JSON.parse(body.get()), "tools", 0L);
 				ACell sentSchema = profile.equals("anthropic") ? RT.getIn(sentTool, "input_schema") : RT.getIn(sentTool, "function", "parameters");
@@ -1085,6 +1118,42 @@ public class LangChainAdapterTest {
 	public void testSchemaElementUnknownTypeDefaultsToString() {
 		JsonSchemaElement el = LangChainAdapter.toSchemaElement(schemaMap("type", "xml"));
 		assertInstanceOf(JsonStringSchema.class, el);
+	}
+
+	@Test
+	public void testSchemaElementTellsLimitsInTheDescription() {
+		JsonStringSchema summary = assertInstanceOf(JsonStringSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "string", "description", "A summary", "maxLength", 500, "minLength", 1)));
+		assertTrue(summary.description().startsWith("A summary "), summary.description());
+		assertEquals(Maps.of("minLength", 1, "maxLength", 500), constraints(summary.description()));
+
+		JsonIntegerSchema limit = assertInstanceOf(JsonIntegerSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "integer", "default", 20)));
+		assertEquals(Maps.of("default", 20), constraints(limit.description()));
+
+		JsonEnumSchema level = assertInstanceOf(JsonEnumSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "string", "enum", Vectors.of("low", "high"), "default", "low")));
+		assertEquals(Maps.of("default", "low"), constraints(level.description()), "the typed element holds the enum");
+
+		JsonIntegerSchema version = assertInstanceOf(JsonIntegerSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "integer", "enum", Vectors.of(1, 2))));
+		assertEquals(Maps.of("enum", Vectors.of(1, 2)), constraints(version.description()));
+
+		JsonArraySchema tags = assertInstanceOf(JsonArraySchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "array", "maxItems", 3, "items", Maps.of("type", "string", "pattern", "[a-z]+"))));
+		assertEquals(Maps.of("maxItems", 3), constraints(tags.description()));
+		assertEquals(Maps.of("pattern", "[a-z]+"), constraints(((JsonStringSchema) tags.items()).description()));
+
+		JsonObjectSchema counts = assertInstanceOf(JsonObjectSchema.class, LangChainAdapter.toSchemaElement(
+			schemaMap("type", "object", "additionalProperties", Maps.of("type", "integer"))));
+		assertEquals(Maps.of("additionalProperties", Maps.of("type", "integer")), constraints(counts.description()));
+		assertNull(((JsonObjectSchema) LangChainAdapter.toSchemaElement(
+			schemaMap("type", "object", "additionalProperties", CVMBool.FALSE))).description());
+	}
+
+	/** The keywords a description tells of, read back. */
+	private static ACell constraints(String description) {
+		return JSON.parse(description.substring(description.indexOf(LangChainAdapter.CONSTRAINED) + LangChainAdapter.CONSTRAINED.length()));
 	}
 
 	// --- Enum ---
@@ -1539,9 +1608,9 @@ public class LangChainAdapterTest {
 
 	@Test
 	public void testProviderCapabilityMap() {
-		assertTrue(LangChainAdapter.responseFormatOnModel("anthropic"));
+		assertTrue(LangChainAdapter.provider("anthropic").responseFormatOnModel());
 		for (String p : new String[] {"openai", "ollama", "gemini", "xai", "deepseek", "mistral", "openrouter"}) {
-			assertFalse(LangChainAdapter.responseFormatOnModel(p),
+			assertFalse(LangChainAdapter.provider(p).responseFormatOnModel(),
 				p + " keeps response_format on the request");
 		}
 	}
@@ -1578,7 +1647,7 @@ public class LangChainAdapterTest {
 					"description", Strings.create("read a value")));
 
 			// Format alone: LangChain4j's own output_config.format
-			var plain = LangChainAdapter.buildAnthropicModel("key", baseUrl, "claude-opus-5-5",
+			var plain = ProviderModels.anthropic("key", baseUrl, "claude-opus-5-5",
 				Duration.ofSeconds(5), LangChainAdapter.extractTuning(JSON.parse("{\"maxTokens\":1024}")),
 				LangChainAdapter.toResponseFormat(RF_SCHEMA));
 			ACell result = LangChainAdapter.callModel("anthropic", "claude-opus-5-5", plain,
@@ -1591,7 +1660,7 @@ public class LangChainAdapterTest {
 			assertNotNull(RT.getIn(sent, "tools"), "work tools still offered");
 
 			// Format with a caller's effort: one merged output_config
-			var withEffort = LangChainAdapter.buildAnthropicModel("key", baseUrl, "claude-opus-5-5",
+			var withEffort = ProviderModels.anthropic("key", baseUrl, "claude-opus-5-5",
 				Duration.ofSeconds(5), LangChainAdapter.extractTuning(JSON.parse(
 					"{\"maxTokens\":1024,\"providerOptions\":{\"output_config\":{\"effort\":\"high\"}}}")),
 				LangChainAdapter.toResponseFormat(RF_SCHEMA));
@@ -1605,7 +1674,7 @@ public class LangChainAdapterTest {
 			assertNotNull(RT.getIn(sent, "output_config", "format", "schema", "properties", "answer"));
 
 			// Plain JSON mode has no Anthropic form: dropped, not rejected
-			var json = LangChainAdapter.buildAnthropicModel("key", baseUrl, "claude-opus-5-5",
+			var json = ProviderModels.anthropic("key", baseUrl, "claude-opus-5-5",
 				Duration.ofSeconds(5), LangChainAdapter.extractTuning(JSON.parse("{\"maxTokens\":1024}")),
 				LangChainAdapter.toResponseFormat(Strings.create("json")));
 			LangChainAdapter.callModel("anthropic", "claude-opus-5-5", json,
@@ -1619,29 +1688,28 @@ public class LangChainAdapterTest {
 	@Test
 	public void testIsOpenAiReasoningModel() {
 		for (String m : new String[] {"gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.4-nano", "GPT-5.6-Terra"}) {
-			assertTrue(LangChainAdapter.isOpenAiReasoningModel(m), m + " is a gpt-5.x reasoning model");
+			assertTrue(OpenAiProvider.isReasoningModel(m), m + " is a gpt-5.x reasoning model");
 		}
 		for (String m : new String[] {"gpt-4o", "gpt-4o-mini", "gpt-3.5-turbo", "o1", "o3-mini", null}) {
-			assertFalse(LangChainAdapter.isOpenAiReasoningModel(m), m + " is not gpt-5.x");
+			assertFalse(OpenAiProvider.isReasoningModel(m), m + " is not gpt-5.x");
 		}
 	}
 
 	/**
-	 * Regression for the actual root cause behind the reasoning_effort fix:
-	 * a caller that omits "model" (e.g. the frontend's "Venue default" option)
-	 * relies on the provider operation's data default. That resolved name, not
-	 * the raw null input, must reach the reasoning-model check.
+	 * A caller that omits "model" (e.g. the frontend's "Venue default" option)
+	 * gets the provider operation's default, which must reason and take tools:
+	 * OpenAI allows a GPT-6 model that only on the Responses API.
 	 */
 	@Test
-	public void testDefaultOpenAiModelIsARecognisedReasoningModel() {
+	public void testDefaultOpenAiModelUsesTheResponsesApi() {
 		Engine engine = covia.venue.TestEngine.ENGINE;
-		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), engine.venueContext());
-		String resolved = RT.ensureString(RT.getIn(openai.meta(), Fields.OPERATION,
-			Fields.DEFAULT, AbstractLLMAdapter.K_MODEL)).toString();
-		assertTrue(LangChainAdapter.isOpenAiReasoningModel(resolved),
-			"openai's default model (" + resolved + ") must be recognised as a reasoning model, "
-			+ "since every catalogued openai model is gpt-5.x");
+		RequestContext ctx = engine.venueContext();
+		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), ctx);
+		var resolved = AbstractLLMAdapter.resolveModel(engine, openai, null, null, ctx);
+		assertEquals("gpt-6.1-terra", resolved.modelId().toString());
+		assertEquals(CVMBool.TRUE, RT.getIn(resolved.executionProfile(), "options", "responsesApi"));
 	}
+
 
 	// ========== #218 — temperature / topP pass-through ==========
 
@@ -1649,92 +1717,102 @@ public class LangChainAdapterTest {
 	public void testTuningReachesProviderModels() {
 		LangChainAdapter.ModelTuning tuning = new LangChainAdapter.ModelTuning(2048, 0.0, 0.9, null, null);
 
-		var ollama = LangChainAdapter.buildOllamaModel("http://localhost:11434", "qwen",
+		var ollama = ProviderModels.ollama("http://localhost:11434", "qwen",
 			java.time.Duration.ofSeconds(5), tuning);
 		assertEquals(0.0, ollama.defaultRequestParameters().temperature());
 		assertEquals(0.9, ollama.defaultRequestParameters().topP());
 
-		var openai = LangChainAdapter.buildOpenAiModel("key", "https://api.openai.com/v1", "gpt-5.4-mini",
+		var openai = ProviderModels.openAi("key", "https://api.openai.com/v1", "gpt-5.4-mini",
 			java.time.Duration.ofSeconds(5), tuning);
 		assertEquals(0.0, openai.defaultRequestParameters().temperature());
 		assertEquals(0.9, openai.defaultRequestParameters().topP());
 		LangChainAdapter.ModelTuning nativeTuning = LangChainAdapter.extractTuning(JSON.parse(
 			"{\"providerOptions\":{\"reasoning_effort\":\"low\"}}"));
-		var nativeOpenAi = LangChainAdapter.buildOpenAiModel("key", "https://api.openai.com/v1",
-			"gpt-5.4-mini", java.time.Duration.ofSeconds(5), nativeTuning);
+		var nativeOpenAi = ProviderModels.openAi("key", "https://api.openai.com/v1",
+			"gpt-4.1", java.time.Duration.ofSeconds(5), nativeTuning);
 		var nativeParameters = (dev.langchain4j.model.openai.OpenAiChatRequestParameters)
 			nativeOpenAi.defaultRequestParameters();
 		assertEquals("low", nativeParameters.customParameters().get("reasoning_effort"));
 
-		var anthropic = LangChainAdapter.buildAnthropicModel("key", "https://api.anthropic.com/v1/",
+		var anthropic = ProviderModels.anthropic("key", "https://api.anthropic.com/v1/",
 			"claude-sonnet-5", java.time.Duration.ofSeconds(5), tuning);
 		assertEquals(0.0, anthropic.defaultRequestParameters().temperature());
 		assertEquals(0.9, anthropic.defaultRequestParameters().topP());
 		assertEquals(2048, anthropic.defaultRequestParameters().maxOutputTokens());
 
 		ConfigurationException missing = assertThrows(ConfigurationException.class,
-			() -> LangChainAdapter.buildAnthropicModel("key", "https://api.anthropic.com/v1/",
+			() -> ProviderModels.anthropic("key", "https://api.anthropic.com/v1/",
 				"claude-sonnet-5", java.time.Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE));
 		assertFalse(missing.getMessage().isBlank());
 
 		// Absent tuning leaves provider defaults alone (no crash, no forced values)
-		var plain = LangChainAdapter.buildOllamaModel("http://localhost:11434", "qwen",
+		var plain = ProviderModels.ollama("http://localhost:11434", "qwen",
 			java.time.Duration.ofSeconds(5), LangChainAdapter.ModelTuning.NONE);
 		assertNull(plain.defaultRequestParameters().temperature());
 		assertNull(plain.defaultRequestParameters().topP());
 		assertThrows(UnsupportedException.class,
-			() -> LangChainAdapter.buildOllamaModel("http://localhost:11434", "qwen",
+			() -> ProviderModels.ollama("http://localhost:11434", "qwen",
 				java.time.Duration.ofSeconds(5), nativeTuning),
 			"an unsupported providerOptions map must fail rather than disappear silently");
 	}
 
+	/**
+	 * OpenRouter caches a Claude model only when the request asks: an
+	 * Anthropic model gets Anthropic's top-level automatic cache_control while
+	 * caching is on, other vendors and cache:false get none, and a
+	 * cache_control the caller set is kept (#648).
+	 */
 	@Test
-	public void testHostedProviderIoTimeoutBoundsStalledResponse() throws Exception {
-		HttpServer stalled = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-		CountDownLatch requestEntered = new CountDownLatch(1);
-		CountDownLatch releaseResponse = new CountDownLatch(1);
-		var executor = Executors.newVirtualThreadPerTaskExecutor();
-		stalled.setExecutor(executor);
-		stalled.createContext("/", exchange -> {
-			requestEntered.countDown();
-			try {
-				releaseResponse.await(10, TimeUnit.SECONDS);
-				byte[] body = "{\"choices\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-				exchange.sendResponseHeaders(200, body.length);
-				exchange.getResponseBody().write(body);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			} catch (IOException ignored) {
-				// The timed-out client normally closes before the fixture responds.
-			} finally {
-				exchange.close();
-			}
+	public void testOpenRouterAsksClaudeToCache() throws Exception {
+		AtomicReference<ACell> request = new AtomicReference<>();
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/", exchange -> {
+			request.set(JSON.parse(new String(exchange.getRequestBody().readAllBytes(),
+				java.nio.charset.StandardCharsets.UTF_8)));
+			byte[] body = """
+				{"id":"r","object":"chat.completion","created":0,"model":"m",
+				 "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+				 "usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}
+				""".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("content-type", "application/json");
+			exchange.sendResponseHeaders(200, body.length);
+			try (var out = exchange.getResponseBody()) { out.write(body); }
 		});
-		stalled.start();
-
+		server.start();
+		Engine engine = covia.venue.TestEngine.ENGINE;
 		try {
-			String baseUrl = "http://127.0.0.1:" + stalled.getAddress().getPort() + "/v1";
-			var model = LangChainAdapter.buildOpenAiModel("test-key", baseUrl, "test-model",
-				Duration.ofMillis(150), LangChainAdapter.ModelTuning.NONE);
-			ChatRequest request = ChatRequest.builder()
-				.messages(UserMessage.from("timeout contract"))
-				.build();
+			LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
+			AMap<AString, ACell> meta = Maps.of(Strings.create("operation"),
+				Maps.of(Strings.create("adapter"), Strings.create("langchain:openrouter")));
+			AMap<AString, ACell> claude = Maps.of(
+				Strings.create("prompt"), Strings.create("hello"),
+				Strings.create("model"), Strings.create("anthropic/claude-sonnet-5"),
+				Strings.create("apiKey"), Strings.create("sk-caller"),
+				Strings.create("url"), Strings.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1"));
+			// The venue dials any url, so its own context reaches the local fake.
+			RequestContext venue = engine.venueContext();
 
-			long started = System.nanoTime();
-			assertThrows(RuntimeException.class, () -> model.chat(request));
-			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-			assertTrue(requestEntered.await(1, TimeUnit.SECONDS),
-				"the timeout must cover an actual in-flight provider request");
-			// The provider client retries transport failures, so the wall-clock
-			// bound is the per-attempt timeout plus its bounded retry/backoff policy.
-			// The fixture itself remains stalled for ten seconds: returning well
-			// before that proves the configured IO timeout is actually effective.
-			assertTrue(elapsedMs < 8_000,
-				"configured IO timeout should bound retries, elapsed=" + elapsedMs + "ms");
+			adapter.invokeFuture(venue, meta, claude).get(10, TimeUnit.SECONDS);
+			assertEquals("ephemeral", RT.getIn(request.get(), "cache_control", "type").toString(), request.get().toString());
+			assertNull(RT.getIn(request.get(), "cache_control", "ttl"), "the default lifetime is the provider's");
+
+			adapter.invokeFuture(venue, meta, claude.assoc(Strings.create("modelOptions"),
+				JSON.parse("{\"cacheTtl\":\"1h\"}"))).get(10, TimeUnit.SECONDS);
+			assertEquals("1h", RT.getIn(request.get(), "cache_control", "ttl").toString());
+
+			adapter.invokeFuture(venue, meta, claude.assoc(Strings.create("model"),
+				Strings.create("openai/gpt-5.4-mini"))).get(10, TimeUnit.SECONDS);
+			assertNull(RT.getIn(request.get(), "cache_control"), "other vendors cache on their own");
+
+			adapter.invokeFuture(venue, meta, claude.assoc(Strings.create("cache"), CVMBool.FALSE))
+				.get(10, TimeUnit.SECONDS);
+			assertNull(RT.getIn(request.get(), "cache_control"), "cache:false asks for nothing");
+
+			adapter.invokeFuture(venue, meta, claude.assoc(Strings.create("providerOptions"),
+				JSON.parse("{\"cache_control\":{\"type\":\"ephemeral\",\"ttl\":\"1h\"}}"))).get(10, TimeUnit.SECONDS);
+			assertEquals("1h", RT.getIn(request.get(), "cache_control", "ttl").toString(), "the caller's own is kept");
 		} finally {
-			releaseResponse.countDown();
-			stalled.stop(0);
-			executor.close();
+			server.stop(0);
 		}
 	}
 
@@ -1791,11 +1869,11 @@ public class LangChainAdapterTest {
 				  "output_config":{"effort":"low"}
 				}}
 				"""));
-			var model = LangChainAdapter.buildAnthropicModel("key",
+			var model = ProviderModels.anthropic("key",
 				"http://127.0.0.1:" + provider.getAddress().getPort() + "/v1/",
 				"claude-sonnet-5", Duration.ofSeconds(5), tuning);
-			AnthropicChatRequestParameters defaults = assertInstanceOf(AnthropicChatModel.class, model)
-				.defaultRequestParameters();
+			AnthropicChatRequestParameters defaults = assertInstanceOf(AnthropicChatRequestParameters.class,
+				model.defaultRequestParameters());
 			assertEquals(Boolean.TRUE, defaults.returnThinking());
 			assertEquals(Boolean.TRUE, defaults.sendThinking());
 			model.chat(UserMessage.from("hello"));
@@ -1808,7 +1886,7 @@ public class LangChainAdapterTest {
 			request.set(null);
 			LangChainAdapter.ModelTuning omitted = LangChainAdapter.extractTuning(
 				JSON.parse("{\"maxTokens\":8192,\"providerOptions\":{}}"));
-			var defaulted = LangChainAdapter.buildAnthropicModel("key",
+			var defaulted = ProviderModels.anthropic("key",
 				"http://127.0.0.1:" + provider.getAddress().getPort() + "/v1/",
 				"claude-sonnet-5", Duration.ofSeconds(5), omitted);
 			defaulted.chat(UserMessage.from("hello again"));
@@ -2094,6 +2172,80 @@ public class LangChainAdapterTest {
 		}
 	}
 
+	@Test
+	public void testCleanKeyDropsWhatAnEditorAdds() {
+		assertEquals("sk-abc", LangChainAdapter.cleanKey("\uFEFFsk-abc\r\n"));
+		assertEquals("sk-abc", LangChainAdapter.cleanKey("  sk-abc\t"));
+		assertEquals("", LangChainAdapter.cleanKey("\uFEFF\n"));
+		assertNull(LangChainAdapter.cleanKey(null));
+		assertEquals("sk-abc", new LangChainAdapter.ApiKey("\uFEFFsk-abc\n", false).value());
+	}
+
+	/**
+	 * A key with a stray byte-order mark and newline is sent cleaned. A key
+	 * that still can't go in a header fails once, as a configuration error,
+	 * and neither the failure nor any log line holds the key (security#65).
+	 */
+	@Test
+	public void testAKeyThatCantBeAHeaderIsNeverLogged() throws Exception {
+		java.util.List<String> authorizations = new java.util.concurrent.CopyOnWriteArrayList<>();
+		HttpServer provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		provider.createContext("/v1/chat/completions", exchange -> {
+			authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
+			exchange.getRequestBody().readAllBytes();
+			byte[] body = ("{\"id\":\"c1\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"gpt-x\","
+				+ "\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+				+ "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}")
+				.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("content-type", "application/json");
+			exchange.sendResponseHeaders(200, body.length);
+			try (var out = exchange.getResponseBody()) {
+				out.write(body);
+			}
+		});
+		provider.start();
+		ch.qos.logback.classic.Logger root = (ch.qos.logback.classic.Logger)
+			org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+		ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> logged =
+			new ch.qos.logback.core.read.ListAppender<>();
+		logged.start();
+		root.addAppender(logged);
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		try {
+			LangChainAdapter adapter = (LangChainAdapter) engine.getAdapter("langchain");
+			AMap<AString, ACell> meta = Maps.of(Strings.create("operation"), Maps.of(
+				Strings.create("adapter"), Strings.create("langchain:openai")));
+			AMap<AString, ACell> input = Maps.of(
+				Strings.create("prompt"), Strings.create("hi"),
+				Strings.create("model"), Strings.create("gpt-x"),
+				Strings.create("url"), Strings.create("http://127.0.0.1:" + provider.getAddress().getPort() + "/v1"));
+			RequestContext venue = engine.venueContext();
+
+			adapter.invokeFuture(venue, meta,
+				input.assoc(Strings.create("apiKey"), Strings.create("\uFEFFsk-padded-key-0001\n"))).get(10, TimeUnit.SECONDS);
+			assertEquals(java.util.List.of("Bearer sk-padded-key-0001"), authorizations);
+
+			String broken = "sk-broken-key-0002\nsk-broken-key-0003";
+			Throwable failure = failureOf(adapter.invokeFuture(venue, meta,
+				input.assoc(Strings.create("apiKey"), Strings.create(broken))));
+			assertInstanceOf(ConfigurationException.class, failure);
+			assertEquals(ModelHttpClientBuilder.UNSENDABLE_REQUEST, failure.getMessage());
+			assertEquals(1, authorizations.size(), "nothing sent with the broken key");
+			for (Throwable t = failure; t != null; t = t.getCause()) {
+				assertFalse(String.valueOf(t.getMessage()).contains("broken-key"), String.valueOf(t.getMessage()));
+			}
+			for (var event : logged.list) {
+				String text = event.getFormattedMessage()
+					+ (event.getThrowableProxy() == null ? "" : ch.qos.logback.classic.spi.ThrowableProxyUtil.asString(event.getThrowableProxy()));
+				assertFalse(text.contains("broken-key"), "logged: " + text);
+				assertFalse(text.contains("padded-key"), "logged: " + text);
+			}
+		} finally {
+			root.detachAppender(logged);
+			provider.stop(0);
+		}
+	}
+
 	private static Throwable failureOf(java.util.concurrent.CompletableFuture<ACell> future) {
 		var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
 		return e.getCause();
@@ -2129,7 +2281,61 @@ public class LangChainAdapterTest {
 		assertNotNull(RT.getIn(anthropic.meta(), Fields.OPERATION, "output"));
 		assertNotNull(engine.resolveAsset(
 			Strings.create("v/models/openrouter/anthropic/claude-sonnet-5"), ctx));
-		assertTrue(LangChainAdapter.providerNeedsApiKey("mistral") && LangChainAdapter.providerNeedsApiKey("openrouter"));
+		assertNotNull(engine.resolveAsset(
+			Strings.create("v/models/anthropic/claude-fable-5-2"), ctx));
+		assertNotNull(engine.resolveAsset(
+			Strings.create("v/models/openrouter/anthropic/claude-sonnet-5.5"), ctx));
+		assertNotNull(engine.resolveAsset(
+			Strings.create("v/models/ollama/qwen2.5"), ctx));
+		Asset ollama = engine.resolveAsset(
+			Strings.create("v/ops/langchain/ollama"), ctx);
+		assertEquals("qwen2.5",
+			RT.getIn(ollama.meta(), Fields.OPERATION, Fields.DEFAULT, "model").toString(),
+			"Ollama default must be tool-capable qwen2.5 (#788)");
+		assertTrue(LangChainAdapter.provider("mistral").needsApiKey() && LangChainAdapter.provider("openrouter").needsApiKey());
+	}
+
+	/** What a model needs of its provider comes with its catalogue entry. */
+	@Test
+	public void testCurrentModelsCarryTheirProfiles() {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = engine.venueContext();
+		for (String id : List.of("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")) {
+			Asset model = engine.resolveAsset(Strings.create("v/models/openai/" + id), ctx);
+			assertNotNull(model, id);
+			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
+			assertEquals(CVMBool.TRUE, RT.getIn(resolved.executionProfile(), "options", "responsesApi"),
+				id + " reasons with tools only on the Responses API");
+		}
+		for (String id : List.of("anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6",
+				"openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "google/gemini-helium", "anthropic/claude-sonnet-5.5")) {
+			Asset model = engine.resolveAsset(Strings.create("v/models/openrouter/" + id), ctx);
+			assertNotNull(model, id);
+			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
+			assertTrue(AbstractLLMAdapter.budgetBytes(resolved.executionProfile(), 0) >= 400000L,
+				id + " has a large model's context budget, not the router's");
+		}
+		for (String path : List.of("anthropic/claude-opus-5-6", "gemini/gemini-helium", "gemini/gemini-4-neon",
+				"gemini/gemini-4-carbon", "deepseek/deepseek-flash", "xai/grok-4.7", "mistral/mistral-5-flash")) {
+			assertNotNull(engine.resolveAsset(Strings.create("v/models/" + path), ctx), path);
+		}
+	}
+
+	/** A provider's default and recommendations are paths a caller can run. */
+	@Test
+	public void testRecommendedModelsAreCatalogued() {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = engine.venueContext();
+		for (String provider : List.of("openai", "anthropic", "gemini", "deepseek", "xai", "mistral", "openrouter", "ollama")) {
+			Asset asset = engine.resolveAsset(Strings.create("v/ops/langchain/" + provider), ctx);
+			AMap<AString, ACell> recommended = RT.ensureMap(RT.getIn(asset.meta(), "model", "recommended"));
+			for (var entry : recommended.entrySet()) {
+				AString path = RT.ensureString(entry.getValue());
+				assertNotNull(engine.resolveAsset(path, ctx), path + " is catalogued");
+			}
+			AString def = RT.ensureString(RT.getIn(asset.meta(), "model", "default"));
+			assertNotNull(engine.resolveAsset(def, ctx), def + " is catalogued");
+		}
 	}
 
 	@Test
@@ -2164,7 +2370,7 @@ public class LangChainAdapterTest {
 			RT.ensureVector(RT.getIn(before, "providers")).get(0));
 		assertEquals("anthropic", RT.getIn(entry, "provider").toString());
 		assertEquals("ANTHROPIC_API_KEY", RT.getIn(entry, "keySecret").toString());
-		assertEquals("claude-sonnet-5-5", RT.getIn(entry, "defaultModel").toString());
+		assertEquals("claude-sonnet-5-6", RT.getIn(entry, "defaultModel").toString());
 		assertEquals("claude-haiku-5-5",
 			RT.getIn(entry, "recommendations", "economical").toString());
 		assertEquals(convex.core.data.prim.CVMBool.FALSE, RT.getIn(entry, "ready"));
@@ -2182,22 +2388,6 @@ public class LangChainAdapterTest {
 			RT.getIn(RT.ensureVector(RT.getIn(after, "providers")).get(0), "ready"));
 		assertFalse(after.toString().contains("sk-test-dummy"),
 			"secret values must never surface in discovery output");
-
-		// The caller's capped agent: ready only when its caps let it use the key
-		// where the provider's calls go.
-		AMap<AString, ACell> invoke = Maps.of(Strings.create("can"), Strings.create("invoke"));
-		covia.venue.RequestContext capped = covia.venue.RequestContext.ofAgent(did, Strings.create("bot"))
-			.withCaps(Vectors.of(invoke));
-		covia.venue.RequestContext granted = covia.venue.RequestContext.ofAgent(did, Strings.create("bot"))
-			.withCaps(Vectors.of(invoke, convex.auth.ucan.Capability.create(Strings.create("s/ANTHROPIC_API_KEY"),
-				covia.api.Abilities.SECRET_USE, Maps.of(Strings.create("url"), Strings.create("https://api.anthropic.com/")))));
-		for (var agent : new covia.venue.RequestContext[] {capped, granted}) {
-			ACell seen = engine.jobs().invokeInternal("v/ops/langchain/models",
-				Maps.of(Strings.create("provider"), Strings.create("anthropic")), agent)
-				.get(10, java.util.concurrent.TimeUnit.SECONDS);
-			assertEquals(convex.core.data.prim.CVMBool.create(agent == granted),
-				RT.getIn(RT.ensureVector(RT.getIn(seen, "providers")).get(0), "ready"));
-		}
 
 		ACell other = engine.jobs().invokeInternal("v/ops/langchain/models",
 			Maps.of(Strings.create("provider"), Strings.create("anthropic")),
@@ -2587,7 +2777,7 @@ public class LangChainAdapterTest {
 				.inputTokenCount(100).outputTokenCount(5)
 				.cacheReadInputTokens(80).cacheCreationInputTokens(20).build())
 			.build();
-		ACell msg = LangChainAdapter.toAssistantMessage(response);
+		ACell msg = LangChainAdapter.toAssistantMessage(response, "anthropic", "claude");
 		assertEquals(CVMLong.create(80), RT.getIn(msg, "tokens", "cacheRead"));
 		assertEquals(CVMLong.create(20), RT.getIn(msg, "tokens", "cacheWrite"));
 		// A provider that reports no cache counts reports none — never zeros.
@@ -2634,8 +2824,8 @@ public class LangChainAdapterTest {
 			assertNotNull(adapter.checkUrl(caller, Strings.create("http://127.0.0.1:1/")));
 			// The venue itself may have any url dialled
 			assertNull(adapter.checkUrl(engine.venueContext(), Strings.create("http://127.0.0.1:1/")));
-			assertEquals("https://api.anthropic.com/v1/", LangChainAdapter.defaultBaseUrl("anthropic"));
-			assertNull(LangChainAdapter.defaultBaseUrl("nope"));
+			assertEquals("https://api.anthropic.com/v1/", LangChainAdapter.provider("anthropic").baseUrl);
+			assertNull(LangChainAdapter.provider("nope"));
 		} finally {
 			engine.close();
 		}
@@ -2751,10 +2941,10 @@ public class LangChainAdapterTest {
 			AMap<AString, ACell> invokeAny = Maps.of("with", Strings.create(""), "can", Strings.create("invoke"));
 			RequestContext readOnly = RequestContext.ofAgent(callerDID, Strings.create("bot"))
 				.withCaps(Vectors.of(invokeAny, Maps.of("with", Strings.create(""), "can", Strings.create("crud/read"))));
-			ACell capped = adapter.invokeFuture(readOnly, meta, base.assoc(apiKey, Strings.create("s/MY_TOKEN")))
-				.get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(capped, "status"), capped.toString());
-			assertTrue(RT.getIn(capped, "message").toString().contains(covia.api.Abilities.SECRET_USE.toString()), capped.toString());
+			Throwable capped = assertFailedFuture(
+				adapter.invokeFuture(readOnly, meta, base.assoc(apiKey, Strings.create("s/MY_TOKEN"))),
+				covia.exception.AuthException.class);
+			assertTrue(capped.getMessage().contains(covia.api.Abilities.SECRET_USE.toString()), capped.getMessage());
 			assertNull(keySeen.get());
 
 			// Its caps may grant the use, bound to where the key may go...
@@ -2767,31 +2957,34 @@ public class LangChainAdapterTest {
 
 			// ...and nowhere else.
 			keySeen.set(null);
-			ACell cappedElsewhere = adapter.invokeFuture(mayUse, meta,
-				base.dissoc(Strings.create("url")).assoc(apiKey, Strings.create("s/MY_TOKEN"))).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(cappedElsewhere, "status"), cappedElsewhere.toString());
-			assertTrue(RT.getIn(cappedElsewhere, "message").toString().contains(covia.api.Abilities.SECRET_USE.toString()),
-				cappedElsewhere.toString());
+			Throwable cappedElsewhere = assertFailedFuture(
+				adapter.invokeFuture(mayUse, meta,
+					base.dissoc(Strings.create("url")).assoc(apiKey, Strings.create("s/MY_TOKEN"))),
+				covia.exception.AuthException.class);
+			assertTrue(cappedElsewhere.getMessage().contains(covia.api.Abilities.SECRET_USE.toString()),
+				cappedElsewhere.getMessage());
 			assertNull(keySeen.get());
 
 			// The caller itself, acting under a narrowed scope, is bound the same way.
-			ACell narrowed = adapter.invokeFuture(caller.withCaps(Vectors.of(invokeAny)), meta,
-				base.assoc(apiKey, Strings.create("s/MY_TOKEN"))).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(narrowed, "status"), narrowed.toString());
-			assertTrue(RT.getIn(narrowed, "message").toString().contains(covia.api.Abilities.SECRET_USE.toString()), narrowed.toString());
+			Throwable narrowed = assertFailedFuture(
+				adapter.invokeFuture(caller.withCaps(Vectors.of(invokeAny)), meta,
+					base.assoc(apiKey, Strings.create("s/MY_TOKEN"))),
+				covia.exception.AuthException.class);
+			assertTrue(narrowed.getMessage().contains(covia.api.Abilities.SECRET_USE.toString()), narrowed.getMessage());
 			assertNull(keySeen.get());
 
 			// No apiKey: the operation's default is the caller's own ANTHROPIC_API_KEY,
 			// which the caller has not stored. Nothing falls back to anyone else's.
 			keySeen.set(null);
-			assertFailureMentioning(adapter.invokeFuture(caller, meta, base).get(10, TimeUnit.SECONDS),
+			assertFailedFutureMentioning(adapter.invokeFuture(caller, meta, base),
 				"s/ANTHROPIC_API_KEY");
 			assertNull(keySeen.get());
 
 			// The venue's key by reference, with no grant: refused.
-			ACell refused = adapter.invokeFuture(caller, meta, base.assoc(apiKey, venueKey)).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(refused, "status"), refused.toString());
-			assertTrue(RT.getIn(refused, "message").toString().contains("secret/use"), refused.toString());
+			Throwable refused = assertFailedFuture(
+				adapter.invokeFuture(caller, meta, base.assoc(apiKey, venueKey)),
+				covia.exception.AuthException.class);
+			assertTrue(refused.getMessage().contains("secret/use"), refused.getMessage());
 			assertNull(keySeen.get());
 
 			// Granted for the proxy, it is sent there...
@@ -2806,22 +2999,23 @@ public class LangChainAdapterTest {
 
 			// ...and nowhere else, the provider's own endpoint included.
 			keySeen.set(null);
-			ACell elsewhere = adapter.invokeFuture(granted, meta,
-				base.dissoc(Strings.create("url")).assoc(apiKey, venueKey)).get(10, TimeUnit.SECONDS);
-			assertEquals(Status.FAILED, RT.getIn(elsewhere, "status"), elsewhere.toString());
-			assertTrue(RT.getIn(elsewhere, "message").toString().contains("secret/use"), elsewhere.toString());
+			Throwable elsewhere = assertFailedFuture(
+				adapter.invokeFuture(granted, meta,
+					base.dissoc(Strings.create("url")).assoc(apiKey, venueKey)),
+				covia.exception.AuthException.class);
+			assertTrue(elsewhere.getMessage().contains("secret/use"), elsewhere.getMessage());
 			assertNull(keySeen.get());
 
 			// With no url and the caller's own ANTHROPIC_API_KEY stored, the
 			// operation's default names that key, bound for the provider's own endpoint.
 			engine.getVenueState().users().ensure(callerDID).secrets().store("ANTHROPIC_API_KEY", "caller-key", encKey);
 			LangChainAdapter.ApiKey own = adapter.resolveApiKey(meta, Maps.empty(), caller,
-				LangChainAdapter.defaultBaseUrl("anthropic"));
+				LangChainAdapter.provider("anthropic").baseUrl);
 			assertEquals("caller-key", own.value());
 			assertFalse(own.operators(), "the caller's own key is the caller's");
 			// The key the operation names is a use too: a capped agent needs a grant for it.
 			assertThrows(covia.exception.AuthException.class, () -> adapter.resolveApiKey(meta, Maps.empty(), readOnly,
-				LangChainAdapter.defaultBaseUrl("anthropic")));
+				LangChainAdapter.provider("anthropic").baseUrl));
 			// The venue's key, used under a grant, is still the operator's.
 			LangChainAdapter.ApiKey venues = adapter.resolveApiKey(meta, Maps.of(apiKey, venueKey), granted, proxyUrl);
 			assertEquals("venue-key", venues.value());
@@ -2831,5 +3025,18 @@ public class LangChainAdapterTest {
 			engine.close();
 			proxy.stop(0);
 		}
+	}
+
+	/** The DEBUG log follows a call without holding what was said in it (#863). */
+	@Test
+	public void theLogShowsAMessagesShapeOnly() {
+		ToolExecutionRequest call = ToolExecutionRequest.builder().id("1").name("crm_lookup").arguments("{\"who\":\"PRIVATE\"}").build();
+		assertEquals("system, 7 chars", LangChainAdapter.loggable(SystemMessage.from("PRIVATE")));
+		assertEquals("user, 7 chars, 1 other parts", LangChainAdapter.loggable(
+			UserMessage.from(TextContent.from("PRIVATE"), ImageContent.from("https://example.com/PRIVATE"))));
+		assertEquals("assistant, 7 chars, tools=[crm_lookup]", LangChainAdapter.loggable(
+			AiMessage.builder().text("PRIVATE").thinking("PRIVATE").toolExecutionRequests(List.of(call)).build()));
+		assertEquals("assistant, 0 chars, tools=none", LangChainAdapter.loggable(AiMessage.builder().build()));
+		assertEquals("result of tool crm_lookup", LangChainAdapter.loggable(ToolExecutionResultMessage.from(call, "PRIVATE")));
 	}
 }

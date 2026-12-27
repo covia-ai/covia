@@ -1,0 +1,35 @@
+{
+	"name": "Scale a Kubernetes workload",
+	"description": "Sets how many replicas a Deployment, StatefulSet, ReplicaSet or other scalable kind runs, as kubectl scale does. The count is changed through the scale subresource, never by apply, so it does not conflict with whoever owns the rest of the object; asking for the count it already has changes nothing. Pods start or stop in the background: use kubernetes:wait to wait until it is ready. A HorizontalPodAutoscaler managing the workload will change the count back.",
+	"operation": {
+		"adapter": "kubernetes:scale",
+		"readOnly": false,
+		"activityLabel": "Scaling a Kubernetes workload",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"kind": { "type": "string", "description": "Kind of workload: Deployment, StatefulSet, ReplicaSet…" },
+				"name": { "type": "string", "description": "Workload name, or kind/name such as deployment/web" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace" },
+				"apiVersion": { "type": "string", "description": "Only to pick a version or group other than the cluster's preferred one" },
+				"replicas": { "type": "integer", "minimum": 0, "description": "How many pods it should run; 0 stops them all" }
+			},
+			"required": ["name", "replicas"],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"kind": { "type": "string" },
+				"name": { "type": "string" },
+				"namespace": { "type": "string" },
+				"replicas": { "type": "integer" },
+				"previous": { "type": "integer" },
+				"result": { "type": "string", "enum": ["scaled", "unchanged"] },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

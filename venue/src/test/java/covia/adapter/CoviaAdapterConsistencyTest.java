@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -129,10 +128,12 @@ public class CoviaAdapterConsistencyTest {
 	 */
 	@Test
 	public void testDeleteIsImmediatelyAndPermanentlyVisible() {
+		write("w/kept", Strings.create("present"), ALICE);
 		write("w/__deltest__", Strings.create("present"), ALICE);
 
 		// Confirm write landed
 		assertEquals(CVMBool.TRUE, RT.getIn(read("w/__deltest__", ALICE), "exists"));
+		assertEquals(2, listCount("w", ALICE));
 
 		delete("w/__deltest__", ALICE);
 
@@ -146,11 +147,7 @@ public class CoviaAdapterConsistencyTest {
 		}
 
 		// And it must be absent from list output too.
-		ACell listResult = list("w", ALICE);
-		// The whole "w" namespace may have other keys from prior tests in this
-		// shared engine; what we assert is that __deltest__ isn't among them.
-		// The simplest assertion: a direct list of "w/__deltest__" reports
-		// exists:false.
+		assertEquals(1, listCount("w", ALICE), "only the key that was kept is listed");
 		ACell direct = list("w/__deltest__", ALICE);
 		assertEquals(CVMBool.FALSE, RT.getIn(direct, "exists"),
 			"list of deleted path must report exists:false");

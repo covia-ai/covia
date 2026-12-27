@@ -24,7 +24,6 @@ import convex.core.lang.RT;
 import convex.core.util.ThreadUtils;
 import convex.core.util.Utils;
 import covia.adapter.callable.CallableAdapter;
-import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.InvalidDefinitionException;
 import covia.exception.JobFailedException;
@@ -188,7 +187,7 @@ public class Orchestrator extends AAdapter {
 							t = completionQueue.poll(10,TimeUnit.SECONDS);
 						} catch (InterruptedException e) {
 							Thread.currentThread().interrupt();
-							job.setStatus(Status.CANCELLED);
+							job.cancel();
 							return;
 						}
 						if (t==null) {
@@ -643,7 +642,14 @@ public class Orchestrator extends AAdapter {
 
 				output=Vectors.create(outputs);
 				statusData=foreachStatus(
-					opId,itemCount,summaries,Status.COMPLETE,null,output);
+					opId,itemCount,summaries,Status.COMPLETE,null,recordedOutputs(results));
+			}
+
+			/** The iterations' outputs as their jobs' records show them, with what is secret hidden; later steps use {@code output}. */
+			private AVector<ACell> recordedOutputs(IterationResult[] results) {
+				AVector<ACell> recorded=Vectors.empty();
+				for (IterationResult result:results) recorded=recorded.conj(result.job().getData().get(Fields.OUTPUT));
+				return recorded;
 			}
 
 			private boolean startIteration(int index, ACell item, AString opId,

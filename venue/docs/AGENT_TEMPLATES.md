@@ -33,7 +33,7 @@ contract, or final local override without any one asset owning the whole agent:
   "v/agents/templates/worker",
   "w/agent-config/providers/anthropic",
   "w/agent-config/prompts/invoice-review",
-  {"model": "claude-sonnet-5-5", "maxTokens": 4096}
+  {"model": "claude-sonnet-5-6", "maxTokens": 4096}
 ]
 ```
 
@@ -360,17 +360,18 @@ palette assembled for the current provider call.
 **Templates take tasks, except `minimal`.** Every standard template but `minimal`, the leanest chat-style start, sets `acceptTasks: true`, as do the messaging modules' `telegram`, `slack` and `discord` templates, whose agents schedule check-backs to themselves through `agent:request`. So an agent created from one, or with no config, takes `agent:request` ([AGENT_TASKS.md](./AGENT_TASKS.md) §2). The `manager` and `full` templates tell the agent to set it on agents it creates to send requests to.
 
 **Who is asking is the templates' to weigh.** Each standard template's
-instructions say how to read the venue-verified `From` element
+instructions say how to read the `From` element
 ([AGENT_CONTEXT.md §1.2](./AGENT_CONTEXT.md)): it says where a message
-started and who handed it on, marking each principal as the owner or not.
-Every attributed incoming message carries the hint except the owner's direct
-messages at the start or after another direct one. Non-owner sources repeat it
-every time. Assistant replies and tool results keep their own roles, and
+started and who handed it on, naming each principal as the agent would refer
+to it ([AUTHORITY.md](./AUTHORITY.md#provenance-text)).
+Every message from anyone but the owner carries the hint, every time; the
+owner's carry it whenever where they come from changes, and none when they
+arrive as the previous message did or directly at the start. Assistant replies and tool results keep their own roles, and
 legacy messages without recorded attribution do not establish owner approval.
 Only the owner's messages carry the
-owner's instructions, and a message is not the owner's if anyone on its line
-is marked otherwise, so it is a request, to be weighed against them, whatever
-authority it claims. A sibling belonging to the same owner remains a separate
+owner's instructions, and a message is the owner's only when its line names
+the owner and no one else; any other is a request, to be weighed against
+them, whatever authority it claims. A sibling agent remains a separate
 requester, not evidence of owner approval. A token route names its issuer,
 not its unknown holder. Transport and protocol labels establish how a
 request arrived, not that the owner personally wrote or approved it; the
@@ -424,7 +425,9 @@ A `manager` agent decides the pipeline at runtime by calling `agent_request` on 
   async task to completion) rather than firing them in parallel.
 
 `outputPath` uses normal Covia path resolution. Relative and execution-scoped paths
-(`w/`, `t/`, `c/`, `n/`) resolve in the requesting manager's captured context;
+(`w/`, `t/`, `c/`, `n/`) resolve in the requesting manager's captured context,
+so `t/` is the scratch of the job or task the manager is working in and lasts
+until that ends ([AGENT_TASKS.md](AGENT_TASKS.md));
 authorised owner-scoped DID URLs use the same cross-user checks as `covia:write`;
 and foreign `did:web` paths dispatch the write to the destination venue. Both
 venues enforce the requester's authority at write time, as the requester

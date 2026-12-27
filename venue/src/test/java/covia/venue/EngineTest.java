@@ -122,6 +122,32 @@ public class EngineTest {
 		qwenOpId=venue.storeAsset(Utils.readResourceAsAString("/asset-examples/qwen.json"), null);
 	}
 
+	/** A venue's identity is its key's did:key, or the configured did, and its public principal is that DID with :public. */
+	@Test
+	public void aVenuesIdentityAndPublicPrincipal() throws Exception {
+		AKeyPair key = AKeyPair.generate();
+		Engine keyed = TestEngine.application().mount(key, Maps.empty()).start();
+		Engine web = TestEngine.application().mount(AKeyPair.generate(),
+			Maps.of(Config.HOSTNAME, "venue.example.com", Config.DID, "did:web:venue.example.com")).start();
+		try {
+			AString did = Strings.create("did:key:" + convex.core.crypto.util.Multikey.encodePublicKey(key.getAccountKey()));
+			assertEquals(did, keyed.getDIDString());
+			assertEquals(did.toString(), keyed.getDID().toString());
+			assertEquals(Strings.create(did + ":public"), keyed.publicPrincipal());
+			assertTrue(keyed.isPublicPrincipal(Strings.create(did + ":public")));
+			assertFalse(keyed.isPublicPrincipal(did));
+
+			AString webDID = Strings.create("did:web:venue.example.com");
+			assertEquals(webDID, web.getDIDString());
+			assertTrue(web.isPublicPrincipal(Strings.create("did:web:venue.example.com:public")));
+			assertTrue(web.isLocalDIDResource(Strings.create("did:web:venue.example.com:u:alice/w/notes")));
+			assertFalse(web.isLocalDIDResource(Strings.create("did:web:elsewhere.example.com:u:alice/w/notes")));
+		} finally {
+			keyed.close();
+			web.close();
+		}
+	}
+
 	@Test
 	public void testResolveContentServesEveryForm() throws IOException {
 		// One resolver, every content form (covia#289). Before unification the
@@ -676,7 +702,7 @@ public class EngineTest {
 					Strings.create("KEY1"), Strings.create("from-config"))));
 		Engine e = Engine.createTemp(cfg);
 		try {
-			AString publicDID = Strings.create(e.getDIDString().toString() + ":public");
+			AString publicDID = Strings.create(e.publicPrincipal().toString());
 
 			// Pre-existing user-set value is overwritten by config
 			User pub = e.getVenueState().users().ensure(publicDID);

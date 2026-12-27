@@ -1,0 +1,20 @@
+{
+	"name": "vercel",
+	"description": "Read Vercel projects, deployments, build logs and domains using an account token. Load for Vercel, deployments, previews, build logs or domains.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Vercel\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `https://api.vercel.com` with `bearerSecret: \"s/VERCEL_TOKEN\"`. Create a token at vercel.com/account/tokens, scoped to the one team it needs and with an expiry date. Only the secret reference goes in the request.\n\nCommon calls:\n- Current user: `GET /v2/user`\n- Teams: `GET /v2/teams`\n- Projects: `GET /v9/projects`\n- Deployments: `GET /v6/deployments?projectId=<id>&limit=10`\n- A deployment's build events: `GET /v3/deployments/{id}/events`\n- Domains: `GET /v5/domains`\n- New deployment or redeploy: `POST /v13/deployments`\n\nRules:\n- Check `status`; errors are `{error: {code, message}}`. 403 = the token lacks access to that team or project.\n- Add `teamId=<id>` to the query for a team's resources.\n- A deployment puts code live: confirm the project, target and what will happen before creating one.\n"
+	},
+	"connection": {
+		"baseUrl": "https://api.vercel.com",
+		"auth": { "kind": "bearer-secret", "alternatives": ["s/VERCEL_TOKEN"] }
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}

@@ -13,6 +13,8 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 
 /**
  * A binding's relay settings are validated whole, and a relay is one of exactly one
@@ -36,8 +38,11 @@ class RelaySettingsTest {
 			() -> RelaySettings.parse(Maps.of("notices", Maps.of("mystery", "x")), true)).getMessage());
 		assertEquals(RelaySettings.INVALID, assertThrows(IllegalArgumentException.class,
 			() -> RelaySettings.parse(CVMBool.FALSE, true)).getMessage());
-		assertEquals(MessagingSettings.UNKNOWN.formatted("mystery"), assertThrows(IllegalArgumentException.class,
+		assertEquals(unknown(""), assertThrows(IllegalArgumentException.class,
 			() -> RelaySettings.parse(Maps.of("mystery", 1), true)).getMessage());
+		assertEquals(unknown(NearestNames.DID_YOU_MEAN.formatted("maxParts")),
+			assertThrows(IllegalArgumentException.class,
+				() -> RelaySettings.parse(Maps.of("maxPart", 2), true)).getMessage(), "a near miss names the setting meant");
 	}
 
 	@Test void aRelayIsTheOneHandler_ownedByADid() {
@@ -52,5 +57,9 @@ class RelaySettingsTest {
 		assertEquals(MessagingSettings.REPLY, assertThrows(IllegalArgumentException.class, () -> MessagingSettings.validate("main",
 			relay.assoc(MessagingSettings.key("reply"), CVMBool.FALSE), MessagingSettings.COMMON, Set.of("token"), true)).getMessage(),
 			"reply belongs to operation handlers");
+	}
+
+	private static String unknown(String hint) {
+		return "relay: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", hint, "admit, charge, holdSeconds, maxParts, notices");
 	}
 }

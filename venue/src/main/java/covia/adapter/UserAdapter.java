@@ -23,12 +23,14 @@ import covia.api.Fields;
 import covia.venue.Audit;
 import covia.exception.AuthException;
 import covia.exception.ConflictException;
+import covia.exception.CoviaException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnsupportedException;
 import covia.lattice.Covia;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
+import covia.venue.SettingsChange;
 import covia.venue.User;
 import covia.venue.UserExports;
 import covia.venue.Users;
@@ -98,6 +100,8 @@ public class UserAdapter extends AAdapter {
 		installAsset("user/authentication-add", "/adapters/user/authentication-add.json");
 		installAsset("user/authentication-revoke", "/adapters/user/authentication-revoke.json");
 		installAsset("user/authentication-list", "/adapters/user/authentication-list.json");
+		installAsset("user/update-config", "/adapters/user/update-config.json");
+		installAsset("user/set-config", "/adapters/user/set-config.json");
 	}
 
 	@Override
@@ -135,6 +139,8 @@ public class UserAdapter extends AAdapter {
 				case "authentication-add" -> authenticationAdd(ctx, input);
 				case "authentication-revoke" -> authenticationRevoke(ctx, input);
 				case "authentication-list" -> authenticationList(ctx, input);
+				case "update-config" -> updateConfig(ctx, input);
+				case "set-config" -> setConfig(ctx, input);
 				default -> throw new UnsupportedException(
 					"Unknown user operation: " + subOperation);
 			});
@@ -180,6 +186,18 @@ public class UserAdapter extends AAdapter {
 			return engine.jobs().runOperation(operation, RT.getIn(input, Fields.INPUT), sudo, false);
 		} catch (Exception e) {
 			return CompletableFuture.failedFuture(e);
+		}
+	}
+
+	/** A sudo passes on its {@code input}, to an operation resolved as the user it runs as. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		if (!"sudo".equals(getSubOperation(meta))) return null;
+		try {
+			RequestContext sudo = engine.sudoContext(ctx, RT.ensureString(RT.getIn(expandedUsers(input), Fields.DID)));
+			return new PassedInput(Fields.INPUT, RT.ensureString(RT.getIn(input, Fields.OPERATION)), sudo, true);
+		} catch (CoviaException refused) {
+			return PassedInput.unknown(Fields.INPUT);
 		}
 	}
 
@@ -307,11 +325,29 @@ public class UserAdapter extends AAdapter {
 		if (!operator && !(did.equals(ctx.getAuthorityDID()) && engine.holdsAuthorityOf(ctx, did))) {
 			requireVenueUserAuthority(ctx, Abilities.ADMIN_USER_READ);
 		}
-		User user = engine.getVenueState().users().user(did);
-		if (user == null) {
+		ACell summary = currentSummary(engine.getVenueState().users(), did, operator);
+		if (summary == null) {
 			throw new NotFoundException(VenueState.UNKNOWN_USER + ": " + did, did.toString());
 		}
-		return summary(user, operator);
+		return summary;
+	}
+
+	/**
+	 * The summary of the account {@code did} has now, or null if it has none.
+	 * An account deleted while it is read has none; one deleted and made again
+	 * meanwhile is read afresh. A failure with the account still there is not
+	 * a deletion, so it propagates (#756).
+	 */
+	private ACell currentSummary(Users store, AString did, boolean operator) {
+		User user = store.user(did);
+		if (user == null) return null;
+		try {
+			return summary(user, operator);
+		} catch (AuthException e) {
+			User current = store.user(did);
+			if (current == null) return null;
+			return summary(current, operator);
+		}
 	}
 
 	/** Job-free REST reads (#255) call this directly, reusing the same
@@ -323,8 +359,8 @@ public class UserAdapter extends AAdapter {
 		AVector<ACell> result = Vectors.empty();
 		if (all != null) {
 			for (var entry : all.entrySet()) {
-				User user = store.user(entry.getKey());
-				if (user != null) result = result.conj(summary(user, true));
+				ACell summary = currentSummary(store, entry.getKey(), true);
+				if (summary != null) result = result.conj(summary);
 			}
 		}
 		return Maps.of(USERS, result, TOTAL, CVMLong.create(result.count()));
@@ -412,6 +448,82 @@ public class UserAdapter extends AAdapter {
 		requireVenueUserAuthority(ctx, ability);
 	}
 
+	/** The settings a user may set: the keys their {@code config} may hold. */
+	public static final java.util.SortedSet<String> SETTINGS =
+		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.List.of(Fields.TIMEZONE.toString())));
+	public static final String UNKNOWN_SETTING = "'%s' is not a user setting; a user may set: %s";
+	public static final String SETTINGS_NOT_A_MAP = "%s must be an object of settings";
+
+	/** Where a user's settings are named as a resource: {@code <did>/config}, a setting {@code <did>/config/<key>}. */
+	private static final String CONFIG_RESOURCE = "/config";
+
+	/**
+	 * {@code user:update-config}: sets the settings {@code set} gives, each
+	 * replacing that setting, and clears those {@code remove} names, keeping
+	 * the rest. Needs {@code user/config} on each setting it changes, or
+	 * {@code admin/user/config}.
+	 */
+	private ACell updateConfig(RequestContext ctx, ACell input) {
+		AString did = requireDID(targetDID(ctx, input));
+		SettingsChange change = SettingsChange.of(input,
+			set -> settingsProblem(set, Fields.SET.toString()), UserAdapter::settingProblem);
+		if (!engine.hasVenueAuthority(ctx, USERS_RESOURCE, Abilities.ADMIN_USER_CONFIG)) {
+			for (AString key : change.names()) {
+				engine.requireAuthority(ctx, Strings.create(did + CONFIG_RESOURCE + "/" + key), Abilities.USER_CONFIG);
+			}
+		}
+		return changeConfig(did, change::applyTo);
+	}
+
+	/**
+	 * {@code user:set-config}: replaces the user's settings with
+	 * {@code config}, so an empty one clears them all. Needs
+	 * {@code user/config} on {@code <did>/config}, or {@code admin/user/config}.
+	 */
+	private ACell setConfig(RequestContext ctx, ACell input) {
+		AString did = requireDID(targetDID(ctx, input));
+		ACell given = RT.getIn(input, Fields.CONFIG);
+		if (given == null) throw new InvalidInputException(REQUIRED.formatted(Fields.CONFIG));
+		String problem = settingsProblem(given, Fields.CONFIG.toString());
+		if (problem != null) throw new InvalidInputException(problem);
+		AMap<AString, ACell> config = RT.ensureMap(given);
+		if (!engine.hasVenueAuthority(ctx, USERS_RESOURCE, Abilities.ADMIN_USER_CONFIG)) {
+			engine.requireAuthority(ctx, Strings.create(did + CONFIG_RESOURCE), Abilities.USER_CONFIG);
+		}
+		return changeConfig(did, before -> config);
+	}
+
+	public static final String REQUIRED = "%s is required";
+
+	private ACell changeConfig(AString did, java.util.function.UnaryOperator<AMap<AString, ACell>> change) {
+		User user = engine.getVenueState().users().user(did);
+		AMap<AString, ACell> after = (user != null) ? user.updateConfig(change) : null;
+		if (after == null) throw new NotFoundException(VenueState.UNKNOWN_USER + ": " + did, did.toString());
+		return Maps.of(Fields.DID, did, Fields.CONFIG, after);
+	}
+
+	/** What is wrong with the settings {@code value} gives in {@code field}, or null when they are well-formed. */
+	private static String settingsProblem(ACell value, String field) {
+		if (!(value instanceof AMap<?, ?> settings)) return SETTINGS_NOT_A_MAP.formatted(field);
+		for (var entry : settings.entrySet()) {
+			AString key = RT.ensureString(entry.getKey());
+			if (key == null) return SETTINGS_NOT_A_MAP.formatted(field);
+			String problem = settingProblem(key);
+			if (problem != null) return problem;
+			if (entry.getValue() == null) return SettingsChange.NULL_SETTING.formatted(key);
+			if (Fields.TIMEZONE.equals(key)) {
+				problem = covia.venue.TimeZones.problem(entry.getValue());
+				if (problem != null) return problem;
+			}
+		}
+		return null;
+	}
+
+	/** Null when {@code key} names a user setting, else the reason it does not. */
+	private static String settingProblem(AString key) {
+		return SETTINGS.contains(key.toString()) ? null : UNKNOWN_SETTING.formatted(key, String.join(", ", SETTINGS));
+	}
+
 	/** A user's entry; {@code withMeta} adds the venue's activity times for them, for an operator. */
 	private AMap<AString, ACell> summary(User user, boolean withMeta) {
 		AMap<AString, ACell> out = Maps.of(
@@ -419,6 +531,8 @@ public class UserAdapter extends AAdapter {
 			REGISTERED, CVMBool.TRUE,
 			Fields.MANAGED, CVMBool.create(engine.managedUserName(user.getDID()) != null),
 			STORAGE, storage(user));
+		AMap<AString, ACell> config = user.config();
+		if (!config.isEmpty()) out = out.assoc(Fields.CONFIG, config);
 		ACell metadata = withMeta ? RT.getIn(user.get(), Covia.K_META) : null;
 		return (metadata == null) ? out : out.assoc(Covia.K_META, metadata);
 	}

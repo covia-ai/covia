@@ -212,14 +212,14 @@ class VenueMigrationTest {
 			application.venue(key.getAccountKey()).cursor().set(record);
 			application.sync();
 			application.host().sync();
-			ACell before = application.cursor().get();
+			ACell before = application.value();
 			IllegalStateException error;
 			try {
 				error = assertThrows(IllegalStateException.class, engine::prepare);
 				assertEquals(reason, error.getMessage());
 				assertNull(engine.getVenueState());
 			} finally { engine.close(); }
-			assertEquals(before, application.cursor().get(), "failed startup must not stamp, initialise or bootstrap");
+			assertEquals(before, application.value(), "failed startup must not stamp, initialise or bootstrap");
 			assertEquals(before, store.getRootData(), "failed startup must leave persisted state untouched");
 			return error;
 		}
@@ -230,7 +230,7 @@ class VenueMigrationTest {
 		CoviaApplication application = TestEngine.application(key);
 		VenueState local = application.venue(key.getAccountKey());
 		AKeyPair peerKey = AKeyPair.generate();
-		VenueState peer = VenueState.fromRoot(application.cursor(), peerKey.getAccountKey(),
+		VenueState peer = VenueState.fromRoot(application.host().cursor(), peerKey.getAccountKey(),
 			peerKey::signData, application.venueContext());
 		peer.cursor().set(Index.<Keyword, ACell>none().assoc(Covia.VERSION, CVMLong.create(99)));
 		peer.sync();
@@ -241,7 +241,7 @@ class VenueMigrationTest {
 		application.sync();
 		assertEquals(Vectors.of("keep"), RT.getIn(local.get(), extension));
 		assertEquals(VenueState.CURRENT_VERSION, local.version());
-		VenueState published = VenueState.fromRoot(application.cursor(), peerKey.getAccountKey(),
+		VenueState published = VenueState.fromRoot(application.host().cursor(), peerKey.getAccountKey(),
 			peerKey::signData, application.venueContext());
 		assertEquals(peerBefore, published.get());
 		assertThrows(IllegalStateException.class, () -> published.adapterState("unloaded"));

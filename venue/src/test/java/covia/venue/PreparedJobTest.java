@@ -37,7 +37,7 @@ public class PreparedJobTest {
 	}
 
 	private JobManager.Prepared prepare() {
-		return engine.jobs().prepareTracked(ECHO, Maps.of("message", "hi"), ctx);
+		return engine.jobs().prepareTracked(ECHO, Maps.of("message", "hi"), ctx, Blob.fromHex("5c"));
 	}
 
 	private ACell workspace() {

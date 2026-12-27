@@ -25,6 +25,12 @@ suspendable job override the job-aware `invoke` method instead. Blocking I/O
 should run on `AAdapter.VIRTUAL_EXECUTOR`; Covia Jobs have no framework-level
 timeout.
 
+Nothing should wait on Java's shared thread pool, which any code in the process
+can fill: give `supplyAsync`, `runAsync`, the `*Async` methods and
+`delayedExecutor` an executor, and make a client that calls `sendAsync` with
+`HttpClients.newBuilder()`, since the JDK's own completes on that pool whatever
+executor it is given.
+
 Persisting a Job preserves its record, not its running execution. Adapters are
 not required to continue work after restart. `recoverJob` reconciles the saved
 record with what that adapter can actually recover; it may report failure
@@ -56,11 +62,13 @@ failure causes are committed together with the failure record.
 
 Error codes are **optional and adapter-specific**. Ordinary `job.fail(message)`
 and `job.fail(exception)` produce no `errorCode`. An adapter may opt in with
-`job.fail("adapter:condition", message)` for a condition it explicitly defines
-and supports as a stable machine-readable contract. The human-readable `error`
+`job.fail("adapter:condition", message)`, or an exception type with a code of
+its own (`CoviaException.failureCode`), for a condition it explicitly defines
+and supports as a stable machine-readable contract, and may add structured
+facts as `info`. The human-readable `error`
 remains available. There is no mandatory taxonomy or inference from prose;
 consumers must handle missing and unfamiliar codes as generic failures. See
-[JOBS.md](JOBS.md#optional-adapter-specific-error-codes-462) for the job surface
+[JOBS.md](JOBS.md#optional-adapter-specific-error-codes) for the job surface
 and the agent adapter's `agent:unknown-session` example.
 
 Cancellation hooks run after cancellation commits, including when registered
@@ -97,6 +105,12 @@ different resource fails, and direct binding does not skip resource checks.
 If a condition is meant to constrain every execution, it must be attached
 to an action check every execution crosses, not only to generic `invoke`.
 
+An act only its owner may do, whatever a caller was granted, asks
+`Engine.inPersonDenial` beside its authority check, and is listed in
+[RULES.md](RULES.md#acts-that-are-the-owners-alone). Test that an
+unrestricted agent of the owner's and a delegate under `admin/sudo` are
+refused.
+
 `engine.venueContext()` is the operator's authority. Act under it only on what
 the operator declared: venue configuration, or a record created under
 `requireVenueAuthority`. Never use it on a reference taken from operation
@@ -113,6 +127,18 @@ path needs a grant, and a capability scope must cover the caller's own.
 context selects whose namespace a bare path means and confers no authority.
 Use them only after applying the check the read needs (for example
 `asset/read` before an asset lookup) or for state the adapter owns.
+
+### Filesystem access
+
+Installed adapters run as trusted venue code. Before using a drive or path
+on a caller's behalf, authorise the action under the caller's context.
+Within `covia.adapter`, use `FileAdapter.target` for configured roots and
+check writability before mutation. For caller-supplied content references
+use `Engine.resolveContent` with the original request context.
+Check every endpoint separately, including the directory affected by
+creation. A drive handle gives direct storage access and carries no path
+restrictions from the request. See the [filesystem authority boundary](DLFS_ADAPTER.md#authority-boundary)
+for the checks on each operation.
 
 ## Atomic local session delivery
 
@@ -131,9 +157,10 @@ background retry is started and already committed input is not rolled back.
 `ConversationRouter.onResponse` observes replies
 on the shared virtual executor, handles failed Jobs and skips duplicate deliveries.
 Adapter writes use `AdapterState.inVenue(draft)`, preserving the original account
-generation even across deletion and recreation. The router holds the binding
-lifecycle lock through admission, so stopped/deleted
-bindings cannot recreate private session mappings after cleanup.
+generation even across deletion and recreation. The router holds the engine's
+monitor and the binding lifecycle lock through admission, so stopped/deleted
+bindings cannot recreate private session mappings after cleanup, and releases
+both before the flush. Call `deliver` without holding either.
 
 Telegram, Slack and WhatsApp use this contract for local agent receipts. Discord
 uses the same admission/reply separation and atomic session mapping, but its Gateway
@@ -175,8 +202,9 @@ references that fail authorization must throw, never degrade to another provider
 `createContent` is the create-only contract: providers must atomically reserve a
 new filename and throw `FileAlreadyExistsException` on conflict. Do not implement
 it as an existence check followed by an overwriting write, or fall back to
-`putContent`. File and DLFS providers use native `CREATE_NEW`; callers such as
-Telegram can retry a different filename without risking existing content.
+`putContent`. Host files use `CREATE_NEW`. For DLFS, the writer checks that
+the entry is absent when committing the upload. Callers such as Telegram
+can retry a different filename without risking existing content.
 DID-scoped DLFS references use URL-encoded paths, decoded once before path
 normalisation and authorization; relative DLFS paths retain their literal spelling.
 
@@ -210,6 +238,19 @@ shared normaliser for configured endpoints and URL prefixes. Do not merely check
 a transformed URL and then pass the original spelling to an HTTP library.
 
 
+### Outbound WebSockets
+
+An adapter that talks to a provider over a WebSocket uses `covia.venue.socket`
+rather than the JDK client directly. `SocketConnection.open(target, settings,
+listener)` is one connection: it pings, ends one gone silent or sending too
+much, sends in order, and reads the next message only when the listener has
+handled the last. `SocketClient` keeps one open, connecting again after a random,
+growing wait. It asks its supplier for a `SocketTarget` before each connection,
+which is where an adapter checks authority and resolves credentials, so each
+connection is checked as things stand then. Check a caller-chosen address with
+`Engine.requireOutboundSocket(ctx, url)`. `OutboundCredentials` resolves a
+caller's `s/NAME` and `oauth/<provider>` references.
+
 ## Lifecycle and configuration
 
 The significant lifecycle is:
@@ -226,7 +267,15 @@ The significant lifecycle is:
    refusal is logged; the launch goes on.
 3. An adapter that accepted its configuration is installed, enabled or not:
    `install(engine)` binds the engine and private `AdapterState`, then
-   `installAssets()` declares its catalog. **Installed and started are
+   `installAssets()` declares its assets and catalog. Installing is in
+   memory: the venue writes the adapter's assets, and for an enabled one its
+   catalog and information, when it publishes the registration. A venue's
+   start writes every adapter registered as it starts and the whole catalog
+   in one transaction, each adapter's writes a subtransaction of their own,
+   so a start that stops writes none of them;
+   a registration after that is one transaction, written before
+   registration returns. A disabled adapter's assets are written too.
+   **Installed and started are
    separate phases**: an installed adapter owns its jobs whether or not it
    is started. **Configuration and installation are inert**: they start no
    thread, process, network activity or operator code, so an adapter that
@@ -242,7 +291,7 @@ The significant lifecycle is:
    non-terminal durable Job the adapter's operations own, whether or not
    the adapter will start. The default stabilises and never re-executes;
    override to re-attach or retry
-   (see [JOBS.md § Recovery](JOBS.md#recovery-on-restart-214)). An
+   (see [JOBS.md § Recovery](JOBS.md#recovery-on-restart)). An
    adapter's jobs are recovered once per venue run: enable and restart do
    not recover them again.
 5. `start()` is the second phase: only an enabled adapter is started, and
@@ -303,8 +352,10 @@ and sends check that it is still running.
 
 An enabled adapter that fails to start is failed: its `start()` failed at
 launch, enable or restart, it refused its configuration or failed to install
-at launch, enable or restart, or it could not take back its settings after
-refusing a change. The engine calls `stop()` to end whatever a failed
+at launch, enable or restart, its writes failed at launch, or it could not
+take back its settings after refusing a change. An adapter whose writes fail
+at launch leaves none of them: none of its assets, catalog entries or
+information are stored, and the other adapters' writes commit. The engine calls `stop()` to end whatever a failed
 `start()` began and reports the failure as the adapter's
 ([ERRORS.md](ERRORS.md)): a Covia exception with a reason as it is, logged at
 WARN, or once at ERROR for an integrity failure; anything else as the
@@ -337,13 +388,14 @@ adapter whose policy depends on whether it runs tracks its own `start()` and
 left until then: the agent adapter wakes agents with queued work whenever it
 starts. An adapter that refused its configuration or failed to
 install is not installed, owns no jobs, and its unfinished jobs are
-recovered as a missing adapter's are, not by its own `recoverJob`.
+recovered as a missing adapter's are, not by its own `recoverJob`. One whose
+writes failed is installed and recovers its own.
 
 The reason is for operators: `venue:adapters` lists the adapter as enabled
 with `status: failed` and the `reason`, and embedders read it from
 `Engine.adapterFailure(name)`. `venue:adapter/restart` (or enable) brings it
 back once the cause is fixed: it offers the adapter its configuration,
-installs it if it never was, publishes it and starts it. Disabling it forgets
+installs it if it never was, writes and publishes it and starts it. Disabling it forgets
 the failure.
 
 `start()` therefore throws a Covia exception whose reason an operator can act
@@ -368,7 +420,9 @@ semantics and authority requirements are in
 ### Ending a job
 
 Every job is run by one adapter, fixed when the job is created, and that
-adapter ends what it started when the job is cancelled. The job calls it once:
+adapter ends what it started when the job is cancelled. Deleting a job that
+has not finished cancels it first, so the same holds then. The job calls it
+once:
 
 - `cancelIn(draft, job, adapterData)` runs inside the transaction that cancels
   the job. It ends what the adapter linked to the job (a request it opened, a
@@ -389,11 +443,18 @@ nothing.
 
 What `cancelIn` needs to find its links goes in the job's **adapter data**
 (`JobManager.updateAdapterData`), kept with the unfinished job outside its
-status record. Only the job's adapter reads it, callers never see it, and it
-goes when the job finishes. Keep it before the link exists, or check
-`job.isFinished()` after making the link, so a cancel in between leaves nothing
-behind. Adapters hold work and data this way, never callbacks: a job has no
-mutable hooks.
+status record. So does anything else the adapter keeps only to carry the job
+on, such as what `recoverJob` needs after a restart. Only the job's adapter
+reads it, callers never see it, and it goes when the job finishes. Keep it
+before the link exists, or check `job.isFinished()` after making the link, so
+a cancel in between leaves nothing behind. Adapters hold work and data this
+way, never callbacks: a job has no mutable hooks.
+
+The job's record is for its caller. An adapter writes there only what the
+callers of its operations are told, and documents each field it adds
+([JOBS.md](JOBS.md#what-an-adapter-adds)); a field a finished job's caller
+still reads, such as the session a later call continues, belongs there, and
+the adapter's own bookkeeping never does.
 
 An adapter whose work can be suspended answers `canPause(job)` and implements
 `pause(job)`, and likewise `canResume(job)` and `resume(job)`. Both default to
@@ -421,8 +482,19 @@ item 7). A parser that also reads an operation's
 input throws `IllegalArgumentException`, and `configure` rethrows it as
 `ConfigurationException` with the cause chained; any other exception
 escaping `configure` that is not a Covia exception is the adapter's fault
-([ERRORS.md](ERRORS.md)). Security
-boundaries and reserved settings must remain enforced even in lenient mode.
+([ERRORS.md](ERRORS.md)).
+
+A refusal names the setting by its path and states the rule it breaks:
+`adapters.p2p.port must be 0 (any free port) to 65535`. It never repeats what
+was given, neither the value nor a name the operator chose. An array entry is
+named by its index, as in `adapters.p2p.peers[1]`, and an entry the operator
+named by its place among the names beside it in alphabetical order, as in
+`adapters.slack.bots[2 of 3 by name]`. A setting the adapter does not know is
+named by its place too, with the settings it does know and the one most likely
+meant. `covia.utils.SettingPaths` writes these. An exception whose message
+quotes the value, such as a path or URL parser's, is not chained as the cause.
+
+Security boundaries and reserved settings must remain enforced even in lenient mode.
 The reserved `enabled` key is owned by the framework.
 
 Never publish an effective config object wholesale. `publicConfig()` is an
@@ -839,7 +911,8 @@ left by tombstones from older venues as well.
 adapter keeps under an agent's own DID (`<owner>:g:<id>`), such as the crypto
 adapter's keyrings. `Engine.deleteAgentState` runs it for every registered
 adapter, enabled or disabled, in one transaction each time the agent is
-deleted, under the same rules as `deleteUserState`. A module adapter not loaded
+deleted, under the same rules as `deleteUserState`. `onAgentDeleted(agentDID)`
+follows once that has committed: stop what runs for the agent there. A module adapter not loaded
 at the time is not called and keeps what it holds. State kept for an agent
 under its owner's DID goes with the owner.
 
@@ -894,7 +967,10 @@ Providers validate their target, credentials, options and resource authority
 before effects. Construct a passive `RemoteInteraction` and bind it with
 `bindInteraction` before starting work, or on remote acceptance when its handle
 first becomes known. Late acceptance after local cancellation still cancels
-the interaction.
+the interaction. An adapter that records the remote job with `RemoteJobs`
+binds through `accepted(job, id, bind)`, which runs the binding before the
+record shows the remote id: whoever can see the id can then cancel the remote
+work.
 
 An interaction implements `deliver(messageRecord)` and `cancel()`. Delivery
 receives the original structured Job message; it must throw on unsupported or
@@ -934,7 +1010,10 @@ Native remote connections share `VenueConnection` with Grid: anonymous by
 default, explicit target-bound caller identity, or an explicitly delegated
 venue relay. Omitting `venue` carries the complete current RequestContext to
 the local agent, and the job keeps that state in its entry, as every recorded
-job does (JOBS.md, A job's state). After a restart such a local proxy follows
+job does (JOBS.md, A job's state). Such a local proxy follows its task by the
+task's own updates as they are made, reading each again as its caller, rather
+than by polling; while its caller cannot read the task, it observes the task
+as a remote proxy does. After a restart such a local proxy follows
 the same task again exactly as it first did, as its caller acts now
 (`JobManager.callerContext`): its status, messages and cancellation reach
 that task, and it finishes with the task's outcome. It ends instead when it
@@ -951,6 +1030,10 @@ its venue.
 Adapters implement `validateAgent`, `agentInvocation`, `agentSession` and,
 when needed, `agentOutput` on the shared base. `agentInvocation` is a pure
 translation into a backend operation and input; it must not submit work. The
+venue calls the form that is also given the line naming who sent the turn, or
+null where a native agent would see none (AGENT_SESSIONS.md §2.2); by default
+it drops the line and calls the form without it. An adapter whose backend
+shows the line to its model overrides it, as Claude Code does. The
 base's existing interaction lifecycle handles that backend Job. `agentSession`
 must work for failed and cancelled Jobs too. Parent recovery attaches to the
 saved child; child recovery belongs to its provider. Neither path resubmits an
@@ -1036,6 +1119,12 @@ access tokens, signing secrets or credential-bearing HTTP headers.
    flush must not proceed to effects.
 4. After processing and any required reply, `complete(id)` flushes COMPLETE.
    Duplicate callbacks must not resubmit the Job or send another reply.
+
+A binding whose state is deleted when it stops writes through
+`inbox.guardedBy(lock, open)`: `open` is asked holding `lock`, and once it says
+no, nothing is written, `accept` and `fail` return null and `claim` returns
+false. Take no lock of your own around these calls: each waits for a flush,
+which must not happen inside `synchronized` (`Engine.flush`).
 
 Local agent intake also claims before preprocessing, then uses `deliver` to
 complete the receipt in the same venue transaction as session input, mapping
@@ -1237,7 +1326,10 @@ are bounded and in memory, so a restart loses only messages not yet collected.
    operation's schema only when the operation sets `operation.strict: true`,
    since many operations take dynamic input; otherwise the operation checks
    each field it needs where it reads it, and refuses a missing one with
-   `InvalidInputException` naming the field. Catch a library's exceptions where they are
+   `InvalidInputException` naming the field. A refusal of a name the adapter
+   does not know from a short list it does (a field, a choice, a setting) can
+   add `NearestNames.hint(given, known)`, which names the known one the caller
+   most likely meant, or nothing when none is close. Catch a library's exceptions where they are
    called. Anything else that escapes the operation, `IllegalArgumentException`
    included, is the adapter's fault: its Job fails with `Operation <op> failed:
    unexpected <ClassName> in adapter <name>`, logged at ERROR, and the caller
@@ -1267,7 +1359,31 @@ just enough to find its information again, and `text` (`RouteText`) is what an
 agent the request reaches is told of it beyond that, built from fixed wording
 and parts whose shape the venue checks when it shows them. What to record and
 say is the adapter's choice; who the principal is, and whether it is the
-agent's owner, is the venue's ([AGENT_CONTEXT.md](AGENT_CONTEXT.md) §1.2).
+agent's owner, is the venue's ([AUTHORITY.md](AUTHORITY.md#provenance)).
+
+An adapter can also be a message's source itself, such as one telling a
+session that asked for them about posts in a room. Its principal is
+`principal()`, `<venueDID>:x:<name>`, as `x/<name>` is its path, and
+`principal(path)` is a sub-principal below it, such as one room, for a path of
+segments of letters, digits, `.`, `_` and `-`. Neither holds any authority:
+they say who a message is from. `sourceContext(path, fields, text)` is a
+context whose principal is the adapter, or its sub-principal at `path`, with a
+route of one record by the adapter vouching for it, and
+`AgentAdapter.deliverSessionMessage(from, owner, agentId, sessionId, message)`
+delivers a message from that context to a session the adapter has made sure
+may have it. An agent reads it as `adapter x/rooms/design-review (<text>)`,
+never as its owner's message, whoever the text names.
+
+The venue shows a record's text by asking the adapter that wrote it,
+`routeText(record, reader)`, each time it shows the record. The default
+returns null, which shows the text stored with the record. An adapter
+overrides it to word its records for the reader or their context:
+`Provenance.Reader` names a principal as the reader would (`name`) and says
+whether the reader is an agent (`isAgent`), and values from the record go in
+typed parts, whose shape the venue checks. The answer must depend on the
+record and the reader alone, so a record reads the same every time. While the
+adapter is not loaded, or when its wording throws, the stored text shows, and
+the failure is logged as the adapter's fault.
 
 Operation metadata should describe inputs and outputs precisely enough for
 schema validation and agent tool use:
@@ -1312,11 +1428,51 @@ never sent in the model provider's tool definition. The runtime falls back to
 the asset's top-level `name`, then to the raw tool name when the metadata omits
 it.
 
-`operation.secretFields` marks inputs containing secret values for job-record
-redaction. Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders`
-retain their references; resolving credentials must not replace those inputs
-with plaintext. The recorded operation and inputs identify the credential used
-without a separate provenance field.
+`operation.secretFields` names the inputs and outputs that are secret values, for
+job-record redaction. A field named for the secret itself, such as `seed` or
+`token`, is declared too, but in `secretRefs` when a reference to a stored secret
+is what it takes.
+
+`operation.secretRefs` names the inputs and outputs that take a reference to a
+secret. The record keeps a reference there, so that it says which secret was
+used, and hides anything else, which may be the secret itself given by mistake.
+References are `s/NAME`, alone or after an account's DID, `oauth/<provider>`,
+and a held phrase as a `did:key` or a path.
+
+- An entry is a field's name, or a path of names to a value inside a map, in
+  which `"*"` stands for every name: `["auth", "secret"]`,
+  `["secretHeaders", "*"]`.
+- Where the value named is itself a map, such as an HTTP request's or
+  response's `headers`, the rule applies to each entry whose name suggests a
+  credential, whatever its case: `Authorization`, `Proxy-Authorization`,
+  `Cookie`, `Set-Cookie`, and any name with `key`, `token`, `secret`, `auth`,
+  `session`, `signature` or the like in it. The other entries are kept.
+- Anything given where a map belongs, such as text or a list, is hidden whole. So
+  is the whole input of an operation that declares either list, when it isn't an
+  object.
+
+An operation that runs another its caller names, with input its caller gives,
+cannot declare the other's secret fields, so its adapter overrides `passesOn` to
+say which field holds that input, which operation it is for, and whether its
+output is the other's; the venue then hides in the job record what the other
+declares in either list ([JOBS.md](JOBS.md#persistence-redaction-validation)).
+The answer comes from the input alone, may be asked of a call that is then
+refused. It is `PassedInput.elsewhere(field)` when another venue runs the
+operation, and `PassedInput.unknown(field)` when this one would but the adapter
+can't tell yet which it is. An adapter whose operation returns the output of a
+job it waited for names that job with `returnsOutputOf`.
+
+Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders` are
+declared in `secretRefs`: they retain their references, and a literal given
+there is hidden. Resolving credentials must not replace those inputs with
+plaintext. The recorded operation and inputs identify the credential used
+without a separate provenance field. An error quotes what such an input held
+only when it is a reference.
+
+An adapter passes a credential through `Credentials.sendable` before it sets it as
+a header, unless it got it from `OutboundCredentials`, which does so: an HTTP
+client refuses a value no header can hold, such as one with a line break, in
+words that repeat it, and those would reach the log.
 
 See [OPERATIONS.md](OPERATIONS.md) for defaults, discovery, reference
 resolution, and full metadata rules.
@@ -1365,6 +1521,8 @@ At minimum, test the following where applicable:
 - configuration accepts valid values and rejects malformed known values;
 - strict mode rejects unknown keys, while invariant/security keys cannot be
   used to bypass fixed boundaries in lenient mode;
+- no refusal of a setting repeats what was given (`SettingRefusals` in the venue's
+  tests checks this);
 - operation dispatch receives resolved metadata and applies capability checks
   before effects;
 - public info and config contain no tokens, secrets, or private settings;

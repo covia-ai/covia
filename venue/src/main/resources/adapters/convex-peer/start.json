@@ -1,0 +1,26 @@
+{
+  "name": "Embedded Convex peer start",
+  "description": "Start the operator-configured temporary Convex test network. A running peer is left alone. Starting after a stop creates a new ledger and peer key. Requires convex-peer/manage on <venue DID>/convex-peer.",
+  "operation": {
+    "adapter": "convex-peer:start",
+    "toolName": "convex_peer_start",
+    "readOnly": false,
+    "activityLabel": "Starting embedded Convex peer",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "running"
+      ]
+    }
+  }
+}

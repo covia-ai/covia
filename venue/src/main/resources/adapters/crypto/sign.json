@@ -3,6 +3,7 @@
   "description": "Sign exact bytes with a secret-backed Ed25519 key. No implicit hash or CAD3 conversion. Returns a detached 64-byte signature.",
   "operation": {
     "adapter": "crypto:sign",
+    "secretRefs": ["seed"],
     "readOnly": false,
     "activityLabel": "Sign bytes with Ed25519",
     "input": {

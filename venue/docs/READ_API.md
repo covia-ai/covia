@@ -25,7 +25,9 @@ one round trip, against one snapshot of the parent value.
 shape, same per-value `maxSize` guard, stored-null is present, absent is
 `exists:false`. Projection applies **after** the `limit`/`offset` key page
 (page-then-project); work is bounded by `limit × |fields|`, with an explicit
-cap of 16 fields (exceeding → `400`, never silent). A non-keyed node with
+cap of 16 fields (exceeding → `400`, never silent). The `covia:list` operation
+projects in the same way, but its `maxSize` defaults to 1,000 bytes for each
+value, because what it returns goes into an agent's context. A non-keyed node with
 `fields` is a `400`. Filtering and ordering are deliberately excluded: clients
 filter the projected records locally; recency subsets come from key design +
 `slice` (e.g. timestamp-prefixed job IDs). Anything predicate-shaped belongs to
@@ -136,7 +138,7 @@ caller never reasons about `groupBy` at all. It takes only `path` + `depth` (no
 | Param | Routes | Meaning |
 |-------|--------|---------|
 | `path` | **all** | Lattice path — relative (`w/health/appointments`) or DID-qualified (`did:key:…/w/health/appointments`) |
-| `maxSize` | read | Byte ceiling; over it → `{truncated:true}` (default 1 MB) |
+| `maxSize` | read, list (each value of `fields`) | Byte ceiling; over it → `{truncated:true}` (default 1 MB) |
 | `limit`, `offset` | list, slice | Pagination over keys / elements (default `limit` 1000, `offset` 0) |
 | `budget`, `compact` | inspect | JSON5 byte budget / compact rendering |
 | `depth` | count, aggregate | How many `get`-steps below `path` to visit (default 1) — the only recursion control |
@@ -359,8 +361,9 @@ since a values request carries no agent, task or session of its own:
   `g/<id>` under the authenticated caller's user namespace, `<ownerDID>/g/<id>`,
   or a full agent DID.
 - `t/<path>&agent=<agent>&task=<taskId>` — task scratch. A task is its
-  `agent:request` Job, so this reads the single durable
-  `j/<taskId>/temp/<path>` backing value.
+  `agent:request` Job, so this reads that Job's scratch, which lasts while
+  the task is open ([JOBS.md](JOBS.md#scratch)): an ended task has none.
+  The resource checked is `<owner>/j/<taskId>/temp/<path>`.
 - `c/<path>&agent=<agent>&session=<sessionId>` — session scratch at
   `g/<agent>/sessions/<sessionId>/c/<path>`.
 

@@ -181,7 +181,7 @@ class SecretAdapterTest {
 	}
 
 	@Test void publicPrincipalNeverExtractsEvenWithUnrestrictedAccess() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		engine.getVenueState().users().ensure(publicDID).secrets()
 			.store("SHARED_KEY", VALUE, SecretStore.keys(engine.getKeyPair()));
 		// No caps is the unrestricted scope (auth.public.caps: "unrestricted"), and the
@@ -280,7 +280,7 @@ class SecretAdapterTest {
 		user.secrets().store("CORRUPT", VALUE, SecretStore.keys(AKeyPair.generate()));
 		put("UNKNOWN_VERSION", VALUE);
 		user.cursor().path(Namespace.S, Strings.create("UNKNOWN_VERSION"), Strings.create("keyVersion")).set(CVMLong.create(7));
-		user.secrets().path(Strings.create("MALFORMED")).set(Maps.empty());
+		user.secrets().put(Strings.create("MALFORMED"), Maps.empty());
 		// Each failed integrity check is logged at ERROR, which a passing build does not print
 		TestLogs.quiet(IntegrityException.class, () -> {
 			for (String name : new String[] { "MISSING", "CORRUPT", "UNKNOWN_VERSION", "MALFORMED" }) {

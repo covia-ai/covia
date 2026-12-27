@@ -13,7 +13,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +38,7 @@ import convex.lattice.LatticeComponent;
 import convex.lattice.LatticeHost;
 import convex.lattice.OwnedMap;
 import convex.lattice.Regions;
+import convex.lattice.SignedWrapper;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Transactions;
 import convex.lattice.generic.CASLattice;
@@ -110,7 +110,7 @@ public final class CoviaApplication
 	private record Mounted(VenueState state, Engine engine, long order) {}
 
 	private final Regions regions;
-	private final OwnedMap<ACell, ACell> venues;
+	private final VenueRecords venues;
 	/** Each venue mounted here, by its key. */
 	private final ConcurrentHashMap<AccountKey, Mounted> mounted = new ConcurrentHashMap<>();
 	/** The order the next venue mounts in. Guarded by this. */
@@ -149,27 +149,42 @@ public final class CoviaApplication
 		this.venueContext = VenueContext.create(clock);
 		this.regions = new Regions(host.cursor());
 		this.venues = venueRecords(regions);
-		this.dlfs = dlfsRegion(regions, host.store(), clock);
+		this.dlfs = dlfsRegion(regions);
 		this.timer = new AutoUpdate(this, clock);
 		timer.failure().thenAccept(e -> log.error("Venue scheduler: the application's update timer failed", e));
 	}
 
-	/**
-	 * Registers :dlfs under {@code regions}. The region holds no signer: a user's
-	 * drives are authored over its cursor with that user's key.
-	 */
-	private static DLFSRegion dlfsRegion(Regions regions, AStore store, Supplier<CVMLong> clock) {
+	/** One region per working root. Only an individual owner's view receives a signer. */
+	private DLFSRegion dlfsRegion(Regions regions) {
 		return regions.create(Covia.DLFS,
 			(AForkableCursor<AHashMap<ACell, SignedData<AHashMap<AString, AVector<ACell>>>>> cursor)
-				-> DLFSRegion.connect(cursor, store, null, clock));
+				-> DLFSRegion.connect(cursor, host::persist, null, venueContext::currentTimestamp));
+	}
+
+	DLFSDrives drives(AKeyPair owner) {
+		return dlfs.drives(owner.getAccountKey(), owner::signData);
+	}
+
+	/** Signed venue slots. Each VenueState owns publication of its unsigned working copy. */
+	static final class VenueRecords extends OwnedMap<ACell, ACell> {
+		VenueRecords(AForkableCursor<AHashMap<ACell, SignedData<ACell>>> cursor) {
+			super(cursor, Covia.VENUE, KEY_OWNER);
+		}
+
+		AForkableCursor<ACell> workingCopy(AccountKey key, Function<ACell, SignedData<ACell>> signer) {
+			return authoringCursor(key, signer).fork();
+		}
+
+		AHashMap<ACell, SignedData<ACell>> records() {
+			return cursor().getOrDefault(null);
+		}
 	}
 
 	/** Registers :grid and its regions under {@code regions}, returning the venue records. */
-	private static OwnedMap<ACell, ACell> venueRecords(Regions regions) {
+	private static VenueRecords venueRecords(Regions regions) {
 		Regions grid = regions.create(Covia.GRID,
 			(AForkableCursor<Index<Keyword, ACell>> cursor) -> new Regions(cursor));
-		OwnedMap<ACell, ACell> venues = grid.create(Covia.VENUES,
-			(AForkableCursor<AHashMap<ACell, SignedData<ACell>>> cursor) -> new OwnedMap<>(cursor, Covia.VENUE, KEY_OWNER));
+		VenueRecords venues = grid.create(Covia.VENUES, VenueRecords::new);
 		grid.create(Covia.META,
 			(AForkableCursor<Index<Hash, ACell>> cursor) -> new LatticeComponent<>(CASLattice.<Hash, ACell>create(), cursor));
 		return venues;
@@ -179,12 +194,12 @@ public final class CoviaApplication
 	 * The venue records under a Covia container, for reading a snapshot or
 	 * building a standalone venue: the same components, registered nowhere.
 	 */
-	static OwnedMap<ACell, ACell> venueRecords(AForkableCursor<Index<Keyword, ACell>> cursor) {
+	static VenueRecords venueRecords(AForkableCursor<Index<Keyword, ACell>> cursor) {
 		return venueRecords(new Regions(cursor));
 	}
 
 	@Override
-	public Index<Keyword, ACell> merge(Index<Keyword, ACell> incoming) {
+	public Index<Keyword, ACell> merge(ACell incoming) {
 		return regions.merge(incoming);
 	}
 
@@ -215,7 +230,7 @@ public final class CoviaApplication
 		host.sync();
 		for (Mounted venue : mounted.values()) {
 			try {
-				venue.state().persist();
+				venue.state().persist(host::persist);
 			} catch (IOException e) {
 				throw new UncheckedIOException("Persisting a venue's copy failed", e);
 			}
@@ -305,16 +320,16 @@ public final class CoviaApplication
 		Map<AccountKey, ACell> synced = new LinkedHashMap<>();
 		for (Mounted venue : venues) {
 			venue.state().sync();
-			synced.put(venue.state().getOwnerKey(), venue.state().storage().getOrDefault(null));
+			synced.put(venue.state().getOwnerKey(), venue.state().get());
 		}
 		R result = Transactions.transactExclusively(storage(), root -> {
 			Draft draft = new Draft(this, root, venues);
 			try {
 				R r = work.apply(draft);
-				draft.signVenues();
+				draft.signChanges();
 				for (Mounted venue : venues) {
 					AccountKey key = venue.state().getOwnerKey();
-					if (!Utils.equals(synced.get(key), venue.state().storage().getOrDefault(null))) {
+					if (!Utils.equals(synced.get(key), venue.state().get())) {
 						throw new IllegalStateException(String.format(CHANGED_OUTSIDE_DRAFT, key));
 					}
 				}
@@ -340,14 +355,16 @@ public final class CoviaApplication
 		private final Map<AccountKey, VenueContext> claimed = new LinkedHashMap<>();
 		/** Each venue's state in this draft, opened on first use. */
 		private final Map<AccountKey, VenueState> opened = new LinkedHashMap<>();
-		private final DLFSRegion dlfs;
+		/** Bound on first use to this transaction's private root. */
+		private DLFSRegion dlfs;
+		/** One unsigned working registry per owner until the callback succeeds. */
+		private final Map<AccountKey, SignedWrapper<?, DLFSDrives>> registries = new LinkedHashMap<>();
 		private boolean finished = false;
 
 		private Draft(CoviaApplication application, AForkableCursor<Index<Keyword, ACell>> root, List<Mounted> venues) {
 			this.application = application;
 			this.root = root;
 			for (Mounted venue : venues) claimed.put(venue.state().getOwnerKey(), venue.state().getContext());
-			this.dlfs = dlfsRegion(new Regions(root), application.host.store(), application.venueContext::currentTimestamp);
 		}
 
 		/**
@@ -373,13 +390,15 @@ public final class CoviaApplication
 		 */
 		public DLFSDrives drives(AKeyPair owner) {
 			requireOpen();
-			return DLFSRegion.connect(dlfs.cursor(), application.host.store(), owner::signData,
-				application.venueContext::currentTimestamp).drives(owner.getAccountKey());
+			if (dlfs == null) dlfs = application.dlfsRegion(new Regions(root));
+			return registries.computeIfAbsent(owner.getAccountKey(), key ->
+				dlfs.draftDrives(key, owner::signData)).component();
 		}
 
-		/** Signs each venue changed in this draft into the draft, once. */
-		private void signVenues() {
+		/** Signs each changed venue and drive registry once into the private root. */
+		private void signChanges() {
 			for (VenueState venue : opened.values()) venue.sync();
+			for (var registry : registries.values()) registry.sync();
 		}
 
 		private void finish() {
@@ -587,13 +606,13 @@ public final class CoviaApplication
 	}
 
 	/** Each venue's record, signed by that venue's key. */
-	OwnedMap<ACell, ACell> venues() {
+	VenueRecords venues() {
 		return venues;
 	}
 
 	/**
 	 * The DLFS region: incoming drives are delivered to it, and a user's drives
-	 * are authored over its cursor with that user's key.
+	 * are authored in a separate view with that user's key.
 	 */
 	public DLFSRegion dlfs() {
 		return dlfs;

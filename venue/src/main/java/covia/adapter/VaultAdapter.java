@@ -80,6 +80,11 @@ public class VaultAdapter extends AAdapter {
 		log.debug("Vault adapter installed with {} operations", pendingCatalogEntries.size());
 	}
 
+	/** Whether this is the drive the vault is kept in. */
+	boolean usesDrive(String drive) {
+		return driveName.toString().equals(drive);
+	}
+
 	@Override
 	public void start() {
 		if (!engine.config().hasEncryptedEtchPolicy()) {

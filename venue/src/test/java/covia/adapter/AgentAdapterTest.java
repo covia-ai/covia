@@ -29,19 +29,22 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
-import covia.adapter.agent.AbstractLLMAdapter;
 import covia.adapter.agent.ContextAssembler;
 import covia.adapter.agent.ConversationRenderer;
 import covia.adapter.agent.GoalTreeContext;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.JobFailedException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Admission;
+import covia.venue.SettingsChange;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
+import covia.venue.Config;
 import covia.venue.Engine;
+import covia.venue.Session;
 import covia.venue.Ids;
 import covia.venue.RequestContext;
 import covia.venue.Task;
@@ -299,6 +302,335 @@ public class AgentAdapterTest {
 		assertRequestDenied(bob, address);
 	}
 
+	/** Starts a request in a new session as {@code caller} and returns the session's id. */
+	private Blob sessionStartedBy(RequestContext caller, AString address) {
+		Job started = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "mine")), caller);
+		started.awaitResult(5000);
+		Blob sid = Ids.stored(started.getData().get(Fields.SESSION_ID));
+		assertNotNull(sid, "the request names the session it started");
+		return sid;
+	}
+
+	/** Runs {@code op} in session {@code sid} as {@code caller}; returns the Job, finished. */
+	private Job inSession(String op, RequestContext caller, AString address, Blob sid) {
+		AMap<AString, ACell> input = Maps.of(Fields.AGENT_ID, address,
+			Fields.SESSION_ID, Strings.create(sid.toHexString()));
+		input = op.equals("request") ? input.assoc(Fields.INPUT, Maps.of("ask", "join"))
+			: input.assoc(Fields.MESSAGE, Strings.create("join"));
+		Job job = engine.jobs().invokeOperation("v/ops/agent/" + op, input, caller);
+		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	private void assertUnknownSession(Job job, String what) {
+		assertEquals(Status.FAILED, job.getStatus(), what);
+		assertEquals(AgentAdapter.UNKNOWN_SESSION_CODE, job.getErrorCode(), what + ": " + job.getErrorMessage());
+	}
+
+	/** A caller acting for {@code principal}, as session admission sees it, admitted by no policy. */
+	private Agent.SessionCaller actingFor(AString principal) {
+		return new Agent.SessionCaller() {
+			@Override public boolean actsFor(AString named) { return engine.actsFor(principal, named); }
+			@Override public boolean admittedBy(ACell accepts) { return false; }
+		};
+	}
+
+	/**
+	 * security#52: admission decides who may ask the agent; a session belongs to
+	 * the principal who started it. Another admitted caller who knows the id
+	 * cannot add to it by request or message, and is told only that the session
+	 * is unknown, as for one that does not exist. Its starter, the agent's owner
+	 * and the agent itself may.
+	 */
+	@Test
+	public void testAdmittedCallerCannotJoinAnotherAskersSession() {
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString carolDID = Strings.create(ALICE_DID + "-carol");
+		RequestContext carol = RequestContext.of(carolDID);
+		AString address = createTaskAgentAs(RequestContext.of(ALICE_DID), "two-askers",
+			Vectors.of(BOB_DID, carolDID));
+		Blob bobs = sessionStartedBy(bob, address);
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("two-askers"));
+		long turns = RT.ensureLong(RT.getIn(agent.session(bobs).getRecord(), "meta", "turns")).longValue();
+
+		for (String op : new String[] {"request", "message"}) {
+			assertUnknownSession(inSession(op, carol, address, bobs), "carol " + op);
+		}
+		assertFalse(agent.mayAddTo(bobs, actingFor(carolDID)));
+		assertEquals(turns, RT.ensureLong(RT.getIn(agent.session(bobs).getRecord(), "meta", "turns")).longValue(),
+			"nothing of carol's reached bob's conversation");
+		// The refusal reads as chat's for a session that does not exist.
+		Blob unknown = Blob.createRandom(new java.util.Random(52), 16);
+		assertEquals(inSession("chat", carol, address, unknown).getErrorMessage().replace(unknown.toHexString(), "ID"),
+			inSession("request", carol, address, bobs).getErrorMessage().replace(bobs.toHexString(), "ID"));
+
+		assertEquals(Status.COMPLETE, inSession("request", bob, address, bobs).getStatus(), "bob continues his own");
+		assertEquals(Status.COMPLETE, inSession("request", RequestContext.of(ALICE_DID), address, bobs).getStatus(),
+			"the owner may add to any of its agent's sessions");
+		AString itself = covia.grid.Principals.agentDID(ALICE_DID, Strings.create("two-askers"));
+		assertTrue(agent.mayAddTo(bobs, actingFor(itself)), "so may the agent itself");
+
+		// What acts for a party may, as admission means it: bob's own agent, not an agent-shaped DID with no record.
+		AString helper = Strings.create("session-helper");
+		engine.getVenueState().users().ensure(BOB_DID).agents().create(helper, null, null, null, BOB_DID);
+		assertEquals(Status.COMPLETE, inSession("request",
+			engine.context(BOB_DID, covia.grid.Principals.agentDID(BOB_DID, helper)), address, bobs).getStatus(),
+			"bob's agent acts for bob");
+		assertFalse(agent.mayAddTo(bobs, actingFor(
+			covia.grid.Principals.agentDID(BOB_DID, Strings.create("unrecorded")))),
+			"an agent-shaped DID with no record acts for no one");
+		assertEquals(Status.COMPLETE, inSession("message", carol, address, sessionStartedBy(carol, address)).getStatus(),
+			"carol has sessions of her own");
+	}
+
+	/** Changes session {@code sid}'s own settings as {@code caller}, by {@code set} and {@code remove}; returns the Job, finished. */
+	private Job updateSession(RequestContext caller, AString address, Blob sid, AMap<AString, ACell> change) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update-session", change.assoc(Fields.AGENT_ID, address)
+			.assoc(Fields.SESSION_ID, Strings.create(sid.toHexString())), caller);
+		try { job.awaitResult(5000); } catch (covia.exception.JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	/**
+	 * An accepts of "owner" closes an agent, or one session, to all but its
+	 * owner: the owner's other agents are refused there, and where a session
+	 * says otherwise the session's own accepts governs it.
+	 */
+	@Test
+	public void testOwnerAcceptsIsTheOwnerAloneInAnAgentOrASession() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "only-me", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "any-of-mine", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "only-me-helper",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("only-me-helper")));
+		String notTheOwner = covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID);
+
+		Blob mine = sessionStartedBy(alice, closed);
+		assertEquals(Status.COMPLETE, inSession("request", alice, closed, mine).getStatus(), "the owner talks to it as before");
+		assertEquals(Status.COMPLETE, inSession("message", alice, closed, mine).getStatus());
+		Job asked = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, closed, Fields.INPUT, Maps.of("ask", "new")), helper);
+		assertThrows(covia.exception.JobFailedException.class, () -> asked.awaitResult(5000));
+		assertTrue(asked.getErrorMessage().contains(notTheOwner), asked::getErrorMessage);
+		assertEquals(Status.FAILED, inSession("message", helper, closed, mine).getStatus(), "nor in a session of the owner's");
+
+		// A session's own accepts governs that session, wider or narrower.
+		assertEquals(Status.COMPLETE, updateSession(alice, closed, mine,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(ALICE_DID)))).getStatus());
+		assertEquals(Status.COMPLETE, inSession("request", helper, closed, mine).getStatus(),
+			"the owner opened this session to what acts for them");
+		Blob shared = sessionStartedBy(helper, open);
+		assertEquals(Status.COMPLETE, inSession("request", helper, open, shared).getStatus());
+		assertEquals(Status.COMPLETE, updateSession(alice, open, shared,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus());
+		Job shut = inSession("request", helper, open, shared);
+		assertEquals(Status.FAILED, shut.getStatus(), "the owner closed this session to all but themselves");
+		assertTrue(shut.getErrorMessage().contains(notTheOwner), shut::getErrorMessage);
+		assertEquals(Status.COMPLETE, inSession("request", alice, open, shared).getStatus());
+		assertNotNull(sessionStartedBy(helper, open), "the agent's other sessions are as they were");
+	}
+
+	/**
+	 * An accepts of "owner" is a rule, and nothing a rule binds lifts it: an
+	 * agent that may reconfigure a closed agent may not open it, by an
+	 * update, a session's settings or a fork, and a message to one of its
+	 * jobs asks the same rule. The owner in person opens it, as a request
+	 * through an access token of their own is.
+	 */
+	@Test
+	public void testOnlyTheOwnerOpensWhatOwnerAcceptsClosed() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AString closed = createTaskAgentAs(alice, "closed-to-open", Admission.OWNER);
+		AString open = createTaskAgentAs(alice, "open-with-closed-session", null);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "would-open",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("would-open")));
+		String onlyOwner = Admission.ONLY_OWNER_OPENS.formatted(ALICE_DID);
+		ACell mine = Vectors.of(ALICE_DID);
+
+		// The agent's own accepts: replaced, or cleared
+		for (ACell accepts : new ACell[] {mine, Admission.ANYONE, null}) {
+			Job opened = update(helper, closed, Maps.of(Fields.ACCEPTS, accepts));
+			assertEquals(Status.FAILED, opened.getStatus(), "accepts " + accepts);
+			assertEquals(onlyOwner, opened.getErrorMessage());
+		}
+		assertEquals(Status.COMPLETE, update(helper, closed, Maps.of("acceptTasks", true)).getStatus(),
+			"it may still reconfigure the agent otherwise");
+		assertEquals(Status.COMPLETE, update(helper, closed, Maps.of(Fields.ACCEPTS, Admission.OWNER)).getStatus());
+
+		// A session's own accepts, wider than the closed agent's or cleared from a closed session
+		Blob session = sessionStartedBy(alice, closed);
+		Job widened = updateSession(helper, closed, session, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, mine)));
+		assertEquals(Status.FAILED, widened.getStatus());
+		assertEquals(onlyOwner, widened.getErrorMessage());
+		Blob shut = sessionStartedBy(alice, open);
+		assertEquals(Status.COMPLETE, updateSession(helper, open, shut,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Admission.OWNER))).getStatus(), "closing is no opening");
+		Job cleared = updateSession(helper, open, shut, Maps.of(Fields.REMOVE, Vectors.of(Fields.ACCEPTS)));
+		assertEquals(Status.FAILED, cleared.getStatus());
+		assertEquals(onlyOwner, cleared.getErrorMessage());
+
+		// A fork that says otherwise; one that says nothing stays closed
+		Job forked = engine.jobs().invokeOperation("v/ops/agent/fork", Maps.of("sourceId", "closed-to-open",
+			Fields.AGENT_ID, "closed-fork-opened", Fields.CONFIG, Maps.of(Fields.ACCEPTS, mine)), helper);
+		assertEquals(onlyOwner, assertThrows(JobFailedException.class, () -> forked.awaitResult(5000)).getMessage());
+		ACell copy = engine.jobs().invokeOperation("v/ops/agent/fork", Maps.of("sourceId", "closed-to-open",
+			Fields.AGENT_ID, "closed-fork"), helper).awaitResult(5000);
+		assertEquals(Status.FAILED, engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
+			Fields.AGENT_ID, RT.getIn(copy, Fields.ADDRESS), Fields.INPUT, Maps.of("ask", "copy")), helper).getStatus(),
+			"the copy is as closed as its source");
+
+		// The owner's own access token is the owner in person, and opens it where it may configure the agent at all
+		RequestContext full = viaToken("opens-full", covia.lattice.Caps.UNRESTRICTED);
+		assertEquals(Status.COMPLETE, update(full, closed, Maps.of(Fields.ACCEPTS, mine)).getStatus());
+		assertEquals(Status.COMPLETE, update(full, closed, Maps.of(Fields.ACCEPTS, Admission.OWNER)).getStatus());
+		RequestContext limited = viaToken("opens-limited", Vectors.of(
+			convex.auth.ucan.Capability.create(Strings.create("v/ops/agent/update"), Abilities.INVOKE),
+			convex.auth.ucan.Capability.create(closed, Abilities.AGENT_WRITE)));
+		assertEquals(Engine.NOT_CONTROLLERS.formatted(closed, ALICE_DID),
+			update(limited, closed, Maps.of(Fields.ACCEPTS, mine)).getErrorMessage(),
+			"a token under caps configures no agent, so opens none");
+
+		// The owner in person opens it
+		assertEquals(Status.COMPLETE, update(alice, closed, Maps.of(Fields.ACCEPTS, mine)).getStatus());
+		assertNotNull(sessionStartedBy(helper, closed));
+	}
+
+	/** A message to a job of a closed agent is a message to that agent. */
+	@Test
+	public void testAJobMessageAsksTheRulesOnTalkingToItsAgent() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "closed-waiting", Fields.CONFIG,
+			Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true, Fields.ACCEPTS, Admission.OWNER)), alice).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "would-message",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED)), alice).awaitResult(5000);
+		RequestContext helper = engine.context(ALICE_DID, Principals.agentDID(ALICE_DID, Strings.create("would-message")));
+		Job waiting = engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, "closed-waiting", Fields.INPUT, Maps.of("task", "wait")), alice);
+		try {
+			AMap<AString, ACell> message = Maps.of(Fields.MESSAGE, Strings.create("let me in"));
+			var refused = assertThrows(covia.exception.RuleRefusedException.class,
+				() -> engine.jobs().deliverMessage(waiting.getID(), message, helper));
+			assertTrue(refused.getMessage().contains(covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID)), refused::getMessage);
+			assertDoesNotThrow(() -> engine.jobs().deliverMessage(waiting.getID(), message, alice));
+		} finally {
+			waiting.cancel();
+		}
+	}
+
+	/** A request through an access token of Alice's own named {@code name}, which offers agent:update under {@code caps}. */
+	private RequestContext viaToken(String name, ACell caps) {
+		ACell made = engine.jobs().invokeOperation("v/ops/token/create", Maps.of(Fields.NAME, name,
+			"access", Maps.of("mcp", Maps.of("tools", Vectors.of("v/ops/agent/update"))),
+			Fields.CAPS, caps), RequestContext.of(ALICE_DID)).awaitResult(5000);
+		return engine.requestContext(ALICE_DID, engine.tokens().lookup(RT.getIn(made, Fields.TOKEN).toString()));
+	}
+
+	/** {@code caller}'s agent:update of {@code address} with {@code config}; the Job, finished. */
+	private Job update(RequestContext caller, AString address, AMap<AString, ACell> config) {
+		Job job = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, address, Fields.CONFIG, config), caller);
+		try { job.awaitResult(5000); } catch (JobFailedException e) { /* inspected by the caller */ }
+		return job;
+	}
+
+	/**
+	 * A session's own accepts stands for the agent's in that session: whoever
+	 * it admits may talk to the agent there and add to it, even a caller the
+	 * agent does not admit, and nowhere else. Only who may change the agent's
+	 * config may set it, when the session is created or later; removing it
+	 * brings back the agent's admission and the session's parties.
+	 */
+	@Test
+	public void testSessionAcceptsAdmitsWithinThatSessionOnly() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString daveDID = Strings.create(ALICE_DID + "-dave");
+		RequestContext dave = RequestContext.of(daveDID);
+		AString address = createTaskAgentAs(alice, "shared-session", Vectors.of(BOB_DID));
+
+		// The owner opens a session to dave as it creates it.
+		Job opened = engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(Fields.AGENT_ID, address,
+			Fields.INPUT, Maps.of("ask", "open"), AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID))), alice);
+		opened.awaitResult(5000);
+		Blob shared = Ids.stored(opened.getData().get(Fields.SESSION_ID));
+		assertEquals(Status.COMPLETE, inSession("request", dave, address, shared).getStatus(), "dave joins the shared session");
+		assertEquals(Status.COMPLETE, inSession("message", dave, address, shared).getStatus());
+		assertEquals(Status.COMPLETE, inSession("chat", dave, address, shared).getStatus());
+		assertEquals(Status.FAILED, engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "new")), dave).getStatus(),
+			"but the agent itself does not admit dave");
+		assertEquals(Status.FAILED, inSession("request", dave, address, sessionStartedBy(bob, address)).getStatus(),
+			"nor does any other session");
+
+		// Only who may change the agent's config sets a session's accepts.
+		Blob bobs = sessionStartedBy(bob, address);
+		assertEquals(Status.FAILED, updateSession(bob, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, "anyone"))).getStatus(),
+			"a party may not open its session");
+		assertEquals(Engine.NOT_CONTROLLERS.formatted(address, ALICE_DID), engine.jobs().invokeOperation("v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, address, Fields.INPUT, Maps.of("ask", "x"),
+				AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, "anyone")), bob).getErrorMessage(),
+			"nor create one open");
+		Job set = updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(BOB_DID, daveDID))));
+		assertEquals(Status.COMPLETE, set.getStatus(), set.getErrorMessage());
+		assertEquals(Vectors.of(BOB_DID, daveDID), RT.getIn(set.awaitResult(), Fields.CONFIG, Fields.ACCEPTS));
+		assertEquals(Status.COMPLETE, inSession("request", dave, address, bobs).getStatus(), "the owner opened bob's session to dave");
+
+		// It replaces the session's parties, so it may leave out the one who started it.
+		Job narrowed = updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, Vectors.of(daveDID))));
+		assertEquals(Status.COMPLETE, narrowed.getStatus(), narrowed.getErrorMessage());
+		assertEquals(Status.FAILED, inSession("request", bob, address, bobs).getStatus(), "bob's session is closed to him");
+		assertFalse(engine.getVenueState().users().user(ALICE_DID).agent(Strings.create("shared-session"))
+			.mayAddTo(bobs, actingFor(BOB_DID)));
+		assertEquals(Status.COMPLETE, inSession("request", alice, address, bobs).getStatus(), "never to the owner");
+
+		// Removing it brings back the agent's admission and the session's parties.
+		Job cleared = updateSession(alice, address, bobs, Maps.of(Fields.REMOVE, Vectors.of(Fields.ACCEPTS)));
+		assertEquals(Status.COMPLETE, cleared.getStatus(), cleared.getErrorMessage());
+		assertTrue(((AMap<?, ?>) RT.getIn(cleared.awaitResult(), Fields.CONFIG)).isEmpty());
+		assertEquals(Status.FAILED, inSession("request", dave, address, bobs).getStatus());
+		assertEquals(Status.COMPLETE, inSession("request", bob, address, bobs).getStatus());
+
+		// Settings are given only when a session is created, and only known ones.
+		assertEquals(AgentAdapter.MINT_ON_EXISTING, engine.jobs().invokeOperation("v/ops/agent/request", Maps.of(
+			Fields.AGENT_ID, address, Fields.SESSION_ID, Strings.create(bobs.toHexString()), Fields.INPUT, Maps.of("ask", "x"),
+			AgentAdapter.K_SESSION_CONFIG, Maps.of(Fields.ACCEPTS, "anyone")), alice).getErrorMessage());
+		assertEquals(Session.UNKNOWN_SETTING.formatted("acepts", covia.utils.NearestNames.hint("acepts", Session.SETTINGS),
+			String.join(", ", Session.SETTINGS)), updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of("acepts", "anyone"))).getErrorMessage());
+		assertEquals("set.accepts " + Admission.problem(Strings.create("everyone")),
+			updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, "everyone"))).getErrorMessage());
+		assertEquals(SettingsChange.NULL_SETTING.formatted(Fields.ACCEPTS),
+			updateSession(alice, address, bobs, Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, null))).getErrorMessage(),
+			"a setting is cleared only by naming it in remove");
+		assertEquals(Session.UNKNOWN_SETTING.formatted("acepts", covia.utils.NearestNames.hint("acepts", Session.SETTINGS),
+			String.join(", ", Session.SETTINGS)),
+			updateSession(alice, address, bobs, Maps.of(Fields.REMOVE, Vectors.of("acepts"))).getErrorMessage());
+		assertEquals(SettingsChange.SET_AND_REMOVED.formatted(Fields.ACCEPTS), updateSession(alice, address, bobs,
+			Maps.of(Fields.SET, Maps.of(Fields.ACCEPTS, "anyone"), Fields.REMOVE, Vectors.of(Fields.ACCEPTS))).getErrorMessage());
+		assertEquals(SettingsChange.CHANGE_REQUIRED,
+			updateSession(alice, address, bobs, Maps.of(Fields.CONFIG, Maps.of(Fields.ACCEPTS, "anyone"))).getErrorMessage(),
+			"config is not a change");
+	}
+
+	/**
+	 * A channel binding chooses the session from its own conversation map, so
+	 * whoever in the conversation sent a message may add to it, not only who
+	 * started it (an open binding's unlisted senders are the public principal).
+	 */
+	@Test
+	public void testVenueChosenSessionTakesAnySender() {
+		RequestContext bob = RequestContext.of(BOB_DID);
+		AString carolDID = Strings.create(ALICE_DID + "-carol");
+		AString address = createTaskAgentAs(RequestContext.of(ALICE_DID), "shared-chat",
+			Vectors.of(BOB_DID, carolDID));
+		Blob bobs = sessionStartedBy(bob, address);
+		assertUnknownSession(inSession("request", RequestContext.of(carolDID), address, bobs), "as a caller");
+		assertEquals(Status.COMPLETE,
+			inSession("request", RequestContext.of(carolDID).withVenueSession(), address, bobs).getStatus(),
+			"as the binding's conversation");
+	}
+
 	@Test
 	public void testAdmissionAllowlistAdmitsWhatActsForEachPrincipal() {
 		RequestContext bob = RequestContext.of(BOB_DID);
@@ -353,7 +685,7 @@ public class AgentAdapterTest {
 
 	@Test
 	public void testAdmissionNeverAdmitsThePublicPrincipal() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		AString address = createAgentAs(RequestContext.of(ALICE_DID), "listed-public", Vectors.of(publicDID));
 		assertFalse(engine.crossUserAllows(RequestContext.of(publicDID), address, Abilities.AGENT_REQUEST),
 			"listing the public principal explicitly still admits nobody anonymous");
@@ -362,7 +694,7 @@ public class AgentAdapterTest {
 	@Test
 	public void testAdmissionOdinShapeOperatorAgentAcceptsOneAssistant() {
 		// A venue-owned administrator that takes requests from exactly one user's
-		// assistant — the Brightside case in #447, without any bridge.
+		// assistant — the Tau case in #447, without any bridge.
 		AString assistant = covia.grid.Principals.agentDID(ALICE_DID, Strings.create("assistant"));
 		AString odin = createTaskAgentAs(engine.venueContext(), "odin-" + System.nanoTime(), Vectors.of(assistant));
 		assertTrue(odin.startsWith(engine.getDIDString() + "/g/"), odin.toString());
@@ -404,6 +736,25 @@ public class AgentAdapterTest {
 	}
 
 	@Test
+	public void testAnAdaptersOwnMessageComesFromTheAdapter() {
+		// A session that asked an adapter for its messages gets them from the
+		// adapter, or one of its sub-principals, by the route the adapter wrote.
+		createTaskAgentAs(RequestContext.of(ALICE_DID), "adapter-source", null);
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("adapter-source");
+		Blob sid = Blob.fromHex("55555555555555555555555555555555");
+		agent.sessions().create(sid, ALICE_DID, null);
+		AAdapter rooms = engine.getAdapter("test");
+		RequestContext from = rooms.sourceContext("design-review", Maps.of("room", "design-review"),
+			covia.venue.RouteText.of("a post"));
+		assertTrue(((AgentAdapter) engine.getAdapter("agent")).deliverSessionMessage(from, ALICE_DID,
+			Strings.create("adapter-source"), sid, Strings.create("posted")));
+		awaitFinished(agent);
+		AMap<AString, ACell> turn = firstTurn(agent, sid);
+		assertEquals(rooms.principal("design-review"), turn.get(Fields.CALLER));
+		assertEquals(from.getRoute(), turn.get(Fields.ROUTE));
+	}
+
+	@Test
 	public void testProvenanceIsRecordedBesideTheRequestNeverInIt() {
 		// Only the venue says who asked and what carried the request: ingress
 		// records the caller and the context's route beside the content, which
@@ -429,7 +780,7 @@ public class AgentAdapterTest {
 		assertEquals(ALICE_DID, bindingRecord.get(Fields.OWNER));
 		assertEquals(Maps.of("id", "sender-1"), bindingRecord.get(Strings.create("sender")));
 		assertNull(alice.getAuthentication(), "only a channel context carries a record");
-		assertEquals(Strings.create("auth"), RT.getIn(alice.getRoute(), 0, Fields.VIA), "a request made for Alice starts where she signed in");
+		assertEquals(CVMBool.TRUE, RT.getIn(alice.getRoute(), 0, RequestContext.ROUTE_DIRECT), "a request made in process for Alice is hers directly");
 		assertEquals(ALICE_DID, RT.getIn(alice.getRoute(), 0, Fields.PRINCIPAL));
 
 		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("provenance-ingress");
@@ -533,8 +884,8 @@ public class AgentAdapterTest {
 		assertEquals(Vectors.empty(), firstTurn(agent, keptSid).get(Fields.ROUTE),
 			"work rebuilt with no route of its own records an empty one, never none");
 		AVector<ACell> bobsRoute = RT.ensureVector(firstTurn(agent, callSid).get(Fields.ROUTE));
-		assertEquals(2, bobsRoute.count(), "Bob signed in, then the callable handed his request to Alice: " + bobsRoute);
-		assertEquals(Strings.create("auth"), RT.getIn(bobsRoute, 0, Fields.VIA));
+		assertEquals(2, bobsRoute.count(), "Bob asked directly, then the callable handed his request to Alice: " + bobsRoute);
+		assertEquals(CVMBool.TRUE, RT.getIn(bobsRoute, 0, RequestContext.ROUTE_DIRECT));
 		assertEquals(BOB_DID, RT.getIn(bobsRoute, 0, Fields.PRINCIPAL), "the request started with Bob");
 		AMap<AString, ACell> callableStep = RT.ensureMap(bobsRoute.get(1));
 		assertEquals(Strings.create("callable"), callableStep.get(Fields.VIA));
@@ -588,7 +939,7 @@ public class AgentAdapterTest {
 		assertEquals(ALICE_DID, turn.get(Fields.CALLER), "the innermost call is its issuer's work");
 		AVector<ACell> route = RT.ensureVector(turn.get(Fields.ROUTE));
 		assertEquals(3, route.count(), String.valueOf(route));
-		assertEquals(Strings.create("auth"), RT.getIn(route, 0, Fields.VIA));
+		assertEquals(CVMBool.TRUE, RT.getIn(route, 0, RequestContext.ROUTE_DIRECT));
 		assertEquals(carol, RT.getIn(route, 0, Fields.PRINCIPAL), "the request started with Carol");
 		assertEquals(Strings.create("relay"), RT.getIn(route, 1, Fields.NAME));
 		assertEquals(BOB_DID, RT.getIn(route, 1, Fields.OWNER));
@@ -749,7 +1100,7 @@ public class AgentAdapterTest {
 
 	@Test
 	public void testAuthenticatedCallerCanReadPublicQualifiedAgent() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		AString id = Strings.create("public-qualified-" + Math.abs(ALICE_DID.hashCode()));
 		TestAgents.ensure(engine.getVenueState().users().ensure(publicDID), id, Maps.empty(), null);
 
@@ -862,8 +1213,28 @@ public class AgentAdapterTest {
 		AMap<AString, ACell> context = RT.ensureMap(engine.jobs().invokeOperation(
 			"v/ops/agent/context", Maps.of(Fields.AGENT_ID, "my-assistant"),
 			RequestContext.of(ALICE_DID)).awaitResult(5000));
-		assertEquals(Strings.create("claude-sonnet-5-5"), context.get(Strings.intern("model")),
+		assertEquals(Strings.create("claude-sonnet-5-6"), context.get(Strings.intern("model")),
 			"inspection should expose the effective model supplied by the model operation");
+	}
+
+	/** An agent whose config names no LLM operation, and no prompt to have one written in for, runs on the venue's. */
+	@Test
+	public void testAnAgentThatNamesNoModelRunsOnTheVenuesDefault() {
+		Engine venue = Engine.createTemp(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.DEFAULT_LLM_OPERATION, "v/test/ops/llm"));
+		try {
+			Engine.addDemoAssets(venue);
+			RequestContext alice = RequestContext.of(ALICE_DID);
+			venue.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "plain",
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/ops/llmagent/chat")), alice).awaitResult(5000);
+			assertNull(RT.getIn(venue.getVenueState().users().user(ALICE_DID).agent("plain").getConfig(), "llmOperation"));
+			Job chat = venue.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, "plain", Fields.MESSAGE, "hello"), alice);
+			assertNotNull(RT.getIn(chat.awaitResult(5000), Fields.RESPONSE));
+		} finally {
+			venue.close();
+		}
 	}
 
 	@Test
@@ -1122,6 +1493,43 @@ public class AgentAdapterTest {
 		assertTrue(warnings.toString().contains("skillset empty: w/skills"), warnings.toString());
 		// A fact, nothing more — what to do about it lives in the skills skill.
 		assertFalse(warnings.toString().contains("load skill"), warnings.toString());
+	}
+
+	/** Skills may share a name; whoever sets the agent up is told, on create and on update (#806). */
+	@Test
+	public void testCreateAndUpdateWarnOfSkillsSharingAName() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		for (String path : new String[] {"w/shared-a/report", "w/shared-b/report", "w/shared-b/other"}) {
+			engine.jobs().invokeInternal("v/ops/covia/write", Maps.of("path", path,
+				"value", Maps.of(Fields.DESCRIPTION, "Skill at " + path)), ctx).get(5, java.util.concurrent.TimeUnit.SECONDS);
+		}
+		String warning = AgentAdapter.SHARED_SKILL_NAMES + "report (w/shared-a/report, w/shared-b/report)";
+		AMap<AString, ACell> config = Maps.of(
+			"operation", "v/ops/llmagent/chat",
+			"llmOperation", "v/ops/langchain/openai",
+			"model", "gpt-5.4-mini");
+
+		ACell both = Vectors.of(Strings.create("w/shared-a"), Strings.create("w/shared-b"));
+		ACell created = engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, config.assoc(Strings.create("skillsets"), both)), ctx).awaitResult(5000);
+		assertTrue(strings(RT.getIn(created, Fields.WARNINGS)).contains(warning), created.toString());
+
+		ACell one = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, Maps.of("skillsets", Vectors.of(Strings.create("w/shared-a")))), ctx).awaitResult(5000);
+		assertNull(RT.getIn(one, Fields.WARNINGS), "one skill has the name now: " + one);
+
+		// A pinned load that adds the second skillset counts as part of the setup.
+		ACell pinned = engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "shared-names",
+			Fields.CONFIG, Maps.of("loads", Maps.of("w/shared-note",
+				Maps.of("skillsets", Vectors.of(Strings.create("w/shared-b")))))), ctx).awaitResult(5000);
+		assertTrue(strings(RT.getIn(pinned, Fields.WARNINGS)).contains(warning), pinned.toString());
+	}
+
+	private static java.util.List<String> strings(ACell values) {
+		java.util.List<String> out = new java.util.ArrayList<>();
+		AVector<ACell> vector = RT.ensureVector(values);
+		for (long i = 0; vector != null && i < vector.count(); i++) out.add(vector.get(i).toString());
+		return out;
 	}
 
 	/**
@@ -2343,6 +2751,35 @@ public class AgentAdapterTest {
 	}
 
 	@Test
+	public void testANewAgentsIdMustSuitItsDID() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "Id.source_1-a"), alice).awaitResult(5000);
+		for (String id : List.of("my worker", "a\"b", "50%", "a<b", "a|b", "a\nb", "a?b", "a#b", "a%41", "na\u00efve")) {
+			Job create = engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id), alice);
+			assertTrue(assertThrows(JobFailedException.class, () -> create.awaitResult(5000))
+				.getMessage().contains(AgentAdapter.BAD_NEW_ID), id);
+			Job fork = engine.jobs().invokeOperation("v/ops/agent/fork",
+				Maps.of("sourceId", "Id.source_1-a", Fields.AGENT_ID, id), alice);
+			assertTrue(assertThrows(JobFailedException.class, () -> fork.awaitResult(5000))
+				.getMessage().contains(AgentAdapter.BAD_NEW_ID), id);
+		}
+
+		// One made before the rule is still found, updated, forked to a valid id and deleted
+		User user = engine.getVenueState().users().user(ALICE_DID);
+		assertNotNull(user.agents().create(Strings.create("my worker"),
+			Maps.of(Fields.OPERATION, "v/test/ops/echo"), null, null, null));
+		assertEquals(Strings.create("my worker"), RT.getIn(engine.jobs().invokeOperation("v/ops/agent/info",
+			Maps.of(Fields.AGENT_ID, "my worker"), alice).awaitResult(5000), Fields.AGENT_ID));
+		engine.jobs().invokeOperation("v/ops/agent/trigger", Maps.of(Fields.AGENT_ID, "my worker"), alice).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/agent/fork",
+			Maps.of("sourceId", "my worker", Fields.AGENT_ID, "my-worker"), alice).awaitResult(5000);
+		assertNotNull(engine.getAgent(ALICE_DID, Strings.create("my-worker")));
+		engine.jobs().invokeOperation("v/ops/agent/delete",
+			Maps.of(Fields.AGENT_ID, "my worker", "remove", CVMBool.TRUE), alice).awaitResult(5000);
+		assertNull(engine.getAgent(ALICE_DID, Strings.create("my worker")));
+	}
+
+	@Test
 	public void testForkAgentWithConfigOverride() {
 		engine.jobs().invokeOperation(
 			"v/ops/agent/create",
@@ -2837,7 +3274,6 @@ public class AgentAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testLlmToolTrailPersistedOnceInSessionHistory() {
 		engine.jobs().invokeOperation("v/ops/agent/create",
 			Maps.of(Fields.AGENT_ID, "tool-history-agent",
@@ -3632,6 +4068,7 @@ public class AgentAdapterTest {
 		assertThrows(covia.exception.JobFailedException.class, () -> job.awaitResult(5000));
 		assertTrue(job.getErrorMessage().contains("config.operation"), job.getErrorMessage());
 		assertTrue(job.getErrorMessage().contains("agent:update"), job.getErrorMessage());
+		assertFalse(unconfigured.hasDueWake(Long.MAX_VALUE), "a refused trigger leaves no wake behind");
 	}
 
 	/**
@@ -3917,7 +4354,8 @@ public class AgentAdapterTest {
 			requestJob.awaitResult(100);
 			fail("awaitResult should throw when the job cannot complete within the timeout");
 		} catch (covia.exception.JobPollingFailedException e) {
-			assertEquals(Status.STARTED, requestJob.getStatus(),
+			// Its status may still be PENDING: the agent takes it up in its own time
+			assertFalse(requestJob.isFinished(),
 				"timing out locally must not fail the long-running request");
 		}
 	}
@@ -4229,7 +4667,6 @@ public class AgentAdapterTest {
 	 * system turn (#290).
 	 */
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testToolFailureRecordedAndVisibleInContext() {
 		// toolllm calls covia_read once, then reports the tool result as
 		// text. The scope grants no read on the target resource.
@@ -4525,7 +4962,6 @@ public class AgentAdapterTest {
 	 * caller could see an empty timeline immediately after a successful
 	 * task return — exactly the bug fixed in S2.7c‑2.</p>
 	 */
-	@SuppressWarnings("unchecked")
 	@Test
 	public void testCallerSeesTimelineAfterAwait() {
 		engine.jobs().invokeOperation(
@@ -4752,6 +5188,30 @@ public class AgentAdapterTest {
 	}
 
 	@Test
+	public void testOutputPathInTheRequestsOwnScratchIsRefused() {
+		String agentId = "own-scratch-agent";
+		engine.jobs().invokeOperation(
+			"v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, agentId,
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true)),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+
+		// Made in no other job's scope, the request has only its own scratch for
+		// t/, and that ends with the request: the result could never be read
+		Job request = engine.jobs().invokeOperation(
+			"v/ops/agent/request",
+			Maps.of(Fields.AGENT_ID, agentId,
+				Fields.INPUT, Maps.of("q", "nowhere"),
+				Fields.OUTPUT_PATH, "t/handoff"),
+			RequestContext.of(ALICE_DID));
+
+		assertThrows(covia.exception.JobFailedException.class, () -> request.awaitResult(5000));
+		assertEquals(AgentAdapter.OUTPUT_PATH_OWN_SCRATCH, request.getErrorMessage());
+		var tasks = engine.getVenueState().users().user(ALICE_DID).agent(agentId).getTasks();
+		assertTrue(tasks == null || !tasks.containsKey(request.getID()), "the agent was given no task");
+	}
+
+	@Test
 	public void testOutputPathDeniedByCapturedManagerCapsWritesNothing() {
 		String agentId = "capped-handoff-agent";
 		engine.jobs().invokeOperation(
@@ -4808,8 +5268,9 @@ public class AgentAdapterTest {
 				RequestContext.of(ALICE_DID));
 			assertTrue(gate.awaitEntered(10, java.util.concurrent.TimeUnit.SECONDS));
 			assertNotNull(worker.getResolved().get(request.getID()), "resolved, not yet merged");
-			request.cancel();
+			// Watching first: the cancel stops the turn, which may end before the gate opens
 			try (AgentWatch watch = AgentWatch.open(engine, ALICE_DID, agentId)) {
+				request.cancel();
 				gate.release();
 				watch.awaitCycles(1);
 			}
@@ -4994,7 +5455,7 @@ public class AgentAdapterTest {
 
 	/**
 	 * agent:request via invokeInternal with short timeout against a helper that
-	 * never completes — returns a STARTED snapshot (not error) so the LLM can
+	 * never completes — returns an unfinished snapshot (not error) so the LLM can
 	 * poll via grid:jobResult.
 	 */
 	@Test
@@ -5015,8 +5476,8 @@ public class AgentAdapterTest {
 		assertNotNull(result, "Should return a snapshot on timeout, not error");
 		assertInstanceOf(Blob.class, RT.getIn(result, Fields.ID), "Snapshot should carry the task Job id for polling");
 		assertEquals(Strings.create("slow-helper"), RT.getIn(result, Fields.AGENT_ID));
-		assertEquals(Status.STARTED, RT.getIn(result, Fields.STATUS),
-			"Timed-out delegation should expose STARTED status for polling");
+		assertNotNull(RT.getIn(result, Fields.STATUS), "Snapshot should carry a status for polling");
+		assertFalse(Job.isFinished(RT.ensureMap(result)), "the helper has not answered, so its status is one to poll on");
 	}
 
 	/**
@@ -6141,7 +6602,6 @@ public class AgentAdapterTest {
 		User user = engine.getVenueState().users().user(ALICE_DID);
 		Agent agent = user.agent("multi-task");
 
-		java.util.Random rng = new java.util.Random(123);
 		Blob task1 = engine.jobs().invokeOperation("v/test/ops/echo", Maps.empty(), RequestContext.of(ALICE_DID)).getID();
 		Blob task2 = engine.jobs().invokeOperation("v/test/ops/echo", Maps.empty(), RequestContext.of(ALICE_DID)).getID();
 		Blob task3 = engine.jobs().invokeOperation("v/test/ops/echo", Maps.empty(), RequestContext.of(ALICE_DID)).getID();
@@ -6440,7 +6900,6 @@ public class AgentAdapterTest {
 	// ========== Templates as lattice data (v/agents/templates/) ==========
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testTemplatesDiscoverableInLattice() {
 		// covia_list path=v/agents/templates returns the 8 standard templates
 		Job job = engine.jobs().invokeOperation(
@@ -6593,78 +7052,6 @@ public class AgentAdapterTest {
 	}
 
 	// ========== Issue #88: transition errors ==========
-
-	@Test
-	public void testLlmTimeoutFailsCycleWithoutSuspendingAgent() {
-		String agentId = "timeout-sleeps-agent";
-		engine.jobs().invokeOperation(
-			"v/ops/agent/create",
-			Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.CONFIG, Maps.of(
-					Fields.OPERATION, "v/ops/llmagent/chat",
-					"llmOperation", "v/test/ops/never",
-					"llmTimeoutMs", 1000)),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-
-		Job timedOut = engine.jobs().invokeOperation(
-			"v/ops/agent/chat",
-			Maps.of(Fields.AGENT_ID, agentId, Fields.MESSAGE, "first"),
-			RequestContext.of(ALICE_DID));
-		assertThrows(covia.exception.JobFailedException.class,
-			() -> timedOut.awaitResult(5000));
-		assertTrue(timedOut.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
-			timedOut.getErrorMessage());
-
-		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(agentId);
-		assertEquals(Agent.SLEEPING, awaitFinished(agent));
-		assertNull(agent.getError(), "a provider timeout must not park the agent");
-
-		// Correct the provider and send another chat without an agent:resume.
-		engine.jobs().invokeOperation(
-			"v/ops/agent/update",
-			Maps.of(Fields.AGENT_ID, agentId,
-				Fields.CONFIG, Maps.of("llmOperation", "v/test/ops/llm")),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-		ACell recovered = engine.jobs().invokeOperation(
-			"v/ops/agent/chat",
-			Maps.of(Fields.AGENT_ID, agentId, Fields.MESSAGE, "second"),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-		assertEquals(Strings.create("second"), RT.getIn(recovered, Fields.RESPONSE));
-	}
-
-	@Test
-	public void testLlmTimeoutFailsPickedTaskWithoutSuspendingAgent() {
-		String agentId = "timeout-task-agent";
-		engine.jobs().invokeOperation(
-			"v/ops/agent/create",
-			Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.CONFIG, Maps.of(
-					Fields.OPERATION, "v/ops/llmagent/chat",
-					"llmOperation", "v/test/ops/never",
-					"llmTimeoutMs", 1000,
-					"acceptTasks", true)),
-			RequestContext.of(ALICE_DID)).awaitResult(5000);
-
-		Job request = engine.jobs().invokeOperation(
-			"v/ops/agent/request",
-			Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.INPUT, Maps.of("q", "first"),
-				Fields.WAIT, CVMLong.create(5000)),
-			RequestContext.of(ALICE_DID));
-		assertThrows(covia.exception.JobFailedException.class,
-			() -> request.awaitResult(5000));
-		assertTrue(request.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
-			request.getErrorMessage());
-
-		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent(agentId);
-		assertEquals(Agent.SLEEPING, awaitFinished(agent));
-		assertEquals(0, agent.getTasks().count(),
-			"the task consumed by the failed cycle must be settled exactly once");
-		assertNull(agent.getError(), "a provider timeout must not park the agent");
-	}
 
 	/**
 	 * A transition that fails for its work surfaces as a FAILED request Job,

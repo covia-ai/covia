@@ -26,6 +26,10 @@
             "drives": { "type": "integer", "description": "The user's DLFS drives, deleted drives' markers included; absent without the dlfs adapter" }
           }
         },
+        "config": {
+          "type": "object",
+          "description": "The user's settings (user:update-config), when any are set"
+        },
         "meta": {
           "type": "object",
           "description": "The venue's activity times for the user (created, updated), shown to venue operators only"

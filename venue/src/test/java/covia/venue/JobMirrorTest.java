@@ -2,7 +2,9 @@ package covia.venue;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
@@ -65,7 +67,9 @@ public class JobMirrorTest {
 			AMap<AString, ACell> record = engine.jobs().getJobData(mirror.getID(), ctx);
 			assertNotNull(record, "the mirror can be looked up by its owner");
 			assertEquals(Status.STARTED, record.get(Fields.STATUS));
-			assertEquals(call.getID(), record.get(JobManager.MIRROR_OF));
+			assertEquals(call.getID(), engine.getVenueState().jobIndex().entry(mirror.getID()).get(JobIndex.MIRROR_OF),
+				"the venue's entry names the call");
+			assertNull(record.get(JobIndex.MIRROR_OF), "which the record does not show its caller");
 			for (AString field : new AString[] {Fields.OP, Fields.INPUT, Fields.ADAPTER, Fields.CREATED}) {
 				assertEquals(call.getData().get(field), record.get(field), "the mirror copies the call's " + field);
 			}
@@ -124,6 +128,22 @@ public class JobMirrorTest {
 			assertEquals(Status.CANCELLED, mirror.getStatus());
 			assertEquals(Status.CANCELLED, call.getStatus(), "the call is cancelled with its mirror");
 			assertEquals("no longer needed", error(call), "with the mirror's reason");
+		}
+	}
+
+	/** Deleting a mirror cancels it first, so the call it stands for does not run on with no job to find it by. */
+	@Test
+	public void deletingTheMirrorCancelsTheCall(TestInfo info) throws Exception {
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));
+		String gateName = "mirror-delete-" + ctx.getUserDID();
+		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName)) {
+			Job call = heldCall(engine, ctx, gate, Maps.of("gate", gateName));
+			Job mirror = engine.jobs().mirror(call);
+			assertTrue(engine.jobs().deleteJob(mirror.getID(), ctx));
+			awaitFinished(call);
+			assertEquals(Status.CANCELLED, call.getStatus(), "the call is cancelled with its mirror");
+			assertEquals(JobManager.JOB_DELETED, error(call), "with the reason the mirror was cancelled for");
+			assertNull(engine.jobs().getJobData(mirror.getID(), ctx), "and the mirror's record is gone");
 		}
 	}
 
@@ -186,6 +206,28 @@ public class JobMirrorTest {
 		}
 	}
 
+	/** An adapter whose calls never end, and which counts the jobs a restart asks it to recover. */
+	private static final class Holding extends AAdapter {
+		static final String NAME = "mirror-restart-test";
+		static final AString OP = Strings.create("v/ops/" + NAME + "/hold");
+		final AtomicInteger recovered = new AtomicInteger();
+		final CompletableFuture<Void> running = new CompletableFuture<>();
+
+		@Override public String getName() { return NAME; }
+		@Override public String getDescription() { return "Holds its calls, and counts the jobs it is asked to recover"; }
+		@Override protected void installAssets() {
+			installAsset(NAME + "/hold", Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, NAME + ":hold")));
+		}
+		@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+			running.complete(null);
+			return new CompletableFuture<>();
+		}
+		@Override public void recoverJob(Job job) {
+			recovered.incrementAndGet();
+			super.recoverJob(job);
+		}
+	}
+
 	@Test
 	public void aRestartFailsAMirrorAndShutdownCancelsIt() throws Exception {
 		AMap<AString, ACell> config = Maps.of(
@@ -196,18 +238,17 @@ public class JobMirrorTest {
 
 		Engine first = venue.start();
 		Engine.addDemoAssets(first);
-		String gateName = "mirror-restart-" + System.identityHashCode(first);
-		Job call;
-		Job mirror;
-		TestEngine.Restartable crashed;
-		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName)) {
-			call = heldCall(first, alice, gate, Maps.of("gate", gateName));
-			mirror = first.jobs().mirror(call);
-			first.syncState();
-			// The store as a crash would leave it, with the mirror still running
-			crashed = venue.crashed();
-			first.close();
-		}
+		Holding adapter = new Holding();
+		first.registerAdapter(adapter);
+		AtomicReference<Job> held = new AtomicReference<>();
+		first.jobs().invokeInternal(Holding.OP, Maps.empty(), alice, held::set);
+		adapter.running.get(10, TimeUnit.SECONDS);
+		Job call = held.get();
+		Job mirror = first.jobs().mirror(call);
+		first.syncState();
+		// The store as a crash would leave it, with the mirror still running
+		TestEngine.Restartable crashed = venue.crashed();
+		first.close();
 		assertEquals(Status.CANCELLED, mirror.getStatus(), "shutdown cancels a mirror by the default path");
 		assertEquals(AAdapter.VENUE_SHUT_DOWN, error(mirror));
 		assertEquals(Status.CANCELLED, call.getStatus(), "and with it the call");
@@ -215,10 +256,14 @@ public class JobMirrorTest {
 		Engine second = crashed.start();
 		try {
 			Engine.addDemoAssets(second);
+			Holding restarted = new Holding();
+			second.registerAdapter(restarted);
 			second.jobs().recoverJobs();
 			AMap<AString, ACell> recovered = second.jobs().getJobData(mirror.getID(), alice);
 			assertEquals(Status.FAILED, recovered.get(Fields.STATUS),
 				"a restart fails a mirror whose call was lost, as for any interrupted job");
+			assertEquals(Strings.create(Holding.NAME), recovered.get(Fields.ADAPTER), "its record names its call's adapter");
+			assertEquals(0, restarted.recovered.get(), "which is not asked to recover it: no adapter runs a mirror");
 			assertNull(second.jobs().getJob(mirror.getID()), "nothing of it stays live");
 		} finally {
 			second.close();

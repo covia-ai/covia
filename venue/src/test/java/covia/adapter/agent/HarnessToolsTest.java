@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
@@ -124,6 +125,29 @@ public class HarnessToolsTest {
 		assertTrue(inv.error().toString().contains("got an array"), inv.error().toString());
 		HarnessTools.Invocation scalar = HarnessTools.invocation(args("covia_read", CVMLong.create(7)));
 		assertTrue(scalar.error().toString().contains("got a scalar: 7"), scalar.error().toString());
+	}
+
+	/** The whole request sent as its own input is taken as that request, and
+	 *  nothing that differs from the shape at all is. */
+	@Test
+	public void testUnwrapsOnlyADoubleWrappedRequest() {
+		java.util.function.Predicate<String> callable = "covia_write"::equals;
+		ACell request = args("covia_write", Maps.of("path", "w/x"));
+		assertSame(request, HarnessTools.unwrapInvocation(Maps.of("input", request), callable));
+
+		for (ACell other : new ACell[] {
+				request,
+				Maps.of("input", args("covia_read", Maps.empty())),
+				Maps.of("input", args("covia_write", null)),
+				Maps.of("input", args("covia_write", Strings.create("{}"))),
+				Maps.of("input", Maps.of("name", "covia_write", "input", Maps.empty(), "extra", 1)),
+				Maps.of("input", Maps.of("input", request)),
+				Maps.of("input", request, "extra", 1),
+				Maps.of("name", "covia_write", "input", request),
+				Strings.create("{broken")}) {
+			assertSame(other, HarnessTools.unwrapInvocation(other, callable), String.valueOf(other));
+		}
+		assertNull(HarnessTools.unwrapInvocation(null, callable));
 	}
 
 	@Test

@@ -16,6 +16,8 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
+import convex.core.data.Maps;
+import covia.api.Fields;
 import covia.exception.InvalidInputException;
 import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
@@ -133,8 +135,10 @@ public class McpClientSessionTest {
 			@Override public HttpHeaders headers() { return HttpHeaders.of(java.util.Map.of(), (a, b) -> true); }
 			@Override public HttpClient.Version version() { return HttpClient.Version.HTTP_1_1; }
 		};
-		assertMapped(ResponseException.class, McpClientSession.CREDENTIAL_REFUSED.formatted(ORIGIN, what, " (HTTP 401)"),
+		ResponseException refused = assertMapped(ResponseException.class, McpClientSession.CREDENTIAL_REFUSED.formatted(ORIGIN, what, " (HTTP 401)"),
 			new McpHttpClientTransportAuthorizationException(SERVER_TEXT, request, unauthorised));
+		assertEquals(McpClientSession.CREDENTIAL_REFUSED_CODE, refused.failureCode());
+		assertEquals(Maps.of(Fields.SERVER, ORIGIN, Fields.HTTP_STATUS, 401), refused.failureInfo());
 
 		assertMapped(ResponseException.class, McpClientSession.BAD_ANSWER.formatted(ORIGIN, what),
 			new McpTransportException("Received unexpected status code: 500, response body: " + SERVER_TEXT));

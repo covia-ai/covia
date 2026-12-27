@@ -213,7 +213,7 @@ class AdapterStateMigrationTest {
 				.assoc(Covia.ADAPTER_VERSIONS, Maps.of("newer", 3L)));
 			application.sync();
 			application.host().sync();
-			ACell before = application.cursor().get();
+			ACell before = application.value();
 
 			Versioned versioned = new Versioned(NAME, 2);
 			try {
@@ -225,7 +225,7 @@ class AdapterStateMigrationTest {
 				refused.close();
 			}
 			assertEquals(2, versioned.steps.get(), "the earlier adapter's steps ran in the discarded draft");
-			assertEquals(before, application.cursor().get(), "neither the venue nor the earlier adapter migrated");
+			assertEquals(before, application.value(), "neither the venue nor the earlier adapter migrated");
 			assertEquals(before, store.getRootData(), "the refused start left the store untouched");
 
 			Versioned again = new Versioned(NAME, 2);

@@ -95,11 +95,20 @@ public class SchedulerAdapter extends AAdapter {
 		}
 	}
 
+	/** A schedule passes on its {@code input}, which the event keeps for each fire. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		if (!"schedule".equals(getSubOperation(meta))) return null;
+		return new PassedInput(INPUT, RT.ensureString(RT.getIn(input, OPERATION)), ctx, false);
+	}
+
 	private ACell handleSchedule(RequestContext ctx, ACell input) {
 		AString opRef = RT.ensureString(RT.getIn(input, OPERATION));
 		if (opRef == null) {
 			throw new InvalidInputException("schedule requires an 'operation' reference");
 		}
+		// Refused now, while the caller can correct it, rather than at each fire
+		engine.jobs().resolveOperation(opRef, ctx);
 		ACell opInput = RT.getIn(input, INPUT);
 		AMap<AString, ACell> repeat = parseRepeat(RT.getIn(input, REPEAT));
 		Boolean track = parseTrack(RT.getIn(input, TRACK));

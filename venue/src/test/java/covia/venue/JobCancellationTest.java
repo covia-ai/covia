@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -91,6 +90,37 @@ public class JobCancellationTest {
 		assertTrue(job.isFinished());
 		job.cancel();
 		assertEquals("COMPLETE", job.getStatus().toString());
+	}
+
+	/** Leaves its work unfinished for the test to look at. */
+	private static final class EndlessWork extends AAdapter {
+		final CompletableFuture<ACell> work = new CompletableFuture<>();
+
+		@Override public String getName() { return "endless-work"; }
+		@Override public String getDescription() { return "Work that never ends by itself"; }
+		@Override protected void installAssets() {
+			installAsset("endless-work/run", Maps.of(Fields.NAME, "Endless work",
+				Fields.OPERATION, Maps.of(Fields.ADAPTER, "endless-work:run")));
+		}
+		@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+			return work;
+		}
+	}
+
+	/** Cancelling a run ends its work, even when whoever waits on the run sees it end before its job's work is stopped. */
+	@Test
+	public void testCancelledRunEndsItsWorkWhileAnotherThreadWaits() {
+		EndlessWork adapter = new EndlessWork();
+		engine.registerAdapter(adapter);
+		AtomicReference<Job> job = new AtomicReference<>();
+		CompletableFuture<ACell> run = engine.jobs().invokeInternal(Strings.create("v/ops/endless-work/run"),
+			Maps.empty(), ctx, job::set);
+		// A waiting thread runs what is left to run on the future, here between the
+		// job's cancellation and the end of its work, as completing it again does
+		job.get().subscribe(j -> { if (j.isFinished()) run.cancel(true); });
+
+		run.cancel(true);
+		assertTrue(adapter.work.isCancelled());
 	}
 
 	/** An adapter whose jobs wait for the test, recording what cancelling one asks of it. */
@@ -613,12 +643,6 @@ public class JobCancellationTest {
 		var sessions = agent.getSessions();
 		if (sessions == null || sessions.count() == 0) return null;
 		return Strings.create(sessions.entrySet().iterator().next().getKey().toHexString());
-	}
-
-	private Job getAgentRunJob(String agentId) {
-		// The agent's run creates a transition job — look for it
-		// by checking active jobs. This is a best-effort helper.
-		return null; // Not critical for the test assertions
 	}
 
 	/** Yields until {@code thread} is parked, or has finished. */

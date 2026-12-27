@@ -16,7 +16,7 @@ mirrors.
 
 Before this change, an agent named its model twice, in two vocabularies: `llmOperation` was a
 lattice path to a *provider* operation (`v/ops/langchain/anthropic`), and
-`model` is that provider's bare id (`claude-sonnet-5-5`). Everything the venue
+`model` is that provider's bare id (`claude-sonnet-5-6`). Everything the venue
 knows about a particular model lives wherever it happened to be put:
 
 - assembly facts — context budget, tool calling, label dialect, how late tool
@@ -70,19 +70,19 @@ a user's workspace.
 
 ```json
 {
-  "name": "Claude Sonnet 5.5",
+  "name": "Claude Sonnet 5.6",
   "description": "Anthropic's balanced model: tool calling, prompt caching, 1M context.",
   "creator": "Covia",
   "operation": {
     "adapter": "langchain:anthropic",
     "secretFields": ["apiKey"],
     "secretKey": "ANTHROPIC_API_KEY",
-    "default": { "model": "claude-sonnet-5-5", "maxTokens": 16000 },
+    "default": { "model": "claude-sonnet-5-6", "maxTokens": 16000 },
     "input":   { "type": "object", "properties": { "...": "the provider's input schema" } },
     "output":  { "type": "object", "properties": { "...": "the provider's output schema" } }
   },
   "model": {
-    "id": "claude-sonnet-5-5",
+    "id": "claude-sonnet-5-6",
     "provider": "v/ops/langchain/anthropic",
     "options":  { "toolCalling": true },
     "budget":   { "bytes": 800000 },
@@ -100,10 +100,10 @@ a user's workspace.
 | `model.options`, `model.budget` | The model's assembly facts, in the facet's existing shape; only what differs from the provider's. |
 | `model.tags` | Free vocabulary for discovery (`balanced`, `quality`, `economical`, `coding`, `local`…). |
 
-A model asset is invocable directly — `grid:run v/models/anthropic/claude-sonnet-5-5 {messages: […]}` — because it is an operation. An agent uses it with the key it already has:
+A model asset is invocable directly — `grid:run v/models/anthropic/claude-sonnet-5-6 {messages: […]}` — because it is an operation. An agent uses it with the key it already has:
 
 ```json
-{ "llmOperation": "v/models/anthropic/claude-sonnet-5-5" }
+{ "llmOperation": "v/models/anthropic/claude-sonnet-5-6" }
 ```
 
 `config.model`, `url` and `apiKey` keep their meaning and still win over the
@@ -112,6 +112,31 @@ not blindly the asset's default (§5): overriding Sonnet with Opus must not keep
 Sonnet's budget and capabilities. A fine-tune is normally published as its own
 model asset, but using its id as a caller override remains valid. Restrictions
 on either form belong in capabilities, not metadata.
+
+A session may run on a model of its own: its settings
+([AGENT_SESSIONS.md](./AGENT_SESSIONS.md)) may carry `llmOperation`, `model`,
+`url`, `apiKey`, `modelOptions`, `modelProfile` and `providerOptions`, composed
+over the agent's config as `agent:update` composes a change. A session that
+names a different `llmOperation` does not inherit the agent's `model`, `url`,
+`apiKey`, `providerOptions` or `modelProfile`, which were written for the
+agent's operation; the agent's `modelOptions`, `maxTokens`, `temperature`,
+`topP` and `cache` describe how it uses a model and still apply. Naming only a
+`model` keeps the agent's operation and all of its config. The session's
+cycles, queries, summaries and `agent:context` use the session's model, and
+the agent's other sessions keep the agent's.
+
+An agent that another agent controls, as one it created is, thinks with that
+agent's authority and keys ([UCAN.md](./UCAN.md)). When neither its config nor
+the session names an `llmOperation`, `url` or `apiKey`, it runs on its
+controller's model: the same seven settings, read from the controller's config
+at each cycle, with any the agent names itself (a `model`, say) in their place.
+So it follows the controller when that agent's model changes. One that names a
+model is put on its controller's by clearing it: `agent:update` with
+`llmOperation: null`. Nothing is written
+into its own config. A controller whose `apiKey` is written out rather than a
+reference passes nothing on, and one that names no `llmOperation` has nothing
+to; the venue's default then applies. The controller's caps must cover its key's
+use and the provider's address, as for any model call made with its authority.
 
 ## 4. Paths
 
@@ -122,7 +147,7 @@ and `v/agents/templates/`, installed through the focused
 `AAdapter.installModel` seam and materialised at boot:
 
 ```
-v/models/anthropic/claude-sonnet-5-5
+v/models/anthropic/claude-sonnet-5-6
 v/models/anthropic/claude-haiku-5-5
 v/models/openai/gpt-5.6-terra
 v/models/gemini/gemini-3.6-flash
@@ -212,10 +237,10 @@ and is published and retracted with the adapter as one unit.
 | Location | Example | What it is |
 |----------|---------|------------|
 | Asset store | `a/<hash>` | The model-operation preset. Immutable, content-addressed and portable to venues with a compatible local adapter. |
-| Venue catalog | `v/models/anthropic/claude-sonnet-5-5` | The venue's name for it, materialised at boot or declared by the operator. |
+| Venue catalog | `v/models/anthropic/claude-sonnet-5-6` | The venue's name for it, materialised at boot or declared by the operator. |
 | User operations | `o/sonnet` | The user's own name for a model operation — a pin of a venue or remote asset, or an authored definition (a private deployment referring to its own secret, never embedding the credential). `/o/` is the existing user operations registry: typed, validated, pinned to `/a/` on invoke (GRID_LATTICE_DESIGN.md §4.3). |
 | Workspace draft | `w/drafts/my-model` | A definition being iterated with `covia:write`; invocable as any workspace draft operation is. |
-| Remote definition | `did:web:venue.example/v/models/anthropic/claude-sonnet-5-5` | Another venue's named model definition. Resolution fetches and hash-verifies the definition, then invocation executes locally with local adapters, secrets and context. To run inference on the publishing venue, use explicit `grid:run` with its `venue`. |
+| Remote definition | `did:web:venue.example/v/models/anthropic/claude-sonnet-5-6` | Another venue's named model definition. Resolution fetches and hash-verifies the definition, then invocation executes locally with local adapters, secrets and context. To run inference on the publishing venue, use explicit `grid:run` with its `venue`. |
 
 A model definition a user authors is an *operation* they own, so it lives in
 `/o/` like every other operation they own — not in a `w/models/` region of its
@@ -230,11 +255,11 @@ operation facet as references into the catalog:
 "model": {
   "options": { "systemMessages": "single", "requiresUserMessage": true, "cachePrefix": true },
   "budget":  { "bytes": 400000 },
-  "default": "v/models/anthropic/claude-sonnet-5-5",
+  "default": "v/models/anthropic/claude-sonnet-5-6",
   "recommended": {
-    "balanced":    "v/models/anthropic/claude-sonnet-5-5",
-    "quality":     "v/models/anthropic/claude-opus-5-5",
-    "longRunning": "v/models/anthropic/claude-fable-5-1",
+    "balanced":    "v/models/anthropic/claude-sonnet-5-6",
+    "quality":     "v/models/anthropic/claude-opus-5-6",
+    "longRunning": "v/models/anthropic/claude-fable-5-2",
     "economical":  "v/models/anthropic/claude-haiku-5-5"
   }
 }
@@ -248,7 +273,7 @@ new model-asset hashes on the next publication; existing hashes remain the old
 snapshots.
 
 The venue's default LLM operation (`defaultLlmOperation` in venue config) is
-now `v/models/anthropic/claude-sonnet-5-5`, with no change to the key or its
+now `v/models/anthropic/claude-sonnet-5-6`, with no change to the key or its
 type: it was always an operation path.
 
 ### 4.6 What is never a path
@@ -276,6 +301,7 @@ is used by agent assembly and inspection, discovery and the LangChain provider
 edge; those paths do not reconstruct different answers. Its profile chain is:
 
 > **provider facet** (reached through `model.provider`, followed once)
+> **→ provider `byFamily` entry whose key the effective model id starts with**
 > **→ provider `byModel[effectiveModelId]` compatibility entry**
 > **→ model asset facet, only when `effectiveModelId == model.id`**
 > **→ `config.modelProfile`**
@@ -355,6 +381,10 @@ inline API keys, providers needing no key and bound tools. Stored credentials
 still require `secret/use`, and address policy still applies independently.
 `admin/outbound/bypass` bypasses address policy only.
 
+Model operations fail the job on every error (invalid input, unresolved model,
+missing API key, key-grant or address-policy refusal, and provider failures),
+never completing with a `{status: "FAILED"}` output value (#780).
+
 An agent's configured model runs under harness authority; it adds no outbound
 grant to the agent's caps. An ordinary bounded agent therefore cannot call its
 own model as a tool unless explicitly granted that authority. Exact endpoint
@@ -373,7 +403,7 @@ Catalog options are also published under the serving provider's `byModel`, so
 provider-plus-id calls and model overrides select the same defaults as presets.
 
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
-owns HTTP, retries, request serialization and response message conversion.
+owns HTTP, request serialization and response message conversion.
 
 | Option | Meaning | Current standard Claude defaults |
 |--------|---------|---------------------------------|
@@ -392,15 +422,102 @@ as no answer. A provider that signals its refusals only by saying nothing gets
 `content_filter` on its serving operation's `model.options`, and a model asset
 or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
-says.
+says. So does Anthropic's `schema_enforcement_failed`, which Claude Opus 5.6 and
+Sonnet 5.6 give when their output never matched the schema: what came of it is
+discarded, and no tool call in it runs.
 
-These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
-unknown models retain the portable system-message path and provider thinking
+A call the provider declines fails with `errorCode: "model:declined"` and
+`info: {provider, model, category}`, where `category` is the provider's
+own name for the kind of decline (Anthropic gives one) and is absent when there
+is none. Neither they nor the message carry the provider's free text. A model
+operation that wraps another passes the failure on by failing with the exception
+it received (`ModelDeclinedException`), whose code and info its own job then
+records. In an agent's session the declined content is not sent again
+([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
+
+Every call is streamed from its provider, and its result is the whole reply,
+as if it had not been. With `stream: true` the operation publishes the reply as
+its Job's `progress` while it is written, a few times a second at most:
+`{message, data: {received, content?}}`, where `received` counts the bytes of
+response so far and grows with anything the provider sends, keep-alives
+included, and `content` is the text so far. Reasoning and tool calls are never
+in it. An endpoint that answers with an ordinary JSON document is read as such.
+
+A relay may advertise `Covia-Relay-Probe: v1` on a `text/event-stream` response.
+This reserves the exact comment line `:covia-relay-probe` terminated by LF for
+downstream disconnect probes. The relay must insert it only between complete
+lines. These probes cannot establish provider activity, so they do not
+increase `received` or reset the silence timer. Other comments, including
+provider keep-alives, still count. Without the header all bytes count as
+before. A proxy must preserve the header. The parser sees the original bytes.
+
+A provider that refuses a request only because it asks for a stream (HTTP 400
+naming the parameter `stream`, as OpenAI answers for some models until an
+organisation is verified) has run nothing, so it is asked once more without
+one; such a reply shows no progress until it is complete.
+A reply is whole only when the provider says it is finished: a stream that ends
+before that, or holds an error, fails the call, and nothing of it is returned.
+
+The operation sets no limit on how long a reply may take. Its caller decides:
+cancelling the call closes the connection to the provider, before it has begun
+to answer or after. A call that is over, however it ended, leaves no
+connection open. An agent gives up once the model has been silent for its
+`llmTimeoutMs` ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+
+Apart from that, a call is sent to its provider once, whichever provider it is. One that fails
+is not sent again, since the provider may have run it and charged for it: the
+caller decides whether to retry. A call the provider did not answer, or
+answered with an error, fails with a code that says what became of it:
+
+| `errorCode` | What happened |
+|---|---|
+| `model:not-sent` | No connection was made (an unknown host, a refused connection, a failed TLS handshake, no connection in time), so the provider received nothing and sending it again is safe |
+| `model:no-response` | The connection was made, and it broke or the time ran out before the answer was complete. The provider may have run the request and charged for it |
+| `model:provider-error` | The provider answered with an HTTP error, or reported one part-way through its reply |
+
+`info` holds `provider` and `model`, and for `model:provider-error` whatever of
+these the answer gave:
+
+| `info` | Value |
+|---|---|
+| `httpStatus` | The HTTP status; absent for an error part-way through a reply |
+| `providerCode` | The error's own `code`, a string or a number, else its `type` |
+| `providerMetadata` | The error's `metadata`, when it is an object |
+| `retryAfter` | The seconds the answer's `Retry-After` asks the caller to wait |
+
+The message is complete without them ([ERRORS.md](ERRORS.md#messages)). An agent
+task, chat, query or summary that made the call fails with the same code and
+`info`. One whose agent stops waiting first (`llmTimeoutMs`) fails with
+`model:no-response`, its `info` holding only the `model`. Any other failure,
+such as a complete answer that cannot be read or that holds no answer, has no
+code.
+
+These defaults apply to every id that starts with `claude-sonnet-5-`,
+`claude-opus-5-`, `claude-haiku-5-` or `claude-fable-5-`, in the catalog or not.
+Other models retain the portable system-message path and provider thinking
 policy. `cache:false` disables all cache breakpoints, including automatic
 caching. Automatic caching is opt-in because Covia already selects conversation
 boundaries; enabling it suppresses the explicit conversation marks to avoid
 exceeding the provider's four-breakpoint limit. One-hour caching may change
 provider charges.
+
+LangChain4j gives a system message sent inline no `cache_control`, so the
+explicit marks reach system messages this way: a request that ends in a marked
+system message, such as a loaded skill's body after its `skill_load` result,
+carries that mark with the provider's automatic breakpoint, which lands on the
+request's last block, in place of an explicit one; a marked system message
+elsewhere passes its mark to the message before it. A request therefore holds
+no more breakpoints than it has marks. In the portable form a system message
+travels inside a user message, which takes the mark itself.
+
+Claude through OpenRouter (an `anthropic/` model id under `openrouter`) uses
+OpenRouter's automatic caching: the request carries a top-level
+`cache_control`, with a `ttl` when `cacheTtl` is `1h`, and the provider places
+one moving breakpoint on the request's last cacheable block. That path speaks
+OpenRouter's OpenAI-format API, so explicit `cacheMarks` and the other options
+above do not apply to it. `cache:false` sends no `cache_control`, and one given
+in `providerOptions` is sent as it is. Other vendors through OpenRouter cache
+as their provider does.
 
 For example, an agent can set:
 
@@ -422,7 +539,9 @@ including blocks with an empty thinking string and a nonempty signature.
 `thinkingPrefixMismatch` applies only with adaptive thinking. Explicit
 `providerOptions.thinking` modes such as Sonnet 5.5's `between_tools` and
 Haiku 5.5's `disabled` pass through without adding binding controls or their
-beta header (#563). If thinking is unspecified, `drop`/`error` selects adaptive
+beta header (#563). Sonnet 5.6 takes only `adaptive` and answers any other type,
+`temperature` and `top_p` with a 400; its effort defaults to `medium`, where
+Sonnet 5.5's is `high`. If thinking is unspecified, `drop`/`error` selects adaptive
 thinking and applies the requested binding policy.
 An explicit native `providerOptions.thinking.block_binding.prefix_mismatch_behavior`
 is preserved; the generic option fills it only when absent. Existing agent
@@ -473,19 +592,133 @@ through `providerOptions` are also rejected because receiving a successful
 response without preserving its compaction block would lose continuation state.
 Existing context-budget handling and text tool-change notices remain available.
 
-Two gaps in LangChain4j 1.23.0 affect how a response is read:
+Some gaps in LangChain4j 1.23.0 affect how a response is read:
 
 1. Its Anthropic mapper reads stop reason `refusal` as `OTHER` and exposes
    neither the provider's stop reason nor its `stop_details`, so Covia reads
    both from the raw response metadata.
 2. An OpenAI-format response with no choices, which some compatible providers
    send holding only an error, arrives as an `InternalServerException`, the
-   exception an HTTP 5xx raises, and is not retried. A 5xx carries the HTTP
+   exception an HTTP 5xx raises. A 5xx carries the HTTP
    answer behind it and this does not, so Covia reads one without an HTTP
    answer as a response that holds no answer, which fails the call, and a 5xx
    as the provider failing. An error such a response holds reaches Covia only
    in the exception's own text, which is never passed on, so the failure does
    not say what the provider said.
+3. Its Anthropic and Ollama mappers read a response's content without checking
+   that it has any, so a successful one that holds only an error arrives as a
+   `NullPointerException`. Covia reads that too as a response that holds no
+   answer.
+4. Its streaming models for Ollama, and the listener its JDK transport hands
+   every model, can close a connection only once the response has begun, and
+   say nothing of one that ends early. Covia's transport
+   (`ModelHttpClientBuilder`) runs them all on that client's own publisher,
+   which does both.
+5. Its OpenAI-format model always sends `stream_options`, which Mistral's API
+   does not define. Covia leaves it out of requests to Mistral.
+6. That model reads a message's `content` only as a string, so Mistral's list
+   fails it; it drops the members of a tool call it doesn't know, Gemini's
+   `extra_content` among them; and it sends no empty `reasoning_content`, which
+   DeepSeek needs. Its own Mistral client reads the list but has no custom
+   request fields, so `providerOptions`, `reasoning_effort` included, could not
+   reach the provider. Covia changes the request and response bodies of these
+   three providers instead (§5.4).
+
+### 5.4 One provider's own rules, and what it wants back
+
+What holds for one provider and not for the others lives in that provider's
+class (a `ChatProvider`): its endpoint, how its model is built, where system
+messages go, parameters it needs, and what it wants back with its replies. The
+code that runs a call asks that class wherever providers differ. Two things stay
+outside it: Ollama's address, which a venue configures, and the reading of stop
+reasons, which follows the type of response LangChain4j returns.
+
+A reply holds the answer, which is for Covia, and sometimes something the
+provider wants handed back on later calls so that its model can go on from
+there: its reasoning, or a signature. Covia keeps that as it came, in the stored
+message's `providerState` ([AGENT_CONTEXT.md §1.1](AGENT_CONTEXT.md)), without
+reading it. It goes back only to the provider and model that gave it, is never
+part of the answer or of a reply's progress, and is not written to the log. A
+conversation that changes model leaves the earlier model's state behind.
+
+| Provider | What it gives | What goes back |
+|---|---|---|
+| `anthropic` | Thinking blocks, signed or redacted | The blocks (§5.3 says which shapes) |
+| `deepseek` | `reasoning_content`, text | The text. When the request offers tools and thinking is on, every other assistant message carries an empty one, since DeepSeek answers 400 to a message without it |
+| `gemini` | `extra_content` on a reply's first tool call, holding a signature | The same on the same call. A call without one, which another model or the venue made, carries `skip_thought_signature_validator`, the value Google documents for it; Gemini 1 and 2 have no signatures and get neither |
+| `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
+| Any, on the Responses API (§5.5) | Reasoning, sealed or as text, once or more in a reply, and on some messages a `phase` | All of it, in its place among the reply's messages and tool calls, while the stored message still says what the reply did. Each reasoning item goes back as it came; to `openai`, as its sealed content and summary. LangChain4j keeps only the first sealed one, so Covia puts them in the request itself |
+
+The rows for one provider are for Chat Completions, or Anthropic's own API. What
+one API gave is left out of a call on the other. `openrouter` gives reasoning in
+several forms on Chat Completions, and none is kept yet. `openai` gives none there, and neither does an endpoint a caller's `url`
+names under it: Covia can't tell what is there. An endpoint that speaks one of
+the forms above is called through that provider's operation, with its `url`.
+
+These rules, and those of §5.5, follow the providers' documentation and
+published schemas, and have been tested against local servers that answer as
+those describe.
+
+### 5.5 The Responses API
+
+A provider with an endpoint in OpenAI's format has Chat Completions, and may
+also have the newer Responses API. `model.options.responsesApi`, of a model
+definition or of the serving operation it names, says which one a model's calls
+use; a call's `modelOptions` can't. Anyone can author such a definition (§4.4)
+and run an agent on it:
+
+```json
+"model": {
+  "id": "grok-4.5",
+  "provider": "v/ops/langchain/xai",
+  "options": { "responsesApi": true }
+}
+```
+
+| Provider | Responses API | When the option isn't set |
+|---|---|---|
+| `openai` | Yes | Used for ids that start with `gpt-6`, since some of those models take tools only there, and at OpenAI's own endpoint for ids that start with `gpt-5`, since Chat Completions gives them tools only with their reasoning off. At an endpoint a `url` names, such as Azure's, which may not have it, GPT-5 stays on Chat Completions and doesn't reason when it has tools |
+| `xai` | Yes. xAI calls its Chat Completions deprecated | Chat Completions |
+| `deepseek` | Yes | Chat Completions |
+| `mistral` | Yes, a public preview | Chat Completions |
+| `openrouter` | Yes | Chat Completions |
+| `ollama` | Yes | Ollama's own API |
+| `anthropic`, `gemini` | No: a call to a model whose definition asks for it fails, saying so | Their present APIs |
+
+Everything §5.3 says of a call holds on either API: tools, streaming and
+progress, structured output, images, failures and their codes, and how a reply
+that was declined or cut off is read. Ollama is the exception: it reports every
+reply there as complete, so one cut off at its limit has the `finishReason`
+`stop`, not `length`.
+
+Each call sends the whole conversation with `store: false`, so that the provider
+keeps none of it. A reply may hold commentary as well as its final answer. Its
+`content` is then the answer alone; the text so far, in `progress`, holds both.
+
+`providerOptions` take the names of the API in use. On the Responses API, those
+of Chat Completions that have a counterpart are translated, so that an agent
+saved with them goes on working:
+
+| Chat Completions | Responses API |
+|---|---|
+| `reasoning_effort` | `reasoning.effort` |
+| `max_completion_tokens`, or else `max_tokens` | `max_output_tokens` |
+| `verbosity` | `text.verbosity` |
+| `response_format` | `text.format`, with the fields of `json_schema` beside its `type` |
+| `tool_choice` naming a function | The same, with `name` beside its `type` (one of type `allowed_tools` is not translated) |
+| `thinking: {"type": "disabled"}`, for `deepseek` | `reasoning.effort`: `none` |
+
+A field given in the new form wins over the old one. `audio`,
+`frequency_penalty`, `function_call`, `functions`, `logit_bias`, `logprobs`,
+`modalities`, `n`, `prediction`, `presence_penalty`, `seed`, `stop` and
+`web_search_options` are not translated: they go out as they are, and OpenAI's
+Responses API doesn't define them, so it may refuse the call. Other providers
+differ. `ollama` takes `providerOptions` on this API only.
+
+GPT-5 and GPT-6 take `temperature` and `topP` only without reasoning, so on the
+Responses API a call that sets either runs with its reasoning off, unless its
+`providerOptions` set the effort. GPT-6 Astra, and Sol from 6.1 on, can't turn
+their reasoning off, so OpenAI refuses such a call to them.
 
 ## 6. Discovery
 
@@ -500,13 +733,13 @@ may contain `/`. The `models` vector of ids is retained for compatibility;
     "op": "v/ops/langchain/anthropic",
     "provider": "anthropic",
     "ready": true,
-    "default": "v/models/anthropic/claude-sonnet-5-5",
-    "recommended": { "balanced": "v/models/anthropic/claude-sonnet-5-5", "...": "..." },
-    "models": ["claude-sonnet-5-5"],
+    "default": "v/models/anthropic/claude-sonnet-5-6",
+    "recommended": { "balanced": "v/models/anthropic/claude-sonnet-5-6", "...": "..." },
+    "models": ["claude-sonnet-5-6"],
     "entries": [{
-      "op": "v/models/anthropic/claude-sonnet-5-5",
-      "id": "claude-sonnet-5-5",
-      "name": "Claude Sonnet 5.5",
+      "op": "v/models/anthropic/claude-sonnet-5-6",
+      "id": "claude-sonnet-5-6",
+      "name": "Claude Sonnet 5.6",
       "budget": { "bytes": 800000 },
       "options": { "toolCalling": true },
       "tags": ["balanced"],
@@ -516,8 +749,8 @@ may contain `/`. The `models` vector of ids is retained for compatibility;
 }
 ```
 
-Readiness stays caller-relative (a provider key in the caller's secret store
-or the venue environment that the caller may use where the profile's calls go;
+Readiness stays caller-relative (a provider key that the caller's model calls,
+which for an agent are its harness's, may use where the profile's calls go;
 a local server's live reachability) and is
 computed per serving profile, since two deployments of one vendor can differ.
 The endpoint and secret-name convention come from that profile's operation,
@@ -531,7 +764,7 @@ small boot-time snapshot.
 
 The plain catalog reads work too: `covia:list v/models` is the serving
 profiles, `covia:list v/models/anthropic` the models, and `covia:read
-v/models/anthropic/claude-sonnet-5-5` the asset. Namespaced providers require
+v/models/anthropic/claude-sonnet-5-6` the asset. Namespaced providers require
 deeper listing or `llm:models`' recursive enumeration.
 
 ## 7. Seeding and publishing

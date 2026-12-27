@@ -6,7 +6,7 @@ argument-hint: "<list|extract|zip|peek> <args>"
 
 # Archive Files (zip / jar)
 
-**Prerequisite:** The venue must be running and connected as an MCP server (`http://localhost:8080/mcp`). If MCP tools are not available, run `/venue-setup local` first. Archive operations act on the **file adapter's configured roots** — if none are set, the venue provides a single ephemeral `tmp` root (see `/venue-setup`). Check with `file_roots`.
+**Prerequisite:** The venue must be running and connected as an MCP server (`http://localhost:8080/mcp`). If MCP tools are not available, run `/venue-setup local` first. Archive operations act on the **file adapter's configured roots** (see `/venue-setup`); a venue with none configured has none. Check with `file_roots`.
 
 Everything stays inside a configured root: an archive is a jailed `root`+`path` file (or a content-addressed asset / inline bytes), extraction is zip-slip protected, and reads never create an archive.
 

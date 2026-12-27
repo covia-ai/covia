@@ -38,6 +38,8 @@ public class Fields {
 	public static final StringShort INTERNAL = Strings.intern("internal");
 	/** The fields of an operation's input and output that its job records hide. */
 	public static final StringShort SECRET_FIELDS = Strings.intern("secretFields");
+	/** {@code operation.secretRefs}: fields that take a reference to a secret, of which a job record keeps nothing else. */
+	public static final StringShort SECRET_REFS = Strings.intern("secretRefs");
 	public static final StringShort DEFAULT = Strings.intern("default");
 	public static final StringShort MESSAGE = Strings.intern("message");
 	/** What a running Job's work is doing now: {@code {message, data?}} (see {@code Job.progress}). */
@@ -118,8 +120,8 @@ public class Fields {
 	public static final StringShort METHOD = Strings.intern("method");
 	public static final StringShort BEARER_SECRET = Strings.intern("bearerSecret");
 	/** Map of outbound HTTP header name to a caller-visible secret reference.
-	 * The resolved secret is the complete header value. Operation metadata must
-	 * declare this field secret so references do not persist in Job records. */
+	 * The resolved secret is the complete header value. Job records keep the
+	 * references, never what they resolve to. */
 	public static final StringShort SECRET_HEADERS = Strings.intern("secretHeaders");
 	/** Literal bearer credential supplied directly to an outbound protocol
 	 * adapter. Operation metadata must declare this as a secret field so the
@@ -128,12 +130,22 @@ public class Fields {
 	public static final StringShort INLINE = Strings.intern("inline");
 	
 	public static final StringShort PORT = Strings.intern("port");
-	public static final StringShort HOSTNAME = Strings.intern("hostname");;
+	public static final StringShort HOSTNAME = Strings.intern("hostname");
 	public static final StringShort DID = Strings.intern("did");
 	public static final StringShort VENUES = Strings.intern("venues");
 	public static final StringShort ERROR = Strings.intern("error");
 	/** Optional adapter-specific failure code; absent for unclassified failures. */
 	public static final StringShort ERROR_CODE = Strings.intern("errorCode");
+	/** Optional map of structured facts beside an outcome, such as those that go with an {@link #ERROR_CODE}. */
+	public static final StringShort INFO = Strings.intern("info");
+	/** The kind of decline a model provider named, in a declined call's info. */
+	public static final StringShort CATEGORY = Strings.intern("category");
+	/** On a session frame, the entries a model provider declined; on a history entry as read, its own mark. */
+	public static final StringShort DECLINED = Strings.intern("declined");
+	/** On an assistant turn in a session, true when the reply broke off and {@code content} is only the part that arrived. */
+	public static final StringShort INTERRUPTED = Strings.intern("interrupted");
+	/** Input of a model operation: true to publish the reply as the job's progress while it is written. */
+	public static final StringShort STREAM = Strings.intern("stream");
 	
 	// MCP stuff
 	public static final StringShort ADAPTER = Strings.intern("adapter");
@@ -179,6 +191,8 @@ public class Fields {
 
 	// Venue status
 	public static final StringShort VERSION = Strings.intern("version");
+	/** Venue lattice schema version reported in status (#790). */
+	public static final StringShort VENUE_VERSION = Strings.intern("venueVersion");
 	/** UCAN JWT profile emitted by this venue. Older tokens without an explicit
 	 * profile marker may still be accepted through the compatibility boundary. */
 	public static final StringShort UCAN_PROFILE = Strings.intern("ucanProfile");
@@ -195,6 +209,10 @@ public class Fields {
 	public static final StringShort AWAITING = Strings.intern("awaiting");
 	public static final StringShort AUTH = Strings.intern("auth");
 	public static final StringShort CONFIG = Strings.intern("config");
+	/** A time zone: the venue's in its config, a user's in the user's {@code config}. */
+	public static final StringShort TIMEZONE = Strings.intern("timezone");
+	/** Keys a change sets, each replacing that key's value. */
+	public static final StringShort SET = Strings.intern("set");
 	/** Target-side admission policy on an agent record (covia#447): who, besides
 	 *  the owner, may talk to the agent without a delegation — {@code "owner"},
 	 *  {@code "venue"} (the operator), or an array of exact principal DIDs. */
@@ -313,6 +331,28 @@ public class Fields {
 	 *  differs from {@link #CALLER}. Ownership and access control key on it.
 	 *  Read and written with {@link covia.grid.Attribution}. */
 	public static final StringShort OWNER = Strings.intern("owner");
+	/** In a gate's input: the request making the use the gate rules on, as
+	 *  {@link #AUTHORITY}, {@link #CALLER}, {@link #ORIGIN}, {@link #ENTRY},
+	 *  {@link #IN_PERSON}, {@link #DIRECT}, {@link #NARROWED}, {@link #TOKENS}
+	 *  and {@link #CALLABLE} (UCAN.md §3.3). */
+	public static final StringShort REQUEST = Strings.intern("request");
+	/** Of a request: the principal it authenticated as where it entered the
+	 *  venue; absent from work the venue starts itself (AUTHORITY.md). */
+	public static final StringShort ORIGIN = Strings.intern("origin");
+	/** Of a request: how it started. {@code "direct"} for trusted code in
+	 *  process, else the name of the adapter that wrote its first route record,
+	 *  such as {@code "auth"} or {@code "token"} (AUTHORITY.md, Provenance). */
+	public static final StringShort ENTRY = Strings.intern("entry");
+	/** Of a request: true when its authority is a user present in person
+	 *  (VENUE_AUTHORITY.md, "In person"). */
+	public static final StringShort IN_PERSON = Strings.intern("inPerson");
+	/** Of a request: true when its authority is a user acting directly, in
+	 *  person with nothing narrowing or carrying the request (RULES.md). */
+	public static final StringShort DIRECT = Strings.intern("direct");
+	/** Of a request: true when an access token or a callable narrows it. */
+	public static final StringShort NARROWED = Strings.intern("narrowed");
+	/** In a gate's input: where the use sends a value, when it sends one. */
+	public static final StringShort DESTINATION = Strings.intern("destination");
 	/** A lifecycle control was accepted; does not assert remote cessation. */
 	public static final StringShort ACCEPTED = Strings.intern("accepted");
 	/** On an agent: the principal whose authority its harness runs under, and
@@ -354,12 +394,22 @@ public class Fields {
 	 *  execution this job was dispatched. Absent on top-level jobs. Only the
 	 *  up-link is stored; a client reconstructs a job tree by tracing parents. */
 	public static final StringShort PARENT = Strings.intern("parent");
+	/** On the record of a job the scheduler started: the id of the scheduled event. */
+	public static final StringShort SCHEDULE = Strings.intern("schedule");
 	public static final StringShort ROLES = Strings.intern("roles");
 	public static final StringShort REQUIRES = Strings.intern("requires");
 	public static final StringShort EMAIL = Strings.intern("email");
 	/** Stable pseudonymous OAuth identity derived from the normalised email. */
 	public static final StringShort COVIA_UID = Strings.intern("covia_uid");
 	public static final StringShort PROVIDER = Strings.intern("provider");
+	/** In a failed model call's {@link #INFO}: the HTTP status the provider answered with. */
+	public static final StringShort HTTP_STATUS = Strings.intern("httpStatus");
+	/** In a failed model call's {@link #INFO}: the provider's own error code or type, as it sent it. */
+	public static final StringShort PROVIDER_CODE = Strings.intern("providerCode");
+	/** In a failed model call's {@link #INFO}: the {@code metadata} object of the provider's error, as it sent it. */
+	public static final StringShort PROVIDER_METADATA = Strings.intern("providerMetadata");
+	/** In a failed model call's {@link #INFO}: the seconds the provider asked its caller to wait. */
+	public static final StringShort RETRY_AFTER = Strings.intern("retryAfter");
 	public static final StringShort PROVIDER_SUB = Strings.intern("providerSub");
 	public static final StringShort SUB = Strings.intern("sub");
 	public static final StringShort KID = Strings.intern("kid");
@@ -400,13 +450,33 @@ public class Fields {
 	public static final StringShort ISSUER = Strings.intern("issuer");
 	/** On an access token update: issue a new bearer, so the old one stops working. */
 	public static final StringShort ROTATE = Strings.intern("rotate");
+	/** On the job of a request to an agent: the access token it came through, as {@code {token, fingerprint}}. */
+	public static final StringShort ASKED_WITH = Strings.intern("askedWith");
+	/** A one-way hash that tells an access token from any other without showing its id. */
+	public static final StringShort FINGERPRINT = Strings.intern("fingerprint");
 
 	// Callables (venue/docs/CALLABLES.md)
 	/** A callable, by reference; in kept authority, the callable whose call left the work running. */
 	public static final StringShort CALLABLE = Strings.intern("callable");
 	/** On a callable: the operation that decides who may call it, beyond those holding {@code callable/call}. */
 	public static final StringShort GATE = Strings.intern("gate");
+	/** On work done within a callable's call: each call it came through, outermost first, as {@code {callable, caller}}. */
+	public static final StringShort CALLED_THROUGH = Strings.intern("calledThrough");
 	/** On the callers gate: the principals and namespaces it admits. */
 	public static final StringShort CALLERS = Strings.intern("callers");
+
+	// The relay link (venue/docs/RELAY.md)
+	/** Each side's first word on a WebSocket: it can carry calls. */
+	public static final StringShort READY = Strings.intern("ready");
+	/** On a relayed request: what it is for, such as {@code mcp}. */
+	public static final StringShort KIND = Strings.intern("kind");
+	/** On a post to a relay: the answer it brings, in place of a poll. */
+	public static final StringShort ANSWER = Strings.intern("answer");
+	/** On a piece of a request or an answer: more of its body follows. */
+	public static final StringShort MORE = Strings.intern("more");
+	/** On a poll: the first one since the venue last had a link. */
+	public static final StringShort FRESH = Strings.intern("fresh");
+	/** On a poll: the last one, as the venue is going. */
+	public static final StringShort LEAVING = Strings.intern("leaving");
 
 }

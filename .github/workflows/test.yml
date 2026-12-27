@@ -2,12 +2,12 @@ name: Test
 
 # Build-and-test quality gate. Runs the full reactor with tests on every pull
 # request and on pushes to the long-lived branches (develop, qa, master),
-# gating merges and the deploys that follow a push to qa or master.
+# gating merges and the deploys that follow a push to each of them.
 # See BUILD.md → Development and QA.
 
 on:
   pull_request:
-    branches: [ develop, master ]
+    branches: [ develop, qa, master ]
   push:
     branches: [ develop, qa, master ]
   workflow_dispatch:
@@ -32,11 +32,21 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Verify QA was promoted from published develop
+      # QA has no commits of its own. It moves by a pull request from develop,
+      # merged as a merge commit, or by a fast-forward to a develop commit.
+      # A merge passes when its develop side is on develop and the merge adds
+      # nothing beyond it.
       if: github.ref == 'refs/heads/qa'
       run: |
         git fetch --no-tags --unshallow origin develop:refs/remotes/origin/develop
-        if ! git merge-base --is-ancestor HEAD origin/develop; then
-          echo "::error::Publish this candidate on develop before promoting it to qa"
+        if git merge-base --is-ancestor HEAD origin/develop; then
+          echo "qa is a develop commit"
+        elif git rev-parse -q --verify HEAD^2 > /dev/null \
+            && git merge-base --is-ancestor HEAD^2 origin/develop \
+            && git diff --quiet HEAD^2 HEAD; then
+          echo "qa merges develop commit $(git rev-parse --short HEAD^2) and adds nothing"
+        else
+          echo "::error::qa must be a develop commit, or a merge of one that adds nothing: publish the change on develop and promote it by pull request"
           exit 1
         fi
 
@@ -44,11 +54,14 @@ jobs:
     # so tests fail intermittently). check-latest fetches the newest 25 rather
     # than whatever the runner image cached, and -Dcovia.jdk.check=ERROR below
     # fails the build if an affected JDK ever slips through.
+    # Microsoft's build, because Temurin's newest 25 comes through Adoptium's
+    # API, offline since the attack on Adoptium of 24 December 2026.
     - name: Set up JDK 25
-      uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: '25'
-        distribution: 'temurin'
+        distribution: 'microsoft'
+        verify-signature: true
         check-latest: true
         cache: 'maven'
 
@@ -63,12 +76,15 @@ jobs:
         test -f "$library"
         echo "COVIA_PYTHON_LIBRARY=$library" >> "$GITHUB_ENV"
 
+    - name: Install the pinned Convex, while it is unreleased
+      uses: ./.github/actions/install-convex
+
     - name: Build and test (full reactor)
       # develop is the fast feedback loop. QA and release validation also run
       # crash/restart durability and integration tests (including real services).
-      # PRs into master must pass these before the release can merge.
+      # PRs into qa and master must pass these before they can merge.
       env:
-        HEAVY_TESTS: ${{ github.ref_name == 'qa' || github.ref_name == 'master' || github.base_ref == 'master' }}
+        HEAVY_TESTS: ${{ github.ref_name == 'qa' || github.ref_name == 'master' || github.base_ref == 'qa' || github.base_ref == 'master' }}
       run: mvn clean install -T 1C -Dcovia.tests.durability=$HEAVY_TESTS -Dcovia.tests.integration=$HEAVY_TESTS -Dcovia.jdk.check=ERROR
 
     - name: Verify optional module boundaries
@@ -83,7 +99,8 @@ jobs:
         test -f covia-documents/target/covia-documents-*-module.jar
         test -f covia-speech/target/covia-speech-*-module.jar
         test -f covia-claude-code/target/covia-claude-code-*-module.jar
-        if jar tf venue/target/covia.jar | grep -Eq '^(covia/python/|covia/adapter/python/|covia/adapter/sql/|covia/adapter/telegram/|covia/adapter/discord/|covia/adapter/whatsapp/|covia/adapter/slack/|covia/adapter/sonnylabs/|covia/adapter/documents/|covia/adapter/speech/|covia/adapter/claudecode/)'; then
+        test -f covia-kubernetes/target/covia-kubernetes-*-module.jar
+        if jar tf venue/target/covia.jar | grep -Eq '^(covia/python/|covia/adapter/python/|covia/adapter/sql/|covia/adapter/telegram/|covia/adapter/discord/|covia/adapter/whatsapp/|covia/adapter/slack/|covia/adapter/sonnylabs/|covia/adapter/documents/|covia/adapter/speech/|covia/adapter/claudecode/|covia/adapter/kubernetes/)'; then
           echo "::error::Optional module classes leaked into covia.jar"
           exit 1
         fi
@@ -106,11 +123,14 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Set up JDK 21
-      uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: '21'
         distribution: 'temurin'
         cache: 'maven'
+
+    - name: Install the pinned Convex, while it is unreleased
+      uses: ./.github/actions/install-convex
 
     - name: Verify Java 21 fallback without FFM backend
       run: >-

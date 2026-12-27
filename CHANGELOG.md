@@ -8,21 +8,208 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ## [Unreleased]
 
+### Migration
+
+- The first start on a 0.12 store upgrades it (venue version 5), and 0.12 then refuses to open it. Back up the store and its keys, with the venue stopped, before upgrading: restoring that backup is the only way back.
+
+### Added
+
+- `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
+- `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
+- A model definition's `responsesApi` option also calls xAI, DeepSeek, Mistral, OpenRouter and Ollama models through their Responses API; their defaults are unchanged (`venue/docs/MODELS.md` §5.5).
+- `p2p/saved`, `p2p/save` and `p2p/forget` keep private node references and optional names per principal, even with networking off.
+- Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
+- `mcp:tools-list` includes each tool's `annotations` (#772).
+- A call a remote MCP server refuses for its credential fails with `errorCode` `mcp:credential-refused` and `info` `{server, httpStatus}` (#771).
+- Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.
+- Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
+- Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
+- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.
+- An access token may read, follow, continue and cancel what it asked an agent without any `job` ability; the job's record names the token in `askedWith`.
+- What is done through a callable says so and who called it: `calledThrough` on job records, notifications, `auth:whoami` and audit events (`venue/docs/CALLABLES.md`).
+- The `notify` adapter keeps shared notification history with subscriptions, polling, session digests and independent read and archive actions (`venue/docs/AGENT_NOTIFICATIONS.md`).
+- `notify:send`: an agent tells its owner something that needs no answer, and replaces or withdraws (`notify:withdraw`) what it sent; `adapters.notify.maxUnread` limits how many wait unread (#793).
+- A person is notified when a human request to them opens and when it expires unanswered.
+- `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
+- A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
+- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
+- Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
+- Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
+- A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
+- Model streams recognise the optional `Covia-Relay-Probe: v1` header so relay disconnect checks cannot keep a stalled provider active (#651).
+- `agent:cancelTurn` (`v/ops/agent/cancel-turn`) stops the turn an agent is running in one session, or one tool call of it, without suspending the agent (#728, #778, #782).
+- `agent:compactSession` takes `keepLoads`, the keys of the agent's own loads (skills, data, tools) to keep: the others are dropped with the compacted conversation and listed in `droppedLoads`. Without it every load stays, as before.
+- A job started by a scheduled event names it in `schedule`, the event's `id` (#701).
+- `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
+- Bundled model catalogue adds `claude-opus-5-6`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`, and OpenRouter's `anthropic/claude-opus-5.6`, `anthropic/claude-sonnet-5.6`, `openai/gpt-6.3-astra` and `openai/gpt-6.2-sol`.
+- Bundled model catalogue adds `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, `deepseek-flash`, `grok-4.7`, `mistral-5-flash` and `mistral-5-nano`, and OpenRouter's `google/gemini-helium`, `deepseek/deepseek-v4.1-flash` and `mistralai/mistral-large-4-0`.
+- Bundled model catalogue drops `grok-build-0.1`, which xAI no longer serves, and recommends `grok-4.7` for coding in its place. Mistral's coding and reasoning recommendations are `mistral-large-latest`: Mistral is retiring Codestral and Magistral.
+- OpenRouter's `anthropic/claude-sonnet-5.5` has the 400,000-byte context budget of the other Claude models there. It had 128,000.
+- Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
+- Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user acting directly; view at `x/rule`; `venue/docs/RULES.md`).
+- Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
+- `token:create` and `mcp:create-token` take `issuer`, the principal the token acts as: a user names one of their agents, and the token is that agent, bounded by its caps and never the user in person (`venue/docs/ACCESS_TOKENS.md`).
+- A rule that lists an agent lists that agent alone. Only the agent itself, or the owner acting directly, makes, changes, rotates or reads back a token that acts as the agent.
+- **Breaking:** the same is needed to change a callable an agent created (`callable:update`), and to name an agent other than the caller as an agent's `controller` (`agent:create`, `update`, `fork`).
+- **Breaking:** changing a token that acts as a user (`token:update`, `mcp:update-token`) needs the user in person, as receiving its bearer does: an agent or a delegate under `admin/sudo` no longer changes one.
+- Rules bind whatever state the `rule` adapter is in: stopping it, or its failing to start, lifts none.
+- A gate is told `request.inPerson` and `request.direct`: whether the request's authority is a user present in person, and whether that user acts directly.
+- A capability gate, on a grant or a callable, is also told the resource and ability being checked (`with`, `can`), where a value would be sent (`destination`), and the request making the use (`request`): whose authority applies, who called into it, whom it authenticated as, how it entered, and which of the resource owner's access tokens or callable it came through (`venue/docs/UCAN.md`).
+- A venue `timezone` in config, defaulting to the host's, and a user `timezone` setting (`user:update-config`, `user:set-config`, ability `user/config`, operators `admin/user/config`): an agent is told today's date in its owner's zone, else the venue's, and the date line names the zone and its offset. `/api/v1/status` reports the venue's zone (#801).
+- Sessions carry their own settings, applying in that session in place of the agent's: `agent:updateSession` changes them (`set` some, `remove` others) and `sessionConfig` on `agent_request` / `agent_chat` sets them when a session is created, both with the authority `agent:update` needs. The first is `accepts`, who may talk to the agent in that session and add to it, over A2A `contextId` too.
+- An agent session can run on a model of its own: `llmOperation`, `model` and the model's endpoint, key, options and profile are session settings too.
+- `GET /api/v1/assets?scope=own&expand=metadata` lists the caller's own assets with each one's metadata, as the venue catalogue listing does (#795).
+- Plain Kubernetes manifests and a guide for running a venue on a cluster (`deploy/kubernetes`).
+- Azure reference deployment: a venue on Container Apps behind Front Door, with Key Vault, ACR, Azure Files, Azure OpenAI, PostgreSQL, Content Safety and Azure Monitor, scripted and updated on each qa publish (`deploy/azure/container-apps`) (#752).
+- `seed` can be read from an environment variable or a file (`{"env": …}`, `{"file": …}`), as `etch.key` can, so a venue's identity can come from a Kubernetes Secret or any other secret source.
+- `hitl:list` items carry `from`: who asked and how the request reached the inbox, worded for the reader.
+- `covia-kubernetes` module: agents get, list, apply and delete objects, read pod logs, scale and restart workloads, wait until an object is ready or deleted, survey a cluster for what it runs and what is wrong in it (`overview`, `health`), and write Secrets whose values are generated in the venue, on Kubernetes clusters the operator declares (`adapters.kubernetes.clusters`, abilities `kubernetes/read` and `kubernetes/write`).
+- An agent on Claude Code is told who sent each message: the `[From …]` line a native agent sees comes first in the prompt, when a native agent would see it (#713).
+- `tailscale` adapter: `tailscale:status`, `tailscale:peers` and `tailscale:whois` read the Tailscale daemon on the venue's host (ability `tailscale/read`; setting `adapters.tailscale.socket`).
+- Docker `:dev` tag: the newest develop build, which the dev venue venue-test runs.
+- `adapters.file.roots` replaces `file.roots`, so `venue:adapter/configure` adds, changes or removes file roots without a restart.
+- Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
+- `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
+- `allowedHosts`: the host names a venue answers to. A local venue (loopback bind, no `trustedProxies`) checks `Host` by default and refuses other names with 421, so a DNS-rebinding page cannot reach it.
+
+### Changed
+
+- A2A agent cards say how to sign in, and whether a caller has to, and no longer carry `preferredTransport`, which A2A 1.0 removed (#947).
+- A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
+- **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
+- **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
+- **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
+- The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
+- Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
+- **Breaking:** `langchain:openai` with a `url` and no `model` calls that endpoint's Responses API, which GPT-6 needs. Name a model where the endpoint has only Chat Completions.
+- **Breaking:** an agent that names no model and sets `thinking` to `between_tools` in `providerOptions` is refused by Claude Sonnet 5.6. Remove the setting, or name `claude-sonnet-5-5`.
+- `temperature` and `topP` on GPT-6 Terra, Luna and the first Sol turn their reasoning off, as on GPT-5.
+- A Claude reply that never matched its schema (`schema_enforcement_failed`) fails the call, and none of its tool calls run.
+- GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names. The old names that have a counterpart, such as `reasoning_effort`, are translated. **Breaking:** those that have none, such as `seed`, `stop` and `logit_bias`, need taking out of a saved agent (list in `venue/docs/MODELS.md` §5.5).
+- A venue, embedded ones included, warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`. An embedding application can turn the warning off.
+- A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
+- An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
+- `adapters.p2p.peers` naming one node twice is refused: P2P stays off on such a venue until the list is corrected.
+- A `remoteagent` call to an agent on the same venue follows its task by the task's updates, so it hears of them at once and no longer asks repeatedly (#847).
+- The job record of `venue:adapter-configure` shows `config` as hidden; the caller still gets it in the result.
+- A refused adapter setting is named by its path and the rule it breaks, without the value given; an entry the operator named, such as a bot, is named by its place among the others in alphabetical order (#887).
+- DLFS listings, trees, file reads, stats and content streams each read a consistent version during concurrent edits, including through file roots.
+- File moves and copies between aliases of one DLFS drive respect each root's configured subpath.
+- Moves between independently opened handles on one live DLFS drive are atomic.
+- DLFS upload conflicts and missing-file errors reflect the entry at commit time.
+- Metadata edits on DID-scoped file paths preserve literal percent escapes.
+- **Breaking for local venues** (loopback bind, no `trustedProxies`): with no `corsOrigins`, only pages of the person's own machine, of the venue's `baseUrl` and of Covia's apps (`https://app.covia.ai`, `https://preview.covia.ai`) may call the venue, instead of any (`*`). List every other hosted page, e.g. `"corsOrigins": ["loopback", "https://tools.example"]`. A venue reached by another name, such as a tunnel's or one in the hosts file, answers 421 until the name is its `baseUrl` or `hostname` or is in `allowedHosts`. `"*"` in either setting restores what it did before (#739).
+- An agent's `llmTimeoutMs` counts how long the model has been silent, not the whole call, and defaults to 5 minutes instead of 2. A model operation called without an agent has no time limit (#651).
+- **Breaking:** an agent's or session's `accepts: "owner"` means the owner alone: the owner's other agents, callables and holders of a grant are refused, where before it was the same as stating none. Only the owner in person, their own access tokens included, replaces or clears it, on the agent, in a session or on a fork. An agent that states no `accepts` is unchanged (`venue/docs/RULES.md`).
+- `job:message` to an agent's job asks the rules on `agent/message` for that agent, as a message to the agent does.
+- **Breaking:** a human request that names no `timeout` expires after 7 days instead of never; `adapters.hitl.defaultTimeoutSecs` sets another default, or `null` for none.
+- Venues with `adapters.p2p.join: true` now forward signed Convex point messages by default. Set `adapters.p2p.relay: false` to opt out.
+- **Breaking for embedders:** the venue's sign-in, rate-limit and browser-origin policy applies to WebSocket routes as it does to HTTP ones. A browser page may open one only from an origin in `corsOrigins` or the configured `baseUrl`.
+- Cancelling a request or chat stops the agent's turn that is answering it, and stopping a turn ends its model call and the operations its tool calls run (#778, #782).
+- `scheduler:schedule` refuses an operation that does not resolve, and a tracked fire that cannot start leaves a failed job saying why (#639).
+- An A2A task whose result has text in `output` returns it as a text part, followed by the data part with the whole result.
+- A holder of `outbound` may open WebSockets as well as make HTTP requests.
+- A venue's start writes its adapters' assets and catalog in one transaction, so a start that fails writes none of them. An adapter that fails to install, or whose writes fail, is failed with none of its assets in the asset listing, and the venue starts without it.
+- The `file` adapter has no default `tmp` root: a venue gets a temporary directory only for a configured `{"temp": true}` root, and that directory is deleted when the root is removed or the adapter closes, rather than at JVM exit.
+- **Breaking:** an agent session belongs to who started it. A caller that names a session (`sessionId`, A2A `contextId`) must act for one of its `parties`, the agent's owner or controller, or the agent itself, as admission means acting for, or be admitted by the session's own `accepts`; any other admitted caller gets `agent:unknown-session`, as for a session that does not exist (#741). A channel binding's conversation still takes every sender it admits.
+- An agent's `[From …]` hint names each principal as the agent would refer to it (your owner, you, sibling agent `g/<id>`, user `<did>`, agent `<ownerDID>/g/<id>`, an anonymous caller, the venue) and access tokens and callables by their paths; it no longer says "venue-verified" or "not your owner", and the standard templates explain the new wording.
+- A request the venue's own code makes for a principal reads as that principal directly rather than as a sign-in.
+- The owner's messages carry the `[From …]` hint only when where they come from changes, so a conversation over one HTTP login or access token is labelled once; every other source is still labelled on every message.
+- **Breaking:** a model call is sent to its provider once and fails; it used to be sent up to three times (#781).
+- **Breaking:** a model provider that cannot be reached, drops the connection, rate-limits or fails no longer suspends the agent: only the task or chat being worked on fails, and its caller decides whether to retry.
+- Refusals of an unknown setting or input field in the Convex, P2P, preferences, Python, Discord, Slack and WhatsApp adapters name the one most likely meant, when one is close.
+- `skill_load` accepts both `name` and `ref` when they resolve to the same skill, and returns a corrective hint when they conflict (#786).
+- Repeating `skill_load` on an already-loaded, unchanged skill returns a short notice instead of re-appending the skill body (#760).
+- Model operations (`v/ops/langchain/*`) fail the job with a typed error on setup, input, key-grant, or SSRF refusals instead of completing with `{status: "FAILED"}` (#780).
+- An agent calling a tool name it cannot call gets one hint: the skill to load when an advertised skill binds that name, otherwise the callable tool it most likely misspelt, typing slips now included as well as case and separators.
+- Deleting a job that has not finished (`PUT /jobs/{id}/delete`) cancels it first, with the reason "Job deleted": its work stops, its waiters and SSE stream see the cancellation, and then the record is removed. It used to remove the record and leave the work running.
+- Job records no longer carry what the venue kept on them only to carry a job on after a restart, and older records lose it too (venue version 5): `mirrorOf` on the job a caller is given when it stops waiting on a tool call, `remoteAgent` on a `remoteagent` job, and `project` and `kind` on a Claude Code job. A Claude Code job's `session` stays, and its project is in its `input`.
+- A job's scratch (`t/`) lasts until the job finishes and is not part of its record: a read of a job shows no `temp`, a finished job or task has no scratch to read, and a `t/` write no longer changes the job's `updated`. Older records lose `temp` too (venue version 5), and only an unfinished job's scratch is kept.
+- **Breaking:** `agent:create`, `agent:from-skills` and `agent:fork` refuse a new agent id with anything but the letters `a-z` and `A-Z`, digits, `.`, `-` and `_`; agents with other ids keep working (#810).
+- **Breaking:** `covia:list` leaves out a `fields` value over 1,000 bytes, as `truncated` with its size, unless `maxSize`, now in its input schema, is raised; `GET /values/list` still allows 1 MB (#776).
+- `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
+- Logback 1.6.7.
+
+### Fixed
+
+- A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
+- MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
+- `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
+- A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
+- A scheduled event that an embedder's own transaction cancels as it comes due stays cancelled. A recurring one could come back.
+- A Claude 5 model the catalogue doesn't list runs with its family's options.
+- `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
+- Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.
+- More operations declare their secret fields, which their job records then show as `HIDDEN`: the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`. A caller that starts `crypto:jwt-sign` as a job and reads the job (`POST /api/v1/invoke`, or `grid:run` with another venue) gets `HIDDEN` in place of the token: use `POST /api/v1/run`, which returns the result directly.
+- Where an operation takes a reference to a secret (`bearerSecret`, `secretHeaders`, A2A `auth.secret`, `auth` in `mcp:add-server` and `mcp:add-tool`, the `seed` and `mnemonic` of `crypto` operations, `seed` in `convex:sign` and `user:import`, the credentials of a new Discord, Slack, Telegram or WhatsApp bot), its job record keeps a reference and shows anything else as `HIDDEN`, and an error quotes only a reference. An operation declares such fields in `secretRefs`.
+- Job records of `http:get`, `http:post` and `websocket:connect` show headers whose names suggest a credential, such as `Authorization` or `Set-Cookie`, as `HIDDEN`. A caller given the result directly (`POST /api/v1/run`, a tool call that finishes within its time limit) still receives the real response; one that reads the job does not.
+- `http` operations refuse a header that cannot be sent, such as one with a line break in its value, as invalid input naming the header.
+- A stored secret that no HTTP header can hold, such as one with a line break in it, is refused by its name (`s/NAME`) before `http`, `websocket`, `mcp`, `a2a`, messaging, speech or SonnyLabs operations send it.
+- The job record of an `agent:request` always names the agent, session and access token, however soon the agent answers.
+- Cancelling `p2p:connect` before it connects stops the venue dialling the peer.
+- A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.
+- The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
+- The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
+- An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
+- A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
+- DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
+- A Mistral model with reasoning on can be used: its reply is read, and its thinking goes back to it unchanged (#826).
+- The DEBUG log no longer shows the thinking sent back to a model provider (#826).
+- An act that needs the user in person refuses a call into the user's callable that an agent or another principal's callable made, through however many callables.
+- The skills index and `skills:list` name a skillset's member by its key, the name `skill_load` looks up; a different `name` in its metadata was shown before, and could not be loaded (#806).
+- A model is told a tool parameter's limits, default and other keywords its provider's tool format has no place for: they are added to the parameter's description (#799).
+- An agent whose config names neither a model operation nor a `systemPrompt` runs on the venue's `defaultLlmOperation`, not always the built-in one.
+- An agent that another agent creates runs on its creator's model when its config names none, and follows it when it changes.
+- A crash or power cut during start-up store collection (`etch.gc.onStart`) no longer leaves a store that can't be opened (#614).
+- An agent no longer runs once more, with nothing to do, when a wake comes after its last run has already taken the work.
+- A tool call whose arguments are not a JSON object always comes back to the model as an error it can correct, and no longer makes the provider refuse the rest of the conversation. The log no longer quotes the arguments.
+- An `invoke_tool` call the model wraps once too often (`{input: {name, input}}`) runs as the call it holds instead of being refused.
+- A chat message that reached a message relay just as a device's poll ended is kept for the next poll instead of being lost.
+- An A2A task that fails, is rejected or is cancelled says why in its status message, and a job mirroring a failed remote task gives the remote's reason (#630).
+- `grid:run`, `grid:jobResult`, `job:result` and remote agent calls fail with the `errorCode` and `info` of the job they ran or waited for, not only its `error`.
+- A message or tool result a model provider declines no longer blocks its session: the call fails with `errorCode: "model:declined"` and `info: {provider, model, category}`, and later calls carry a notice in its place (#805).
+- Joining the P2P network publishes the venue's signed identity immediately, even when no further updates follow.
+- A client keeps a venue's DID for an address only when the address proves it (a did:web DID at its own address), so a different venue later answering there, such as a local venue restarted with a new key, is seen by the next connection instead of being refused or sent credentials for the old one (#777).
+- The MCP Java SDK is 2.2.1, which brings Reactor Core 3.9.0 in place of 3.7.0 and its advisories CVE-2026-47857 and CVE-2026-47863 (#859).
+- Jackson is 2.23.1 and 3.1.10, clear of its published advisories, CVE-2026-142547, CVE-2026-142548 and CVE-2026-150521 among them, and a project that depends on the venue gets the same versions.
+- Discord bots accept their token secret bare or as `Bot <token>`, the form the Discord connection skill needs, so one `DISCORD_BOT_TOKEN` stored as `Bot <token>` serves both; a prefixed token was sent as `Bot Bot <token>`.
+- A stored model key with a byte-order mark or surrounding whitespace now works, and a key that cannot be sent fails once as a configuration error instead of being retried.
+- `skill_load` or `context_load` of a key declared when the session was created leaves the declared entry in place, answering that it is pinned, so `context_unload` can no longer remove it afterwards.
+- A goaltree subgoal is given the skills and data its parent loaded during the conversation; it was told they were loaded without being shown them.
+- `skill_load` no longer sends a skill's text a second time when the agent's config already loads it, when the load names a new `budget` or `volatile: false`, or after compaction has put an edited skill back; and it loads an edited skill again whichever address names it, or when only the content its `content.ref` names has changed.
+- `user:list` (and `GET /users`) no longer fails as a whole when a user is deleted while it runs, and `user:info` on a user deleted during the call answers not found (#756).
+- `PUT /jobs/{id}/pause` and `/resume` answer 503, not 400, while the job's adapter is not running, as message delivery does.
+- `job:result` on a job recorded as unfinished but not running on the venue is refused as not active instead of waiting for ever.
+- A remote job (`grid:run`, an A2A send, a remote agent call) cancelled just as the other venue accepted it, while this venue was shutting down, is cancelled there too; the cancellation could be recorded as `unknown` and never sent.
+- The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
+- Creating a drive or an agent for another user follows `users.autoCreate`: an owner with no account at the venue is registered only where it is on.
+- **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
+
+## [0.12.1] - 2026-11-23
+
+### Added
+
+- Claude models through OpenRouter (`anthropic/…` ids) are prompt-cached with OpenRouter's automatic caching, honouring `cache` and `modelOptions.cacheTtl` (#648).
+
+### Fixed
+
+- `skill_load` reports only what a load newly makes discoverable: `revealed` no longer repeats skills an earlier load revealed, and `skillIndex` holds just their index lines instead of every discoverable skill, and is left out when nothing is new.
+- A system message that ends an agent's Anthropic call, such as a loaded skill's body, is written to the prompt cache when it is first sent instead of being sent uncached and written on the next call (#726).
+- `skill_load` results no longer repeat the loaded skill's `skills` and `skillsets` refs; `revealed` and `skillIndex` say what they made loadable.
+- A forced `agent:trigger` always gets a cycle that begins after it: one that arrived as a run was ending ran no cycle, and one that arrived during a cycle was absorbed by it. The trigger records a wake on the agent, and its `wait` covers that cycle; an agent's trigger of itself from its own cycle still asks for none.
+
+## [0.12.0] - 2026-11-20
+
 ### Added
 
 - Compaction keeps the messages and answers of an agent's last exchanges after its summary, their tool calls and results staying in history: the agent's `compactKeep` sets how many (default 5, 0 for none), `agent:compactSession` takes `keep` to override it and reports `keptExchanges`, and a conversation of no more exchanges than are kept is left unchanged.
-
 - Asset creation consistently accepts `asset/store` on the owner's `a/` collection across adapters and REST registration; existing unscoped grants remain valid.
-
 - Outbound HTTP requests require method- and destination-scoped `outbound/http` authority; configured agent models use harness authority, and the address-policy bypass is now `admin/outbound/bypass`. An endpoint the operator configured, such as the venue's Ollama URL or a messaging adapter's `apiUrl`, still passes the address policy without `http.allowedHosts`.
-
 - Agent operations' `agentId` accepts an agent's DID (`<ownerDID>:g:<id>`), the values API's `agent` selector accepts `g/<id>` and `<ownerDID>/g/<id>`, and a messaging binding's `agent` accepts all of these forms, each checked for access as the existing forms are; a binding whose `agent` names no agent is refused when it is created.
 - Job-specific `job/read`, `job/manage` and `job/message` grants replace CRUD permissions on Job APIs; lifecycle controls return acknowledgements.
 - Embedded simulations can discover the next queued scheduled timestamp across venues and advance directly to it (#683).
 - DLFS entries carry application metadata: `dlfs:setMetadata`, `file:setMetadata` and `vault:setMetadata` set or clear it (`crud/write`), and `dlfs:stat` and `file:stat` return it; a move keeps it, replacing a file's content in place keeps it, and deleting the entry removes it (#659).
-
 - Universal Job tools (`job:status`, `result`, `cancel`, `pause`, `resume`, `message`) manage local and remote work independently of its execution adapter; agent skills use them and existing Grid Job tools remain compatible.
-
 - Access tokens: any user or agent can create a scoped bearer that acts with its issuer's authority within the token's caps and is accepted only at the access points it names; the `token` adapter keeps them (`token:create`, `update`, `delete`, `list`, `get`, needing `admin/token/<access point>` on `x/token/<name>`), and `adapters.token.keepRawTokens` keeps bearers to read again; a user sees its tokens, never their bearers, at `x/token`.
 - An agent is told where each message or task started and who handed it on: the sign-in, access token, messaging bot or scheduler it started at, then each callable or `admin/sudo` that handed it to another principal, in a `From (venue-verified)` hint on every attributed incoming message except the owner chatting directly, which carries one only when it follows another source; older turns keep their label wording, and an unreadable route never reads as the owner; an approval request records the same route, and work resumed after a pause or a restart keeps it (#709).
 - Every recorded job keeps the state it runs in from admission, and a scheduled event the same, so work carried on after a restart acts with exactly the narrowing and grants of the request that started it, whatever its operation.
@@ -66,14 +253,12 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A scheduled event is a capability resource, `<account>/x/schedule/<id>`: `crud/read` lists it and the new `schedule/manage` cancels or triggers it, so a capped agent or token needs these caps even for the events it scheduled; `scheduler:list` adds each event's `id`.
 - A job, approval request and scheduled event name one `caller`, the principal that called, and no `owner` (COG-8): a job or request leaves out a caller that is the account keeping it, which listings, lattice reads, copies, exports and clones carry as stored, while `POST /invoke`, `GET /jobs/{id}` and its SSE updates, `job:status` and `hitl:list` name it in full; `scheduler:list` no longer gives `owner`. Venue version 4 converts stored records and ends work an `admin/sudo` delegate left before `admin/sudo` acted as the user: unfinished jobs fail saying why, open approval requests are cancelled and scheduled events are removed, while finished records keep naming the delegate.
 - An agent's harness runs in its controller's frame: what it starts, such as its model calls and an external agent's backend job, records the controller as its caller in the controller's account, and names in the agent's configuration resolve in the controller's namespace; the agent's tool calls still run as the agent.
-
 - Adapters refuse settings with a configuration error, from the venue config and from `venue:adapter/configure` alike; anything else an adapter's `configure` throws, a module adapter's `IllegalArgumentException` included, is reported as that adapter's fault rather than as invalid input or the `venue` adapter's.
 - A module's adapters take their settings from `adapters.<name>` like any other adapter: `modules` entries and `venue:module/load` no longer take `config`, so the Python module's settings move to `adapters.python`, which `adapters.python.enabled: false` switches off. Python without a usable CPython fails to start, so it is left failed with the reason, and its settings cannot change until the venue restarts.
 - MCP bearer retrieval uses `admin/token/mcp`; `admin/token` remains its parent for administration across token kinds.
 - Job, task and session ids are Blobs in agent records, job records, HITL requests, operation results, live events and messaging bots' conversations and receipts, so JSON shows them as `0x…` where results, events and HITL records gave bare hex, and error messages and the text an agent's model is shown write them as `0x…` too; inputs take either form, and an A2A `contextId` stays bare hex. Venue version 3 and messaging adapter state version 2 convert stored records, and user exports are version 3, which an older venue refuses.
 - Venue administration requires `admin/user/*`, `admin/adapter/*`, `admin/venue/*` and `admin/sudo` capabilities; the former user, adapter and venue abilities are no longer accepted for these actions. Listing adapters needs `admin/adapter/read` and changing them `admin/adapter/manage`; adding another user's sign-in key needs `admin/user/authentication-add` and revoking one `admin/user/authentication-revoke`; `admin/venue/compact` is reserved for compacting the store (#704).
 - Remote submissions and direct Job controls use explicitly selected remote credentials; local proxy cancellation controls only its bound execution.
-
 - Grid and Job tool descriptions distinguish submission, observation and compatibility entry points, with clearer handle, status and cancellation guidance and leaner workflow skills.
 - Automated venue deployments use the tested build's image digest; manual redeploys select a successful image-publishing run.
 - LangChain4j 1.23.0, A2A 1.5.1.Final, Nimbus OAuth/OIDC SDK 11.39, CommonMark 0.32.0; the Documents module uses Apache POI 6.0.0.
@@ -108,24 +293,19 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A response with no choices from OpenAI or a provider reached through its API (Gemini, xAI, DeepSeek, Mistral, OpenRouter) fails the model call as no answer, so the agent's task or chat fails and the agent carries on, instead of the agent being suspended as if the provider were down.
 - Updating an agent's config, even a field its prompt does not read such as a sampling field set to null, no longer moves skills its sessions have loaded into the start of their prompt, which stopped the provider's prompt cache applying.
 - Agent conversations retain runtime guidance before replayed thinking, and Anthropic continuation state survives final answers and empty signed replies.
-
 - Per-agent A2A task lookups stay in the asker's account, including live public tasks and requests with an `owner` hint.
 - An unanswered human ask made outside a task no longer faults the agent when it settles an unrelated task.
 - A DLFS file written by `create`, `write`, a content upload or `archive` changes in one update once all its content has arrived, so a write cut off part-way leaves the drive as it was; a write onto a directory fails as a conflict (#629).
 - `archive:list` and `archive:extract` read a zip stored in a DLFS drive instead of failing as a venue fault.
 - `archive:extract` checks each file it writes against its root as `file:write` does, following links.
 - A write to a symbolic link in a host root fails as bad input rather than as a venue fault.
-
 - Equivalent agent sessions reuse the same instruction prefix: internal owner identifiers are omitted from model-facing attribution, and the session handle stays available outside the cached head (#715).
-
 - LLM tools preserve capability-array unions and arbitrary JSON values instead of advertising them as objects, enabling agents to create scoped MCP tokens.
 - Generic MCP tool calls declare their required tool name and arguments for agent discovery.
 - MCP token schemas describe each capability's resource and single ability, including optional caveats.
-
 - Account REST reads and deletion honour delegated administration grants in `X-Covia-Ucans`.
 - Job SSE subscriptions no longer miss completion while connecting or deliver initial state after a newer update.
 - An embedded venue on a persistent store closes itself on JVM shutdown, and the shutdown waits for a close already under way, so Etch no longer closes the store beneath the venue's final save (#699).
-
 - Grid operations honour explicit remote result wait timeouts, submit asynchronously without background polling, and reject non-string venue targets instead of executing locally.
 - `user:delete` no longer leaves cleanup pending for an adapter registered while it runs.
 - Fetching one speech model file, voice or library pack twice at once no longer fails one of the fetches (#647).
@@ -1131,7 +1311,9 @@ Initial public release: venue server with the adapter framework, lattice-backed
 content-addressed assets, the async job model with SSE, multi-protocol surface
 (REST / MCP / A2A / DID), and strategy-based authentication.
 
-[Unreleased]: https://github.com/covia-ai/covia/compare/0.11.0...HEAD
+[Unreleased]: https://github.com/covia-ai/covia/compare/0.12.1...HEAD
+[0.12.1]: https://github.com/covia-ai/covia/compare/0.12.0...0.12.1
+[0.12.0]: https://github.com/covia-ai/covia/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/covia-ai/covia/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/covia-ai/covia/compare/0.9.11...0.10.0
 [0.9.11]: https://github.com/covia-ai/covia/compare/0.9.10...0.9.11

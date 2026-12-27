@@ -192,7 +192,7 @@ The reference is the complete wildcard tail and may contain any number of path s
 
 **Content-addressed forms are caller-relative, not global.** A bare hash or `a/<hash>` names the asset in the *requesting caller's* own `a/` namespace, exactly as `<callerDID>/a/<hash>` would. Covia has no global lookup by hash: the same bytes registered by two principals are two records, each readable only under its owner's authority. So `GET /api/v1/assets/<hash>` returns 404 for a hash registered by someone else, or for an anonymous request. To read another owner's asset, address it explicitly as `<ownerDID>/a/<hash>` (presenting a UCAN grant unless the owner is public), and to read the venue's own catalog use `<venueDID>/a/<hash>` or `?namespace=venue`. Clients must therefore not cache a bare hash as a venue- or caller-independent reference; the fully qualified `<ownerDID>/a/<hash>` form is the portable one.
 
-`GET /api/v1/assets` is a venue-CAS listing, not a named-catalog listing. Its `items` are fully qualified `<venue-DID>/a/<hash>` references so every returned item can be passed directly to the resolver without changing owner. `GET /api/v1/assets?scope=own` lists the caller's CAS and supplies both the bare hash (`id`) and fully qualified owner address (`ref`). Named catalogs are enumerated by their lattice paths (`v/ops`, `v/skills`, `v/agents/templates`, and adapter-owned views), retaining those paths through detail lookup. No hash-to-path reverse lookup exists: one immutable value may be mounted at zero, one, or many paths.
+`GET /api/v1/assets` is a venue-CAS listing, not a named-catalog listing. Its `items` are fully qualified `<venue-DID>/a/<hash>` references so every returned item can be passed directly to the resolver without changing owner. `GET /api/v1/assets?scope=own` lists the caller's CAS and supplies both the bare hash (`id`) and fully qualified owner address (`ref`); with `expand=metadata` each item also carries its `metadata`. Named catalogs are enumerated by their lattice paths (`v/ops`, `v/skills`, `v/agents/templates`, and adapter-owned views), retaining those paths through detail lookup. No hash-to-path reverse lookup exists: one immutable value may be mounted at zero, one, or many paths.
 
 Metadata and bytes deliberately have different domains. `assets/<ref>` requires the reference to resolve to asset metadata. `content/<ref>` calls `Engine.resolveContent` and accepts either an asset reference or a raw storage-provider reference. Consequently a `file://tmp/report.pdf` or `dlfs/docs/report.pdf` content request can succeed while the corresponding `assets/...` request returns 404: the file has bytes, but it is not an asset until metadata points to or snapshots it.
 
@@ -611,23 +611,27 @@ Agents that declare these tools (or opt into the default pack with `defaultTools
 
 ```
 Engine startup:
-  1. Adapters register and install their primitives
+  1. Adapters register and install their primitives, in memory
      for each adapter:
        adapter.install(engine)
          # Adapter calls installAsset(catalogPath, resourcePath) for each primitive.
-         # installAsset stores immutable meta in /a/<hash> and records the
-         # catalog declaration for publication after every adapter is present.
+         # installAsset records the immutable metadata under its hash and the
+         # catalog declaration; nothing is written until step 2.
 
-  2. Build the venue-owned bootstrap snapshot in one transaction over v/
-     for each catalog declaration:
-       write and read-validate its full v/... path in the transaction's draft
-     write and read-validate v/info/name, did, version, started, protocols
-     replace v/info/adapters with summaries of the registered adapters
+  2. Write every adapter and the bootstrap snapshot in one venue transaction
+     for each adapter, in a subtransaction of its own:
+       store its installed assets in the venue's :assets
+       for each catalog declaration:
+         write and read-validate its full v/... path in the draft
+       write its v/info/adapters and v/adapters/<name> records
+       # An adapter whose writes fail leaves none of them and is failed;
+       # the venue starts without it.
+     write and read-validate v/info/name, did, version, started, protocols, modules
 
   3. Commit the transaction
-     # This is the only visibility point. A build or validation failure
-     # discards the draft and leaves the live venue state unchanged; a
-     # concurrent change to v/ rebuilds the snapshot on the new state.
+     # This is the only visibility point. A failure outside an adapter's
+     # writes discards the draft and leaves the live venue state unchanged; a
+     # concurrent change rebuilds the snapshot on the new state.
 
   4. Connect config-declared MCP servers
      # External connection side effects happen after lattice publication.
@@ -672,6 +676,8 @@ The `test:` adapter installs ops at `/v/test/ops/<path>` instead of `/v/ops/test
 
 A separate `installTestAsset(catalogPath, resourcePath)` method writes to `/v/test/ops/` instead of `/v/ops/`. The `test:` adapter uses this exclusively.
 
+Test models follow the model asset pattern ([MODELS.md](./MODELS.md)) in the same sub-namespace: `installTestModel(catalogPath, metadata)` writes to `/v/test/models/`, out of the `/v/models/` catalog. The test LLM `v/test/ops/llm` is their provider: its default model is `test-default`, and `v/test/models/test-default` and `v/test/models/test-other` call it with those models. Asked to report the call it received, it replies with that call's input as JSON, without the messages and tools.
+
 ---
 
 ## 8. Capability model
@@ -713,9 +719,6 @@ The refresh does **not** touch `/o/` — user pins are sacred, and a user can pi
 - Cross-venue capability negotiation (different doc).
 - The `/v/config/` sub-namespace (reserved but unused).
 - Other potential `/v/info/` fields (`/v/info/peers`, `/v/info/host`, runtime metrics) — added as concrete consumers appear.
-- Unifying budget / overflow semantics across `covia:read`, `covia:slice`, `covia:inspect` — tracked separately as [covia-ai/covia#78](https://github.com/covia-ai/covia/issues/78).
-- Toolsets (named bundles of operations) — tracked separately as [covia-ai/covia#79](https://github.com/covia-ai/covia/issues/79).
-- Bridging external MCP servers into the catalog — tracked separately as [covia-ai/covia#80](https://github.com/covia-ai/covia/issues/80).
 
 ---
 
@@ -762,7 +765,7 @@ declares what *differs*.
 
 | Option | Meaning |
 |--------|---------|
-| `systemMessages` | `"multiple"` — separate system messages reach the model in the position they are placed. `"single"` — the API has one system parameter and no system role in the message list, so every system message is hoisted into it wherever it sits, and the boundaries between them carry no downstream meaning. `"none"` — no system role at all; system content must be folded into the first user message. |
+| `systemMessages` | `"multiple"` — separate system messages reach the model in the position they are placed. `"single"` — the API has one system parameter and no system role in the message list: the leading run of system messages becomes that parameter, and each later one reaches the model in place inside a user message, wrapped `[system: …]` unless it is already a labelled element ([AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §3.2.1). `"none"` — as `"single"`, with the leading run folded into the first user message. |
 | `requiresUserMessage` | The request is rejected without at least one non-system message (Anthropic's Messages API does this). |
 | `cachePrefix` | `false` opts out of retaining `renderedContext` and emitting cache marks; initial context is rendered ephemerally instead. Absent defaults to caching, and a provider may harmlessly ignore the canonical marks. |
 | `toolCalling` | `false` declares a model that cannot call tools. The assembler honours it — no tool is presented, no capability notice, no skills index — and `agent:create` warns when an agent declares tools or skills against it. Absent means tool calling is available. |

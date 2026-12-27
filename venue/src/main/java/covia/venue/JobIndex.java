@@ -10,15 +10,21 @@ import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import convex.lattice.ALatticeComponent;
 import convex.lattice.IndexComponent;
 import convex.lattice.TransactionalComponent;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.DefaultCursor;
 import covia.api.Fields;
+import covia.exception.InvalidInputException;
+import covia.lattice.Covia;
+import covia.lattice.Workspace;
 
 /**
  * The venue's entries for its unfinished jobs ({@code :jobs}), by job id: what
  * the venue needs to carry each job to its end. A job's record is what its
- * caller sees; its entry is the venue's own, and no route reads it.
+ * caller sees; its entry is the venue's own, and no route reads it, except
+ * that the job's scratch is reached by path ({@link #scratch}).
  *
  * <p>An entry is written with its job's record when the job is admitted and
  * removed in the same transaction as the update that finishes the job, or with
@@ -31,7 +37,7 @@ import covia.api.Fields;
  * as the job's record, and the finishing update removes it with
  * {@link #remove}.</p>
  */
-public final class JobIndex extends IndexComponent<Blob, ACell>
+public final class JobIndex extends ALatticeComponent<Index<Blob, ACell>>
 		implements TransactionalComponent<Index<Blob, ACell>, JobIndex> {
 
 	/** The DID of the user whose {@code j/} holds the job's record. */
@@ -56,8 +62,44 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 */
 	public static final AString ADAPTER_DATA = Strings.intern("adapterData");
 
+	/**
+	 * On a mirror's entry, the id of the unrecorded call it stands for
+	 * ({@link JobManager#mirror}). No adapter runs a mirror, whichever adapter
+	 * its record copies from the call.
+	 */
+	public static final AString MIRROR_OF = Strings.intern("mirrorOf");
+
+	/**
+	 * The job's scratch: what work running in the job writes to {@code t/} for
+	 * its own use ({@link #scratch}). It is the one part of an entry a path
+	 * reaches, and it goes with the entry when the job finishes.
+	 */
+	public static final AString SCRATCH = Strings.intern("scratch");
+
+	/** Refusal for a change to the scratch of a job with no entry in the account asked for; names the job. */
+	public static final String NO_SCRATCH =
+		"A job's scratch (t/) lasts until the job finishes: job %s has finished, or is not a job of this account";
+
+	// Keep the public entry(id) record lookup distinct from IndexComponent's protected cursor lookup.
+	private static final class Entries extends IndexComponent<Blob, ACell> {
+		Entries(AForkableCursor<Index<Blob, ACell>> cursor) { super(cursor); }
+		AForkableCursor<ACell> slot(Blob id) { return entry(id); }
+	}
+
+	private final Entries jobs;
+
+	public Index<Blob, ACell> get() { return jobs.get(); }
+	public ACell get(Blob id) { return jobs.get(id); }
+	public boolean containsKey(Blob id) { return jobs.containsKey(id); }
+	public long size() { return jobs.size(); }
+	public boolean isEmpty() { return jobs.isEmpty(); }
+	public void clear() { jobs.clear(); }
+	public ACell put(Blob id, ACell value) { return jobs.put(id, value); }
+	public ACell remove(Blob id) { return jobs.remove(id); }
+
 	JobIndex(AForkableCursor<Index<Blob, ACell>> cursor) {
 		super(cursor);
+		jobs = new Entries(cursor);
 	}
 
 	@Override
@@ -67,7 +109,7 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 
 	/** Every entry, by job id; empty when no job is unfinished. */
 	public Index<Blob, ACell> all() {
-		Index<Blob, ACell> entries = get();
+		Index<Blob, ACell> entries = jobs.get();
 		return (entries == null) ? Index.none() : entries;
 	}
 
@@ -79,7 +121,7 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 *         only in memory, or unknown
 	 */
 	public AMap<AString, ACell> entry(Blob id) {
-		return RT.ensureMap(get(id));
+		return RT.ensureMap(jobs.get(id));
 	}
 
 	/**
@@ -89,7 +131,7 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 	 * @param change Pure edit of the entry; it may run again on a retried transaction
 	 */
 	void update(Blob id, UnaryOperator<AMap<AString, ACell>> change) {
-		path(id).updateAndGet(current -> {
+		jobs.slot(id).updateAndGet(current -> {
 			AMap<AString, ACell> entry = RT.ensureMap(current);
 			return (entry == null) ? current : change.apply(entry);
 		});
@@ -116,6 +158,26 @@ public final class JobIndex extends IndexComponent<Blob, ACell>
 			if (next != null && next == kept) return entry;
 			return (next == null) ? entry.dissoc(ADAPTER_DATA) : entry.assoc(ADAPTER_DATA, next);
 		});
+	}
+
+	/**
+	 * The scratch of a job kept in {@code owner}'s account ({@link #SCRATCH}),
+	 * rooted there, so nothing else in the entry is reached through it. The
+	 * index is keyed by job id alone, so the entry is the job's only while
+	 * {@code owner} is its owner. With no such entry (the job has finished, is
+	 * held only in memory, is unknown or is another account's) the scratch
+	 * reads as empty and a change is refused ({@link #NO_SCRATCH}), which the
+	 * write itself decides: a write never makes an entry.
+	 *
+	 * @param owner DID of the user whose {@code j/} holds the job's record
+	 * @param id Job id
+	 * @return The job's scratch
+	 */
+	public Workspace scratch(AString owner, Blob id) {
+		var scratch = Covia.<ACell>field(jobs.slot(id), SCRATCH,
+			entry -> owner.equals(RT.getIn(entry, OWNER)),
+			() -> new InvalidInputException(String.format(NO_SCRATCH, id.toHexString())));
+		return new Workspace(DefaultCursor.create(scratch, Maps.empty()));
 	}
 
 	/** Removes the entries of every job whose record {@code did} holds. */

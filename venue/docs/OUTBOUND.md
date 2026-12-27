@@ -1,4 +1,4 @@
-# Outbound HTTP authority
+# Outbound authority
 
 Every HTTP request made by a venue adapter requires ordinary outbound authority,
 in addition to its operation, credential and domain permissions. This includes
@@ -13,12 +13,13 @@ that owner's caps. The abilities form the ordinary slash hierarchy:
 
 | Ability | Permits |
 |---|---|
-| `outbound` | Implemented outbound transports; currently HTTP |
+| `outbound` | Implemented outbound transports: HTTP and WebSockets |
 | `outbound/http` | All supported HTTP methods |
 | `outbound/http/get`, `/post`, `/put`, `/patch`, `/delete`, `/head`, `/options` | The corresponding actual HTTP method |
+| `outbound/websocket` | Opening a WebSocket for a caller, and sending on it |
 
-The leaves in the last row all start with `outbound/http/`. Other methods are
-refused. There are no placeholder abilities for TCP, WebSocket or other future
+The method leaves all start with `outbound/http/`. Other methods are
+refused. There are no placeholder abilities for TCP or other future
 transports. Existing Convex peer permissions and host checks remain separate.
 
 For example, an agent may POST to one model endpoint with this cap:
@@ -37,7 +38,9 @@ path boundary; `/v1` covers `/v1/messages`, but not `/v10`. Query parameters and
 fragments are not restrictions. An origin-only caveat covers all paths there,
 including protocol-generated identifiers with encoded separators. Path-bound
 caveats refuse ambiguous path encodings. `nb.gate` can additionally inspect
-the invocation's input. These are conditions on a grant, not global deny rules:
+the invocation's input. A WebSocket's `nb.url` is its `wss` address, matched the
+same way; a grant for an `https` address never covers a `wss` one, nor the
+other way round. These are conditions on a grant, not global deny rules:
 an independent unconditional covering grant can authorize the same use.
 
 ## Whose authority is used
@@ -49,6 +52,8 @@ an independent unconditional covering grant can authorize the same use.
 | An agent calling HTTP or a model as a tool | The agent's current bounded authority |
 | A direct user or access-token call | That request's authority, including token/callable restrictions |
 | MCP or native venue connection reused by another caller | The current invocation, never the caller that opened the connection |
+| A socket the `websocket` adapter keeps: each opening | The principal that opened it, as it stands then |
+| A message sent on such a socket | The sender, whoever opened it |
 | A remote Job's poll, continuation or cancellation | The originating request; recovery reconstructs its saved authority |
 | Explicit messaging send/download tools | The tool caller |
 | A messaging binding's polling, gateway setup, automatic replies or inbound media fetch | The binding's current principal, including its creator agent's caps when applicable |
@@ -122,6 +127,13 @@ check uses the exact generated URL for capability matching and its origin for
 host policy, so native protocol identifiers are not rewritten. Attach checks
 through the library's request extension point, carry context explicitly across
 asynchronous dispatch, and keep failures typed as authorization refusals.
+
+`Engine.requireOutboundSocket(ctx, url)` is the same check for a WebSocket: it
+normalises the address, takes only `wss` (or `ws` to the venue's own machine),
+and is called before each opening and each message a caller sends. The JDK
+client follows no redirect while opening one. A socket already open is not
+closed when the authority it was opened with narrows; its next opening is
+refused.
 
 See [UCAN.md](UCAN.md) for matching and grants, [MODELS.md](MODELS.md) for model
 selection, and [CONFIG.md](CONFIG.md) for address-policy configuration.

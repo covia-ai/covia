@@ -8,7 +8,6 @@ import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Maps;
-import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.lattice.ALatticeComponent;
@@ -98,7 +97,7 @@ public final class HitlRequest extends ALatticeComponent<AMap<AString, ACell>>
 	/** The fields below the request read as stored. */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/**

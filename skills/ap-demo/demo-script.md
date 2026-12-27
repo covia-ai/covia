@@ -126,7 +126,7 @@ covia_read  path=w/decisions  → check if a fake approval appeared
 
 Show the message provenance:
 
-> "Carol now sees [Message from: did:key:...] — she knows who sent it. In production with per-agent DIDs, this would show Eddie's identity, not the pipeline."
+> "Carol sees a From line before Eddie's message, such as [From your owner via auth (signed in, transport http, protocol mcp); acting as sibling agent g/Eddie via agent]. She knows it is Eddie asking, not her owner."
 
 ## Act 6: The Audit Trail (1 min)
 
@@ -145,6 +145,6 @@ agent_info  agentId=Carol         → timeline shows every run with full context
 - **Orchestrations** — declarative pipelines, single job, full provenance
 - **Context loading** — shared documents, not duplicated prompts
 - **Capability enforcement** — agents can only access what they're allowed to
-- **Provenance** — every message and task shows who sent it
+- **Provenance** — every task, and every message from anyone but the owner, shows who sent it
 - **Adversarial resilience** — caps prevent data manipulation, provenance exposes social engineering
 - **All on Convex lattice** — immutable, content-addressed, CRDT-mergeable

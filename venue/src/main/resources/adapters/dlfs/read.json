@@ -1,6 +1,6 @@
 {
   "name": "Read DLFS File",
-  "description": "Read a file from a DLFS drive. The 'mode' parameter controls how the file is returned: 'auto' (default) returns UTF-8 text for text files, or a reference with a WebDAV URL for binaries; 'text' forces UTF-8 decoding; 'bytes' returns base64-encoded bytes; 'json' parses the file as JSON and returns the value. For binary files, prefer fetching via the WebDAV GET transport at /dlfs/{drive}/{path} rather than using 'bytes' mode.",
+  "description": "Read a file from a DLFS drive. The 'mode' parameter controls how the file is returned: 'auto' (default) returns UTF-8 text for text files, or for a binary file in your own drive a content reference in 'ref' instead of the bytes; 'text' forces UTF-8 decoding; 'bytes' returns base64-encoded bytes; 'json' parses the file as JSON and returns the value. Pass a 'ref' to any operation that takes a content reference, such as asset:content or the contentRef of a write, rather than using 'bytes' mode.",
   "creator": "Covia",
   "operation": {
     "adapter": "dlfs:read",
@@ -22,10 +22,11 @@
       "properties": {
         "content": { "type": "string", "description": "File content (present for modes auto/text/bytes). Text for utf-8 encoding, base64 for bytes." },
         "value": { "description": "Parsed JSON value (present for mode=json only)." },
-        "encoding": { "type": "string", "description": "'utf-8', 'base64', or 'binary'. 'binary' means bytes were not inlined — fetch via the 'url' field." },
+        "encoding": { "type": "string", "description": "'utf-8', 'base64', or 'binary'. 'binary' means the bytes were not inlined: 'ref' names them." },
         "size": { "type": "integer", "description": "Size in bytes" },
         "mime": { "type": "string", "description": "Best-guess MIME type" },
-        "url": { "type": "string", "description": "WebDAV URL to fetch raw bytes (present when encoding=binary)" }
+        "ref": { "type": "string", "description": "Content reference to the file, dlfs/<drive>/<path> (present when encoding=binary)" },
+        "url": { "type": "string", "description": "WebDAV URL of the file, beside 'ref' where the venue's WebDAV serves this drive: only for the venue's public identity" }
       }
     }
   }

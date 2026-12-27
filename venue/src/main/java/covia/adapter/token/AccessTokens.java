@@ -14,6 +14,7 @@ import convex.core.data.Blobs;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.lattice.ALatticeComponent;
 import convex.lattice.TransactionalComponent;
@@ -41,6 +42,11 @@ public final class AccessTokens extends ALatticeComponent<ACell>
 	static final AString HASH = Strings.intern("hash");
 	/** A record's bearer, sealed ({@link covia.venue.SecretStore#seal}), while the venue keeps bearers. */
 	static final AString SEALED = Strings.intern("sealed");
+
+	/** When a record's token was last seen in use. */
+	static final AString LAST_USED = Strings.intern("lastUsed");
+	/** How long after a token's use is noted before another use is, so that a busy token is not a write each request. */
+	public static final long USE_INTERVAL_MS = 60 * 60 * 1000;
 
 	/** What every bearer starts with, so it is told from other credentials and secret scanners know it. */
 	public static final String BEARER_PREFIX = "cvtok_";
@@ -223,6 +229,23 @@ public final class AccessTokens extends ALatticeComponent<ACell>
 		AMap<AString, ACell> record = RT.ensureMap(list(root, owner).get(name));
 		if (record == null) return null;
 		return AccessToken.reference(owner, name, RT.ensureString(record.get(Fields.ID)));
+	}
+
+	/**
+	 * Notes that a request used {@code token} at {@code now}, unless a use was
+	 * noted within {@link #USE_INTERVAL_MS} before.
+	 */
+	public void used(AccessToken token, long now) {
+		AString id = token.id();
+		if (id == null || isNoted(token.lastUsed(), now)) return;
+		update(token.owner(), token.name(), record ->
+			// Another request may have noted it, or replaced the token, meanwhile
+			(!id.equals(record.get(Fields.ID)) || isNoted(record.get(LAST_USED), now))
+				? record : record.assoc(LAST_USED, CVMLong.create(now)));
+	}
+
+	private static boolean isNoted(ACell lastUsed, long now) {
+		return lastUsed instanceof CVMLong at && now - at.longValue() < USE_INTERVAL_MS;
 	}
 
 	/**

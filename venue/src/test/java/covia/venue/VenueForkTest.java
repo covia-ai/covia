@@ -58,12 +58,12 @@ class VenueForkTest {
 		other.mount(venue.key(), new Config(null));
 		other.venue(venue.key().getAccountKey()).users().ensure(OUTSIDE);
 		other.sync();
-		venue.application().merge(other.cursor().get());
+		venue.application().merge(other.value());
 	}
 
 	/** The venue's signed record in its application, read through a copy of its own. */
 	private static VenueState record(Mounted venue) {
-		return VenueState.fromRoot(Cursors.root(venue.application().cursor().get()), venue.key().getAccountKey(),
+		return VenueState.fromRoot(Cursors.root(venue.application().value()), venue.key().getAccountKey(),
 			venue.key()::signData, venue.application().venueContext());
 	}
 

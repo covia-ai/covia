@@ -1,7 +1,7 @@
 {
 	"name": "DeepSeek Chat",
 	"creator": "Mike Anderson",
-	"description": "Chat with DeepSeek V4 through its OpenAI-compatible endpoint. V4 Flash is the balanced/economical default; V4 Pro targets harder work.",
+	"description": "Chat with DeepSeek models through its OpenAI-compatible endpoint. deepseek-flash is the balanced/economical default, and deepseek-v4-flash an older name for it; V4 Pro targets harder work.",
 	"dateCreated": "2025-09-16T00:00:00Z",
 	"dateModified": "2025-09-16T00:00:00Z",
 	"keywords": [
@@ -25,12 +25,16 @@
 				},
 				"model": {
 					"type": "string",
-					"description": "Optional model name (defaults to deepseek-v4-flash)",
-					"default": "deepseek-v4-flash"
+					"description": "Optional model name (defaults to deepseek-flash)",
+					"default": "deepseek-flash"
 				},
 				"systemPrompt": {
 					"type": "string",
 					"description": "System prompt to set the AI's behaviour and context"
+				},
+				"stream": {
+					"type": "boolean",
+					"description": "Publish the reply as the job's progress while it is written: progress.data holds received, the bytes of response so far, and content, the text so far. The result is the same either way."
 				},
 				"apiKey": {
 					"type": "string",
@@ -52,7 +56,7 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here. A model whose definition sets responsesApi takes the Responses API's names, such as reasoning.effort; older names with a counterpart there are translated."
 				}
 			}
 		},

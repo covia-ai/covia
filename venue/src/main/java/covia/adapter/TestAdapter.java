@@ -23,9 +23,9 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
-import convex.core.util.Utils;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.ATransformCursor;
+import convex.lattice.cursor.DefaultCursor;
 import covia.adapter.agent.ContextAssembler;
 import covia.api.Fields;
 import covia.lattice.Covia;
@@ -134,8 +134,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			K_EXECUTION, Maps.of("owner", scope.ownerDID(), Fields.AGENT_ID, scope.agentId(),
 				Fields.SESSION_ID, scope.sessionId(), Fields.JOB_ID, scope.jobId(), Fields.TASK_ID, scope.taskId()));
 		// The diagnostics are computed, so the view has a value before any scratch is stored.
-		AForkableCursor<ACell> scratch = Covia.<ACell>entry(Covia.entry(adapterState(owner).cursor(), K_USERS), owner)
-			.withDefault(Maps.empty());
+		AForkableCursor<ACell> scratch = DefaultCursor.create(
+			Covia.<ACell>entry(Covia.entry(adapterState(owner).cursor(), K_USERS), owner), Maps.empty());
 		return new ATransformCursor<ACell, ACell>(scratch) {
 			@Override protected ACell view(ACell stored) {
 				AMap<AString, ACell> result = Maps.of(K_CONTEXT, context, K_SAMPLES, SAMPLES);
@@ -276,7 +276,7 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 case "neverfailllm": {
                     ACell r = handleNeverToolLlm(input, true);
                     return (r == null)
-                        ? CompletableFuture.failedFuture(new UnavailableException("scripted L3 failure"))
+                        ? CompletableFuture.failedFuture(new covia.exception.ConfigurationException("scripted L3 failure"))
                         : CompletableFuture.completedFuture(withMockTokens(r, input));
                 }
                 case "subgoalllm":
@@ -357,6 +357,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			installTestAsset("capturectx",   BASE+"capturectxop.json");
 			installTestAsset("capturectxread", BASE+"capturectxreadop.json");
 			installTestAsset("llm",          BASE+"testllm.json");
+			AMap<AString, ACell> llm = RT.ensureMap(convex.core.util.JSON.parse(readResource(BASE+"testllm.json")));
+			for (String id : new String[] {TEST_DEFAULT_MODEL, TEST_OTHER_MODEL}) installTestModel(id, testModel(llm, id));
 			installTestAsset("toolllm",      BASE+"testtoolllm.json");
 			installTestAsset("skillllm",     BASE+"testskillllm.json");
 			installTestAsset("moretoolsllm", BASE+"testmoretoolsllm.json");
@@ -393,10 +395,12 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			// Demos and content fixtures — stored in CAS only, not in any catalog.
 			installExampleAsset(BASE+"empty.json");
 			installExampleAsset(BASE+"orch.json");
-			Hash iris=engine.storeAsset(Utils.readResourceAsAString(BASE+"iris.json"),null);
-			engine.putContent(iris,this.getClass().getResourceAsStream(BASE+"iris.csv"));
-			Hash shake=engine.storeAsset(Utils.readResourceAsAString(BASE+"shakespeare.json"),null);
-			engine.putContent(shake,this.getClass().getResourceAsStream(BASE+"hamlet.txt"));
+			// The fixtures' metadata is written with the registration; their
+			// content goes to the content store, addressed by its own hash
+			Hash iris=installExampleAsset(BASE+"iris.json");
+			engine.putContent(installedMetadata(iris),this.getClass().getResourceAsStream(BASE+"iris.csv"));
+			Hash shake=installExampleAsset(BASE+"shakespeare.json");
+			engine.putContent(installedMetadata(shake),this.getClass().getResourceAsStream(BASE+"hamlet.txt"));
 		} catch(Exception e) {
 			log.warn("Failed to install test assets",e);
 		}
@@ -641,6 +645,38 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
         return Maps.of(Fields.RESPONSE, Strings.create("asked"));
     }
 
+    /** The test LLM's default model, a test model asset at {@code v/test/models/test-default}. */
+    public static final String TEST_DEFAULT_MODEL = "test-default";
+    /** Another model of the test LLM, a test model asset at {@code v/test/models/test-other}. */
+    public static final String TEST_OTHER_MODEL = "test-other";
+
+    /**
+     * The test model {@code id}, built from the test LLM's definition as a
+     * provider's model assets are from the provider's operation: the
+     * operation calls that model by default, and its {@code model} facet
+     * names the model and the provider operation.
+     */
+    private static AMap<AString, ACell> testModel(AMap<AString, ACell> llm, String id) {
+        AMap<AString, ACell> operation = RT.ensureMap(llm.get(Fields.OPERATION));
+        AMap<AString, ACell> defaults = RT.ensureMap(operation.get(Fields.DEFAULT));
+        if (defaults == null) defaults = Maps.empty();
+        operation = operation.assoc(Fields.DEFAULT, defaults.assoc(covia.venue.Models.K_MODEL, Strings.create(id)));
+        return llm.assoc(Fields.OPERATION, operation)
+            .assoc(Fields.NAME, Strings.create("Test LLM / " + id))
+            .assoc(Fields.DESCRIPTION, Strings.create("Test model " + id + " through the test LLM operation."))
+            .assoc(covia.venue.Models.K_MODEL_FACET, Maps.of(
+                covia.venue.Models.K_MODEL_ID, Strings.create(id),
+                covia.venue.Models.K_MODEL_PROVIDER, Strings.create("v/test/ops/llm")));
+    }
+
+    /**
+     * A user message containing this makes the test LLM reply with a report of
+     * the call it received: its input as JSON, without the messages and tools.
+     * The model, with the operation's default when the caller names none, and
+     * any endpoint, key or options the caller passed are in it.
+     */
+    public static final String LLM_REPORT = "report the call you received";
+
     /**
      * Test LLM operation: reads the messages array, echoes the last user message
      * as a response. Returns an assistant message map matching the level 3 contract.
@@ -650,6 +686,13 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 		AString model = RT.ensureString(RT.getIn(input, "model"));
 		AVector<ACell> modelMessages = (RT.getIn(input, "messages") instanceof AVector<?> v)
 			? (AVector<ACell>) v : Vectors.empty();
+		String lastUser = lastUserText(modelMessages);
+		if (lastUser != null && lastUser.contains(LLM_REPORT)) {
+			AMap<AString, ACell> call = RT.ensureMap(input);
+			call = call.dissoc(Strings.create("messages")).dissoc(Strings.create("tools"));
+			return Maps.of("role", Strings.create("assistant"),
+				"content", convex.core.util.JSON.print(call));
+		}
 		boolean hasToolResult = false;
 		boolean sameSessionFollowup = false;
 		for (long i = 0; i < modelMessages.count(); i++) {
@@ -785,24 +828,23 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 			// Ends the turn having said nothing, as a model may.
 			return Maps.of("role", Strings.create("assistant"));
 		}
-        String text = "(no user message)";
-        ACell messagesCell = RT.getIn(input, "messages");
-        if (messagesCell instanceof AVector) {
-            AVector<ACell> messages = (AVector<ACell>) messagesCell;
-            for (long i = messages.count() - 1; i >= 0; i--) {
-                ACell entry = messages.get(i);
-                AString role = RT.ensureString(RT.getIn(entry, "role"));
-                if (role != null && "user".equals(role.toString())) {
-                    AString content = RT.ensureString(RT.getIn(entry, "content"));
-                    text = (content != null) ? content.toString() : "(empty)";
-                    break;
-                }
-            }
-        }
         return Maps.of(
             "role", Strings.create("assistant"),
-            "content", Strings.create(text)
+            "content", Strings.create(lastUser != null ? lastUser : "(no user message)")
         );
+    }
+
+    /** The text of the last user message, {@code "(empty)"} if it has none, or null if there is none. */
+    private static String lastUserText(AVector<ACell> messages) {
+        for (long i = messages.count() - 1; i >= 0; i--) {
+            ACell entry = messages.get(i);
+            AString role = RT.ensureString(RT.getIn(entry, "role"));
+            if (role != null && "user".equals(role.toString())) {
+                AString content = RT.ensureString(RT.getIn(entry, "content"));
+                return (content != null) ? content.toString() : "(empty)";
+            }
+        }
+        return null;
     }
 
     /**
@@ -1380,8 +1422,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
 
     /**
      * The #216 canonical example as a capability gate: passes iff the gated
-     * invocation's input carries {@code amount <= 2000}. Gate input shape is
-     * {@code {operation, input, caller}} — the invocation's own input is under
+     * invocation's input carries {@code amount <= 2000}. In a gate's input
+     * (UCAN.md, "The gate's input") the invocation's own input is under
      * {@code input}. Fail-closed on a missing or non-numeric amount: a gate
      * that can't see what it rules on must deny.
      */
@@ -1850,8 +1892,10 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
      * agent run loop's failure rules (AGENT_LOOP.md §3.4): {@code setup}
      * ({@code ConfigurationException}), {@code unavailable}, {@code value} (a
      * failure value), {@code content} ({@code InvalidInputException}),
+     * {@code context} (as a provider refusing too long a context),
      * {@code bug} ({@code IllegalStateException}), {@code integrity} (an
-     * {@code IntegrityException} not yet logged) or {@code long-setup} (as
+     * {@code IntegrityException} not yet logged), {@code declined} (a
+     * {@code ModelDeclinedException}) or {@code long-setup} (as
      * {@code setup}, saying {@link #FAILLLM_LONG}). A {@code :<gate>} suffix
      * waits at that {@link TestGate} first, so a test can queue more work
      * while the cycle is held. Any other model replies with text.
@@ -1867,12 +1911,15 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
             }
             String reason = FAILLLM_REASON.formatted(model[0]);
             return switch (model[0]) {
-                case "setup" -> throw new covia.exception.ConfigurationException(reason);
-                case "unavailable" -> throw new UnavailableException(reason);
+                case "setup" -> throw new covia.exception.ConfigurationException(reason).recording(LangChainAdapter.PROVIDER_ERROR, null);
+                case "unavailable" -> throw new UnavailableException(reason).recording(LangChainAdapter.NO_RESPONSE, null);
                 case "value" -> Status.failure(reason);
                 case "content" -> throw new InvalidInputException(reason);
+                case "context" -> throw new InvalidInputException(covia.adapter.agent.AbstractLLMAdapter.CONTEXT_TOO_LARGE
+                    + ": " + reason).recording(LangChainAdapter.PROVIDER_ERROR, Maps.of(Fields.HTTP_STATUS, 400));
                 case "bug" -> throw new IllegalStateException(reason);
                 case "integrity" -> throw new covia.exception.IntegrityException(reason);
+                case "declined" -> throw new covia.exception.ModelDeclinedException(reason, "test", model[0], null);
                 case "long-setup" -> throw new covia.exception.ConfigurationException(FAILLLM_LONG);
                 default -> Maps.of("role", Strings.create("assistant"), "content", Strings.create("ok"));
             };
@@ -1922,8 +1969,8 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 TestGate gate = TEST_GATES.get(word.substring(5));
                 if (gate == null) throw new IllegalStateException("Unknown test gate: " + word.substring(5));
                 gate.pass();
-                java.util.concurrent.atomic.AtomicBoolean cancelled = ctx.getCancellation();
-                if (cancelled != null && cancelled.get()) throw new CancellationException("step cancelled");
+                covia.venue.Cancellation cancelled = ctx.getCancellation();
+                if (cancelled != null && cancelled.isCancelled()) throw new CancellationException("step cancelled");
                 continue;
             }
             if (word.startsWith("park:")) {

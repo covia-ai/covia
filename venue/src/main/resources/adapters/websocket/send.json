@@ -1,0 +1,38 @@
+{
+  "name": "WebSocket Send",
+  "description": "Sends a text message on an open WebSocket. Fails when it is not connected: nothing is kept for later. Returns once the message is written, with last: pass it as after to v/ops/websocket/receive to wait for the reply. Needs websocket/send on x/websocket/<name> and your own outbound/websocket for its address.",
+  "dateCreated": "2026-12-18T00:00:00Z",
+  "operation": {
+    "adapter": "websocket:send",
+    "readOnly": false,
+    "input": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The socket's name in your namespace: [a-z0-9-]{1,64}"
+        },
+        "message": {
+          "description": "The text to send; any other JSON value is sent as its JSON text."
+        }
+      },
+      "required": [
+        "name",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "last": {
+          "type": "integer",
+          "description": "The id of the latest message received before this one was sent"
+        }
+      }
+    }
+  }
+}

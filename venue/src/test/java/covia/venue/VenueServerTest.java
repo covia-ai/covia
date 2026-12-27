@@ -46,6 +46,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.exception.ConfigurationException;
 import covia.api.Fields;
 import covia.exception.ResponseException;
 import covia.grid.AContent;
@@ -328,11 +329,15 @@ public class VenueServerTest {
 	 * End-to-end #286: a loopback-bound venue answers PNA preflights with
 	 * Access-Control-Allow-Private-Network: true, so a hosted https page can
 	 * reach the user's own localhost venue instead of failing with TypeError.
+	 * The hosted page must be a listed origin: a loopback venue's CORS default
+	 * is loopback only (security#60).
 	 */
 	@Test public void testLoopbackVenueAnswersPnaPreflight() throws Exception {
 		VenueServer server = VenueServer.launch(Maps.of(
 			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
-			Config.BIND_ADDRESS, Strings.create("127.0.0.1")));
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.CORS_ORIGINS, Vectors.of(Strings.create("loopback"),
+				Strings.create("https://demo.example"))));
 		try {
 			HttpResponse<String> preflight = corsPreflight(server, "https://demo.example");
 			assertEquals(204, preflight.statusCode());
@@ -445,7 +450,7 @@ public class VenueServerTest {
 			convex.core.data.Hash stored = engine.storeUserAsset(
 				Strings.create("{\"name\":\"sniff\",\"content\":{\"contentType\":\"text/plain\"}}"),
 				Blob.wrap("<html>".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-				RequestContext.of(Strings.create(engine.getDIDString() + ":public")));
+				RequestContext.of(engine.publicPrincipal()));
 			HttpResponse<String> content = plainGet(server, "/api/v1/content/" + stored.toHexString());
 			assertEquals(200, content.statusCode(), content.body());
 			assertEquals("nosniff", content.headers().firstValue("x-content-type-options").orElse(null));
@@ -506,12 +511,235 @@ public class VenueServerTest {
 		}
 	}
 
+	/**
+	 * security#60: with no corsOrigins, a loopback venue lets only loopback
+	 * pages read its responses, so any website the person visits cannot read
+	 * their local venue's status. A LAN/public bind keeps the historical "*",
+	 * and an explicit "*" still answers any origin on loopback.
+	 */
+	@Test public void testLoopbackVenueCorsDefaultsToLoopback() throws Exception {
+		assertTrue(new Config(Maps.empty()).getCorsPolicy().anyOrigin(),
+			"a non-loopback bind keeps the * default");
+		Config.CorsPolicy loopback = new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"))).getCorsPolicy();
+		assertFalse(loopback.anyOrigin());
+		assertTrue(loopback.loopback());
+		assertTrue(new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.TRUSTED_PROXIES, Vectors.of(Strings.create("loopback")))).getCorsPolicy().anyOrigin(),
+			"a loopback venue behind a proxy is a public venue and keeps *");
+
+		VenueServer server = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1")));
+		try {
+			HttpResponse<String> evil = corsGet(server, "https://evil.example");
+			assertEquals(403, evil.statusCode());
+			assertTrue(evil.headers().firstValue("access-control-allow-origin").isEmpty(),
+				"a foreign page must not be able to read a loopback venue");
+			HttpResponse<String> evilPreflight = corsPreflight(server, "https://evil.example");
+			assertTrue(evilPreflight.headers().firstValue("access-control-allow-origin").isEmpty());
+			assertTrue(evilPreflight.headers().firstValue("access-control-allow-private-network").isEmpty(),
+				"PNA consent only follows an allowed origin");
+
+			HttpResponse<String> local = corsGet(server, "http://localhost:3000");
+			assertEquals(200, local.statusCode());
+			assertEquals("http://localhost:3000", local.headers()
+				.firstValue("access-control-allow-origin").orElse(null));
+
+			// Covia's own apps can use the person's local venue...
+			for (String app : Config.COVIA_APP_ORIGINS) {
+				HttpResponse<String> appPreflight = corsPreflight(server, app);
+				assertEquals(app, appPreflight.headers()
+					.firstValue("access-control-allow-origin").orElse(null), app);
+				assertEquals("true", appPreflight.headers()
+					.firstValue("access-control-allow-private-network").orElse(null), app);
+			}
+			// ...but no other covia.ai host, since venues there serve uploaded pages.
+			for (String other : new String[] {"https://venue-1.covia.ai", "http://app.covia.ai", "https://covia.ai"}) {
+				assertTrue(corsGet(server, other).headers()
+					.firstValue("access-control-allow-origin").isEmpty(), other);
+			}
+
+			HttpResponse<String> noOrigin = TestHTTP.CLIENT.send(HttpRequest.newBuilder()
+				.uri(new URI("http://localhost:" + server.port() + "/api/v1/status"))
+				.GET().timeout(Duration.ofSeconds(10)).build(),
+				HttpResponse.BodyHandlers.ofString());
+			assertEquals(200, noOrigin.statusCode());
+			assertTrue(noOrigin.headers().firstValue("access-control-allow-origin").isEmpty(),
+				"no blanket * on a loopback venue");
+		} finally {
+			server.close();
+		}
+
+		VenueServer open = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.CORS_ORIGINS, Strings.create("*")));
+		try {
+			assertEquals("*", corsGet(open, "https://evil.example").headers()
+				.firstValue("access-control-allow-origin").orElse(null),
+				"an explicit * is still honoured");
+		} finally {
+			open.close();
+		}
+	}
+
+	/** A local venue reached through a tunnel answers the pages it serves there, which send their Origin on a POST. */
+	@Test public void testLocalVenueAllowsItsOwnPagesByDefault() {
+		Config.CorsPolicy policy = new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.BASE_URL, Strings.create("https://My.Tunnel.example/venue"))).getCorsPolicy();
+		assertEquals("https://my.tunnel.example", policy.allowedOriginHeader("https://my.tunnel.example"));
+		assertNull(policy.allowedOriginHeader("http://my.tunnel.example"));
+		assertNull(policy.allowedOriginHeader("https://other.tunnel.example"));
+	}
+
+	/** Host-name rules of the policy, without a server (security#60). */
+	@Test public void testHostPolicy() {
+		assertFalse(new Config(Maps.empty()).getHostPolicy().enforced(),
+			"not checked on a LAN/public bind unless configured");
+		Config.HostPolicy p = new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.HOSTNAME, Strings.create("venue.example.com"),
+			Config.BASE_URL, Strings.create("https://Public.Example.org/venue"))).getHostPolicy();
+		assertTrue(p.enforced());
+		assertFalse(new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.TRUSTED_PROXIES, Vectors.of(Strings.create("loopback")))).getHostPolicy().enforced(),
+			"not checked by default behind a proxy");
+		for (String ok : new String[] {"localhost:8080", "LOCALHOST", "127.0.0.1:9", "[::1]:8080",
+				"10.1.2.3", "app.localhost:3000", "venue.example.com", "public.example.org:443",
+				"venue.example.com.", null, ""}) {
+			assertTrue(p.allows(ok), String.valueOf(ok));
+		}
+		for (String bad : new String[] {"attacker.example", "attacker.example:8080",
+				"localhost.attacker.example", "venue.example.com.attacker.example",
+				"localhost:80x", "[::1", "a b", "127.0.0.1.nip.io"}) {
+			assertFalse(p.allows(bad), bad);
+		}
+
+		Config.HostPolicy listed = new Config(Maps.of(
+			Config.ALLOWED_HOSTS, Vectors.of(Strings.create("lan-box.internal")))).getHostPolicy();
+		assertTrue(listed.enforced(), "a list turns the check on for any bind");
+		assertTrue(listed.allows("lan-box.internal:8080"));
+		assertFalse(listed.allows("attacker.example"));
+
+		assertFalse(new Config(Maps.of(
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.ALLOWED_HOSTS, Strings.create("*"))).getHostPolicy().enforced(),
+			"* turns the check off");
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
+			Config.ALLOWED_HOSTS, Strings.create("lan-box.internal"))).getHostPolicy());
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
+			Config.ALLOWED_HOSTS, Vectors.of(Strings.create("http://x.example")))).getHostPolicy());
+	}
+
+	/**
+	 * security#60: a DNS-rebinding page's same-origin requests reach a loopback
+	 * venue under the attacker's name. The venue refuses them on every route
+	 * with 421. A raw socket sets the Host header, which HttpClient won't.
+	 */
+	@Test public void testLoopbackVenueRefusesForeignHost() throws Exception {
+		VenueServer server = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1")));
+		try {
+			int port = server.port();
+			for (String path : new String[] {"/api/v1/status", "/mcp", "/.well-known/did.json", "/"}) {
+				String refused = rawGet(port, path, "attacker.example:" + port, null);
+				assertTrue(refused.startsWith("HTTP/1.1 421"), path + ": " + refused);
+				assertFalse(refused.toLowerCase().contains("access-control-allow-origin"));
+			}
+			assertTrue(rawGet(port, "/api/v1/status", "attacker.example", null)
+				.contains(VenueServer.HOST_DENIED));
+			for (String host : new String[] {"localhost:" + port, "127.0.0.1:" + port}) {
+				assertTrue(rawGet(port, "/api/v1/status", host, null).startsWith("HTTP/1.1 200"), host);
+			}
+			// X-Forwarded-Host is ignored from a client that is not a trusted proxy.
+			assertTrue(rawGet(port, "/api/v1/status", "localhost", "attacker.example")
+				.startsWith("HTTP/1.1 200"));
+		} finally {
+			server.close();
+		}
+
+		// Behind a trusted proxy, with allowedHosts set, the forwarded name is checked too.
+		VenueServer proxied = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.HOSTNAME, Strings.create("venue.example.com"),
+			Config.ALLOWED_HOSTS, Vectors.empty(),
+			Config.TRUSTED_PROXIES, Vectors.of(Strings.create("loopback"))));
+		try {
+			int port = proxied.port();
+			assertTrue(rawGet(port, "/api/v1/status", "127.0.0.1", "venue.example.com")
+				.startsWith("HTTP/1.1 200"));
+			assertTrue(rawGet(port, "/api/v1/status", "venue.example.com", null)
+				.startsWith("HTTP/1.1 200"));
+			assertTrue(rawGet(port, "/api/v1/status", "127.0.0.1", "attacker.example")
+				.startsWith("HTTP/1.1 421"));
+		} finally {
+			proxied.close();
+		}
+
+		// An explicit "*" answers any name.
+		VenueServer any = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.BIND_ADDRESS, Strings.create("127.0.0.1"),
+			Config.ALLOWED_HOSTS, Strings.create("*")));
+		try {
+			assertTrue(rawGet(any.port(), "/api/v1/status", "attacker.example", null)
+				.startsWith("HTTP/1.1 200"));
+		} finally {
+			any.close();
+		}
+	}
+
+	/** One HTTP/1.1 GET over a raw socket, so the test controls Host; returns the whole response. */
+	private static String rawGet(int port, String path, String host, String forwardedHost) throws Exception {
+		try (java.net.Socket socket = new java.net.Socket("127.0.0.1", port)) {
+			socket.setSoTimeout(10000);
+			StringBuilder req = new StringBuilder()
+				.append("GET ").append(path).append(" HTTP/1.1\r\n")
+				.append("Host: ").append(host).append("\r\n");
+			if (forwardedHost != null) req.append("X-Forwarded-Host: ").append(forwardedHost).append("\r\n");
+			req.append("Connection: close\r\n\r\n");
+			socket.getOutputStream().write(req.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+			socket.getOutputStream().flush();
+			return new String(socket.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+		}
+	}
+
 	private static HttpResponse<String> corsGet(VenueServer server, String origin) throws Exception {
 		return TestHTTP.CLIENT.send(HttpRequest.newBuilder()
 			.uri(new URI("http://localhost:" + server.port() + "/api/v1/status"))
 			.header("Origin", origin)
 			.GET().timeout(Duration.ofSeconds(10)).build(),
 			HttpResponse.BodyHandlers.ofString());
+	}
+
+	/** What the MCP and A2A specifications have a client send and read, a page's client included. */
+	@Test public void testBrowserMcpAndA2aClientsMayUseTheirHeaders() throws Exception {
+		VenueServer server = VenueServer.launch(Maps.of(
+			Config.PORT, CVMLong.create(0), Config.STORE, "memory",
+			Config.CORS_ORIGINS, Vectors.of(Strings.create("https://app.example"))));
+		try {
+			String origin = "https://app.example";
+			assertHeadersListed(corsPreflight(server, origin, "/mcp"), "access-control-allow-headers",
+				"content-type", "authorization", "mcp-session-id", "mcp-protocol-version", "last-event-id",
+				"mcp-method", "mcp-name");
+			assertHeadersListed(corsPreflight(server, origin, "/a2a/did:web:example/g/agent"), "access-control-allow-headers",
+				"content-type", "authorization", "a2a-version", "a2a-extensions");
+			assertHeadersListed(corsGet(server, origin), "access-control-expose-headers",
+				"mcp-session-id", "www-authenticate");
+		} finally {
+			server.close();
+		}
+	}
+
+	private static void assertHeadersListed(HttpResponse<String> response, String list, String... names) {
+		List<String> listed = List.of(response.headers().firstValue(list).orElse("").toLowerCase().split(", *"));
+		for (String name : names) assertTrue(listed.contains(name), () -> name + " missing from " + list + ": " + listed);
 	}
 
 	private static HttpResponse<String> corsPreflight(VenueServer server, String origin) throws Exception {
@@ -681,6 +909,8 @@ public class VenueServerTest {
 		assertFalse(version.toString().isEmpty(), "version must not be empty");
 		assertEquals(UCAN.VERSION, status.get(Fields.UCAN_PROFILE),
 			"status must advertise the UCAN JWT profile emitted by the venue");
+		assertEquals(CVMLong.create(VenueState.CURRENT_VERSION), status.get(Fields.VENUE_VERSION),
+			"status must report the venue schema version");
 	}
 	
 	@Test
@@ -858,7 +1088,7 @@ public class VenueServerTest {
 	public void testHTTPInvokeAgentCreate() throws Exception {
 		// Reproduce: POST /invoke with agent:create — should not hang
 		HttpClient client = TestHTTP.CLIENT;
-		String body = "{\"operation\": \"v/ops/agent/create\", \"input\": {\"agentId\": \"HttpTestAgent\"}}";
+		String body = "{\"operation\": \"v/ops/agent/create\", \"input\": {\"agentId\": \"" + TestEngine.uniqueName("HttpTestAgent") + "\"}}";
 		HttpRequest req = HttpRequest.newBuilder()
 			.uri(new URI("http://localhost:" + PORT + "/api/v1/invoke"))
 			.POST(HttpRequest.BodyPublishers.ofString(body))

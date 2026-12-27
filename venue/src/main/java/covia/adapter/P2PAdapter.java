@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -44,16 +45,23 @@ import convex.p2p.P2PNode;
 import convex.p2p.P2PUser;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.grid.Principals;
+import covia.utils.SettingPaths;
+import covia.venue.AdapterState;
 import covia.venue.Config;
 import covia.venue.RequestContext;
 
 /**
- * The venue's node on the Convex P2P network (covia#587): a thin wrapper over
- * {@link P2PNode} that lists the nodes it knows and connects it to a peer.
+ * Exposes Convex Lattice P2P to venues and embedding applications (covia#587).
+ * Use {@link P2PNode} and other Convex components for discovery, signed
+ * records, reachability and transport. Add missing general-purpose network
+ * features upstream in Convex. This adapter owns the venue's node lifecycle,
+ * permission checks, operations, peer snapshots and change events.
  *
  * <p>Off by default: the node runs only while {@code adapters.p2p.join} is
  * true. It uses the venue's key, so its identity on the network is the
@@ -62,15 +70,20 @@ import covia.venue.RequestContext;
  * store, because a node keeps its root in its store's root slot and the
  * venue's own node server already holds the venue store's. It serves only
  * the infrastructure regions ({@code :p2p}, {@code :id}), so no venue state
- * is replicated.</p>
+ * is replicated. A joined node forwards signed Convex point messages over
+ * existing routes unless {@code adapters.p2p.relay} is false. Forwarding
+ * installs no message handler and starts no venue jobs.</p>
  *
  * <ul>
  *   <li>{@code p2p/peers} — the venue's own entry and every node it knows,
  *       read-only; requires {@code p2p/read} on {@code <venue DID>/p2p}.</li>
  *   <li>{@code p2p/connect} — connect to a node at an address; requires
  *       {@code p2p/manage} on {@code <venue DID>/p2p}. Convex keeps redialling
- *       it until the node stops; durable bootstrap peers belong in
+ *       it until the node stops, or the job is cancelled before it connects; durable bootstrap peers belong in
  *       {@code adapters.p2p.peers}.</li>
+ *   <li>{@code p2p/saved}, {@code p2p/save} and {@code p2p/forget} use the
+ *       acting principal's {@link SavedPeers} even when the node is off.
+ *       These entries never enter the node or its event stream.</li>
  * </ul>
  *
  * <p>Two kinds of state are kept apart. What nodes publish, their signed
@@ -87,9 +100,11 @@ import covia.venue.RequestContext;
  * without it, until {@code venue/adapter/restart}; on a runtime change the
  * change is refused and the previous settings are offered again.</p>
  *
- * <p>This is network infrastructure only. Social follows are a social graph
- * between DIDs, application data for the social layer; they do not belong
- * here, which is why the node serves no {@code :social} region.</p>
+ * <p>Discovery grants no authority. Covia defines what a venue or agent
+ * offers and who may invoke it. Embedders decide which peers to save
+ * privately and how to present them. Social follows belong to the social
+ * layer, so this node serves no {@code :social} region. See the P2P
+ * responsibilities in {@code venue/docs/CONFIG.md}.</p>
  */
 public class P2PAdapter extends AAdapter implements AutoCloseable {
 
@@ -109,15 +124,20 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_JOINED =
 		"This venue has not joined the P2P network (adapters.p2p.join is not true)";
 	public static final String SELF_CONNECT = "That is this venue's own node";
+	/** The node named was reached, but refused the first exchange of records, answered late or went away. */
+	public static final String CONNECT_FAILED = "%s proved its key but did not complete the first exchange of records";
 
 	/** Refusals of the {@code adapters.p2p} settings. */
-	public static final String UNKNOWN_SETTING = "adapters.p2p: unknown setting '%s'";
-	public static final String BAD_PORT = "adapters.p2p.port must be 0 (any free port) to 65535, got: %s";
+	public static final String BAD_PORT = "adapters.p2p.port must be 0 (any free port) to 65535";
 	public static final String URL_NOT_STRING = "adapters.p2p.url must be a string";
 	public static final String URL_WITHOUT_PORT = "adapters.p2p.url advertises a listener; set adapters.p2p.port too";
-	public static final String BAD_URL = "adapters.p2p.url: %s";
-	public static final String BAD_POLL = "adapters.p2p.pollMs must be at least " + MIN_POLL_MS + ", got: %s";
+	public static final String BAD_URL = "adapters.p2p.url must have a host and a port, such as tcp://host:port";
+	public static final String PRIVATE_URL =
+		"adapters.p2p.url must name a publicly reachable host, unless adapters.p2p.allowPrivateURL is true";
+	public static final String BAD_POLL = "adapters.p2p.pollMs must be at least " + MIN_POLL_MS;
 	public static final String PEERS_NOT_ARRAY = "adapters.p2p.peers must be an array of {did, address}";
+	/** Two entries name one node, so which address to dial would be a guess; takes both indexes. */
+	public static final String PEER_TWICE = "adapters.p2p.peers[%d] and [%d] name the same node; give each node once";
 	public static final String NOT_BOOLEAN = "adapters.p2p.%s must be true or false";
 	/** The node could not launch with the settings; the reason follows. */
 	public static final String LAUNCH_FAILED = "P2P node failed to launch: %s";
@@ -143,7 +163,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private static final Keyword ID_DID = Keyword.intern("did");
 
-	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_PEERS, K_POLL_MS,
+	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_JOIN, K_RELAY, K_PEERS, K_POLL_MS,
 		NodeConfig.PORT, NodeConfig.URL, NodeConfig.ALLOW_PRIVATE_URL);
 
 	/** A change in what the venue's node knows; {@code peer} is the entry as {@code p2p/peers} lists it. */
@@ -162,8 +182,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	/** A node to connect to. */
 	record Peer(AccountKey key, String host, int port) {}
 
-	/** Effective settings: whether to join, the node's Convex configuration, bootstrap peers, poll interval. */
-	record Settings(boolean join, boolean listens, NodeConfig node, List<Peer> peers, long pollMs) {}
+	/** Network participation, forwarding policy, listener and bootstrap settings. */
+	record Settings(boolean join, boolean relay, boolean listens, NodeConfig node, List<Peer> peers, long pollMs) {}
 
 	/** One launched node and the peer list last reported for it. */
 	private static final class Running {
@@ -172,10 +192,18 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		volatile boolean closed;
 		Thread watcher;
 		Map<String, AMap<AString, ACell>> reported = Map.of();
+		/** Where to dial each peer for as long as the node runs: a bootstrap peer, or one a connect reached. Guarded by this. */
+		final Map<AccountKey, InetSocketAddress> kept = new HashMap<>();
+		/** The addresses connects still waiting for a peer gave, in order. Guarded by this. */
+		final Map<AccountKey, List<InetSocketAddress>> asked = new HashMap<>();
 
 		Running(P2PNode node, long pollMs) {
 			this.node = node;
 			this.pollMs = pollMs;
+		}
+
+		LatticeConnectionManager links() {
+			return P2PAdapter.links(node);
 		}
 	}
 
@@ -194,13 +222,34 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public String getDescription() {
 		return "The venue's node on the Convex P2P network: list the nodes it knows, with their DIDs, "
 			+ "names and whether they are connected, and connect it to a peer. Off unless the operator "
-			+ "joins the network. Venue-owned.";
+			+ "joins the network. Joined nodes relay signed point messages by default. Venue-owned.";
 	}
 
 	@Override
 	protected void installAssets() {
 		installAsset("p2p/peers", "/adapters/p2p/peers.json");
 		installAsset("p2p/connect", "/adapters/p2p/connect.json");
+		installAsset("p2p/saved", "/adapters/p2p/saved.json");
+		installAsset("p2p/save", "/adapters/p2p/save.json");
+		installAsset("p2p/forget", "/adapters/p2p/forget.json");
+	}
+
+	static final String NO_DIRECTORY = "A private peer directory requires an authenticated principal";
+
+	/** A job-free view of the acting principal's saved nodes, independent of network participation. */
+	public SavedPeers savedPeers(RequestContext ctx) {
+		AString principal = ctx == null ? null : ctx.getAuthorityDID();
+		if (principal == null || ctx.getUserDID() == null || engine.isPublicPrincipal(principal)
+				|| engine.isPublicPrincipal(ctx.getUserDID())) throw new AuthException(NO_DIRECTORY);
+		return new SavedPeers(engine, ctx, adapterState(ctx.getUserDID()));
+	}
+
+	@Override public void deleteUserState(AString did, AdapterState state) {
+		state.delete(state.userPath(did, ""));
+	}
+
+	@Override public void deleteAgentState(AString agentDID, AdapterState state) {
+		state.delete(state.userPath(Principals.userOf(agentDID), agentDID.toString()));
 	}
 
 	/**
@@ -245,8 +294,9 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	/**
-	 * Delivers peer changes to {@code listener} on the adapter's own thread
-	 * until the subscription is closed. Listeners must return promptly.
+	 * Delivers peer changes without replay. The watcher reports changes during
+	 * operation and the thread stopping the node reports removals. Listeners
+	 * must return promptly. Subscribe before reading the initial peer list.
 	 *
 	 * @param listener receives each change
 	 * @return the subscription
@@ -261,6 +311,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		try {
 			String sub = getSubOperation(meta);
 			switch (sub) {
+				case "saved", "save", "forget":
+					return CompletableFuture.completedFuture(savedPeers(ctx).invoke(sub, input));
 				case "peers":
 					engine.requireVenueAuthority(ctx, RESOURCE, Abilities.P2P_READ);
 					return CompletableFuture.completedFuture(peers());
@@ -298,13 +350,60 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (peer.key().equals(engine.getAccountKey())) {
 			return CompletableFuture.failedFuture(new InvalidInputException(SELF_CONNECT));
 		}
-		return dial(r.node, peer).thenApply(c -> Maps.of(
-			Fields.DID, UCAN.toDIDKey(peer.key()), K_CONNECTED, CVMBool.TRUE));
+		CompletableFuture<ACell> answer = new CompletableFuture<>();
+		resolve(peer).thenCompose(address -> ask(r, peer.key(), address, answer)).whenComplete((connection, failure) -> {
+			if (failure != null) answer.completeExceptionally(connectFailure(peer.key(), failure));
+			else answer.complete(Maps.of(Fields.DID, UCAN.toDIDKey(peer.key()), K_CONNECTED, CVMBool.TRUE));
+		});
+		return answer;
 	}
 
-	private static CompletableFuture<Convex> dial(P2PNode node, Peer peer) {
-		return CompletableFuture.supplyAsync(() -> new InetSocketAddress(peer.host(), peer.port()), VIRTUAL_EXECUTOR)
-			.thenCompose(address -> node.connect(peer.key(), address));
+	/** What a connect's failure means to its caller: a peer failing it is expected, anything else is as it came. */
+	private static Throwable connectFailure(AccountKey key, Throwable failure) {
+		Throwable cause = unwrap(failure);
+		if (cause instanceof RuntimeException || cause instanceof Error) return failure;
+		return new UnavailableException(CONNECT_FAILED.formatted(UCAN.toDIDKey(key)), cause);
+	}
+
+	private static CompletableFuture<InetSocketAddress> resolve(Peer peer) {
+		return CompletableFuture.supplyAsync(() -> new InetSocketAddress(peer.host(), peer.port()), VIRTUAL_EXECUTOR);
+	}
+
+	/** Dials a peer for {@code answer}, which may already be cancelled, and settles the ask when that completes. */
+	private static CompletableFuture<Convex> ask(Running r, AccountKey key, InetSocketAddress address,
+			CompletableFuture<ACell> answer) {
+		CompletableFuture<Convex> connection;
+		synchronized (r) {
+			if (answer.isDone()) return CompletableFuture.failedFuture(new CancellationException());
+			r.asked.computeIfAbsent(key, k -> new ArrayList<>()).add(address);
+			connection = r.node.connect(key, address);
+		}
+		answer.whenComplete((result, failure) -> settle(r, key, address, failure == null));
+		return connection;
+	}
+
+	/**
+	 * Ends one connect's ask. Convex redials whatever address it was last given
+	 * for a peer, so a connect that was cancelled or failed hands the peer back to
+	 * whoever else wants it, at the address they gave, or has it dropped.
+	 */
+	private static void settle(Running r, AccountKey key, InetSocketAddress address, boolean reached) {
+		synchronized (r) {
+			List<InetSocketAddress> waiting = r.asked.get(key);
+			waiting.remove(address);
+			if (waiting.isEmpty()) r.asked.remove(key);
+			if (reached) r.kept.put(key, address);
+			// A node being stopped forgets its peers itself
+			if (reached || r.closed) return;
+			InetSocketAddress next = waiting.isEmpty() ? r.kept.get(key) : waiting.getLast();
+			// A route there already is, such as one discovery made, is not this connect's to close
+			if (next == null) r.links().releasePeer(key, true);
+			else if (!next.equals(address)) r.links().addPeer(key, next);
+		}
+	}
+
+	private static LatticeConnectionManager links(P2PNode node) {
+		return node.getNodeServer().getPropagators().get(0).getConnectionManager();
 	}
 
 	// ========== Node lifecycle ==========
@@ -323,8 +422,9 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	 */
 	private void launch(Settings s) {
 		P2PNode node = P2PNode.create(new MemoryStore(), s.node(), engine.getKeyPair(), P2PLattice.ROOT);
-		if (s.listens()) node.serveAllInbound();
 		try {
+			if (s.listens()) node.serveAllInbound();
+			if (s.relay()) node.relayMessages();
 			node.launch();
 			publishIdentity(node);
 		} catch (IOException e) {
@@ -341,7 +441,12 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		Running r = new Running(node, s.pollMs());
 		running = r;
 		for (Peer peer : s.peers()) {
-			dial(node, peer).exceptionally(e -> {
+			resolve(peer).thenCompose(address -> {
+				synchronized (r) {
+					r.kept.put(peer.key(), address);
+					return node.connect(peer.key(), address);
+				}
+			}).exceptionally(e -> {
 				log.warn("P2P bootstrap peer {} at {}:{} not reached yet: {}",
 					UCAN.toDIDKey(peer.key()), peer.host(), peer.port(), e.getMessage());
 				return null;
@@ -359,6 +464,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		P2PUser user = node.p2p();
 		user.setIdentity(P2PLattice.createIdentity(engine.config().getName(), Vectors.of(self), metadata, timestamp));
 		user.sync();
+		// Publish the working root before dialling the configured peers.
+		node.getNodeServer().getHost().sync();
 	}
 
 	/** Stops the running node, if any; caller holds this adapter's lock. */
@@ -441,8 +548,10 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	private static void closeQuietly(P2PNode node) {
-		try {
-			node.close();
+		var host = node.getNodeServer().getHost();
+		// The node stops networking. The adapter also owns the private host and store.
+		try (var store = host.store(); host; node) {
+			// Closed in reverse order, even if launch failed.
 		} catch (IOException | RuntimeException e) {
 			log.debug("Closing P2P node failed", e);
 		}
@@ -453,7 +562,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	/** Every node known to {@code node} except the venue itself, by DID. */
 	private Map<String, AMap<AString, ACell>> list(P2PNode node) {
 		AccountKey self = engine.getAccountKey();
-		LatticeConnectionManager links = node.getNodeServer().getPropagators().get(0).getConnectionManager();
+		LatticeConnectionManager links = links(node);
 		Set<AccountKey> routes = links.getAuthenticatedRouteKeys();
 		Set<AccountKey> keys = new HashSet<>(routes);
 		AHashMap<ACell, SignedData<ACell>> nodes = owners(node, P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);
@@ -537,13 +646,12 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	static Settings parse(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				AString key = config.entryAt(i).getKey();
-				if (!SETTINGS.contains(key)) throw new ConfigurationException(UNKNOWN_SETTING.formatted(key));
-			}
+			String unknown = SettingPaths.unknown("adapters.p2p", config, SETTINGS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
-		boolean join = bool(config, K_JOIN);
-		boolean allowPrivate = bool(config, NodeConfig.ALLOW_PRIVATE_URL);
+		boolean join = bool(config, K_JOIN, false);
+		boolean relay = bool(config, K_RELAY, true);
+		boolean allowPrivate = bool(config, NodeConfig.ALLOW_PRIVATE_URL, false);
 		AMap<AString, ACell> node = Maps.of(NodeConfig.PORT, CVMLong.create(-1),
 			NodeConfig.ALLOW_PRIVATE_URL, CVMBool.of(allowPrivate));
 		ACell rawPort = config.get(NodeConfig.PORT);
@@ -551,7 +659,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (listens) {
 			CVMLong port = RT.ensureLong(rawPort);
 			if (port == null || port.longValue() < 0 || port.longValue() > 65535) {
-				throw new ConfigurationException(BAD_PORT.formatted(rawPort));
+				throw new ConfigurationException(BAD_PORT);
 			}
 			node = node.assoc(NodeConfig.PORT, port);
 		}
@@ -560,15 +668,17 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			AString url = RT.ensureString(rawUrl);
 			if (url == null) throw new ConfigurationException(URL_NOT_STRING);
 			if (!listens) throw new ConfigurationException(URL_WITHOUT_PORT);
-			String reason = NodeConfig.validatePublicURL(url.toString(), allowPrivate);
-			if (reason != null) throw new ConfigurationException(BAD_URL.formatted(reason));
+			if (NodeConfig.validatePublicURL(url.toString(), allowPrivate) != null) {
+				boolean usable = NodeConfig.validatePublicURL(url.toString(), true) == null;
+				throw new ConfigurationException(usable ? PRIVATE_URL : BAD_URL);
+			}
 			node = node.assoc(NodeConfig.URL, url);
 		}
 		long pollMs = DEFAULT_POLL_MS;
 		ACell rawPoll = config.get(K_POLL_MS);
 		if (rawPoll != null) {
 			CVMLong poll = RT.ensureLong(rawPoll);
-			if (poll == null || poll.longValue() < MIN_POLL_MS) throw new ConfigurationException(BAD_POLL.formatted(rawPoll));
+			if (poll == null || poll.longValue() < MIN_POLL_MS) throw new ConfigurationException(BAD_POLL);
 			pollMs = poll.longValue();
 		}
 		List<Peer> peers = new ArrayList<>();
@@ -576,21 +686,26 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (rawPeers != null) {
 			AVector<ACell> entries = RT.ensureVector(rawPeers);
 			if (entries == null) throw new ConfigurationException(PEERS_NOT_ARRAY);
+			Map<AccountKey, Long> seen = new HashMap<>();
 			for (long i = 0; i < entries.count(); i++) {
+				Peer peer;
 				try {
-					peers.add(peer(entries.get(i), "adapters.p2p.peers[" + i + "]"));
+					peer = peer(entries.get(i), "adapters.p2p.peers[" + i + "]");
 				} catch (IllegalArgumentException e) {
 					// The peer parser also reads a connect call's input; here it read the settings
 					throw new ConfigurationException(e.getMessage(), e);
 				}
+				Long first = seen.putIfAbsent(peer.key(), i);
+				if (first != null) throw new ConfigurationException(PEER_TWICE.formatted(first, i));
+				peers.add(peer);
 			}
 		}
-		return new Settings(join, listens, NodeConfig.create(node), List.copyOf(peers), pollMs);
+		return new Settings(join, relay, listens, NodeConfig.create(node), List.copyOf(peers), pollMs);
 	}
 
-	private static boolean bool(AMap<AString, ACell> config, AString key) {
+	private static boolean bool(AMap<AString, ACell> config, AString key, boolean defaultValue) {
 		ACell value = config.get(key);
-		if (value == null) return false;
+		if (value == null) return defaultValue;
 		if (!(value instanceof CVMBool b)) throw new ConfigurationException(NOT_BOOLEAN.formatted(key));
 		return b.booleanValue();
 	}
@@ -599,18 +714,18 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	static Peer peer(ACell raw, String where) {
 		AString did = RT.ensureString(RT.getIn(raw, Fields.DID));
 		AccountKey key = (did == null) ? null : UCAN.fromDIDKey(did);
-		if (key == null) throw new IllegalArgumentException(where + ".did must be a did:key, got: " + did);
+		if (key == null) throw new IllegalArgumentException(where + ".did must be a did:key");
 		AString address = RT.ensureString(RT.getIn(raw, K_ADDRESS));
-		if (address == null) throw new IllegalArgumentException(where + ".address must be host:port");
+		if (address == null) throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port");
 		String text = address.toString();
 		try {
 			URI uri = new URI(text.contains("://") ? text : "tcp://" + text);
 			if (!"tcp".equals(uri.getScheme()) || uri.getHost() == null || uri.getPort() <= 0) {
-				throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port, got: " + text);
+				throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port");
 			}
 			return new Peer(key, uri.getHost(), uri.getPort());
 		} catch (URISyntaxException e) {
-			throw new IllegalArgumentException(where + ".address must be host:port, got: " + text, e);
+			throw new IllegalArgumentException(where + ".address must be host:port or tcp://host:port");
 		}
 	}
 }

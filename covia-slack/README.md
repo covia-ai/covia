@@ -115,7 +115,7 @@ the last binding to leave closes it. Each connection uses a fresh single-use
 URL from `apps.connections.open`.
 Slack's periodic `disconnect` refresh reconnects at once. A failed or silent
 connection is replaced after the retry interval; the module pings every 30
-seconds and treats two silent intervals as lost. `bots` reports `connection` as
+seconds and treats one silent through two pings as lost. `bots` reports `connection` as
 `CONNECTED`, `CONNECTING` or `RETRYING`. Events pass the same app, workspace,
 sender and channel checks as callbacks. Each envelope is acknowledged only
 after every matching binding has durably accepted it. Slack redelivers
@@ -146,7 +146,7 @@ timestamp IDs remain strings throughout.
 
 Agents receive the sender's text. The binding authenticates the sender
 ([Who a chat message comes from](../venue/docs/CONFIG.md#who-a-chat-message-comes-from)),
-and the venue's `[From (venue-verified): …]` element in the agent's context names the principal
+and the venue's `[From …]` element in the agent's context names the principal
 the message comes from with the sender, conversation, thread and workspace.
 Replies in channels are visible to other channel members. With `operation` instead of
 `agent`, the input is `{event_id, team_id, api_app_id, event}`. Legacy Slack
@@ -165,7 +165,7 @@ the agent:
 ```json
 {"agentId": "SlackAssistant",
  "config": ["v/agents/templates/slack",
-            {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-5"}]}
+            {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-6"}]}
 ```
 
 Slack supplies user IDs, not names, so record who is who in the agent's

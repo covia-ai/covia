@@ -80,9 +80,14 @@ public final class Abilities {
 	public static final AString CALLABLE_CALL   = Strings.intern("callable/call");
 	/** Create, change or delete a callable ({@code <did>/x/callable/<name>}). */
 	public static final AString CALLABLE_MANAGE = Strings.intern("callable/manage");
+	/** Create, change or delete a rule ({@code <did>/x/rule/<name>}). */
+	public static final AString RULE_MANAGE = Strings.intern("rule/manage");
 	/** Cancel or trigger a scheduled event ({@code <account>/x/schedule/<id>}). */
 	public static final AString SCHEDULE_MANAGE = Strings.intern("schedule/manage");
 	public static final AString HITL_REQUEST  = Strings.intern("hitl/request");
+	/** Change a user's settings ({@code user:update-config}, {@code user:set-config}),
+	 *  on {@code <did>/config}, or on {@code <did>/config/<key>} for one setting. */
+	public static final AString USER_CONFIG = Strings.intern("user/config");
 	public static final AString AGENT_CREATE  = Strings.intern("agent/create");
 	public static final AString AGENT_REQUEST = Strings.intern("agent/request");
 	public static final AString AGENT_MESSAGE = Strings.intern("agent/message");
@@ -114,6 +119,8 @@ public final class Abilities {
 	 *  ({@code user:authentication-revoke}). */
 	public static final AString ADMIN_USER_AUTH_REVOKE =
 		Strings.intern("admin/user/authentication-revoke");
+	/** Change any user's settings ({@code user:update-config}, {@code user:set-config}). */
+	public static final AString ADMIN_USER_CONFIG = Strings.intern("admin/user/config");
 	/** List the venue's adapters and modules ({@code venue:adapters}) — guarded
 	 *  on {@code <venue DID>/adapters}. */
 	public static final AString ADMIN_ADAPTER_READ = Strings.intern("admin/adapter/read");
@@ -140,6 +147,21 @@ public final class Abilities {
 	/** Connect the venue's P2P node to a peer (covia#587) — guarded on
 	 *  {@code <venue DID>/p2p}. */
 	public static final AString P2P_MANAGE = Strings.intern("p2p/manage");
+
+	/** Private node references of the acting principal, on the account's x/p2p resource. */
+	public static final AString P2P_SAVED_READ = Strings.intern("p2p/saved/read");
+	public static final AString P2P_SAVED_SAVE = Strings.intern("p2p/saved/save");
+	public static final AString P2P_SAVED_FORGET = Strings.intern("p2p/saved/forget");
+
+	/** Inspect the venue's embedded Convex consensus peer. */
+	public static final AString CONVEX_PEER_READ = Strings.intern("convex-peer/read");
+
+	/** Start or stop the venue's operator-configured test peer. */
+	public static final AString CONVEX_PEER_MANAGE = Strings.intern("convex-peer/manage");
+	/** Read the venue host's Tailscale daemon: its state, the tailnet's
+	 *  devices and who is behind an address — guarded on
+	 *  {@code <venue DID>/tailscale}. */
+	public static final AString TAILSCALE_READ = Strings.intern("tailscale/read");
 	/** Have the venue dial any outbound target, unchecked by its outbound
 	 *  guard — held by the venue itself, delegable on {@code <venue DID>/outbound}. */
 	public static final AString ADMIN_OUTBOUND_BYPASS = Strings.intern("admin/outbound/bypass");
@@ -153,8 +175,21 @@ public final class Abilities {
 	public static final AString OUTBOUND_HTTP_DELETE = Strings.intern("outbound/http/delete");
 	public static final AString OUTBOUND_HTTP_HEAD = Strings.intern("outbound/http/head");
 	public static final AString OUTBOUND_HTTP_OPTIONS = Strings.intern("outbound/http/options");
+	/** Open a WebSocket to another server, and send on it. */
+	public static final AString OUTBOUND_WEBSOCKET = Strings.intern("outbound/websocket");
+
+	/** Open and close WebSockets the venue keeps ({@code x/websocket/<name>}). */
+	public static final AString WEBSOCKET_MANAGE = Strings.intern("websocket/manage");
+	/** Send a message on a WebSocket the venue keeps. */
+	public static final AString WEBSOCKET_SEND = Strings.intern("websocket/send");
 
 	/** The venue-relative MCP management resource guarded by {@link #MCP_MANAGE}:
 	 *  a delegation names it as {@code <venue DID>/v/mcp}. */
 	public static final AString V_MCP = Strings.intern("v/mcp");
+
+	/** Read a notification feed or inbox, manage subscriptions, clear deliveries or publish. */
+	public static final AString NOTIFY_READ = Strings.intern("notify/read");
+	public static final AString NOTIFY_SUBSCRIBE = Strings.intern("notify/subscribe");
+	public static final AString NOTIFY_UPDATE = Strings.intern("notify/update");
+	public static final AString NOTIFY_PUBLISH = Strings.intern("notify/publish");
 }

@@ -22,6 +22,7 @@ import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Index;
 import convex.core.data.Keyword;
 import convex.core.data.Maps;
@@ -32,6 +33,7 @@ import convex.core.util.JSON;
 import convex.core.data.AHashMap;
 import convex.core.data.SignedData;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.fs.DLFSCondition;
 import convex.lattice.fs.DLFSNode;
 import convex.lattice.fs.impl.DLFSLocal;
 import covia.exception.InvalidInputException;
@@ -574,6 +576,80 @@ public class DLFSAdapterTest {
 	}
 
 	@Test
+	public void testRenameDriveKeepsItsFiles() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		AMap<AString, ACell> file = Maps.of("path", "a/note.txt");
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "old"));
+		run("v/ops/dlfs/mkdir", Maps.of("drive", "old", "path", "a"));
+		run("v/ops/dlfs/write", Maps.of("drive", "old", "path", "a/note.txt", "content", "kept"));
+		run("v/ops/dlfs/set-metadata", Maps.of("drive", "old", "path", "a/note.txt", "metadata", "m"));
+		ACell before = run("v/ops/dlfs/stat", file.assoc(Strings.create("drive"), Strings.create("old")));
+
+		assertEquals(Maps.of("renamed", true, "name", "new"),
+			run("v/ops/dlfs/rename-drive", Maps.of("drive", "old", "to", "new")));
+		assertEquals(Vectors.of("new"), driveNames());
+		assertEquals(before, run("v/ops/dlfs/stat", file.assoc(Strings.create("drive"), Strings.create("new"))));
+		assertEquals("kept", RT.getIn(run("v/ops/file/read", Maps.of("path", "dlfs/new/a/note.txt")), "content").toString());
+		assertTrue(failure("v/ops/dlfs/list", Maps.of("drive", "old"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
+
+		// The old name is free for a new drive, and a deleted drive's name can be taken
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "old"));
+		assertEquals(0, RT.ensureVector(RT.getIn(run("v/ops/dlfs/list", Maps.of("drive", "old")), "entries")).count());
+		run("v/ops/dlfs/delete-drive", Maps.of("drive", "old"));
+		run("v/ops/dlfs/rename-drive", Maps.of("drive", ALICE_DID + "/new", "to", "old"));
+		assertEquals("kept", RT.getIn(run("v/ops/dlfs/read",
+			file.assoc(Strings.create("drive"), Strings.create("old"))), "content").toString());
+		assertEquals(Vectors.of("old"), driveNames());
+	}
+
+	@Test
+	public void testRenameDriveRefusals() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		String rename = "v/ops/dlfs/rename-drive";
+		// Finding no drive gives its user no key
+		assertTrue(failure(rename, Maps.of("drive", "one", "to", "two"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
+		assertNull(((DLFSAdapter) engine.getAdapter("dlfs")).drives(alice));
+
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "one"));
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "two"));
+		assertTrue(failure(rename, Maps.of("drive", "one", "to", "two"), alice).contains(DLFSAdapter.DRIVE_EXISTS));
+		assertTrue(failure(rename, Maps.of("drive", "one", "to", "one"), alice).contains(DLFSAdapter.DRIVE_EXISTS));
+		assertTrue(failure(rename, Maps.of("drive", "gone", "to", "gone"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
+		assertTrue(failure(rename, Maps.of("drive", "one"), alice).contains(DLFSAdapter.NEW_NAME_REQUIRED));
+		for (String to : new String[] {"", "a/b", ALICE_DID + "/three"}) {
+			assertTrue(failure(rename, Maps.of("drive", "one", "to", to), alice)
+				.contains(DLFSAdapter.INVALID_DRIVE_NAME), "to '" + to + "'");
+		}
+
+		// Vault finds its drive by name
+		run("v/ops/vault/write", Maps.of("path", "a.txt", "content", "x"));
+		assertTrue(failure(rename, Maps.of("drive", "vault", "to", "mine"), alice)
+			.contains(DLFSAdapter.DRIVE_NAME_CONFIGURED));
+		assertEquals(java.util.List.of("one", "two", "vault"),
+			((DLFSAdapter) engine.getAdapter("dlfs")).drives(alice).driveNames());
+	}
+
+	@Test
+	public void testRenameDriveNeedsWhatMovingAndCreatingDo() {
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "from"));
+		AMap<AString, ACell> rename = Maps.of("drive", "from", "to", "to");
+		AMap<AString, ACell> read = Capability.create(Strings.create("dlfs/from"), Capability.CRUD_READ);
+		AMap<AString, ACell> delete = Capability.create(Strings.create("dlfs/from"), Capability.CRUD_DELETE);
+		AMap<AString, ACell> write = Capability.create(Strings.create("dlfs"), Capability.CRUD_WRITE);
+		AMap<AString, ACell> writeNewOnly = Capability.create(Strings.create("dlfs/to"), Capability.CRUD_WRITE);
+		for (AVector<ACell> caps : java.util.List.<AVector<ACell>>of(Vectors.of(delete, write), Vectors.of(read, write),
+				Vectors.of(read, delete), Vectors.of(read, delete, writeNewOnly))) {
+			failure("v/ops/dlfs/rename-drive", rename,
+				RequestContext.ofAgent(ALICE_DID, Strings.create("mover")).withCaps(caps));
+			assertEquals(Vectors.of("from"), driveNames(), () -> "with " + caps);
+		}
+		engine.jobs().callOperation("v/ops/dlfs/rename-drive", rename,
+			RequestContext.ofAgent(ALICE_DID, Strings.create("mover"))
+				.withCaps(Vectors.of(read, delete, write))).awaitResult(5000);
+		assertEquals(Vectors.of("to"), driveNames());
+	}
+
+	@Test
 	public void testReadOnlyAgentCannotCreateDrives() {
 		// An agent whose caps allow only crud/read on its owner's drives reads
 		// them, but brings no drive into being, new or deleted.
@@ -613,7 +689,6 @@ public class DLFSAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testWriteReachesRootCursor() {
 		// Write a file via DLFS adapter
 		run("v/ops/dlfs/create-drive", Maps.of("name", "sync-test"));
@@ -636,7 +711,7 @@ public class DLFSAdapterTest {
 			var drive = writableDrive(dlfs, "publish");
 			Files.writeString(drive.getPath("/test.txt"), "host publication");
 			isolated.flush();
-			assertEquals(application.cursor().get(), application.host().store().getRootData());
+			assertEquals(application.value(), application.host().store().getRootData());
 		} finally { isolated.close(); }
 	}
 
@@ -661,7 +736,6 @@ public class DLFSAdapterTest {
 			Files.writeString(file, "first");
 			Files.delete(file);
 
-			var root = isolated.getRootCursor();
 			application.host().attachPublisher(value -> {
 				if (blockNextSync.compareAndSet(true, false)) {
 					syncEntered.countDown();
@@ -716,7 +790,7 @@ public class DLFSAdapterTest {
 			time.advance(100);
 			Files.writeString(drive.getPath("/second"), "second");
 			assertEquals(before + 100, Files.getLastModifiedTime(drive.getPath("/second")).toMillis());
-			var owners = (AMap<ACell, ACell>) application.cursor().get().get(Covia.DLFS);
+			var owners = (AMap<ACell, ACell>) application.value().get(Covia.DLFS);
 			var entry = owners.entryAt(0);
 			var signed = (convex.core.data.SignedData<?>) entry.getValue();
 			assertEquals(entry.getKey(), signed.getAccountKey());
@@ -782,6 +856,35 @@ public class DLFSAdapterTest {
 		ACell read = run("v/ops/dlfs/read",
 			Maps.of("drive", "test-bytes", "path", "bin.dat", "mode", "bytes"));
 		assertEquals(b64, RT.ensureString(RT.getIn(read, "content")).toString());
+	}
+
+	@Test
+	public void testAutoReadOfABinaryFileNamesItsContent() throws Exception {
+		// Names a URL would encode, one with an escape that must stay literal
+		String name = "Lab report+日本語(1)%20.bin";
+		byte[] bytes = new byte[] {(byte) 0x89, 0x00, (byte) 0xFF};
+		String b64 = java.util.Base64.getEncoder().encodeToString(bytes);
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "binary"));
+		run("v/ops/dlfs/write", Maps.of("drive", "binary", "path", name, "bytes", b64));
+		run("v/ops/vault/write", Maps.of("path", name, "bytes", b64));
+
+		AString inDrive = Strings.create("dlfs/binary/" + name);
+		assertBinaryAnswer(inDrive, bytes, run("v/ops/dlfs/read", Maps.of("drive", "binary", "path", name)));
+		assertBinaryAnswer(inDrive, bytes, run("v/ops/dlfs/read", Maps.of(
+			"drive", ALICE_DID + "/binary", "path", "/" + name)));
+		assertBinaryAnswer(inDrive, bytes, run("v/ops/file/read", Maps.of("path", inDrive)));
+		assertBinaryAnswer(Strings.create("dlfs/vault/" + name), bytes,
+			run("v/ops/vault/read", Maps.of("path", name)));
+	}
+
+	/** An answer that names the file, which its reader can resolve, and no URL: this venue has no WebDAV. */
+	private void assertBinaryAnswer(AString ref, byte[] bytes, ACell read) throws Exception {
+		assertEquals("binary", RT.getIn(read, "encoding").toString());
+		assertEquals(bytes.length, RT.ensureLong(RT.getIn(read, "size")).longValue());
+		assertEquals(ref, RT.getIn(read, "ref"));
+		assertNull(RT.getIn(read, "url"));
+		assertNull(RT.getIn(read, "content"));
+		assertArrayEquals(bytes, engine.resolveContent(ref, RequestContext.of(ALICE_DID)).content().getBlob().getBytes());
 	}
 
 	@Test
@@ -887,7 +990,7 @@ public class DLFSAdapterTest {
 
 			// The drive transaction signs the owner's drives as any write does
 			@SuppressWarnings("unchecked")
-			var owners = (AMap<ACell, ACell>) application.cursor().get().get(Covia.DLFS);
+			var owners = (AMap<ACell, ACell>) application.value().get(Covia.DLFS);
 			var signed = (SignedData<?>) owners.entryAt(0).getValue();
 			assertTrue(signed.checkSignature());
 		} finally { isolated.close(); }
@@ -1143,6 +1246,40 @@ public class DLFSAdapterTest {
 		assertFalse(engine.putContent(convex.core.data.Strings.create("w/not/dlfs"),
 			new java.io.ByteArrayInputStream(bytes), null,
 			covia.venue.RequestContext.of(ALICE_DID)));
+	}
+
+	@Test
+	public void streamedDraftPersistsBeforeCommitAndResolvedContentKeepsItsVersion() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		engine.getVenueState().users().ensure(ALICE_DID);
+		AString ref = Strings.create("dlfs/large/upload.bin");
+		byte[] chunk = new byte[4096];
+		java.util.concurrent.ThreadLocalRandom.current().nextBytes(chunk);
+		var hash = Blob.wrap(chunk).getHash();
+		assertNull(engine.application().host().store().refForHash(hash));
+		engine.transact(ctx, tx -> {
+			var upload = tx.drive("large").resolve("upload.bin");
+			try (var out = upload.newWriter(DLFSCondition.ABSENT)) {
+				for (int i = 0; i < 512; i++) out.write(chunk);
+				assertNotNull(engine.application().host().store().refForHash(hash),
+					"complete chunks have reached Etch while the file is still private");
+				assertNull(upload.entry());
+				out.write(42);
+				out.commit();
+			}
+			assertEquals(2_097_153, tx.existingDrive("large").resolve("upload.bin").size());
+			return null;
+		});
+		var previous = engine.resolveContent(ref, ctx).content();
+		assertTrue(engine.putContent(ref, new java.io.ByteArrayInputStream(new byte[] {7}), null, ctx));
+		assertEquals(1, engine.resolveContent(ref, ctx).content().getSize());
+		assertEquals(2_097_153, previous.getSize());
+		assertFalse(previous.getBlob().getRef(0).isDirect());
+		try (var in = previous.getInputStream()) {
+			for (int i = 0; i < 512; i++) assertArrayEquals(chunk, in.readNBytes(chunk.length));
+			assertEquals(42, in.read());
+			assertEquals(-1, in.read());
+		}
 	}
 
 	@Test

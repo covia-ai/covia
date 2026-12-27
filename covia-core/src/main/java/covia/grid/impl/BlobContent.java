@@ -43,9 +43,7 @@ public class BlobContent extends AContent {
     
     @Override
     public InputStream getInputStream() {
-        // Interim (covia#629): ABlob.getInputStream copies a multi-chunk blob
-        // into one array first; Convex's streaming reader
-        // (Convex-Dev/convex#790) would walk it chunk by chunk.
+        // Convex streams the blob tree through a channel without flattening it.
         return blob.getInputStream();
     }
     

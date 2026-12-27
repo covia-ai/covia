@@ -102,6 +102,29 @@ public class DLFSWebDAVTest {
 		assertArrayEquals(binary, getRes.body());
 	}
 
+	/** WebDAV serves the public identity's drives, so only that caller's read gives a URL. */
+	@Test
+	public void testReadGivesAUrlOnlyWhereWebDAVServesTheFile() throws Exception {
+		byte[] binary = new byte[] { (byte) 0x89, 0x00, (byte) 0xFF };
+		AMap<AString, ACell> file = Maps.of("drive", "test-drive", "path", "photo 1.png");
+		assertEquals(201, requestBytes("PUT", "test-drive/photo%201.png", binary).statusCode());
+		var engine = server.getEngine();
+		ACell read = engine.jobs().invokeOperation("v/ops/dlfs/read", file,
+			RequestContext.of(engine.publicPrincipal())).awaitResult(5000);
+		String url = RT.getIn(read, "url").toString();
+		assertTrue(url.startsWith("/dlfs/"), url);
+		assertArrayEquals(binary, requestBytes("GET", url.substring("/dlfs/".length()), null).body());
+
+		// Another user's drive of the same name holds another file
+		RequestContext user = RequestContext.of(TestEngine.uniqueDID("webdav-reader"));
+		engine.jobs().invokeOperation("v/ops/dlfs/create-drive", Maps.of("drive", "test-drive"), user).awaitResult(5000);
+		engine.jobs().invokeOperation("v/ops/dlfs/write",
+			file.assoc(Strings.create("bytes"), Strings.create("AP8=")), user).awaitResult(5000);
+		ACell own = engine.jobs().invokeOperation("v/ops/dlfs/read", file, user).awaitResult(5000);
+		assertNull(RT.getIn(own, "url"));
+		assertEquals("dlfs/test-drive/photo 1.png", RT.getIn(own, "ref").toString());
+	}
+
 	@Test
 	public void testMkdirAndWriteInDir() throws Exception {
 		// Create directory via MKCOL

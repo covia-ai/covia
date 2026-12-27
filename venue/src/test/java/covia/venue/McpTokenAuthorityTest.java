@@ -18,6 +18,7 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import covia.adapter.DLFSAdapter;
 import covia.adapter.HITLAdapter;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.TokenAdapter;
@@ -203,6 +204,59 @@ public class McpTokenAuthorityTest {
 	}
 
 	@Test
+	public void presentedGrantReachesOnlyAsFarAsTokenCaps(TestInfo info) {
+		AString alice = TestEngine.uniqueDID(info);
+		AString other = TestEngine.uniqueDID("token-sharing-owner");
+		complete(run("v/ops/covia/write", Maps.of(Fields.PATH, "w/shared", Fields.VALUE, "x"), RequestContext.of(other)));
+		AString shared = Strings.create(other + "/w/shared");
+		AString jwt = RT.ensureString(RT.getIn(complete(run("v/ops/ucan/issue",
+			Maps.of("aud", alice, "att", Vectors.of(cap(shared.toString(), Capability.CRUD_READ))),
+			RequestContext.of(other))), Fields.TOKEN));
+		AVector<ACell> proofs = Vectors.of(convex.auth.ucan.UCAN.fromJWT(jwt).toMap());
+		String read = "v/ops/covia/read";
+		ACell input = Maps.of(Fields.PATH, shared);
+
+		Issued narrow = issue(RequestContext.of(alice), "own-data", Vectors.of(read), Vectors.of(cap("w/", Capability.CRUD_READ)));
+		RequestContext narrowed = engine.tokenContext(narrow.ref()).withProofs(proofs);
+		assertThrows(AuthException.class, () -> engine.requireLocalAccess(narrowed, shared, Capability.CRUD_READ));
+		refused(engine.jobs().runToolOperation(Strings.create(read), input, narrowed));
+
+		Issued allowed = issue(RequestContext.of(alice), "shared-data", Vectors.of(read),
+			Vectors.of(cap(shared.toString(), Capability.CRUD_READ)));
+		done(engine.jobs().runToolOperation(Strings.create(read), input, engine.tokenContext(allowed.ref()).withProofs(proofs)));
+	}
+
+	@Test
+	public void publicDataIsReadOnlyAsFarAsTokenCaps(TestInfo info) throws java.io.IOException {
+		// The public scope opens this data to everyone, but a token was made to reach less
+		AString alice = TestEngine.uniqueDID(info);
+		RequestContext anyone = engine.context(engine.publicPrincipal());
+		String name = "token-caps-" + alice.toString().substring(alice.toString().length() - 8);
+		DLFSAdapter dlfs = (DLFSAdapter) engine.getAdapter("dlfs");
+		assertTrue(dlfs.createDriveForIdentity(engine.publicPrincipal().toString(), name));
+		try {
+			java.nio.file.Files.writeString(dlfs.getDrive(anyone, name).getPath("/a.txt"), "open");
+			String drive = engine.publicPrincipal() + "/" + name;
+			String file = engine.publicPrincipal() + "/dlfs/" + name + "/a.txt";
+			var reads = java.util.Map.<String, ACell>of(
+				"v/ops/dlfs/read", Maps.of("drive", drive, Fields.PATH, "a.txt"),
+				"v/ops/file/read", Maps.of(Fields.PATH, file),
+				"v/ops/covia/read", Maps.of(Fields.PATH, engine.publicPrincipal() + "/w/" + name));
+			AVector<ACell> tools = Vectors.of("v/ops/dlfs/read", "v/ops/file/read", "v/ops/covia/read");
+			Issued narrow = issue(RequestContext.of(alice), "own-data", tools, Vectors.of(cap("w/", Capability.CRUD_READ)));
+			Issued allowed = issue(RequestContext.of(alice), "public-data", tools,
+				Vectors.of(cap(engine.publicPrincipal() + "/", Capability.CRUD_READ)));
+			for (var read : reads.entrySet()) {
+				complete(run(read.getKey(), read.getValue(), RequestContext.of(alice)));
+				refused(tool(narrow, read.getKey(), read.getValue()));
+				done(tool(allowed, read.getKey(), read.getValue()));
+			}
+		} finally {
+			run("v/ops/dlfs/delete-drive", Maps.of("drive", name), RequestContext.of(engine.publicPrincipal()));
+		}
+	}
+
+	@Test
 	public void aTokenNeitherWidensItselfNorMakesAWiderOne(TestInfo info) {
 		AString alice = TestEngine.uniqueDID(info);
 		AVector<ACell> manage = Vectors.of("v/ops/mcp/create-token", "v/ops/mcp/update-token");
@@ -320,6 +374,50 @@ public class McpTokenAuthorityTest {
 		assertThrows(AuthException.class, () -> engine.jobs().getJobData(made.getID(), workspaceOnly),
 			"its token reaches it only as its caps allow");
 		assertNotNull(engine.jobs().getJobData(made.getID(), jobReader));
+	}
+
+	/**
+	 * What a token asks an agent is its to read and cancel by any route, with
+	 * no job ability, whichever way the agent runs; no other token's, and not
+	 * its to delete. Any other job it starts it reaches only by its caps.
+	 */
+	@Test
+	public void aTokenFollowsWhatItAskedAnAgent(TestInfo info) {
+		AString alice = TestEngine.uniqueDID(info);
+		RequestContext owner = RequestContext.of(alice);
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "worker",
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true)), owner));
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy",
+			"agent", Maps.of(Fields.ADAPTER, "remoteagent", Fields.AGENT_ID, "worker")), owner));
+		AVector<ACell> tools = Vectors.of("v/ops/agent/request");
+		AVector<ACell> caps = Vectors.of(cap("v/", Abilities.INVOKE), cap("g/", Abilities.AGENT_REQUEST));
+		RequestContext asker = engine.tokenContext(issue(owner, "asker", tools, caps).ref());
+		RequestContext other = engine.tokenContext(issue(owner, "other", tools, caps).ref());
+
+		for (String agentId : new String[] {"worker", "proxy"}) {
+			Job ask = engine.jobs().invokeOperation("v/ops/agent/request",
+				Maps.of(Fields.AGENT_ID, agentId, Fields.INPUT, Maps.of("task", "wait")), asker);
+			try {
+				TestEngine.awaitJob(ask, j -> j.getData().containsKey(Fields.ADDRESS), 10000, () -> agentId + " never took it");
+				AMap<AString, ACell> record = engine.jobs().getJobData(ask.getID(), asker);
+				assertNotNull(record, agentId);
+				assertTrue(AccessControl.askedIt(asker, alice, record));
+				assertFalse(AccessControl.askedIt(asker, alice, record.assoc(Fields.CALLER,
+					Principals.agentDID(alice, Strings.create("worker")))), "what an agent asks while a token drives it is the agent's");
+				assertThrows(AuthException.class, () -> engine.jobs().getJobData(ask.getID(), other), agentId);
+				assertThrows(AuthException.class, () -> engine.jobs().cancelJob(ask.getID(), other), agentId);
+				assertThrows(AuthException.class, () -> engine.jobs().deliverMessage(ask.getID(), Maps.empty(), asker),
+					"to send it more needs agent/message");
+				assertThrows(AuthException.class, () -> engine.jobs().deleteJob(ask.getID(), asker), agentId);
+				assertFalse(ask.isFinished(), () -> "a refused call changes nothing: " + ask.getData());
+				engine.jobs().cancelJob(ask.getID(), asker);
+				assertEquals(Status.CANCELLED, ask.getStatus());
+			} finally { ask.cancel(); }
+		}
+
+		Job echo = run("v/test/ops/echo", Maps.of("echo", "mine"), asker);
+		assertEquals(Status.COMPLETE, echo.getStatus(), echo::getErrorMessage);
+		assertThrows(AuthException.class, () -> engine.jobs().getJobData(echo.getID(), asker));
 	}
 
 	@Test

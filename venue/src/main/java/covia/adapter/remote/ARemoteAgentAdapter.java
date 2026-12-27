@@ -2,13 +2,13 @@ package covia.adapter.remote;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Blob;
-import convex.core.data.Strings;
 import covia.adapter.AAdapter;
 import covia.api.Fields;
 import covia.exception.InvalidStateException;
@@ -70,6 +70,20 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 		throw new UnsupportedException(UNSUPPORTED_AGENT_OPERATION + operation);
 	}
 
+	/**
+	 * As {@link #agentInvocation(String, AMap, ACell, ACell)}, given also the
+	 * venue's line saying who sent {@code content} and what carried it, worded
+	 * as a native agent's {@code From} element (AGENT_CONTEXT.md §1.2), or null
+	 * where a native agent would have none: its owner's message on an unchanged
+	 * route. An adapter whose backend shows the line to its model overrides
+	 * this. By default the line is dropped: it names the venue's users and
+	 * routes, which are not for a service outside the venue.
+	 */
+	public AgentInvocation agentInvocation(String operation, AMap<AString, ACell> definition,
+		ACell content, String from, ACell session) {
+		return agentInvocation(operation, definition, content, session);
+	}
+
 	/** Provider conversation identity, independent of the Covia session and task IDs. */
 	public ACell agentSession(Job job) { return null; }
 
@@ -107,7 +121,9 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 	 * Terminal cleanup removes listeners and the live map entry, not external work.
 	 */
 	protected final I bindInteraction(Job job, I interaction) {
-		synchronized (job) {
+		ReentrantLock lock = engine.remoteJobs().lockOf(job);
+		lock.lock();
+		try {
 			Binding binding = new Binding(job, interaction);
 			Binding existing = interactions.putIfAbsent(job.getID(), binding);
 			if (existing != null) return existing.interaction;
@@ -120,6 +136,8 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 				binding.release.accept(job);
 			}
 			return interaction;
+		} finally {
+			lock.unlock();
 		}
 	}
 
@@ -163,13 +181,17 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 	@Override
 	public final void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
 		I live;
-		synchronized (job) {
+		ReentrantLock lock = engine.remoteJobs().lockOf(job);
+		lock.lock();
+		try {
 			if (job.isFinished()) throw new InvalidStateException(INTERACTION_ENDED);
 			live = interaction(job);
 			if (live == null) {
 				live = restoreInteraction(job);
 				if (live != null) live = bindInteraction(job, live);
 			}
+		} finally {
+			lock.unlock();
 		}
 		if (live == null) throw new InvalidStateException(NO_INTERACTION);
 		live.deliver(messageRecord);
@@ -192,8 +214,8 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 			if (Status.INPUT_REQUIRED.equals(j.getStatus()) || Status.COMPLETE.equals(j.getStatus())) {
 				result.complete(j.getData().get(Fields.OUTPUT));
 			} else if (j.isFinished()) {
-				result.completeExceptionally(new JobFailedException(
-					j.getErrorMessage() == null ? INTERACTION_ENDED : j.getErrorMessage()));
+				result.completeExceptionally(j.getErrorMessage() == null
+					? new JobFailedException(INTERACTION_ENDED) : new JobFailedException(j));
 			}
 		};
 		job.subscribe(listener);

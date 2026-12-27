@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>ai.covia</groupId>
 		<artifactId>covia</artifactId>
-		<version>0.12.0-SNAPSHOT</version>
+		<version>0.13.0-SNAPSHOT</version>
 	</parent>
 	<artifactId>venue</artifactId>
 	<name>Covia Venue</name>
@@ -29,6 +29,24 @@
 							<version>${javalin.version}</version>
 						</annotationProcessorPath>
 					</annotationProcessorPaths>
+					<!-- The Tailscale adapter's Windows pipe client calls kernel32 through
+					     FFM; the profile below builds it on Java 25+, and the venue stays
+					     loadable on 21 without it. -->
+					<excludes>
+						<exclude>covia/adapter/tailscale/WindowsPipe.java</exclude>
+					</excludes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-javadoc-plugin</artifactId>
+				<configuration>
+					<!-- Javadoc reads the source at release 21, where the pipe client's
+					     FFM is a preview API: that one error would leave the whole jar
+					     empty. -->
+					<sourceFileExcludes>
+						<sourceFileExclude>covia/adapter/tailscale/WindowsPipe.java</sourceFileExclude>
+					</sourceFileExcludes>
 				</configuration>
 			</plugin>
 			<!-- venue-<version>-tests.jar, so module tests share the venue's test
@@ -112,7 +130,7 @@
 		<dependency>
 			<groupId>com.nimbusds</groupId>
 			<artifactId>oauth2-oidc-sdk</artifactId>
-			<version>11.39</version>
+			<version>11.39.1</version>
 			<exclusions>
 				<!-- json-smart's older ASM must not override Jetty's ASM family. -->
 				<exclusion>
@@ -189,6 +207,34 @@
 			<scope>test</scope>
 		</dependency>
 
+
+		<!-- Jackson 2 (langchain4j) and Jackson 3 (MCP SDK), at the versions the
+		     parent's BOMs name. Declared here because a project that depends on
+		     the venue does not see the parent's BOMs: without these it gets
+		     whatever version each library asks for. -->
+		<dependency>
+			<groupId>com.fasterxml.jackson.core</groupId>
+			<artifactId>jackson-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>com.fasterxml.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+		</dependency>
+		<!-- Used only by the MCP SDK's schema validator, which asks for a newer
+		     3.x line than the SDK's Jackson. -->
+		<dependency>
+			<groupId>tools.jackson.dataformat</groupId>
+			<artifactId>jackson-dataformat-yaml</artifactId>
+			<scope>runtime</scope>
+		</dependency>
 
 		<!-- MCP: Model Context protocol -->
 		<dependency>
@@ -276,4 +322,33 @@
 			<version>${javalin.version}</version>
 		</dependency>
 	</dependencies>
+
+	<profiles>
+		<profile>
+			<id>tailscale-pipe</id>
+			<activation><jdk>[25,)</jdk></activation>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-compiler-plugin</artifactId>
+						<version>3.16.0</version>
+						<executions>
+							<execution>
+								<id>compile-tailscale-pipe</id>
+								<phase>compile</phase>
+								<goals><goal>compile</goal></goals>
+								<configuration combine.self="override">
+									<release>25</release>
+									<includes>
+										<include>covia/adapter/tailscale/WindowsPipe.java</include>
+									</includes>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 </project>

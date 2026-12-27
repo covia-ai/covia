@@ -48,6 +48,7 @@ class DrivenClockTest {
 
 	@BeforeAll
 	static void launch() throws IOException {
+		CLOCK.set(START); // an earlier run in this JVM moved it
 		CoviaApplication application = TestEngine.application(CLOCK);
 		engine = application.mount(AKeyPair.generate(),
 			new Config(Maps.of(Config.USERS, Maps.of(Config.AUTO_CREATE, true)))).launch();

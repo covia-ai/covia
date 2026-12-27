@@ -10,7 +10,8 @@ access point is an adapter that accepts tokens (`TokenAccessPoint`); its
 entry in the token, `access.<name>`, is read by that adapter alone and may
 narrow what the token's core allows, never widen it. The venue's MCP endpoint
 is the first access point: an MCP token is an access token accepted at MCP
-alone, whose entry lists the tools it offers.
+alone, whose entry lists the tools it offers. The venue's A2A endpoints are
+the second (`access.a2a: {}`), bounded by the token's core caps.
 
 The tokens are kept by the `token` adapter (`covia.adapter.token`), which
 other adapters use as their infrastructure. The `test` adapter is an access
@@ -22,6 +23,16 @@ there, so it serves only to exercise the rules with a second access point.
 - **Identity.** A token is not a principal. A request through it is its
   issuer's: a user, or an agent acting in its owner's namespace. Its namespace
   is the issuer's, and jobs and records attribute its work to the issuer.
+- **The issuer is the principal the token acts as.** It is whoever makes the
+  token unless `issuer` names another principal of the account that the
+  maker acts with the authority of: a user names one of their agents, and the
+  token is then that agent. It is bounded by the agent's own caps as well as
+  its own, is deleted with the agent, is never the user in person, and passes
+  a rule that lists the agent ([RULES.md](RULES.md)). That is the token to
+  hand to another program, in preference to one that acts as the user. Its
+  bearer goes to that agent itself, and otherwise only to the user acting
+  directly: no other agent or token of the account, of any caps, makes,
+  changes, rotates or reads back a token that is an agent it is not.
 - **Authority.** A request through a token may do what the token's caps allow
   within the issuer's authority, both read at each point of action
   (`Engine.tokenContext`). The caps are fixed on the token, while the issuer's
@@ -32,6 +43,10 @@ there, so it serves only to exercise the rules with a second access point.
   and events it schedules act later with the same authority, the token read
   at the time of action ([JOBS.md](JOBS.md#a-jobs-state), A job's state). A step
   it makes an agent take goes on narrowed by the token too.
+- **What it asks an agent is its to follow.** A token needs no Job ability to
+  read, follow, continue or cancel what it asked an agent, while it may still
+  ask that agent ([JOBS.md](JOBS.md#job-capabilities)). Rotating its bearer
+  changes nothing; a new token of the same name has none of them.
 - **What it creates stands on its own.** Tokens and callables a request
   through a token creates are its issuer's, with caps within what the request
   may do itself (`Engine.capsDenial`), and keep those caps once the token is
@@ -81,33 +96,24 @@ however a token, callable or agent's caps narrow it (`Engine.actsWithAuthorityOf
 a delegate under `admin/sudo` acts as the user), and may itself do all that the token's
 caps allow, as they are and as they become. So a request through a token can
 change any of its issuer's tokens within its own caps, itself included, and
-none wider. Deleting a token only narrows, so it needs neither.
+none wider. Whoever holds a token's bearer is given what a change gives, so
+a change is also refused to a request that could not be handed the bearer
+for who it is: a user's token is changed by the user in person (below), and
+an agent's by that agent or the user acting directly. Deleting a token only
+narrows, so it needs none of these.
 
-**Handing out a user's bearer needs the user in person.** A request through a
-token a user issued is that user in person
+**A user's bearer is the user's alone.** A request through a token a user
+issued is that user in person
 ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today)), so its bearer
-stands for the user's identity. Making such a token, rotating it and reading
-its bearer again each need the user in person: a delegate acting as the user
-under `admin/sudo`, a callable's call and work the venue carries on cannot
-(`Engine.inPersonDenial`). A request through one of the user's tokens is the
-user in person, so it may. An agent's token is never in person, so whatever
-manages it may.
-
-### What revocation cannot take back
-
-A credential minted while a token was in force outlives it, as it outlives an
-issuer's change of mind: a token or callable created through it (within its
-caps), a UCAN issued through `ucan:issue` (bounded by the token's caps, which
-need `grant/<can>`), an identity bearer from `auth:identity-token` (which only
-an unrestricted token can mint), and a grant minted by answering a HITL ask.
-So whoever issues a token decides whether it may create: creating needs a
-token ability (`admin/token/<p>`, `mcp/token`) or `callable/manage` in its
-caps.
-
-## Capabilities
-
-Every token is one resource, `x/token/<name>` in its namespace, whichever
-operation reaches it.
+stands for the user's identity. Making such a token, changing it, rotating
+it and reading its bearer again each need the user in person
+(`Engine.inPersonDenial`), which a request through one of the user's own
+tokens is: a delegate acting as the user under `admin/sudo`, a callable's
+call, work the venue carries on and an agent of any caps are refused, an
+agent with all of the user's authority that names the user as `issuer`
+included. An agent's token is never in person, but it is that agent wherever
+a rule lists it, so its bearer goes to the agent itself or to the user
+acting directly ([RULES.md](RULES.md#listing-an-agent)).
 
 | Ability on `x/token/<name>` | Permits |
 |------------------------------|---------|
@@ -124,12 +130,14 @@ operation reaches it.
   access point alone, so they never touch a token they could not have made.
   A token with any other entry is refused there.
 - **Fetching a kept bearer** also needs what changing the token needs.
+- **A user's bearer** needs the user in person as well, whichever operation
+  hands it out (above). An agent's does not.
 
 ## Operations
 
 | Operation | Input | Result | Needs |
 |-----------|-------|--------|-------|
-| `v/ops/token/create` | `name`, `access`, `caps?`, `expires?` | the token, with `token` the bearer | `admin/token/<p>` for each access point named |
+| `v/ops/token/create` | `name`, `access`, `caps?`, `expires?`, `issuer?` | the token, with `token` the bearer | `admin/token/<p>` for each access point named, the issuer's authority, and the user in person when the issuer is a user |
 | `v/ops/token/update` | `name`, `access?`, `caps?`, `expires?`, `rotate?` | the token; `token` only on rotate | `admin/token/<p>` for each access point before and after, and what changing a token needs |
 | `v/ops/token/delete` | `name` | `{name, deleted}` | `admin/token/<p>` for each access point it carries |
 | `v/ops/token/list` | none | `{tokens, total}`, never a bearer | `crud/read` on `x/token` |
@@ -145,9 +153,19 @@ operation reaches it.
   `can` names one ability; granting read and write uses two entries, not an
   array of abilities in one entry.
 - **Expiry:** milliseconds since the epoch, still to come. Left out, never.
+- **Issuer:** the DID of the principal the token acts as: the account's user
+  or one of its agents, which exists. Left out, the principal the request
+  acts as. The request must act with that principal's authority
+  (`Engine.actsWithAuthorityOf`): a user names any of their agents, an agent
+  with caps names itself, and an agent with all of its user's authority names
+  any of them. `v/ops/mcp/create-token` takes it too.
 - **The bearer** is `cvtok_` followed by 32 random bytes in base58. It is
   returned once, to a caller waiting for the result, and the job record holds
   it hidden (`secretFields`). Rotating gives a new bearer and retires the old.
+- **`lastUsed`**, on a token once a request has used it, is the time of an
+  accepted request, in milliseconds since the epoch. A use within an hour of
+  the one noted isn't noted, so the token may have been used up to an hour
+  later than it says. A refused request never counts, and rotating keeps it.
 - **Who may create tokens:** any user or agent holding the abilities above,
   never the public principal or the venue itself.
 
@@ -155,7 +173,7 @@ operation reaches it.
 
 `x/token` is the token adapter's view for a user, read like any path
 (`covia:read`, the read API): each of its tokens by name, with its issuer,
-access entries, caps, creation time and expiry. It never shows a bearer, a
+access entries, caps, creation time, last use and expiry. It never shows a bearer, a
 bearer's hash or a token's id, and it is read-only. Reading it needs
 `crud/read` on `x/token`, or on `x/token/<name>` for one token; another
 user's is read at `<did>/x/token` under the usual cross-user delegation
@@ -169,7 +187,7 @@ The token adapter's state at `:adapters/token`, which no path reaches:
 tokens:  { <ownerDID>: { <name>: record } }
 bearers: { <SHA3-256 of the bearer, hex>: [<ownerDID>, <name>] }
 
-record: id, issuer, caps?, expires?, created, hash, sealed?,
+record: id, issuer, caps?, expires?, created, lastUsed?, hash, sealed?,
         access: { <access point>: entry }
 ```
 

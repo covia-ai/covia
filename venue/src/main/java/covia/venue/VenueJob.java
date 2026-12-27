@@ -3,7 +3,6 @@ package covia.venue;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
-import convex.core.data.AVector;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
 import java.util.function.UnaryOperator;
@@ -298,8 +297,13 @@ public class VenueJob extends Job {
 	 * @return the notification, or null when the record is missing or the Job has finished
 	 */
 	public Runnable failIn(VenueState draft, String message) {
-		return updateIn(draft, data -> data.assoc(Fields.STATUS, covia.grid.Status.FAILED)
-			.assoc(Fields.ERROR, Strings.create(message)).dissoc(Fields.ERROR_CODE));
+		return failIn(draft, null, message, null);
+	}
+
+	/** As {@link #failIn(VenueState, String)}, with a code and info, as
+	 * {@link #fail(String, String, AMap)} records them. */
+	public Runnable failIn(VenueState draft, String code, String message, AMap<AString, ACell> info) {
+		return updateIn(draft, data -> failed(data, code, message, info));
 	}
 
 	/**

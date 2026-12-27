@@ -1,0 +1,60 @@
+{
+	"name": "Inspect notification history",
+	"description": "For a source administrator, list summaries and original recipients, oldest first. Use next as after.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:history",
+		"readOnly": true,
+		"toolName": "notify_history",
+		"input": {
+			"type": "object",
+			"properties": {
+				"source": {
+					"type": "object",
+					"properties": {
+						"principal": {
+							"type": "string"
+						},
+						"instance": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"principal"
+					],
+					"additionalProperties": false
+				},
+				"after": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$",
+					"description": "Exclusive id from next."
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100,
+					"default": 20
+				}
+			},
+			"required": [
+				"source"
+			],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"items": {
+					"type": "array",
+					"items": {
+						"type": "object"
+					}
+				},
+				"next": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$"
+				}
+			}
+		}
+	}
+}

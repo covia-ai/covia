@@ -1,6 +1,9 @@
 package covia.adapter;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -20,6 +23,7 @@ import covia.exception.UnsupportedException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.grid.Venue;
+import covia.venue.JobManager;
 import covia.venue.LocalVenue;
 import covia.venue.RemoteJobs;
 import covia.venue.RequestContext;
@@ -98,10 +102,10 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 			credentials = connection.credentials();
 		}
 		VenueRemoteAgent proxy = new VenueRemoteAgent(venue, agent);
-		job.update(data -> data.assoc(AGENT, agent));
 		RemoteJobs observer = engine.remoteJobs();
+		// Which agent recovery follows again is kept with the connection, not on the record
 		observer.prepare(job, (target == null ? LOCAL_PROTOCOL : PROTOCOL).toString(),
-			target == null ? engine.getDIDString().toString() : target.toString(), credentials);
+			target == null ? engine.getDIDString().toString() : target.toString(), credentials.assoc(AGENT, agent));
 		if (job.isFinished()) return;
 		proxy.submit(getSubOperation(meta), params.dissoc(Fields.VENUE).dissoc(AUTHENTICATE_AS)).whenComplete((accepted, error) -> {
 			observer.received(job, () -> {
@@ -111,15 +115,19 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 					return;
 				}
 				try {
-					observer.accepted(job, accepted.getID().toHexString());
-					bind(job, proxy, accepted.getID(), target == null);
+					observer.accepted(job, accepted.getID().toHexString(),
+						() -> bind(job, proxy, accepted.getID(), target == null));
 					if (job.isFinished()) return;
 					apply(job, accepted.getData());
 				} catch (RuntimeException | Error failure) { observer.submissionUnknown(job, failure); }
 				finally {
 					AString savedId = RemoteJobs.remoteId(job);
 					Blob id = savedId == null ? null : Job.parseID(savedId);
-					if (id != null && !job.isFinished()) watch(job, proxy, id);
+					if (id != null && !job.isFinished()) {
+						// A task on this venue is the live Job it was accepted as
+						if (target == null) follow(job, proxy, id, accepted);
+						else watch(job, proxy, id);
+					}
 				}
 			});
 		});
@@ -136,6 +144,8 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 				AMap<AString, ACell> message = RT.ensureMap(record.get(Fields.MESSAGE));
 				if (message == null) message = Maps.of(Fields.CONTENT, record.get(Fields.MESSAGE));
 				proxy.deliver(id, message);
+				// A task followed by its updates reports what the message did by them
+				if (local && following.containsKey(job.getID())) return;
 				// Discard any older poll that raced the acknowledged continuation.
 				engine.remoteJobs().received(job, () -> { if (!job.isFinished()) watch(job, proxy, id); });
 			}
@@ -154,6 +164,71 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		engine.remoteJobs().observe(job, () -> proxy.task(id), snapshot -> apply(job, snapshot));
 	}
 
+	/**
+	 * Follows {@code task}, a Job on this venue, by its updates as they are
+	 * made rather than by polling. Each update is read again through
+	 * {@code proxy}, as the caller acts, and applied behind the job's fence
+	 * ({@link RemoteJobs#received}), which takes one read at a time, so the
+	 * job always ends on the task's latest state. A task the caller cannot
+	 * read now is observed as a remote one is ({@link #watch}), which keeps
+	 * trying and says how observation stands in the job's entry.
+	 */
+	private void follow(Job job, VenueRemoteAgent proxy, Blob id, Job task) {
+		Following follow = new Following(job, proxy, id, task);
+		Following old = following.put(job.getID(), follow);
+		if (old != null) old.stop();
+		task.subscribe(follow);
+		JobManager.whenFinished(job, follow::stop);
+		follow.accept(task); // an update made before the subscription
+	}
+
+	/** Calls to an agent on this venue followed by their task's updates, by job id. */
+	private final ConcurrentHashMap<Blob, Following> following = new ConcurrentHashMap<>();
+
+	/** Test hook: whether {@code job} follows its task by its updates. */
+	boolean follows(Job job) {
+		return following.containsKey(job.getID());
+	}
+
+	/** A call following its task's updates ({@link #follow}). */
+	private final class Following implements Consumer<Job> {
+		private final Job job;
+		private final VenueRemoteAgent proxy;
+		private final Blob id;
+		private final Job task;
+		private volatile boolean stopped;
+		/** Whether a read is waiting to start: one read covers every update made before it. */
+		private final AtomicBoolean queued = new AtomicBoolean();
+
+		Following(Job job, VenueRemoteAgent proxy, Blob id, Job task) {
+			this.job = job; this.proxy = proxy; this.id = id; this.task = task;
+		}
+
+		/** Runs on the thread that updated the task, which must not wait for this job's fence. */
+		@Override public void accept(Job updated) {
+			if (!stopped && queued.compareAndSet(false, true)) VIRTUAL_EXECUTOR.execute(this::read);
+		}
+
+		private void read() {
+			queued.set(false);
+			engine.remoteJobs().received(job, () -> {
+				if (stopped || job.isFinished()) return;
+				try {
+					apply(job, proxy.task(id).join());
+				} catch (RuntimeException unreadable) {
+					stop();
+					watch(job, proxy, id);
+				}
+			});
+		}
+
+		void stop() {
+			stopped = true;
+			task.unsubscribe(this);
+			following.remove(job.getID(), this);
+		}
+	}
+
 	private void apply(Job job, AMap<AString, ACell> snapshot) {
 		Blob expected = Job.parseID(RemoteJobs.remoteId(job));
 		AString status = RT.ensureString(snapshot.get(Fields.STATUS));
@@ -170,7 +245,7 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 				AMap<AString, ACell> next = observation(data, snapshot, status)
 					.assoc(Fields.STATUS, Status.PENDING.equals(status) ? Status.STARTED : status);
 				if (snapshot.containsKey(Fields.OUTPUT)) next = next.assoc(Fields.OUTPUT, snapshot.get(Fields.OUTPUT));
-				if (Job.isFinished(snapshot)) next = next.assoc(Fields.ERROR, snapshot.get(Fields.ERROR));
+				if (Job.isFinished(snapshot)) next = Job.withFailure(next, snapshot);
 				return next;
 			});
 			// The remote Job's progress, as it is there, replaces this Job's in its record.
@@ -197,13 +272,14 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		if (kept == null) { super.recoverJob(job); return; }
 		AString savedId = RemoteJobs.remoteId(job);
 		Blob id = savedId == null ? null : Job.parseID(savedId);
-		if (LOCAL_PROTOCOL.equals(kept.get(RemoteJobs.PROTOCOL))) { recoverLocal(job, id); return; }
+		AString agent = RT.ensureString(kept.get(AGENT));
+		if (LOCAL_PROTOCOL.equals(kept.get(RemoteJobs.PROTOCOL))) { recoverLocal(job, id, agent); return; }
 		if (id == null) { engine.remoteJobs().submissionUnknown(job, null); return; }
 		try {
 			AMap<AString, ACell> saved = engine.remoteJobs().connection(job);
 			if (!VenueConnection.resumable(saved)) { engine.remoteJobs().credentialNotKept(job); return; }
 			Venue venue = VenueConnection.restore(engine, engine.jobs().callerContext(job), RT.ensureString(kept.get(RemoteJobs.TARGET)), saved);
-			VenueRemoteAgent proxy = new VenueRemoteAgent(venue, RT.ensureString(job.getData().get(AGENT)));
+			VenueRemoteAgent proxy = new VenueRemoteAgent(venue, agent);
 			bind(job, proxy, id, false);
 			watch(job, proxy, id);
 		} catch (RuntimeException e) { engine.remoteJobs().unavailable(job, e); }
@@ -217,7 +293,7 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 	 * now. Either way the agent's task runs on: the venue never acts on it
 	 * without its caller's authority.
 	 */
-	private void recoverLocal(Job job, Blob id) {
+	private void recoverLocal(Job job, Blob id, AString agent) {
 		if (id == null) {
 			engine.remoteJobs().end(job, LOCAL_INTERRUPTED);
 			return;
@@ -229,12 +305,22 @@ public class RemoteAgentAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 			engine.remoteJobs().end(job, CALLER_CANNOT_ACT.formatted(cannot.getMessage(), id));
 			return;
 		}
-		VenueRemoteAgent proxy = new VenueRemoteAgent(localVenue(caller), RT.ensureString(job.getData().get(AGENT)));
+		LocalVenue venue = localVenue(caller);
+		VenueRemoteAgent proxy = new VenueRemoteAgent(venue, agent);
 		bind(job, proxy, id, true);
-		watch(job, proxy, id);
+		Job task;
+		try {
+			task = venue.getJob(id).join();
+		} catch (RuntimeException unreadable) {
+			watch(job, proxy, id);
+			return;
+		}
+		follow(job, proxy, id, task);
 	}
 
 	@Override public void suspendJob(Job job) {
+		Following follow = following.get(job.getID());
+		if (follow != null) follow.stop();
 		if (engine.remoteJobs().kept(job) != null) engine.remoteJobs().suspend(job);
 		else super.suspendJob(job);
 	}

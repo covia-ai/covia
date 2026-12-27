@@ -34,6 +34,7 @@ import convex.core.lang.RT;
 import convex.core.json.schema.JsonSchema;
 import convex.core.util.JSON;
 import covia.api.Abilities;
+import covia.api.Fields;
 import covia.grid.Job;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -239,7 +240,7 @@ class CryptoAdapterTest {
 		assertNull(engine.resolveSecret("s/invalid", ctx));
 	}
 
-	@Test void sensitiveMessageInputsAreRedactedButReferencesRemain() {
+	@Test void sensitiveMessageInputsAndLiteralsAreRedactedButReferencesRemain() {
 		AKeyPair key = AKeyPair.generate();
 		put("key", key.getSeed().toHexString());
 		String message = "confidential signing and encryption input";
@@ -247,6 +248,8 @@ class CryptoAdapterTest {
 		signed.awaitResult(5000);
 		assertFalse(signed.getData().toString().contains(message));
 		assertEquals(Strings.create("s/key"), RT.getIn(signed.getData(), "input", "seed"));
+		Job literal = failure("sign", Maps.of("seed", key.getSeed().toHexString(), "data", message, "encoding", "utf8"));
+		assertEquals(Fields.HIDDEN, RT.getIn(literal.getData(), "input", "seed"));
 		Job encrypted = job("encrypt", Maps.of("accountKey", key.getAccountKey().toHexString(), "data", message, "encoding", "utf8"));
 		ACell envelope = encrypted.awaitResult(5000);
 		assertFalse(encrypted.getData().toString().contains(message));
@@ -658,7 +661,7 @@ class CryptoAdapterTest {
 		assertTrue(engine.isOwnSecretRef(own + "/s/x", RequestContext.ofAgent(ctx.getUserDID(), Strings.create("helper"))));
 		assertFalse(engine.isOwnSecretRef(UCAN.toDIDKey(AKeyPair.generate().getAccountKey()) + "/s/x", ctx));
 		assertFalse(engine.isOwnSecretRef(own + "/w/y/s/x", ctx), "a path under a DID names no store");
-		assertFalse(engine.isOwnSecretRef("s/x", RequestContext.of(Strings.create(engine.getDIDString() + ":public"))));
+		assertFalse(engine.isOwnSecretRef("s/x", RequestContext.of(engine.publicPrincipal())));
 	}
 
 	/** On a venue of its own, since it disables the adapter. */

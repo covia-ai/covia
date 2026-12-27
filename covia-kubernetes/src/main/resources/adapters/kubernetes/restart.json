@@ -1,0 +1,31 @@
+{
+	"name": "Restart a Kubernetes workload",
+	"description": "Replaces every pod of a Deployment, StatefulSet or DaemonSet, as kubectl rollout restart does: the pod template is stamped with the time, and the controller rolls new pods out by the workload's update strategy, so a Deployment keeps serving while it does. Use it to pick up a changed Secret or ConfigMap, or to clear a stuck process. Pods are replaced in the background: use kubernetes:wait to wait until it is ready. To replace a single pod, delete it instead.",
+	"operation": {
+		"adapter": "kubernetes:restart",
+		"readOnly": false,
+		"activityLabel": "Restarting a Kubernetes workload",
+		"input": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string", "description": "Cluster name; may be left out when you can use only one" },
+				"kind": { "type": "string", "description": "Deployment, StatefulSet or DaemonSet" },
+				"name": { "type": "string", "description": "Workload name, or kind/name such as deployment/web" },
+				"namespace": { "type": "string", "description": "Namespace; defaults to the cluster's default namespace" }
+			},
+			"required": ["name"],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"cluster": { "type": "string" },
+				"kind": { "type": "string" },
+				"name": { "type": "string" },
+				"namespace": { "type": "string" },
+				"restartedAt": { "type": "string" },
+				"note": { "type": "string" }
+			}
+		}
+	}
+}

@@ -11,6 +11,21 @@ if [[ ! "${DEPLOY_IMAGE:-}" =~ ^ghcr.io/covia-ai/covia@sha256:[0-9a-f]{64}$ ]]; 
   exit 1
 fi
 
+# Remove the Covia images no container uses, before the pull so that a full
+# disk can't stop the deploy that would clear it. Docker refuses, without
+# --force, to remove an image a container uses, so the one running now stays
+# until the next deploy, to go back to. (`docker image prune -f` removes none of
+# them where Docker uses the containerd image store.) Nothing else is removed:
+# no other image, no container, no volume, no venue's store or its backups.
+# What it can't remove never stops the deploy.
+for image in $(docker image ls -aq --no-trunc ghcr.io/covia-ai/covia | sort -u); do
+  if docker image rm "$image" > /dev/null 2>&1; then
+    echo "removed unused image $image"
+  else
+    echo "kept image $image"
+  fi
+done
+
 # Pull the selected image (public on GHCR: no login needed). Pull with an empty
 # client config: the old SSH deploys left expired GHCR logins in root's and
 # azureuser's ~/.docker/config.json, and the registry denies those rather
@@ -28,7 +43,7 @@ if [ ! -f /home/azureuser/covia-data/config.json ]; then
 {
   "venues": [
     {
-      "name": "Covia Venue 4 (Dev)",
+      "name": "Covia Venue 4 (Test)",
       "hostname": "venue-4.covia.ai",
       "store": "/data/venue.etch",
       "trustedProxies": ["loopback", "172.16.0.0/12"],
@@ -53,12 +68,12 @@ path = Path("/home/azureuser/covia-data/config.json")
 config = json.loads(path.read_text(encoding="utf-8"))
 config.setdefault("operations", {}).setdefault("log-format", "json")
 for venue in config.get("venues", []):
-    # venue-3 and venue-4 are dev venues, not production (security#53,
-    # decision D3), so their status name gives their number and tier as
-    # venue-1 and venue-2 do. Only the old default is replaced: a name set
-    # by an operator is kept.
-    if venue.get("name") == "Covia Venue (Azure)":
-        venue["name"] = "Covia Venue 4 (Dev)"
+    # venue-3 and venue-4 are test venues, not production (security#53,
+    # decision D3): they take develop by pull request through qa. Their
+    # status name gives their number and tier as venue-1 and venue-2 do.
+    # Only the old defaults are replaced: a name set by an operator is kept.
+    if venue.get("name") in ("Covia Venue (Azure)", "Covia Venue 4 (Dev)"):
+        venue["name"] = "Covia Venue 4 (Test)"
     venue.setdefault("trustedProxies", ["loopback", "172.16.0.0/12"])
     logging = venue.setdefault("logging", {})
     logging.setdefault("audit", True)
@@ -137,6 +152,3 @@ if [ "$status" != "healthy" ]; then
   docker logs --tail 30 covia-venue
   exit 1
 fi
-
-# Prune old images
-docker image prune -f

@@ -37,7 +37,6 @@ import convex.lattice.NoSuchPathException;
 import covia.lattice.Access;
 import covia.lattice.AccessPolicy;
 import covia.lattice.AdapterView;
-import covia.lattice.Covia;
 import covia.lattice.CoviaPath;
 import covia.lattice.Namespace;
 import covia.lattice.Owner;
@@ -142,7 +141,6 @@ import covia.venue.VenueState;
  */
 public class CoviaAdapter extends AAdapter {
 
-	private static final AString SLASH     = Strings.intern("/");
 	private static final AString K_KEYS    = Strings.intern("keys");
 	private static final AString K_COUNT = Strings.intern("count");
 	private static final AString K_TYPE    = Strings.intern("type");
@@ -160,6 +158,9 @@ public class CoviaAdapter extends AAdapter {
 
 	/** Default max memory size (bytes) for covia:read responses. ~1 MB. */
 	private static final long DEFAULT_MAX_SIZE = 1_000_000;
+
+	/** Default {@code maxSize} of each value {@code covia:list} returns for {@code fields}: one call may return many. */
+	static final long DEFAULT_FIELD_MAX_SIZE = 1_000;
 
 	/**
 	 * Namespaces a direct path may change. An agent's {@code n}, a session's
@@ -237,7 +238,7 @@ public class CoviaAdapter extends AAdapter {
 				case "delete" -> CompletableFuture.completedFuture(handleDelete(ctx, input));
 				case "append" -> CompletableFuture.completedFuture(handleAppend(ctx, input));
 				case "slice" -> CompletableFuture.completedFuture(handleSlice(ctx, input));
-				case "list" -> CompletableFuture.completedFuture(handleList(ctx, input));
+				case "list" -> CompletableFuture.completedFuture(handleList(ctx, input, DEFAULT_FIELD_MAX_SIZE));
 				case "inspect" -> CompletableFuture.completedFuture(handleInspect(ctx, input));
 				case "aggregate" -> CompletableFuture.completedFuture(handleAggregate(ctx, input));
 				default -> CompletableFuture.failedFuture(
@@ -385,8 +386,12 @@ public class CoviaAdapter extends AAdapter {
 	 * *summarised* view. Default {@value #DEFAULT_MAX_SIZE} bytes.
 	 */
 	private static long resolveMaxSize(ACell input) {
+		return resolveMaxSize(input, DEFAULT_MAX_SIZE);
+	}
+
+	private static long resolveMaxSize(ACell input, long defaultSize) {
 		ACell maxSizeCell = RT.getIn(input, K_MAX_SIZE);
-		return (maxSizeCell instanceof CVMLong l) ? Math.max(0, l.longValue()) : DEFAULT_MAX_SIZE;
+		return (maxSizeCell instanceof CVMLong l) ? Math.max(0, l.longValue()) : defaultSize;
 	}
 
 	/**
@@ -416,9 +421,11 @@ public class CoviaAdapter extends AAdapter {
 	 * Returns a read result, applying the maxSize guard if necessary.
 	 */
 	private static ACell sizeGuardedResult(ACell value, ACell input) {
-		if (value == null) return result(null);
+		return sizeGuardedResult(value, resolveMaxSize(input));
+	}
 
-		long maxSize = resolveMaxSize(input);
+	private static ACell sizeGuardedResult(ACell value, long maxSize) {
+		if (value == null) return result(null);
 
 		// CVM storage size (recursive) — the true byte footprint of the exact
 		// value, not the container's own encoding (which refs large children
@@ -926,14 +933,22 @@ public class CoviaAdapter extends AAdapter {
 	 * <p>For maps with many keys, pagination is supported via {@code limit} (default
 	 * 1000) and {@code offset}. When keys are truncated, {@code offset} is included
 	 * in the response so the caller knows where to continue.</p>
+	 *
+	 * <p>Each value {@code fields} adds may be as large as a read's unless the
+	 * input's {@code maxSize} says otherwise.</p>
 	 */
 	public ACell handleList(RequestContext ctx, ACell input) {
+		return handleList(ctx, input, DEFAULT_MAX_SIZE);
+	}
+
+	/** As {@link #handleList(RequestContext, ACell)}, with another default {@code maxSize} for each value. */
+	private ACell handleList(RequestContext ctx, ACell input, long defaultMaxSize) {
 		ACell value = readInputValue(ctx, input);
 
 		ACell desc = describeValue(value, input);
 		ACell fieldsCell = RT.getIn(input, K_FIELDS);
 		if (fieldsCell == null || value == null) return desc;
-		return projectFields((AMap<AString, ACell>) desc, value, fieldsCell, input);
+		return projectFields((AMap<AString, ACell>) desc, value, fieldsCell, input, resolveMaxSize(input, defaultMaxSize));
 	}
 
 	/**
@@ -955,7 +970,7 @@ public class CoviaAdapter extends AAdapter {
 	 */
 	@SuppressWarnings("unchecked")
 	private static ACell projectFields(AMap<AString, ACell> desc, ACell value,
-			ACell fieldsCell, ACell input) {
+			ACell fieldsCell, ACell input, long maxSize) {
 		if (!(value instanceof AMap)) {
 			throw new InvalidInputException(
 				"fields projection requires a keyed node (map/Index) at the path; found: "
@@ -975,7 +990,7 @@ public class CoviaAdapter extends AAdapter {
 			ACell child = entry.getValue();
 			AMap<AString, ACell> proj = Maps.empty();
 			for (AString field : fields) {
-				proj = proj.assoc(field, projectField(child, field, input));
+				proj = proj.assoc(field, projectField(child, field, maxSize));
 			}
 			values = values.assoc(groupKey(entry.getKey()), proj);
 		}
@@ -983,7 +998,7 @@ public class CoviaAdapter extends AAdapter {
 	}
 
 	/** One projected field = a read at the child's subpath, single-read semantics. */
-	private static ACell projectField(ACell child, AString field, ACell input) {
+	private static ACell projectField(ACell child, AString field, long maxSize) {
 		Path fieldPath = CoviaPath.parse(field.toString());
 		ACell fv = ValuePath.get(child, fieldPath);
 		if (fv == null) {
@@ -992,7 +1007,7 @@ public class CoviaAdapter extends AAdapter {
 			boolean present = fieldPath.isEmpty() || ValuePath.contains(child, fieldPath);
 			return result(null, present);
 		}
-		return sizeGuardedResult(fv, input);
+		return sizeGuardedResult(fv, maxSize);
 	}
 
 	/**
@@ -1071,7 +1086,6 @@ public class CoviaAdapter extends AAdapter {
 	 *
 	 * @return {@code {exists, count}} or {@code {exists, count, groups:{key:{count}}}}
 	 */
-	@SuppressWarnings("unchecked")
 	public ACell handleAggregate(RequestContext ctx, ACell input) {
 		ACell value = readInputValue(ctx, input);
 
@@ -1319,7 +1333,7 @@ public class CoviaAdapter extends AAdapter {
 			}
 			// A stretch of the whole path, so a refusal names the path with its DID
 			Path below = CoviaPath.segments(target.ownerDID()).concat(target.path()).slice(1);
-			return Located.below(state.users().at(target.ownerDID()), below);
+			return inUser(state, state.users().at(target.ownerDID()), below);
 		}
 		Path segments = CoviaPath.of(path);
 		// A principal's record is never one value to hand out: a path reaches a namespace
@@ -1345,11 +1359,40 @@ public class CoviaAdapter extends AAdapter {
 			return Located.below(requestUser(state, ctx).agents().at(agentId).session(sessionId), segments);
 		}
 		if (T.equals(namespace)) {
-			JobRecord job = requestUser(state, ctx).jobs().at(scopedJob(ctx));
+			User user = requestUser(state, ctx);
+			Blob job = scopedJob(ctx);
 			Path rest = segments.slice(1);
-			return new Located(job.workspace(), rest, Owner.decide(job, JobRecord.inScratch(rest)));
+			return new Located(state.jobIndex().scratch(user.getDID(), job), rest,
+				Owner.decide(user.jobs().at(job), JobRecord.inScratch(rest)));
 		}
-		return Located.below(requestUser(state, ctx), segments);
+		return inUser(state, requestUser(state, ctx), segments);
+	}
+
+	/**
+	 * {@code path} below {@code user}, which the user resolves, except for a
+	 * job's scratch named by its address, {@code j/<id>/temp/<rest>}: the
+	 * venue keeps that with the job's entry, not in the user's data
+	 * ({@link covia.venue.JobIndex#scratch}), and the job's policy decides on
+	 * it as on anything else below the job.
+	 *
+	 * <p><b>This direct path is provisional and may go.</b> A job's scratch is
+	 * the working state of its run, and reading it from outside the job is not
+	 * part of what a job promises its caller. The path is kept for now because
+	 * it is the address grants name, and because the task read of the values
+	 * routes is expanded to it ({@code CoviaAPI.expandValueScope}), which would
+	 * then need a route of its own. The likely end is that scratch is reached
+	 * only as {@code t/} inside the job and through that task read. The path is
+	 * read-only already ({@link #requireChangeable}).</p>
+	 */
+	private static Located inUser(VenueState state, User user, Path path) {
+		if (path.count() >= 3 && Namespace.J.equals(path.get(0))) {
+			Blob job = ValuePath.blobKey(path.get(1));
+			Path rest = (job == null) ? null : JobRecord.scratchIn(path.slice(2));
+			if (rest != null) {
+				return new Located(state.jobIndex().scratch(user.getDID(), job), rest, Owner.decide(user, path));
+			}
+		}
+		return Located.below(user, path);
 	}
 
 	/**
@@ -1405,9 +1448,27 @@ public class CoviaAdapter extends AAdapter {
 	private static Blob scopedJob(RequestContext ctx) {
 		Blob taskId = (ctx == null) ? null : ctx.getTaskId();
 		if (taskId != null && ctx.getAgentId() == null) throw new IllegalStateException(TASK_WITHOUT_AGENT);
-		Blob jobId = (taskId != null) ? taskId : (ctx == null) ? null : ctx.getJobId();
+		Blob jobId = scratchScope(ctx);
 		if (jobId == null) throw new WrongScopeException(NO_JOB_SCOPE);
 		return jobId;
+	}
+
+	/** The task or job a request is scoped to, the task first; null when it has neither. */
+	private static Blob scratchScope(RequestContext ctx) {
+		if (ctx == null) return null;
+		Blob taskId = ctx.getTaskId();
+		return (taskId != null) ? taskId : ctx.getJobId();
+	}
+
+	/**
+	 * The job whose scratch {@code path} names for a request, as
+	 * {@link #locate} resolves a {@code t/} path: null for any other path, and
+	 * for a request scoped to no task or job.
+	 */
+	static Blob scratchJob(RequestContext ctx, AString path) {
+		if (didPath(path) != null) return null;
+		Path segments = CoviaPath.of(path);
+		return (!segments.isEmpty() && T.equals(segments.get(0))) ? scratchScope(ctx) : null;
 	}
 
 	/**

@@ -231,7 +231,7 @@ class OutboundAuthorityTest {
 				Maps.of("model", "test-model", "prompt", "Hello", "url", base), user);
 			try { named.awaitResult(10_000); } catch (Exception expected) { }
 			assertEquals(1, requests.get(), "a caller naming the same address is checked as any other");
-			assertEquals(Status.FAILED, convex.core.lang.RT.getIn(named.getOutput(), Fields.STATUS), String.valueOf(named.getOutput()));
+			assertEquals(Status.FAILED, named.getStatus(), String.valueOf(named.getErrorMessage()));
 		} finally {
 			venue.close();
 			server.stop(0);

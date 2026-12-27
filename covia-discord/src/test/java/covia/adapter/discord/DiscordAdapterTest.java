@@ -39,7 +39,6 @@ import covia.adapter.messaging.MessagingText;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
-import covia.venue.Agent;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -67,7 +66,7 @@ class DiscordAdapterTest {
 
 	@Test void aBotThatIsNotRunningSaysWhetherItIsStillStarting(){
 		// A runner not yet started is STARTING; once stopped it is unavailable and stays so.
-		BotRunner idle=new BotRunner(adapter,BotSpec.parse("idle",Maps.of("token","idle-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
+		BotRunner idle=new BotRunner(adapter,BotSpec.parse("at", "idle",Maps.of("token","idle-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
 			api.url(),covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		assertThrows(covia.exception.StillStartingException.class,()->idle.call("GET","/users/@me",null));
 		idle.stop();
@@ -134,6 +133,25 @@ class DiscordAdapterTest {
 		assertEquals(List.of("abc","def"),MessagingText.split("abc def",3));
 	}
 
+	@Test void storedTokenWorksWithOrWithoutItsScheme() throws Exception {
+		run(OWNER,"v/ops/secret/set",Maps.of("name","DISCORD_HEADER_FORM","value","Bot header-form-token"));
+		run(OWNER,"v/ops/discord/create",Maps.of("name","header-form","token","s/DISCORD_HEADER_FORM","operation","v/test/ops/echo","open",true));
+		run(OWNER,"v/ops/secret/set",Maps.of("name","DISCORD_BARE_FORM","value","bare-form-token"));
+		run(OWNER,"v/ops/discord/create",Maps.of("name","bare-form","token","s/DISCORD_BARE_FORM","operation","v/test/ops/echo","open",true));
+		try{
+			gateway.awaitConnected("header-form-token");
+			gateway.awaitConnected("bare-form-token");
+			assertFalse(gateway.sinks.containsKey("Bot header-form-token"),"the Gateway gets the bare token");
+			run(OWNER,"v/ops/discord/send",Maps.of("bot","header-form","channel_id","out","content","hi"));
+			assertEquals("Bot header-form-token",take().authorization(),"REST calls carry the scheme once");
+			run(OWNER,"v/ops/discord/send",Maps.of("bot","bare-form","channel_id","out","content","hi"));
+			assertEquals("Bot bare-form-token",take().authorization());
+		}finally{
+			run(OWNER,"v/ops/discord/delete",Maps.of("name","header-form"));
+			run(OWNER,"v/ops/discord/delete",Maps.of("name","bare-form"));
+		}
+	}
+
 	@Test void runtimeBotsRequireSecretReferencesAndCanBeDeleted() throws Exception {
 		assertFailed(OWNER,"v/ops/discord/create",Maps.of("name","bad","token","literal","operation","v/test/ops/echo"));
 		run(OWNER,"v/ops/secret/set",Maps.of("name","DISCORD_CREATED","value","created-token"));
@@ -171,7 +189,7 @@ class DiscordAdapterTest {
 
 	@Test void stoppingABotWhileItConnectsDoesNotWaitForTheConnection() throws Exception {
 		gateway.held.add("held-token");
-		BotRunner connecting=new BotRunner(adapter,BotSpec.parse("held",Maps.of("token","held-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
+		BotRunner connecting=new BotRunner(adapter,BotSpec.parse("at", "held",Maps.of("token","held-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
 			api.url(),covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		try {
 			connecting.start();

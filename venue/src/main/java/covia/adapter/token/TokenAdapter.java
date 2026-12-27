@@ -68,6 +68,7 @@ public class TokenAdapter extends AAdapter {
 	public static final String RAW_NOT_HELD = "Token %s was created or last rotated while the venue kept no tokens: rotate it";
 	public static final String TOKEN_NOT_COVERED = "Token %s can only be changed or read by a request acting with its issuer's authority, covering its caps";
 	public static final String ISSUER_MAY_NOT_CREATE = "%s may not create tokens";
+	public static final String ISSUER_NOT_IN_ACCOUNT = "issuer must be this account's user or one of its agents, by DID: %s is neither";
 	public static final String KEEP_RAW_NOT_BOOLEAN = "adapters.token.keepRawTokens must be a boolean";
 
 	/** Adapter config: whether the venue keeps each token's bearer, sealed, beside its hash. */
@@ -117,7 +118,7 @@ public class TokenAdapter extends AAdapter {
 	public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
 		String op = getSubOperation(meta);
 		return CompletableFuture.supplyAsync(() -> switch (op) {
-			case "create" -> result(create(ctx, requireName(input), RT.getIn(input, Fields.ACCESS),
+			case "create" -> result(create(ctx, requireName(input), RT.getIn(input, Fields.ISSUER), RT.getIn(input, Fields.ACCESS),
 				RT.getIn(input, Fields.CAPS), RT.getIn(input, Fields.EXPIRES), administration()));
 			case "update" -> result(update(ctx, requireName(input), RT.getIn(input, Fields.ACCESS),
 				RT.getIn(input, Fields.CAPS), RT.getIn(input, Fields.EXPIRES),
@@ -161,7 +162,7 @@ public class TokenAdapter extends AAdapter {
 
 	/**
 	 * What a user sees of its tokens at {@code x/token}: each by name, with what
-	 * {@link #summary} shows (issuer, access, caps, creation and expiry), never
+	 * {@link #summary} shows (issuer, access, caps, creation, last use and expiry), never
 	 * a bearer, its hash or the token's id. A snapshot, so read-only.
 	 */
 	@Override
@@ -230,27 +231,36 @@ public class TokenAdapter extends AAdapter {
 
 	// ========== Working on tokens ==========
 
+	/** As {@link #create(RequestContext, AString, ACell, ACell, ACell, ACell, Gate)}, issued by the principal the request acts as. */
+	public Issued create(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, Gate gate) {
+		return create(ctx, name, null, access, caps, expires, gate);
+	}
+
 	/**
-	 * Creates a token in the caller's namespace, issued by the principal whose
-	 * authority the request acts with ({@link Engine#actingPrincipal}), with a
-	 * new bearer, handed out this once. Its caps lie within what the request
-	 * may do itself ({@link Engine#capsDenial}), and a token a user issues
-	 * needs that user in person ({@link #requireInPersonFor}).
+	 * Creates a token in the caller's namespace, with a new bearer, handed out
+	 * this once. Its issuer, the principal it acts as, is the one whose
+	 * authority the request acts with ({@link Engine#actingPrincipal}) unless
+	 * {@code issuer} names another in the account: one of its agents, so that
+	 * the token is that agent and never the user in person, or its user. The
+	 * request must act with the issuer's authority either way. Its caps lie
+	 * within what the request may do itself ({@link Engine#capsDenial}), and the
+	 * request must be who the token acts as ({@link #requireActsAs}).
 	 *
+	 * @param issuer the DID of the principal the token acts as, or null for the request's own
 	 * @param access what the caller asks of each access point, by name
 	 * @param caps {@code "unrestricted"}, a list of capabilities, or null for none
 	 * @param expires milliseconds since the epoch, or null for never
 	 */
-	public Issued create(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, Gate gate) {
+	public Issued create(RequestContext ctx, AString name, ACell issuer, ACell access, ACell caps, ACell expires, Gate gate) {
 		AString owner = owner(ctx);
-		AString principal = Engine.actingPrincipal(ctx);
+		AString principal = (issuer == null) ? Engine.actingPrincipal(ctx) : issuerIn(owner, issuer);
 		if (principal == null || engine.isPublicPrincipal(principal) || engine.getDIDString().equals(principal)) {
 			throw new AuthException(ISSUER_MAY_NOT_CREATE.formatted(principal));
 		}
 		AMap<AString, ACell> asked = askedAccess(access);
 		gate.check(ctx, name, Set.of(), AccessToken.accessPoints(asked));
 		if (!engine.actsWithAuthorityOf(ctx, principal)) throw new AuthException(ISSUER_MAY_NOT_CREATE.formatted(principal));
-		requireInPersonFor(ctx, owner, principal);
+		requireActsAs(ctx, owner, principal);
 		AMap<AString, ACell> entries = entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? Vectors.empty() : engine.expandCaps(Caps.parse(caps));
 		requireGivable(ctx, stored);
@@ -274,7 +284,8 @@ public class TokenAdapter extends AAdapter {
 	 * ({@code rotate}); what is null stays as it is, and {@code access} replaces
 	 * all of its entries. Each needs a request acting with its issuer's
 	 * authority that covers its caps as they are and as they become, so no
-	 * request widens it beyond what it may do itself.
+	 * request widens it beyond what it may do itself, and one that is who the
+	 * token acts as ({@link #requireActsAs}).
 	 */
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
@@ -285,7 +296,7 @@ public class TokenAdapter extends AAdapter {
 		AString id = token.id();
 		if (id == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
-		if (rotate) requireInPersonFor(ctx, owner, token.issuer());
+		requireActsAs(ctx, owner, token.issuer());
 		AMap<AString, ACell> entries = (asked == null) ? null : entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? null : engine.expandCaps(Caps.parse(caps));
 		if (caps != null) requireGivable(ctx, stored);
@@ -307,17 +318,30 @@ public class TokenAdapter extends AAdapter {
 		return new Issued(tokens().token(owner, name), bearer);
 	}
 
+	/** The principal {@code issuer} names for a token in {@code owner}'s account: its user, or an agent it has. */
+	private AString issuerIn(AString owner, ACell issuer) {
+		AString named = engine.expandPrincipal(RT.ensureString(issuer));
+		if (owner.equals(named)) return named;
+		AString agentId = (named == null) ? null : Engine.agentIdIn(owner, named);
+		if (agentId == null || engine.getAgent(owner, agentId) == null) {
+			throw new InvalidInputException(ISSUER_NOT_IN_ACCOUNT.formatted(issuer));
+		}
+		return named;
+	}
+
 	/**
-	 * Refuses handing out a bearer of a token that user {@code issuer} issued
-	 * in {@code owner}'s account, by making, rotating or reading it, unless the
-	 * request is that user in person ({@link Engine#inPersonDenial}): a request
-	 * through the token is its issuer in person, so its bearer stands for the
-	 * user's identity. An agent's token is never in person, so its bearer needs
-	 * only the authority to manage it.
+	 * Refuses making, rotating, changing or reading back a token that
+	 * {@code issuer} issued in {@code owner}'s account to a request that is
+	 * not who the token acts as. A request through a user's token is that
+	 * user in person, so its bearer stands for the user's identity, and a
+	 * change gives whoever holds the bearer what it adds: only the user in
+	 * person may ({@link Engine#inPersonDenial}). An agent's is never the
+	 * user in person, but it is that agent wherever a rule lists it, so only
+	 * that agent may, or its owner acting directly
+	 * ({@link Engine#standInDenial}).
 	 */
-	private void requireInPersonFor(RequestContext ctx, AString owner, AString issuer) {
-		if (Engine.agentIdIn(owner, issuer) != null) return;
-		String denial = engine.inPersonDenial(ctx);
+	private void requireActsAs(RequestContext ctx, AString owner, AString issuer) {
+		String denial = (Engine.agentIdIn(owner, issuer) == null) ? engine.inPersonDenial(ctx) : engine.standInDenial(ctx, issuer);
 		if (denial != null) throw new AuthException(denial);
 	}
 
@@ -365,7 +389,7 @@ public class TokenAdapter extends AAdapter {
 		if (!keepRawTokens()) throw new UnsupportedException(RAW_NOT_KEPT);
 		if (token.record() == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
-		requireInPersonFor(ctx, owner, token.issuer());
+		requireActsAs(ctx, owner, token.issuer());
 		ACell sealed = token.sealedBearer();
 		if (sealed == null) throw new InvalidStateException(RAW_NOT_HELD.formatted(name));
 		return SecretStore.unseal(sealed, sealingKeys());
@@ -392,8 +416,15 @@ public class TokenAdapter extends AAdapter {
 			Fields.NAME, token.name(),
 			Fields.ISSUER, token.issuer(),
 			Fields.ACCESS, token.access(),
-			Fields.CAPS, shownCaps(token),
-			Fields.CREATED, token.record().get(Fields.CREATED));
+			Fields.CAPS, shownCaps(token));
+		return withTimes(shown, token);
+	}
+
+	/** {@code shown} with when the token was created, was last used if it was, and expires if it does. */
+	public static AMap<AString, ACell> withTimes(AMap<AString, ACell> shown, AccessToken token) {
+		shown = shown.assoc(Fields.CREATED, token.record().get(Fields.CREATED));
+		CVMLong lastUsed = token.lastUsed();
+		if (lastUsed != null) shown = shown.assoc(AccessTokens.LAST_USED, lastUsed);
 		Long expires = token.expires();
 		return (expires == null) ? shown : shown.assoc(Fields.EXPIRES, CVMLong.create(expires));
 	}
