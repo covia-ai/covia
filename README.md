@@ -148,7 +148,7 @@ That config grants unrestricted anonymous capabilities and deletes its state on
 exit. Keep the host-side bind exactly on `127.0.0.1`; do not expose this test
 configuration to a LAN or the internet.
 
-Or download the executable JAR from the [latest release](https://github.com/covia-ai/covia/releases/tag/latest) and run it (requires **Java 21+**):
+Or download the executable JAR from the [latest release](https://github.com/covia-ai/covia/releases/tag/latest) and run it (requires **Java 21+**; on x64 use 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update, which fix [CVE-2026-114938](deploy/README.md#install-java)):
 
 ```bash
 java -jar covia.jar
