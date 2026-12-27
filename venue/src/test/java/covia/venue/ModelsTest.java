@@ -44,6 +44,15 @@ public class ModelsTest {
 	}
 
 	@Test
+	public void testAModelTakesItsFamilysOptionsUnderItsOwn() {
+		AMap<AString, ACell> provider = meta("byFamily", Maps.of("m-", Maps.of("options", Maps.of("responsesApi", CVMBool.TRUE))),
+			"byModel", Maps.of("m-2", Maps.of("options", Maps.of("responsesApi", CVMBool.FALSE))));
+		assertEquals(Maps.of("options", Maps.of("responsesApi", CVMBool.TRUE)), Models.modelProfile(provider, Strings.create("m-1")));
+		assertEquals(Maps.of("options", Maps.of("responsesApi", CVMBool.FALSE)), Models.modelProfile(provider, Strings.create("m-2")));
+		assertEquals(Maps.empty(), Models.modelProfile(provider, Strings.create("other")));
+	}
+
+	@Test
 	public void testLlmOperationDefaultsWhenTheConfigNamesNone() {
 		assertEquals(Strings.create("v/ops/langchain/ollama"),
 			Models.llmOperation(Maps.of(Models.K_LLM_OPERATION, "v/ops/langchain/ollama"), PROVIDER));

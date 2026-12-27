@@ -41,15 +41,15 @@
 				},
 				"temperature": {
 					"type": "number",
-					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted"
+					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted. GPT-5 models take it only without reasoning, so setting it turns their reasoning off."
 				},
 				"topP": {
 					"type": "number",
-					"description": "Nucleus sampling top_p; provider default when omitted"
+					"description": "Nucleus sampling top_p; provider default when omitted. GPT-5 models take it only without reasoning, so setting it turns their reasoning off."
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here. GPT-5 (at OpenAI) and GPT-6 models take the Responses API's fields, such as {\"reasoning\": {\"effort\": \"high\"}}; others take those of Chat Completions."
 				},
 				"stream": {
 					"type": "boolean",
@@ -87,6 +87,9 @@
 		},
 		"budget": {
 			"bytes": 500000
+		},
+		"byFamily": {
+			"gpt-6": {"options": {"responsesApi": true}}
 		}
 	}
 }

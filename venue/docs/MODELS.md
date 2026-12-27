@@ -301,6 +301,7 @@ is used by agent assembly and inspection, discovery and the LangChain provider
 edge; those paths do not reconstruct different answers. Its profile chain is:
 
 > **provider facet** (reached through `model.provider`, followed once)
+> **→ provider `byFamily` entry whose key the effective model id starts with**
 > **→ provider `byModel[effectiveModelId]` compatibility entry**
 > **→ model asset facet, only when `effectiveModelId == model.id`**
 > **→ `config.modelProfile`**
@@ -423,6 +424,19 @@ or an agent's `modelOptions` can override it. A refusal or content filter the
 provider reports, and a provider `error`, fail the call whatever this option
 says.
 
+OpenAI ids that start with `gpt-6` use the Responses API, since some GPT-6
+models take tools only there. So do those that start with `gpt-5` at OpenAI's
+own endpoint, since Chat Completions gives them tools only with their reasoning
+off. At an endpoint a `url` names, such as Azure's, which may not have that API,
+GPT-5 stays on Chat Completions and doesn't reason when it has tools. A catalog
+entry's `responsesApi` option can say otherwise, either way.
+
+`providerOptions` take the names of the API in use: `reasoning.effort` on the
+Responses API is `reasoning_effort` on Chat Completions. GPT-5 takes
+`temperature` and `topP` only without reasoning, so on the Responses API a call
+that sets either runs with its reasoning off, unless it sets
+`providerOptions.reasoning.effort` itself.
+
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's
 own name for the kind of decline (Anthropic gives one) and is absent when there
@@ -489,8 +503,9 @@ task, chat, query or summary that made the call fails with the same code and
 such as a complete answer that cannot be read or that holds no answer, has no
 code.
 
-These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
-unknown models retain the portable system-message path and provider thinking
+These defaults apply to every id that starts with `claude-sonnet-5-`,
+`claude-opus-5-`, `claude-haiku-5-` or `claude-fable-5-`, in the catalog or not.
+Other models retain the portable system-message path and provider thinking
 policy. `cache:false` disables all cache breakpoints, including automatic
 caching. Automatic caching is opt-in because Covia already selects conversation
 boundaries; enabling it suppresses the explicit conversation marks to avoid
@@ -643,14 +658,15 @@ conversation that changes model leaves the earlier model's state behind.
 | `deepseek` | `reasoning_content`, text | The text. When the request offers tools and thinking is on, every other assistant message carries an empty one, since DeepSeek answers 400 to a message without it |
 | `gemini` | `extra_content` on a reply's first tool call, holding a signature | The same on the same call. A call without one, which another model or the venue made, carries `skip_thought_signature_validator`, the value Google documents for it; Gemini 1 and 2 have no signatures and get neither |
 | `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
+| `openai`, on the Responses API | Encrypted reasoning, with a summary if the call asked for one | The same, before the reply's text and tool calls. LangChain4j keeps the first reasoning item of a reply and no other |
 
 `openrouter` gives reasoning in several forms, and none is kept yet. `openai`
-gives none in this format, and neither does an endpoint a caller's `url` names
-under it: Covia can't tell what is there. An endpoint that speaks one of the
-forms above is called through that provider's operation, with its `url`.
+on Chat Completions gives none, and neither does an endpoint a caller's `url`
+names under it: Covia can't tell what is there. An endpoint that speaks one of
+the forms above is called through that provider's operation, with its `url`.
 
-The rules for DeepSeek, Gemini and Mistral follow their documentation and have
-been tested against local servers that answer as it describes.
+The rules for OpenAI, DeepSeek, Gemini and Mistral follow their documentation
+and have been tested against local servers that answer as it describes.
 
 ## 6. Discovery
 
@@ -681,8 +697,8 @@ may contain `/`. The `models` vector of ids is retained for compatibility;
 }
 ```
 
-Readiness stays caller-relative (a provider key in the caller's secret store
-or the venue environment that the caller may use where the profile's calls go;
+Readiness stays caller-relative (a provider key that the caller's model calls,
+which for an agent are its harness's, may use where the profile's calls go;
 a local server's live reachability) and is
 computed per serving profile, since two deployments of one vendor can differ.
 The endpoint and secret-name convention come from that profile's operation,

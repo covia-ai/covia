@@ -14,6 +14,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
 - `p2p/saved`, `p2p/save` and `p2p/forget` keep private node references and optional names per principal, even with networking off.
 - Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
 - `mcp:tools-list` includes each tool's `annotations` (#772).
@@ -67,6 +68,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- GPT-5 models at OpenAI's own endpoint use the Responses API, so GPT-5 agents now reason when they have tools. That takes more tokens and time: `providerOptions` `{"reasoning": {"effort": "none"}}` turns it off. `providerOptions` for them take that API's names, such as `reasoning.effort` for `reasoning_effort` (`venue/docs/MODELS.md` §5.3).
 - A venue, embedded ones included, warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`.
 - A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
 - An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
@@ -113,6 +115,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A Claude model the catalogue doesn't list, such as `claude-opus-5-6`, runs with its family's options.
+- `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
 - Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.
 - More operations declare their secret fields, which their job records then show as `HIDDEN`: the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`. A caller that starts `crypto:jwt-sign` as a job and reads the job (`POST /api/v1/invoke`, or `grid:run` with another venue) gets `HIDDEN` in place of the token: use `POST /api/v1/run`, which returns the result directly.
 - Where an operation takes a reference to a secret (`bearerSecret`, `secretHeaders`, A2A `auth.secret`, `auth` in `mcp:add-server` and `mcp:add-tool`, the `seed` and `mnemonic` of `crypto` operations, `seed` in `convex:sign` and `user:import`, the credentials of a new Discord, Slack, Telegram or WhatsApp bot), its job record keeps a reference and shows anything else as `HIDDEN`, and an error quotes only a reference. An operation declares such fields in `secretRefs`.

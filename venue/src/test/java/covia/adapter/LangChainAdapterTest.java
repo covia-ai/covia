@@ -1730,7 +1730,7 @@ public class LangChainAdapterTest {
 		LangChainAdapter.ModelTuning nativeTuning = LangChainAdapter.extractTuning(JSON.parse(
 			"{\"providerOptions\":{\"reasoning_effort\":\"low\"}}"));
 		var nativeOpenAi = ProviderModels.openAi("key", "https://api.openai.com/v1",
-			"gpt-5.4-mini", java.time.Duration.ofSeconds(5), nativeTuning);
+			"gpt-4.1", java.time.Duration.ofSeconds(5), nativeTuning);
 		var nativeParameters = (dev.langchain4j.model.openai.OpenAiChatRequestParameters)
 			nativeOpenAi.defaultRequestParameters();
 		assertEquals("low", nativeParameters.customParameters().get("reasoning_effort"));
@@ -2346,22 +2346,6 @@ public class LangChainAdapterTest {
 			RT.getIn(RT.ensureVector(RT.getIn(after, "providers")).get(0), "ready"));
 		assertFalse(after.toString().contains("sk-test-dummy"),
 			"secret values must never surface in discovery output");
-
-		// The caller's capped agent: ready only when its caps let it use the key
-		// where the provider's calls go.
-		AMap<AString, ACell> invoke = Maps.of(Strings.create("can"), Strings.create("invoke"));
-		covia.venue.RequestContext capped = covia.venue.RequestContext.ofAgent(did, Strings.create("bot"))
-			.withCaps(Vectors.of(invoke));
-		covia.venue.RequestContext granted = covia.venue.RequestContext.ofAgent(did, Strings.create("bot"))
-			.withCaps(Vectors.of(invoke, convex.auth.ucan.Capability.create(Strings.create("s/ANTHROPIC_API_KEY"),
-				covia.api.Abilities.SECRET_USE, Maps.of(Strings.create("url"), Strings.create("https://api.anthropic.com/")))));
-		for (var agent : new covia.venue.RequestContext[] {capped, granted}) {
-			ACell seen = engine.jobs().invokeInternal("v/ops/langchain/models",
-				Maps.of(Strings.create("provider"), Strings.create("anthropic")), agent)
-				.get(10, java.util.concurrent.TimeUnit.SECONDS);
-			assertEquals(convex.core.data.prim.CVMBool.create(agent == granted),
-				RT.getIn(RT.ensureVector(RT.getIn(seen, "providers")).get(0), "ready"));
-		}
 
 		ACell other = engine.jobs().invokeInternal("v/ops/langchain/models",
 			Maps.of(Strings.create("provider"), Strings.create("anthropic")),

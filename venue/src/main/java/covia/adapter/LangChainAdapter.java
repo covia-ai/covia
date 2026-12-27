@@ -39,6 +39,7 @@ import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Asset;
 import covia.grid.Job;
+import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Engine;
 import covia.venue.Models;
@@ -1144,7 +1145,11 @@ public class LangChainAdapter extends AAdapter {
 		boolean ready = keySecret == null;
 		if (keySecret != null) {
 			try {
-				ready = engine.resolveSecret(keyReference(providerMeta), ctx, keyDestination(providerMeta)) != null;
+				// An agent's model calls are its harness's, not bound by the caps on its tool calls (UCAN.md §5.4)
+				AString caller = ctx.getAuthorityDID();
+				RequestContext modelCalls = Principals.isAgentDID(caller)
+					? engine.harnessContext(Principals.userOf(caller), Principals.agentIdOf(caller)) : ctx;
+				ready = engine.resolveSecret(keyReference(providerMeta), modelCalls, keyDestination(providerMeta)) != null;
 			} catch (RuntimeException e) {
 				ready = false;
 			}

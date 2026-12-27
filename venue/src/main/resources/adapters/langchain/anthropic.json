@@ -138,6 +138,12 @@
 		},
 		"budget": {
 			"bytes": 400000
+		},
+		"byFamily": {
+			"claude-sonnet-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}},
+			"claude-opus-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}},
+			"claude-haiku-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}},
+			"claude-fable-5-": {"options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m"}}
 		}
 	}
 }

@@ -34,6 +34,8 @@ final class ModelStream {
 	static final String DONE = "[DONE]";
 	/** The name of the event with which a provider reports a failure inside a stream. */
 	private static final String ERROR_EVENT = "error";
+	/** The same in OpenAI's Responses API, once the response has begun. */
+	private static final String RESPONSE_FAILED = "response.failed";
 	/** What the data of such an event holds where the format gives events no names, as OpenAI's doesn't. */
 	private static final String ERROR_MEMBER = "\"error\"";
 
@@ -120,7 +122,7 @@ final class ModelStream {
 		if (DONE.equals(event.data())) done = true;
 		body = null;
 		String data = event.data();
-		if (ERROR_EVENT.equals(event.event()) || isError(data)) error = data;
+		if (ERROR_EVENT.equals(event.event()) || RESPONSE_FAILED.equals(event.event()) || isError(data)) error = data;
 	}
 
 	/** Whether an event without a name reports an error: alone, or beside the chunk's other fields, as OpenRouter does. */

@@ -17,9 +17,11 @@ import covia.exception.UnsupportedException;
 * a call (including an agent's config.modelOptions) can override each key.
 * {@code emptyResponse} says how a response that says nothing after a normal
 * stop is read: {@code stop} (a reply that is silent), {@code content_filter}
-* (the provider declined) or {@code error} (no answer) ({@link ProviderStop}). */
+* (the provider declined) or {@code error} (no answer) ({@link ProviderStop}).
+* {@code responsesApi} is the model definition's alone: a call can't set it.
+* It is null where the definition leaves the choice to the provider. */
 record ModelCallOptions(boolean nativeSystemMessages, boolean automaticCaching,
-		String thinkingPrefixMismatch, String cacheTtl, String emptyResponse) {
+		String thinkingPrefixMismatch, String cacheTtl, String emptyResponse, Boolean responsesApi) {
 	static final AString KEY = Strings.intern("modelOptions");
 	static final String INVALID = "Invalid model option: ";
 	static final String UPSTREAM_REQUIRED = " requires lossless message-block support in LangChain4j; this feature is not enabled";
@@ -51,10 +53,11 @@ record ModelCallOptions(boolean nativeSystemMessages, boolean automaticCaching,
 		for (String feature : Set.of("preserveThinking", "inlineToolChanges", "compaction")) {
 			if (flag(values, feature, false)) throw new UnsupportedException(feature + UPSTREAM_REQUIRED);
 		}
-		return new ModelCallOptions(nativeSystem, flag(values, "automaticCaching", false), mismatch, ttl, empty);
+		return new ModelCallOptions(nativeSystem, flag(values, "automaticCaching", false), mismatch, ttl, empty,
+			flag(values, "responsesApi", null));
 	}
 
-	private static boolean flag(Map<String, Object> values, String key, boolean fallback) {
+	private static Boolean flag(Map<String, Object> values, String key, Boolean fallback) {
 		if (!values.containsKey(key)) return fallback;
 		Object v = values.get(key);
 		if (!(v instanceof Boolean b)) throw new InvalidInputException(INVALID + key + " must be boolean");
