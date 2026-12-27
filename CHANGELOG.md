@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
+- `langchain:models` with `live: true` and a `provider` asks that provider which models the caller's key can call, as `availableModels: [{id, label}]`, and fails when it can't (`venue/docs/MODELS.md` §6.1).
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
 - A model definition's `responsesApi` option also calls xAI, DeepSeek, Mistral, OpenRouter and Ollama models through their Responses API; their defaults are unchanged (`venue/docs/MODELS.md` §5.5).
 - `p2p/saved`, `p2p/save` and `p2p/forget` keep private node references and optional names per principal, even with networking off.

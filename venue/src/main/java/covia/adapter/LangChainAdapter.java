@@ -1043,13 +1043,105 @@ public class LangChainAdapter extends AAdapter {
 	 */
 	private ACell handleModels(RequestContext ctx, ACell input) {
 		AString filter = RT.ensureString(RT.getIn(input, "provider"));
+		boolean live = CVMBool.TRUE.equals(RT.getIn(input, K_LIVE));
+		if (live && filter == null) throw new InvalidInputException(LIVE_NEEDS_PROVIDER);
 		AVector<ACell> providers = Vectors.empty();
 		for (Map.Entry<String, List<ModelDefinition>> group : catalogModels(ctx).entrySet()) {
 			String providerName = group.getKey();
 			if (filter != null && !filter.toString().equals(providerName)) continue;
 			providers = providers.conj(providerEntry(providerName, group.getValue(), ctx));
 		}
-		return Maps.of(K_PROVIDERS, providers);
+		if (!live) return Maps.of(K_PROVIDERS, providers);
+		if (providers.isEmpty()) throw new InvalidInputException(LIVE_UNKNOWN_PROVIDER.formatted(filter));
+		AMap<AString, ACell> entry = RT.ensureMap(providers.get(0));
+		return Maps.of(K_PROVIDERS, Vectors.of(entry.assoc(K_AVAILABLE_MODELS, availableModels(entry, ctx))));
+	}
+
+	// ========== The provider's own list (live: true, MODELS.md §6.1) ==========
+
+	static final AString K_LIVE = Strings.intern("live");
+	static final AString K_AVAILABLE_MODELS = Strings.intern("availableModels");
+	private static final AString K_INSTALLED_MODELS = Strings.intern("installedModels");
+	private static final AString K_READY = Strings.intern("ready");
+	private static final AString K_NOTE = Strings.intern("note");
+
+	static final String LIVE_NEEDS_PROVIDER = "live: true lists one provider's models: name it in 'provider'";
+	static final String LIVE_UNKNOWN_PROVIDER = "No provider '%s' in v/models/ to list models for";
+	static final String LIVE_NOT_OFFERED = "Provider '%s' has no list of models to ask for: only a built-in provider's own endpoint is asked";
+	static final String LIVE_NO_KEY = "API key not found for provider '%s' at %s";
+	static final String LIVE_UNREACHABLE = "Provider '%s' could not be reached for its list of models";
+	static final String LIVE_OLLAMA_DOWN = "Ollama gave no list of installed models";
+
+	private static final Duration MODEL_LIST_TIMEOUT = Duration.ofSeconds(30);
+
+	/**
+	 * The models the provider of {@code entry} lists now, for the caller's own
+	 * key: {@code [{id, label}]}. Anything short of the whole list fails.
+	 *
+	 * <p>The key is resolved and the request authorised under {@code ctx} as it
+	 * is: unlike {@code ready}, this sends the key, so an agent asking through a
+	 * tool needs the grants itself and never borrows its harness's. The request
+	 * goes to the provider's own endpoint only, and a redirect is a failure, so
+	 * the key reaches no other host.</p>
+	 */
+	private AVector<ACell> availableModels(AMap<AString, ACell> entry, RequestContext ctx) {
+		String name = entry.get(K_PROVIDER).toString();
+		Asset serving = engine.resolveAsset(RT.ensureString(entry.get(Fields.OP)), ctx);
+		AMap<AString, ACell> meta = (serving != null) ? serving.meta() : null;
+		String subOp = (meta != null) ? getSubOperation(meta) : null;
+		ChatProvider provider = (subOp != null) ? provider(subOp.split(":", 2)[0]) : null;
+		if (provider == null) throw new UnsupportedException(LIVE_NOT_OFFERED.formatted(name));
+		// The probe that made the entry has already asked the venue's Ollama
+		if ("ollama".equals(provider.name)) return installedModels(entry);
+
+		String keyRef = keyReference(meta);
+		boolean ownEndpoint = provider.baseUrl.equals(keyDestination(meta));
+		if (keyRef == null || !ownEndpoint) throw new UnsupportedException(LIVE_NOT_OFFERED.formatted(name));
+		String apiKey = cleanKey(engine.resolveSecret(keyRef, ctx, provider.baseUrl));
+		if (apiKey == null || apiKey.isBlank()) {
+			throw new CannotContinueException(LIVE_NO_KEY.formatted(name, keyRef), null);
+		}
+		try (java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+				.followRedirects(java.net.http.HttpClient.Redirect.NEVER).connectTimeout(CONNECT_TIMEOUT).build()) {
+			return LiveModels.list(provider, apiKey, (url, headers) -> getModelList(client, ctx, provider, url, headers));
+		}
+	}
+
+	private static AVector<ACell> installedModels(AMap<AString, ACell> ollamaEntry) {
+		if (!CVMBool.TRUE.equals(ollamaEntry.get(K_READY))) {
+			AString note = RT.ensureString(ollamaEntry.get(K_NOTE));
+			throw new UnavailableException((note != null) ? LIVE_OLLAMA_DOWN + ": " + note : LIVE_OLLAMA_DOWN);
+		}
+		AVector<ACell> available = Vectors.empty();
+		AVector<ACell> installed = RT.ensureVector(ollamaEntry.get(K_INSTALLED_MODELS));
+		for (long i = 0; i < installed.count(); i++) {
+			available = available.conj(Maps.of(Fields.ID, installed.get(i), LiveModels.K_LABEL, installed.get(i)));
+		}
+		return available;
+	}
+
+	/** One request for a provider's list, authorised as the caller's own. No failure here holds a header. */
+	private LiveModels.Reply getModelList(java.net.http.HttpClient client, RequestContext ctx, ChatProvider provider,
+			java.net.URI url, Map<String, String> headers) {
+		engine.requireOutboundHttp(ctx, "GET", url.toString(), null);
+		java.net.http.HttpRequest request;
+		try {
+			var builder = java.net.http.HttpRequest.newBuilder(url).timeout(MODEL_LIST_TIMEOUT).GET();
+			headers.forEach(builder::header);
+			request = builder.build();
+		} catch (IllegalArgumentException e) {
+			// The JDK's message quotes the header, key included (security#65)
+			throw new ConfigurationException(ModelHttpClientBuilder.UNSENDABLE_REQUEST);
+		}
+		try {
+			var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+			return new LiveModels.Reply(response.statusCode(), response.body());
+		} catch (java.io.IOException e) {
+			throw new UnavailableException(LIVE_UNREACHABLE.formatted(provider.name), e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new UnavailableException(LIVE_UNREACHABLE.formatted(provider.name), e);
+		}
 	}
 
 	private static final class ModelDefinition {
@@ -1236,9 +1328,9 @@ public class LangChainAdapter extends AAdapter {
 		}
 		AMap<AString, ACell> entry = Maps.of(
 			Strings.intern("url"), Strings.create(url),
-			Strings.intern("ready"), ready ? CVMBool.TRUE : CVMBool.FALSE,
-			Strings.intern("installedModels"), models);
-		if (note != null) entry = entry.assoc(Strings.intern("note"), Strings.create(note));
+			K_READY, ready ? CVMBool.TRUE : CVMBool.FALSE,
+			K_INSTALLED_MODELS, models);
+		if (note != null) entry = entry.assoc(K_NOTE, Strings.create(note));
 		return entry;
 	}
 

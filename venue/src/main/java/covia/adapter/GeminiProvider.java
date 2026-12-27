@@ -44,6 +44,14 @@ final class GeminiProvider extends ContinuingProvider {
 		super("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/");
 	}
 
+	/** What Google's list puts before each id; the catalogue's ids and a call's {@code model} go without it. */
+	private static final String LISTED_PREFIX = "models/";
+
+	@Override
+	String listedModelId(String id) {
+		return id.startsWith(LISTED_PREFIX) ? id.substring(LISTED_PREFIX.length()) : id;
+	}
+
 	/** Google's docs for OpenAI's formats describe Chat Completions alone. */
 	@Override
 	boolean hasResponsesApi() { return false; }

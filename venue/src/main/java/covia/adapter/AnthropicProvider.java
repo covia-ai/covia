@@ -1,5 +1,8 @@
 package covia.adapter;
 
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -61,6 +64,25 @@ final class AnthropicProvider extends ChatProvider {
 
 	AnthropicProvider() {
 		super("anthropic", "https://api.anthropic.com/v1/");
+	}
+
+	// ========== The list of models ==========
+
+	/** The version of the API the list is asked for in. */
+	private static final String API_VERSION = "2023-06-01";
+	/** The most Anthropic gives in one page. */
+	private static final int MODEL_LIST_PAGE = 1000;
+
+	/** Anthropic pages its list: a page starts after the last id of the one before. */
+	@Override
+	URI modelListUrl(String after) {
+		String page = baseUrl + "models?limit=" + MODEL_LIST_PAGE;
+		return URI.create((after == null) ? page : page + "&after_id=" + URLEncoder.encode(after, StandardCharsets.UTF_8));
+	}
+
+	@Override
+	Map<String, String> modelListHeaders(String apiKey) {
+		return Map.of("x-api-key", apiKey, "anthropic-version", API_VERSION);
 	}
 
 	// ========== The model ==========
