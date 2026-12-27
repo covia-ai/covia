@@ -139,6 +139,10 @@ public class GitAdapter extends AAdapter {
 	/** Refusal to the public principal, which every anonymous caller shares and so can own nothing. */
 	static final String PUBLIC_HAS_NONE = "Git repositories belong to a signed-in user, and the public principal has none";
 
+	static {
+		IsolatedGit.install();
+	}
+
 	private volatile GitLimits limits = GitLimits.DEFAULT;
 
 	@Override
@@ -513,7 +517,9 @@ public class GitAdapter extends AAdapter {
 			GitReader.GitFile file = reader.read(at, path);
 			AMap<AString, ACell> result = file.link()
 				? Maps.of(GitReader.K_TARGET, new String(file.bytes(), StandardCharsets.UTF_8))
-				: RT.ensureMap(FileOperations.content(path.substring(path.lastIndexOf('/') + 1), file.bytes(), mode, null, engine, input));
+				// With no reference to give, "auto" answers for a binary file with its size and type alone
+				: RT.ensureMap(FileOperations.content(path.substring(path.lastIndexOf('/') + 1), file.bytes(), mode,
+					Maps.empty(), engine, input));
 			return result.assoc(GitReader.K_COMMIT, Strings.create(file.commit()));
 		});
 	}

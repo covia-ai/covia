@@ -70,7 +70,7 @@ final class GitWriter {
 	/** Refusal of a merge of branches with no commit in common. */
 	static final String UNRELATED = "These have no commit in common, so they cannot be merged";
 
-	/** One file to write, or with null {@code content} to delete with, for a folder, everything in it. */
+	/** One file to write, or with null {@code content} one to delete, or a folder with everything in it. Deletions come first. */
 	record Change(String path, byte[] content) {}
 
 	private final LatticeRepository repository;
@@ -85,11 +85,13 @@ final class GitWriter {
 	void requireWithin(List<Change> changes) {
 		if (changes.size() > limits.changes()) throw new InvalidInputException(TOO_MANY_CHANGES + limits.changes());
 		ObjectChecker checker = new ObjectChecker().setSafeForWindows(true).setSafeForMacOS(true);
-		Set<String> paths = new HashSet<>();
+		Set<String> written = new HashSet<>();
+		Set<String> deleted = new HashSet<>();
 		long bytes = 0;
 		for (Change change : changes) {
 			String path = change.path();
-			if (!paths.add(path)) throw new InvalidInputException(DUPLICATE_PATH + path);
+			// A path may be both, which puts a file where a folder was
+			if (!(change.content() == null ? deleted : written).add(path)) throw new InvalidInputException(DUPLICATE_PATH + path);
 			if (change.content() == null) continue;
 			bytes += change.content().length;
 			if (bytes > limits.commitBytes()) throw new InvalidInputException(COMMIT_TOO_LARGE + limits.commitBytes());

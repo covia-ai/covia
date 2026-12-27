@@ -11,12 +11,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.regex.Pattern;
 
-import org.eclipse.jgit.lib.Config;
 import org.eclipse.jgit.lib.Repository;
-import org.eclipse.jgit.storage.file.FileBasedConfig;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
-import org.eclipse.jgit.util.FS;
-import org.eclipse.jgit.util.SystemReader;
 
 import covia.exception.ForbiddenException;
 import covia.exception.InvalidInputException;
@@ -55,10 +51,6 @@ final class HostRepositories {
 
 	/** Largest configuration file read. */
 	private static final long MAX_CONFIG_BYTES = 1L << 20;
-
-	static {
-		SystemReader.setInstance(new IsolatedReader(SystemReader.getInstance()));
-	}
 
 	/**
 	 * Opens the repository in {@code folder}, bare or with its files.
@@ -119,41 +111,6 @@ final class HostRepositories {
 		if (Files.size(config) > MAX_CONFIG_BYTES) throw new ForbiddenException(CONFIG_INCLUDES);
 		if (INCLUDE.matcher(new String(Files.readAllBytes(config), StandardCharsets.ISO_8859_1)).find()) {
 			throw new ForbiddenException(CONFIG_INCLUDES);
-		}
-	}
-
-	/**
-	 * JGit without the machine's own Git settings: it neither reads the system's
-	 * and the user's, nor runs {@code git} to find them, nor keeps a file of its
-	 * own in the user's home folder.
-	 */
-	private static final class IsolatedReader extends SystemReader {
-		private final SystemReader system;
-
-		IsolatedReader(SystemReader system) {
-			this.system = system;
-		}
-
-		private static FileBasedConfig none(Config parent, FS fs) {
-			return new FileBasedConfig(parent, null, fs) {
-				@Override public void load() { }
-				@Override public void save() { }
-				@Override public boolean isOutdated() { return false; }
-			};
-		}
-
-		@Override public FileBasedConfig openUserConfig(Config parent, FS fs) { return none(parent, fs); }
-		@Override public FileBasedConfig openSystemConfig(Config parent, FS fs) { return none(parent, fs); }
-		@Override public FileBasedConfig openJGitConfig(Config parent, FS fs) { return none(parent, fs); }
-		@Override public String getHostname() { return system.getHostname(); }
-		@Override public String getProperty(String key) { return system.getProperty(key); }
-		@Override public long getCurrentTime() { return system.getCurrentTime(); }
-		@SuppressWarnings("deprecation")
-		@Override public int getTimezone(long when) { return system.getTimezone(when); }
-
-		/** No {@code GIT_…} variable reaches JGit: some redirect it to other folders. */
-		@Override public String getenv(String name) {
-			return name.startsWith("GIT_") ? null : system.getenv(name);
 		}
 	}
 }
