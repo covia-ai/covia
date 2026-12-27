@@ -45,11 +45,14 @@ import convex.p2p.P2PNode;
 import convex.p2p.P2PUser;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.grid.Principals;
 import covia.utils.SettingPaths;
+import covia.venue.AdapterState;
 import covia.venue.Config;
 import covia.venue.RequestContext;
 
@@ -78,6 +81,9 @@ import covia.venue.RequestContext;
  *       {@code p2p/manage} on {@code <venue DID>/p2p}. Convex keeps redialling
  *       it until the node stops, or the job is cancelled before it connects; durable bootstrap peers belong in
  *       {@code adapters.p2p.peers}.</li>
+ *   <li>{@code p2p/saved}, {@code p2p/save} and {@code p2p/forget} use the
+ *       acting principal's {@link SavedPeers} even when the node is off.
+ *       These entries never enter the node or its event stream.</li>
  * </ul>
  *
  * <p>Two kinds of state are kept apart. What nodes publish, their signed
@@ -223,6 +229,27 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	protected void installAssets() {
 		installAsset("p2p/peers", "/adapters/p2p/peers.json");
 		installAsset("p2p/connect", "/adapters/p2p/connect.json");
+		installAsset("p2p/saved", "/adapters/p2p/saved.json");
+		installAsset("p2p/save", "/adapters/p2p/save.json");
+		installAsset("p2p/forget", "/adapters/p2p/forget.json");
+	}
+
+	static final String NO_DIRECTORY = "A private peer directory requires an authenticated principal";
+
+	/** A job-free view of the acting principal's saved nodes, independent of network participation. */
+	public SavedPeers savedPeers(RequestContext ctx) {
+		AString principal = ctx == null ? null : ctx.getAuthorityDID();
+		if (principal == null || ctx.getUserDID() == null || engine.isPublicPrincipal(principal)
+				|| engine.isPublicPrincipal(ctx.getUserDID())) throw new AuthException(NO_DIRECTORY);
+		return new SavedPeers(engine, ctx, adapterState(ctx.getUserDID()));
+	}
+
+	@Override public void deleteUserState(AString did, AdapterState state) {
+		state.delete(state.userPath(did, ""));
+	}
+
+	@Override public void deleteAgentState(AString agentDID, AdapterState state) {
+		state.delete(state.userPath(Principals.userOf(agentDID), agentDID.toString()));
 	}
 
 	/**
@@ -284,6 +311,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		try {
 			String sub = getSubOperation(meta);
 			switch (sub) {
+				case "saved", "save", "forget":
+					return CompletableFuture.completedFuture(savedPeers(ctx).invoke(sub, input));
 				case "peers":
 					engine.requireVenueAuthority(ctx, RESOURCE, Abilities.P2P_READ);
 					return CompletableFuture.completedFuture(peers());

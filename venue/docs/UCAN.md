@@ -263,6 +263,9 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |
 | `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`) |
 | `p2p/manage` | - | Connect the venue's P2P node (`<venue>/p2p`) |
+| `p2p/saved/read` | - | List the acting principal's saved nodes and labels (`<account DID>/x/p2p`) |
+| `p2p/saved/save` | - | Save a node and replace or clear its local name (`<account DID>/x/p2p`) |
+| `p2p/saved/forget` | - | Remove a saved node and its local name (`<account DID>/x/p2p`) |
 | `convex-peer/read` | - | Inspect the embedded consensus peer (`<venue>/convex-peer`) |
 | `convex-peer/manage` | - | Start or stop the configured temporary network, including discarding its ledger (`<venue>/convex-peer`) |
 | `tailscale/read` | - | Read the venue host's Tailscale daemon (`<venue>/tailscale`) |

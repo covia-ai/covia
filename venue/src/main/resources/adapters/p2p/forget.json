@@ -1,0 +1,36 @@
+{
+  "name": "Forget peer",
+  "description": "Remove a saved node ID and its local name from your own directory. Existing connections and grants are unchanged. Requires p2p/saved/forget on your account's x/p2p.",
+  "operation": {
+    "adapter": "p2p:forget",
+    "toolName": "p2p_forget",
+    "readOnly": false,
+    "secretFields": [
+      "did"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "did": {
+          "type": "string",
+          "description": "Canonical Ed25519 did:key for the node."
+        }
+      },
+      "required": [
+        "did"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ]
+    }
+  }
+}

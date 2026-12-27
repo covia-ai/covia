@@ -1,0 +1,39 @@
+{
+  "name": "List saved peers",
+  "description": "List your privately saved node IDs and optional local names. Works while the venue is offline. Requires p2p/saved/read on your account's x/p2p.",
+  "operation": {
+    "adapter": "p2p:saved",
+    "toolName": "p2p_saved",
+    "readOnly": true,
+    "input": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "peers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "did": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "did"
+            ]
+          }
+        }
+      },
+      "required": [
+        "peers"
+      ]
+    }
+  }
+}

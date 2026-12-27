@@ -1,0 +1,41 @@
+{
+  "name": "Save peer",
+  "description": "Save a node ID in your own directory. Omit name or pass an empty string to clear the local name. Saving never connects, publishes or grants trust. Requires p2p/saved/save on your account's x/p2p.",
+  "operation": {
+    "adapter": "p2p:save",
+    "toolName": "p2p_save",
+    "readOnly": false,
+    "secretFields": [
+      "did",
+      "name"
+    ],
+    "input": {
+      "type": "object",
+      "properties": {
+        "did": {
+          "type": "string",
+          "description": "Canonical Ed25519 did:key for the node."
+        },
+        "name": {
+          "type": "string",
+          "description": "Optional plain local name of up to 64 Unicode code points."
+        }
+      },
+      "required": [
+        "did"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "saved": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "saved"
+      ]
+    }
+  }
+}

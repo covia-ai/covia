@@ -148,6 +148,11 @@ public final class Abilities {
 	 *  {@code <venue DID>/p2p}. */
 	public static final AString P2P_MANAGE = Strings.intern("p2p/manage");
 
+	/** Private node references of the acting principal, on the account's x/p2p resource. */
+	public static final AString P2P_SAVED_READ = Strings.intern("p2p/saved/read");
+	public static final AString P2P_SAVED_SAVE = Strings.intern("p2p/saved/save");
+	public static final AString P2P_SAVED_FORGET = Strings.intern("p2p/saved/forget");
+
 	/** Inspect the venue's embedded Convex consensus peer. */
 	public static final AString CONVEX_PEER_READ = Strings.intern("convex-peer/read");
 

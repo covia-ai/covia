@@ -3928,6 +3928,38 @@ the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
 
+### Private saved peers
+
+An authenticated user, venue or agent has its own directory of saved
+node keys. An agent keeps its own choices even when it has all its owner's
+permissions. Public and anonymous callers have no directory. The active
+principal selects the directory. No operation accepts an owner argument.
+
+Grant each ability on `<account DID>/x/p2p` in addition to permission to
+invoke the operation. For an agent this resource is in its owner's account.
+Venue-wide `p2p/read` and `p2p/manage` give no access to the directory.
+
+| Operation | Ability | Input and result |
+|---|---|---|
+| `v/ops/p2p/saved` | `p2p/saved/read` | `{}` returns `{"peers":[{"did":"…","name":"Desk"}]}` sorted by DID. An unnamed entry omits `name`. |
+| `v/ops/p2p/save` | `p2p/saved/save` | `{"did":"…","name":"Desk"}` saves the key and replaces its local name. Omit the name or supply an empty string to clear it. Returns `{"saved":true}`. |
+| `v/ops/p2p/forget` | `p2p/saved/forget` | `{"did":"…"}` removes the key and label. Returns `{"removed":true}` if present, otherwise `{"removed":false}`. |
+
+Use a canonical Ed25519 `did:key`. Names are trimmed plain text up to
+64 Unicode code points. Control and format characters and a leading
+`<html>` in any case are refused. Names are private display preferences.
+Treat them as untrusted text.
+
+The directory is private venue state and survives restarts. It works with
+`join: false`. Disabling the adapter takes all its operations offline.
+Deleting an agent removes its directory. Deleting the account removes all
+its directories. Saving or forgetting never dials, changes trust, grants
+permission or publishes data. Neither saved membership nor local names
+appear in the venue's peer snapshot or peer events. Recorded edits hide
+the input key and label. Normal job history rules apply to operation
+results, including a recorded list. Embedded hosts can use the
+[job-free interface](EMBEDDING.md#private-saved-peers).
+
 ### P2P responsibilities
 
 Use the Covia adapter as the normal interface to Convex Lattice P2P for
@@ -3937,7 +3969,7 @@ both headless venues and embedded applications.
 |---|---|
 | Convex Lattice P2P | Discover nodes, validate and replicate signed records, maintain routes and transport messages. General-purpose peer directories, relay selection and future NAT traversal such as hole punching belong here. |
 | Covia | Manage the node with the venue's key and settings. Enforce permissions and expose operations, snapshots and change events. Covia defines the meaning of venue and agent offers, admission and job execution. |
-| Embedding application, such as [Tau](https://github.com/covia-ai/tau) | Keep personal interests, saved peers and local labels private. Choose which peers and routes to display and how to present them. |
+| Embedding application, such as [Tau](https://github.com/covia-ai/tau) | Use the private directory for saved peers and local labels. Choose which peers and routes to display and keep visibility settings local. |
 
 For a capability useful to any lattice node, reuse the Convex component
 or request it upstream, then expose it through the adapter as needed.

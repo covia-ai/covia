@@ -402,6 +402,39 @@ the venue actively dials. An explicit
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and lasts
 only until the node stops.
 
+### Private saved peers
+
+Use the same [private directory](CONFIG.md#private-saved-peers) as the
+adapter operations without creating jobs. Obtain a fresh handle when
+the acting principal changes. Pass the caller's actual context for
+caller-directed work.
+
+```java
+var adapter = engine.findAdapter(P2PAdapter.class);
+if (adapter != null) {
+    SavedPeers directory = adapter.savedPeers(ctx);
+    directory.save(nodeDID, "Desk");
+    Map<String, String> labels = directory.list();
+    directory.save(nodeDID, null); // keep the key, follow its advertised name
+    directory.forget(nodeDID);
+}
+```
+
+`list()` returns an immutable snapshot keyed by node DID with an empty
+string for each unnamed entry. Watch `value()` for changes by equality.
+This opaque value can be null. Only the calling principal's slot is read.
+The handle checks access on each use and retains its account generation.
+
+During trusted startup, after registration and before workers resume,
+use `engine.context(ownerDID)` or `engine.venueContext()` for that
+principal's own data. In `engine.getVenueState().execute(draft -> ...)`,
+use `directory.inVenue(draft)` alongside the application adapter's draft.
+Copy only missing entries, remove migrated fields in the same commit,
+and keep app-specific settings such as hidden nodes in the application.
+Keep effects such as `engine.flush()` outside the retryable callback.
+If the adapter is disabled or failed, lookup returns null. Defer migration
+and leave the source intact.
+
 ## User data
 
 Find a user with `engine.getVenueState().users().ensure(did)`, or with
