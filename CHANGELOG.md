@@ -66,7 +66,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
-- A venue warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`.
+- A venue, embedded ones included, warns at startup on a JDK without the fix for CVE-2026-114938 (java4shell), which on x64 is in 21.0.13.1, 25.0.5.1 and 27.0.1.1, unless it runs with `-XX:-UseBASE64Intrinsics`.
 - A wrapper operation's job record follows the inner operation's rules: `grid:run`, `grid:invoke`, `user:sudo`, `callable:call`, `scheduler:schedule` and `websocket:connect` hide the `secretFields` the operation they run declares. When it does not resolve here, or another venue runs it, their record hides the whole `input` sent to it.
 - An adapter whose operations run others says so with `AAdapter.passesOn`, and one that returns another job's output with `returnsOutputOf`, so their job records do the same (`venue/docs/ADAPTERS.md`).
 - `adapters.p2p.peers` naming one node twice is refused: P2P stays off on such a venue until the list is corrected.

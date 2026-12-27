@@ -4,7 +4,6 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,8 +37,6 @@ public class MainVenue {
 	@SuppressWarnings("unchecked")
 	public static void main(String[] args) throws Exception {
 		configureLogging(null);
-		JdkCheck.faults(Runtime.version(), System.getProperty("os.arch"),
-			ManagementFactory.getRuntimeMXBean().getInputArguments()).forEach(log::warn);
 
 		AMap<AString,ACell> config=null;
 		

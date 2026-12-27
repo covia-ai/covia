@@ -653,6 +653,7 @@ public class Engine {
 		if (lifecycle != Lifecycle.NEW) {
 			throw new IllegalStateException("Engine cannot start from state " + lifecycle);
 		}
+		JdkCheck.warnOnce();
 		lifecycle = Lifecycle.STARTING;
 		try {
 			// Authentication also serves manually assembled engines without a

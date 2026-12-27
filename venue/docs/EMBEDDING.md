@@ -49,6 +49,11 @@ it; mounting a venue that is already mounted is refused
 (`CoviaApplication.ALREADY_MOUNTED`). `application.engine(venueKey)` returns a
 mounted venue's engine.
 
+The first venue to start in a process logs a warning if the JDK has a known
+fault that matters to a venue, such as CVE-2026-114938
+([deploy/README.md](../../deploy/README.md#install-java)); it starts all the
+same. Ship a JDK with the fix, or pass the option the warning names.
+
 Whoever opens a host runs its workers and closes it. Use the intervals above or
 your own; without the workers the venue publishes and saves only when it
 flushes or closes. The application fires scheduled events itself (see Time).

@@ -1,14 +1,21 @@
 package covia.venue;
 
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Known faults of the JDK a venue runs on that its operator should hear about
  * at startup. The venue starts all the same.
  */
 final class JdkCheck {
+
+	private static final Logger log = LoggerFactory.getLogger(JdkCheck.class);
 
 	/** JDK-8370887: on JDK 25 before 25.0.3, virtual-thread and CompletableFuture timeouts can fire tens of seconds late. */
 	static final String LATE_TIMEOUTS =
@@ -29,7 +36,22 @@ final class JdkCheck {
 		25, Runtime.Version.parse("25.0.5.1"),
 		27, Runtime.Version.parse("27.0.1.1"));
 
+	/** Whether this process has logged its JDK's faults. */
+	static final AtomicBoolean DONE = new AtomicBoolean();
+
 	private JdkCheck() {}
+
+	/** Logs each fault of the running JDK as a warning, once per process however many venues it runs. */
+	static void warnOnce() {
+		if (!DONE.compareAndSet(false, true)) return;
+		faults(Runtime.version(), System.getProperty("os.arch"), jvmArgs()).forEach(log::warn);
+	}
+
+	/** The JVM's arguments; none where an embedder's trimmed runtime leaves out the module that tells them. */
+	private static List<String> jvmArgs() {
+		return ModuleLayer.boot().findModule("java.management").isPresent()
+			? ManagementFactory.getRuntimeMXBean().getInputArguments() : List.of();
+	}
 
 	/**
 	 * @param jdk The JDK's version

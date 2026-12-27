@@ -1,6 +1,8 @@
 package covia.venue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
@@ -33,6 +35,13 @@ public class JdkCheckTest {
 	public void theBase64FaultIsOfX64WithItsFastDecoderOn() {
 		assertEquals(List.of(), faults("25.0.5+8", "aarch64"));
 		assertEquals(List.of(), faults("25.0.5+8", "amd64", JdkCheck.NO_BASE64_INTRINSICS));
+	}
+
+	/** However a venue is started: in covia.jar, by VenueServer or on an embedder's own host. */
+	@Test
+	public void startingAnEngineChecksTheJdk() {
+		assertNotNull(TestEngine.ENGINE);
+		assertTrue(JdkCheck.DONE.get());
 	}
 
 	@Test
