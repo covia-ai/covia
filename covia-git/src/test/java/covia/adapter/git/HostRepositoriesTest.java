@@ -158,6 +158,14 @@ public class HostRepositoriesTest {
 		venue.refused(HostRepositories.NOT_A_REPOSITORY, user, "branches", "repo", ref("plain"));
 	}
 
+	@Test
+	public void testWithoutTheFileAdapter() throws Exception {
+		try (GitFixture bare = new GitFixture(Maps.empty(), root, null)) {
+			bare.engine.disableAdapter("file");
+			bare.refused(GitAdapter.NO_FILE_ROOTS, user, "branches", "repo", ref("handbook"));
+		}
+	}
+
 	// ========== References out of the folder ==========
 
 	/** A repository in {@code name} whose Git folder is changed before it is read. */
@@ -330,7 +338,8 @@ public class HostRepositoriesTest {
 		Path git = changed("damaged");
 		try (Stream<Path> files = Files.walk(git.resolve("objects"))) {
 			for (Path file : files.filter(Files::isRegularFile).toList()) {
-				file.toFile().setWritable(true);
+				// Git marks its objects read-only
+				assertTrue(file.toFile().setWritable(true));
 				Files.write(file, new byte[] {1, 2, 3});
 			}
 		}

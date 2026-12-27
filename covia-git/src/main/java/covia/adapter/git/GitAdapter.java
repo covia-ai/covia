@@ -108,6 +108,9 @@ public class GitAdapter extends AAdapter {
 	/** Refusal of a change to an ordinary repository. */
 	static final String HOST_READ_ONLY = "A repository in a file root can only be read here";
 
+	/** Refusal of an ordinary repository where the venue has its file adapter switched off. */
+	static final String NO_FILE_ROOTS = "This venue has no file roots, because its file adapter is switched off";
+
 	/** Refusal of an ordinary repository in a root that venue operations can write to. */
 	static final String ROOT_WRITABLE = "Git repositories are read only from a file root configured with readOnly: true";
 
@@ -196,7 +199,7 @@ public class GitAdapter extends AAdapter {
 			case "createRepository" -> () -> createRepository(ctx, in);
 			case "listRepositories" -> () -> listRepositories(ctx);
 			case "deleteRepository" -> () -> deleteRepository(ctx, in);
-			case "branches" -> () -> reading(ctx, in, null, GitReader::branches);
+			case "branches" -> () -> reading(ctx, in, one(null), GitReader::branches);
 			case "log" -> () -> log(ctx, in);
 			case "show" -> () -> show(ctx, in);
 			case "diff" -> () -> diff(ctx, in);
@@ -286,14 +289,14 @@ public class GitAdapter extends AAdapter {
 
 	/**
 	 * Reads a repository of either kind, within the time one operation may take,
-	 * once the caller may read each of {@code versions}. A null list, or a null
-	 * or commit id in it, takes the whole repository.
+	 * once the caller may read each of {@code versions}, at least one. A null or
+	 * a commit id among them takes the whole repository.
 	 */
 	private ACell reading(RequestContext ctx, AMap<AString, ACell> input, List<String> versions, Reading reading)
 			throws IOException {
 		Address address = address(input);
 		if (address.name() == null) {
-			FileAdapter files = (FileAdapter) engine.getAdapter("file");
+			if (!(engine.getAdapter("file") instanceof FileAdapter files)) throw new UnavailableException(NO_FILE_ROOTS);
 			FileAdapter.HostFolder folder = files.hostFolder(ctx, address.resource());
 			if (!folder.readOnly()) throw new ForbiddenException(ROOT_WRITABLE);
 			return inTime(() -> {
@@ -302,9 +305,10 @@ public class GitAdapter extends AAdapter {
 				}
 			});
 		}
-		GitStore store = null;
-		if (versions == null) store = authorise(ctx, address.resource(), Capability.CRUD_READ);
-		else for (String version : versions) store = authorise(ctx, address.at(part(version)), Capability.CRUD_READ);
+		GitStore store = authorise(ctx, address.at(part(versions.getFirst())), Capability.CRUD_READ);
+		for (String version : versions.subList(1, versions.size())) {
+			authorise(ctx, address.at(part(version)), Capability.CRUD_READ);
+		}
 		GitStore.Version version = store.get(address.name());
 		return inTime(() -> reading.of(new GitReader(new LatticeRepository(version), limits)));
 	}
