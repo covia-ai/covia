@@ -431,6 +431,10 @@ off. At an endpoint a `url` names, such as Azure's, which may not have that API,
 GPT-5 stays on Chat Completions and doesn't reason when it has tools. A catalog
 entry's `responsesApi` option can say otherwise, either way.
 
+A reply on the Responses API may hold commentary as well as its final answer.
+The reply's `content` is then the answer alone; the text so far, in `progress`,
+holds both.
+
 `providerOptions` take the names of the API in use: `reasoning.effort` on the
 Responses API is `reasoning_effort` on Chat Completions. GPT-5 takes
 `temperature` and `topP` only without reasoning, so on the Responses API a call
@@ -658,7 +662,7 @@ conversation that changes model leaves the earlier model's state behind.
 | `deepseek` | `reasoning_content`, text | The text. When the request offers tools and thinking is on, every other assistant message carries an empty one, since DeepSeek answers 400 to a message without it |
 | `gemini` | `extra_content` on a reply's first tool call, holding a signature | The same on the same call. A call without one, which another model or the venue made, carries `skip_thought_signature_validator`, the value Google documents for it; Gemini 1 and 2 have no signatures and get neither |
 | `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
-| `openai`, on the Responses API | Encrypted reasoning, with a summary if the call asked for one | The same, before the reply's text and tool calls. LangChain4j keeps the first reasoning item of a reply and no other |
+| `openai`, on the Responses API | Encrypted reasoning, once or more in a reply, with a summary if the call asked for one, and on some messages a `phase` | All of it, in its place among the reply's messages and tool calls, while the stored message still says what the reply did. LangChain4j keeps only the first reasoning item, so Covia puts them in the request itself |
 
 `openrouter` gives reasoning in several forms, and none is kept yet. `openai`
 on Chat Completions gives none, and neither does an endpoint a caller's `url`
