@@ -3816,7 +3816,11 @@ agent may leave a Task open for days, and a caller whose connection is cut while
 waiting never learns the Task's `id`, without which it can't ask for the answer. So a
 client treats a Task that is still working as an ordinary answer, and follows it.
 
-Neither the limit nor a caller who hangs up ends the Task, so a turn may run for
+`historyLength`, in that `configuration` or in `GetTask`'s parameters, limits the
+Task's `history` in the answer to that many of the most recent messages; `0` leaves
+them out. The Task keeps them all.
+
+Neither the limit on the wait nor a caller who hangs up ends the Task, so a turn may run for
 minutes, days, or longer without crossing a protocol timeout or changing identity.
 Follow it with `GetTask`, whose result is the Task itself, or open `SubscribeToTask`
 at the same endpoint for SSE updates. Both read the same Job record and converge on
