@@ -90,6 +90,26 @@
 			"bytes": 128000
 		},
 		"byModel": {
+			"anthropic/claude-opus-5.6": {
+				"budget": {
+					"bytes": 400000
+				}
+			},
+			"anthropic/claude-sonnet-5.6": {
+				"budget": {
+					"bytes": 400000
+				}
+			},
+			"openai/gpt-6.3-astra": {
+				"budget": {
+					"bytes": 500000
+				}
+			},
+			"openai/gpt-6.2-sol": {
+				"budget": {
+					"bytes": 500000
+				}
+			},
 			"anthropic/claude-sonnet-5": {
 				"budget": {
 					"bytes": 400000
