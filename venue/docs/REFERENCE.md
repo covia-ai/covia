@@ -58,6 +58,7 @@ Shaded module jars, not in `covia.jar` — see [`CONFIG.md`](CONFIG.md) ("Venue 
 | Adapter | Module | Purpose | Operations |
 |---------|--------|---------|------------|
 | `sql` | covia-sql | Venue-local convex-db and operator-registered JDBC databases | `query`, `execute` |
+| `git` | covia-git | Git repositories kept in the venue, and read access to ordinary ones in read-only file roots ([adapters/GIT.md](adapters/GIT.md)) | `createRepository`, `listRepositories`, `deleteRepository`, `branches`, `log`, `show`, `diff`, `list`, `read`, `commit`, `merge`, `createBranch`, `deleteBranch`, `createTag` |
 | `python` | covia-python-adapter | Operator-configured Python operations, offered to others through callables | configured ops |
 | `telegram` | covia-telegram | Telegram bots (operator-declared or user-created) routing chats and media to agents or handing Updates to operations; Bot API access in Telegram's own shapes | `send`, `call`, `download`, `create`, `delete`, `bots`, `format` |
 | `discord` | covia-discord | Discord bots (operator-declared or user-created) routing DMs and mentioned guild messages to agents or operations; Discord REST API access | `send`, `call`, `create`, `delete`, `bots` |

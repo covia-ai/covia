@@ -118,7 +118,9 @@ final class GitReader {
 		} else if (isCommitId(version)) {
 			id = ObjectId.fromString(version);
 		} else {
-			Ref ref = repository.exactRef(version.startsWith(TAGS) ? Constants.R_REFS + version : Constants.R_HEADS + version);
+			String name = (version.startsWith(TAGS) ? Constants.R_REFS : Constants.R_HEADS) + version;
+			// JGit looks a name up as a file, so one that is no name could reach another file
+			Ref ref = Repository.isValidRefName(name) ? repository.exactRef(name) : null;
 			if (ref != null) id = ref.getObjectId();
 		}
 		String named = (version == null) ? Constants.HEAD : version;
@@ -220,7 +222,7 @@ final class GitReader {
 
 	/** What changed between two versions: the files, and the text of the changes as far as it fits. */
 	ACell diff(String from, String to, List<String> paths) throws IOException {
-		Capped out = new Capped(limits.outputChars());
+		Capped out = new Capped(limits.outputBytes());
 		try (RevWalk walk = new RevWalk(repository); DiffFormatter diff = formatter(out, paths)) {
 			RevCommit before = commit(walk, from);
 			RevCommit after = commit(walk, to);
@@ -298,7 +300,7 @@ final class GitReader {
 			int end = count;
 			// A character cut short at the limit is left out
 			if (full) while (end > 0 && (buf[end - 1] & 0xC0) == 0x80) end--;
-			if (full && end > 0 && end < count + 1 && (buf[end - 1] & 0xC0) == 0xC0) end--;
+			if (full && end > 0 && (buf[end - 1] & 0xC0) == 0xC0) end--;
 			return new String(buf, 0, end, StandardCharsets.UTF_8);
 		}
 	}

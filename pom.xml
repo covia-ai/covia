@@ -264,6 +264,7 @@
 					<excludeArtifacts>
 						<excludeArtifact>covia-python</excludeArtifact>
 						<excludeArtifact>covia-python-adapter</excludeArtifact>
+						<excludeArtifact>covia-git</excludeArtifact>
 						<excludeArtifact>covia-whatsapp</excludeArtifact>
 						<excludeArtifact>covia-slack</excludeArtifact>
 						<excludeArtifact>covia-sonnylabs</excludeArtifact>

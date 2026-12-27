@@ -297,6 +297,7 @@ being installed or a tool being advertised grants no resource authority.
 | Module | Abilities | Resource and contract |
 |--------|-----------|-----------------------|
 | SQL | `sql/query`, `sql/execute` | `U/sql/<db>`; query and mutation are separate siblings. Operator-registered JDBC databases are shared across callers despite the caller-scoped check; `readOnly` and database credentials impose additional limits. [Configuration](CONFIG.md#venue-modules) |
+| Git | `crud/read`, `crud/write`, `crud/delete` | `U/git/<repo>`, or `U/git/<repo>/heads/<branch>` and `U/git/<repo>/tags/<tag>`; an ordinary repository is `file://<root>/<folder>`. [Contract](adapters/GIT.md#rights) |
 | Telegram | `telegram/send`, `telegram/call`, `telegram/manage` | `U/telegram/<bot>`; `call` also covers downloading media. Management covers creation/deletion and which bots are listed. [Configuration](CONFIG.md#telegram-bots-covia-telegram) |
 | Discord | `discord/send`, `discord/call`, `discord/manage` | `U/discord/<bot>`; raw REST calls need `call`. [Configuration](CONFIG.md#discord-bots-covia-discord) |
 | WhatsApp | `whatsapp/send`, `whatsapp/download`, `whatsapp/manage` | `U/whatsapp/<binding>`. [Configuration](CONFIG.md#whatsapp-and-slack-text-messaging) |

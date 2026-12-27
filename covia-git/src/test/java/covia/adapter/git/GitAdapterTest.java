@@ -460,7 +460,7 @@ public class GitAdapterTest {
 	@Test
 	public void testLimits() throws Exception {
 		try (GitFixture small = new GitFixture(Maps.of("depth", 3, "fileBytes", 1000, "changes", 3, "commitBytes", 1500,
-				"entries", 20, "outputChars", 60, "repositoryBytes", 5000, "userBytes", 6000), null, null)) {
+				"entries", 20, "outputBytes", 60, "repositoryBytes", 5000, "userBytes", 6000), null, null)) {
 			User user = GitFixture.user();
 			String at = small.create(user, "r");
 			record Refusal(String message, ACell... changes) {}

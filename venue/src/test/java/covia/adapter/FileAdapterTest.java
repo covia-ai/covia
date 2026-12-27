@@ -1634,6 +1634,39 @@ public class FileAdapterTest {
 		}
 	}
 
+	@Test
+	public void testHostFolder() throws IOException {
+		FileAdapter files = (FileAdapter) engine.getAdapter("file");
+		RequestContext user = RequestContext.of(Strings.create(DID));
+		Path folder = Files.createDirectories(readonly.resolve("host/folder"));
+		Files.writeString(folder.resolve("f.txt"), "x");
+
+		FileAdapter.HostFolder found = files.hostFolder(user, Strings.create("file://ro/host/folder"));
+		assertEquals(folder.toRealPath(), found.path().toRealPath());
+		assertTrue(found.readOnly());
+		assertFalse(files.hostFolder(user, Strings.create("file://work/")).readOnly());
+
+		for (String ref : new String[] {"file://ro/host/folder/f.txt", "file://ro/host/missing"}) {
+			covia.exception.NotFoundException refused = assertThrows(covia.exception.NotFoundException.class,
+				() -> files.hostFolder(user, Strings.create(ref)));
+			assertEquals(FileAdapter.NOT_A_HOST_FOLDER + ref, refused.getMessage());
+		}
+		assertThrows(covia.exception.CoviaException.class, () -> files.hostFolder(user, Strings.create("file://ro/../x")));
+
+		RequestContext limited = user.withCaps(Vectors.of(Capability.create(Strings.create("file://ro/host/folder"), Capability.CRUD_READ)));
+		assertEquals(found, files.hostFolder(limited, Strings.create("file://ro/host/folder")));
+		assertThrows(covia.exception.AuthException.class, () -> files.hostFolder(limited, Strings.create("file://ro/host")));
+	}
+
+	@Test
+	public void testHostFolderIsNeverADrive() {
+		RequestContext user = RequestContext.of(TestEngine.uniqueDID("host-folder-drive"));
+		dlfsRoots.jobs().callOperation("v/ops/file/write",
+			Maps.of("root", "docs", "path", "f.txt", "content", "x"), user).awaitResult(5000);
+		FileAdapter files = (FileAdapter) dlfsRoots.getAdapter("file");
+		assertThrows(covia.exception.NotFoundException.class, () -> files.hostFolder(user, Strings.create("file://docs/")));
+	}
+
 	/** The named root as {@code file:roots} lists it, or null when it is not listed. */
 	private static AMap<AString, ACell> listedRoot(Engine eng, String name) {
 		Job job = eng.jobs().callOperation("v/ops/file/roots", Maps.empty(),

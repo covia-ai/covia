@@ -145,6 +145,14 @@ public class HostRepositoriesTest {
 	}
 
 	@Test
+	public void testAVersionIsNeverAPath() throws Exception {
+		Files.copy(root.resolve("handbook/.git/refs/heads/main"), root.resolve("tip"));
+		for (String at : List.of("../../../../tip", "../../HEAD", "tags/../heads/main", "/main", "main/", "main~1", "HEAD")) {
+			venue.refused(GitReader.NO_VERSION, user, "show", "repo", ref("handbook"), "at", at);
+		}
+	}
+
+	@Test
 	public void testNotARepository() throws Exception {
 		Files.createDirectory(root.resolve("plain"));
 		venue.refused(HostRepositories.NOT_A_REPOSITORY, user, "branches", "repo", ref("plain"));
@@ -213,9 +221,11 @@ public class HostRepositoriesTest {
 	@Test
 	public void testMachineSettingsStayOut() throws Exception {
 		SystemReader system = SystemReader.getInstance();
-		assertTrue(system.getUserConfig().getSections().isEmpty());
-		assertTrue(system.getSystemConfig().getSections().isEmpty());
-		assertTrue(system.getJGitConfig().getSections().isEmpty());
+		// Their own text: both also show what JGit's configuration below holds
+		assertEquals("", system.getUserConfig().toText());
+		assertEquals("", system.getSystemConfig().toText());
+		// JGit keeps its measurements of the file system in this one, which has no file to go to
+		assertNull(((org.eclipse.jgit.storage.file.FileBasedConfig) system.getJGitConfig()).getFile());
 		assertNull(system.getenv("GIT_DIR"));
 	}
 

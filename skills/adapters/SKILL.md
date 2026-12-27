@@ -19,7 +19,7 @@ The canonical adapter table lives in `venue/docs/REFERENCE.md` ("Adapter Referen
 | Agents | `agent`, `llmagent`, `goaltree`, `skills`, `hitl` |
 | Federation | `grid`, `ucan` |
 | Admin | `user`, `venue` (runtime adapter/module lifecycle) |
-| Modules (not in covia.jar) | `sql` (covia-sql), `python` (covia-python-adapter), `telegram` (covia-telegram), `discord` (covia-discord), `whatsapp` (covia-whatsapp), `slack` (covia-slack), `sonnylabs` (covia-sonnylabs), `documents` (covia-documents), `speech` (covia-speech), `claudecode` (covia-claude-code), `kubernetes` (covia-kubernetes) |
+| Modules (not in covia.jar) | `sql` (covia-sql), `git` (covia-git), `python` (covia-python-adapter), `telegram` (covia-telegram), `discord` (covia-discord), `whatsapp` (covia-whatsapp), `slack` (covia-slack), `sonnylabs` (covia-sonnylabs), `documents` (covia-documents), `speech` (covia-speech), `claudecode` (covia-claude-code), `kubernetes` (covia-kubernetes) |
 | Testing | `test` |
 
 **Kernel adapters** — `covia`, `agent`, `dlfs`, `hitl`, `http`, `file`, `grid`, `venue` — are adapters the standard venue commonly depends on. The marker is informational: venue-authorised configuration and module lifecycle operations may still replace, disable or remove them.
