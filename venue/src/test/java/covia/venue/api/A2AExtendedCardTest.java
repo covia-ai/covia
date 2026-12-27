@@ -84,7 +84,9 @@ public class A2AExtendedCardTest {
 		assertNotNull(card);
 		assertTrue(card.capabilities().extendedAgentCard(), "card should advertise extendedAgentCard");
 
-		assertEquals(2, card.skills().size(), "skills: " + card.skills());
+		// The venue's own skill comes first, then the caller's agents
+		assertEquals(3, card.skills().size(), "skills: " + card.skills());
+		assertEquals(A2A.CHAT_SKILL, card.skills().get(0).id());
 		AgentSkill cat = skillFor(card, ownerDid + "/g/Cat");
 		assertEquals("Catalogue Agent", cat.name());
 		assertEquals("First test agent", cat.description());
@@ -113,10 +115,12 @@ public class A2AExtendedCardTest {
 		AgentCard card = extendedCard(null);
 		assertNotNull(card);
 		// The plain front-door card: no catalogue, nothing disclosed.
-		assertEquals(0, card.skills().size(), "anonymous extended card must carry no skills");
 		AgentCard wellKnown = JsonUtil.OBJECT_MAPPER.fromJson(
 				get("/.well-known/agent-card.json", null).body(), AgentCard.class);
 		assertEquals(wellKnown.name(), card.name());
+		assertEquals(wellKnown.skills(), card.skills(), "an anonymous caller is offered no agent");
+		assertEquals(1, card.skills().size());
+		assertEquals(card.description(), card.skills().get(0).description());
 	}
 
 	@Test

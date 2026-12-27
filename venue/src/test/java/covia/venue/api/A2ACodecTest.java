@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 
+import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentProvider;
 import org.a2aproject.sdk.spec.DataPart;
@@ -29,6 +30,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.core.util.JSON;
 import covia.api.Fields;
 import covia.grid.Status;
 
@@ -420,7 +422,7 @@ public class A2ACodecTest {
 	public void agentCard_buildsFromNameDescriptionProviderAndEndpoint() {
 		AgentProvider provider = new AgentProvider("Covia", "https://covia.ai");
 		String endpoint = "https://venue.example.com/a2a/did:key:z6MkX/g/Alice";
-		AgentCard card = A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, endpoint);
+		AgentCard card = A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, endpoint, false, List.of());
 
 		assertEquals("Alice", card.name());
 		assertEquals("A test agent", card.description());
@@ -433,5 +435,21 @@ public class A2ACodecTest {
 		assertEquals("JSONRPC", card.supportedInterfaces().get(0).protocolBinding());
 		// The card's interface carries the endpoint URL the client POSTs to.
 		assertEquals(endpoint, card.supportedInterfaces().get(0).url());
+	}
+
+	@Test
+	public void agentCard_describesSignInAndCarriesNoRemovedFields() {
+		AgentProvider provider = new AgentProvider("Covia", "https://covia.ai");
+		for (boolean signIn : new boolean[] {true, false}) {
+			AMap<AString, ACell> card = RT.ensureMap(JSON.parse(JsonUtil.OBJECT_MAPPER.toJson(
+				A2ACodec.agentCard("Alice", "A test agent", "0.3.0", provider, "https://venue.example.com/a2a", signIn, List.of()))));
+			assertEquals(Strings.create("Bearer"),
+				RT.getIn(card, "securitySchemes", "bearer", "httpAuthSecurityScheme", "scheme"), card.toString());
+			assertEquals(signIn ? JSON.parse("[{\"schemes\": {\"bearer\": {\"list\": []}}}]") : null,
+				RT.getIn(card, "securityRequirements"));
+			for (String removed : new String[] {"url", "preferredTransport", "additionalInterfaces"}) {
+				assertNull(RT.getIn(card, removed), removed);
+			}
+		}
 	}
 }

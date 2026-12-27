@@ -3701,7 +3701,11 @@ state and may remain until overwritten or explicitly deleted.
       "name": "My Venue Agent",
       "description": "What this agent does",
       "organization": "Acme",
-      "providerUrl": "https://acme.example"
+      "providerUrl": "https://acme.example",
+      "skills": [
+        {"id": "quote", "name": "Quotes", "description": "Prices a job",
+         "tags": ["sales"], "examples": ["Price a kitchen"]}
+      ]
     }
   }
 }
@@ -3718,6 +3722,20 @@ registered **only** when an `a2a` block is present. Without it, `POST /a2a` and
   point it at an `llmagent`/`agent` chat op for a real agent.
 - `agentInfo` — surfaced in the agent card (`name`/`description`, plus
   `organization`/`providerUrl` for the card's `provider`). All optional.
+- `agentInfo.skills` — the `skills` the card lists: each has a unique `id`, a
+  `name` and a `description`, and may have `tags` and `examples`. Left out, the
+  card lists one skill, `chat`, made from its name and description, or none when
+  there is no `defaultChatOp`; `[]` lists none.
+
+An agent's own card takes its name and description from the agent's config, and
+its skills from `a2a.skills` there, in the same shape. Left out, it lists the
+agent as one skill. These describe the agent to other agents and grant nothing;
+they are not the config's `skills`, which the agent itself loads.
+
+Every card names the bearer token a caller signs in with in `securitySchemes`,
+and has `securityRequirements` when nobody can use it without one: the venue's
+card while public access is off, an agent's card unless the agent admits
+`"anyone"`.
 
 **Auth note:** `SendMessage` calls the configured `defaultChatOp` as the
 calling identity. It is a bound endpoint, so no generic `invoke` grant is
