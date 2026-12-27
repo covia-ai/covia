@@ -274,6 +274,12 @@ public class A2AAgentCardTest {
 		assertEquals(Status.COMPLETE, cardOnly.getStatus());
 		assertEquals(404, post("/a2a/" + ownerDid + "/g/PubNoCaps", env, null).statusCode());
 
+		// Each card says whether a caller has to sign in, and how.
+		assertNull(cardOf(ownerDid, "PubChat").securityRequirements());
+		AgentCard signIn = cardOf(ownerDid, "PubNoCaps");
+		assertEquals(1, signIn.securityRequirements().size());
+		assertEquals(signIn.securitySchemes().keySet(), signIn.securityRequirements().get(0).schemes().keySet());
+
 		// The older shape, a public agent with a2a.caps, reads as accepts "anyone".
 		Job legacy = client.invokeAndWait(Strings.create("v/ops/agent/create"), Maps.of(
 				Strings.create("agentId"), Strings.create("PubLegacy"),
@@ -287,6 +293,13 @@ public class A2AAgentCardTest {
 		HttpResponse<String> legacyAsk = post("/a2a/" + ownerDid + "/g/PubLegacy", env, null);
 		assertEquals(200, legacyAsk.statusCode(), legacyAsk.body());
 		assertNull(parse(legacyAsk).get("error"), legacyAsk.body());
+	}
+
+	/** An agent's card, as a caller who has not signed in reads it. */
+	private AgentCard cardOf(AString ownerDid, String agentId) throws Exception {
+		HttpResponse<String> response = get("/a2a/" + ownerDid + "/g/" + agentId + "/.well-known/agent-card.json", null);
+		assertEquals(200, response.statusCode(), response.body());
+		return JsonUtil.OBJECT_MAPPER.fromJson(response.body(), AgentCard.class);
 	}
 
 	/**

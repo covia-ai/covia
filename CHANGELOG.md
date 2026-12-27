@@ -74,6 +74,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- A2A agent cards say how to sign in, and whether a caller has to, and no longer carry `preferredTransport`, which A2A 1.0 removed (#947).
 - **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
 - **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.

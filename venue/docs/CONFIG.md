@@ -3719,6 +3719,11 @@ registered **only** when an `a2a` block is present. Without it, `POST /a2a` and
 - `agentInfo` — surfaced in the agent card (`name`/`description`, plus
   `organization`/`providerUrl` for the card's `provider`). All optional.
 
+Every card names the bearer token a caller signs in with in `securitySchemes`,
+and has `securityRequirements` when nobody can use it without one: the venue's
+card while public access is off, an agent's card unless the agent admits
+`"anyone"`.
+
 **Auth note:** `SendMessage` calls the configured `defaultChatOp` as the
 calling identity. It is a bound endpoint, so no generic `invoke` grant is
 required. The operation still enforces its resource authority: a pure echo

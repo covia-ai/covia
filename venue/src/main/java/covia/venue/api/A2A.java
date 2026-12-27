@@ -230,7 +230,8 @@ public class A2A extends ACoviaAPI {
 	private AgentCard buildAgentCard(String baseUrl) {
 		// The venue front-door agent. Per-agent cards share the same builder
 		// (A2ACodec.agentCard), differing only in name/description/endpoint.
-		return A2ACodec.agentCard(agentName, agentDescription, agentVersion, agentProvider, baseUrl + "/a2a");
+		return A2ACodec.agentCard(agentName, agentDescription, agentVersion, agentProvider, baseUrl + "/a2a",
+			!engine().config().isPublicAccess());
 	}
 
 	/**
@@ -275,7 +276,12 @@ public class A2A extends ACoviaAPI {
 		String name = stringOr(config, "name", ref.agentId());
 		String description = stringOr(config, "description", "Covia agent " + ref.agentId());
 		String endpoint = A2ACodec.agentEndpointUrl(getExternalBaseUrl(ctx, "", engine().config().getTrustedProxies()), ref.ownerDid(), ref.agentId());
-		return A2ACodec.agentCard(name, description, agentVersion, agentProvider, endpoint);
+		return A2ACodec.agentCard(name, description, agentVersion, agentProvider, endpoint, !anyoneMayAsk(ref));
+	}
+
+	/** Whether a caller who has not signed in may ask the agent. */
+	private boolean anyoneMayAsk(A2ACodec.AgentRef ref) {
+		return engine().config().isPublicAccess() && mayAsk(engine().context(engine().publicPrincipal()), ref);
 	}
 
 	// ==================== Per-agent JSON-RPC (COG-14) ====================
@@ -854,7 +860,7 @@ public class A2A extends ACoviaAPI {
 		String endpoint = getExternalBaseUrl(ctx, "", engine().config().getTrustedProxies()) + "/a2a";
 		List<AgentSkill> skills = isAnonymousCaller(rctx) ? List.of() : catalogueSkills(rctx);
 		writeResult(ctx, id, A2ACodec.agentCard(agentName, agentDescription, agentVersion,
-				agentProvider, endpoint, skills));
+				agentProvider, endpoint, !engine().config().isPublicAccess(), skills));
 	}
 
 	/**

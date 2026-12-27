@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -16,8 +17,11 @@ import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.FilePart;
 import org.a2aproject.sdk.spec.FileWithBytes;
 import org.a2aproject.sdk.spec.FileWithUri;
+import org.a2aproject.sdk.spec.HTTPAuthSecurityScheme;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.Part;
+import org.a2aproject.sdk.spec.SecurityRequirement;
+import org.a2aproject.sdk.spec.SecurityScheme;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
@@ -128,6 +132,17 @@ public class A2ACodec {
 
 	// ==================== Agent Card rendering (COG-14) ====================
 
+	/** The name an Agent Card gives the bearer token a venue takes. */
+	static final String BEARER = "bearer";
+
+	/** How a caller signs in, on every card. */
+	private static final Map<String, SecurityScheme> SECURITY_SCHEMES = Map.of(BEARER,
+		new HTTPAuthSecurityScheme(null, "Bearer", "A token this venue accepts, as for its REST API"));
+
+	/** What a card requires when it can't be used without signing in. */
+	private static final List<SecurityRequirement> SIGN_IN =
+		List.of(SecurityRequirement.builder().scheme(BEARER, List.of()).build());
+
 	/**
 	 * Build an A2A Agent Card. Shared by the venue front-door card and per-agent
 	 * cards (COG-14) — only the name, description, and endpoint URL differ, so the
@@ -138,10 +153,11 @@ public class A2ACodec {
 	 * @param version     the venue/agent version string
 	 * @param provider    the hosting venue, as the card's {@code provider}
 	 * @param endpointUrl the JSON-RPC endpoint clients POST to (the card's interface)
+	 * @param signIn      whether a caller has to sign in
 	 */
 	public static AgentCard agentCard(String name, String description, String version,
-			AgentProvider provider, String endpointUrl) {
-		return agentCard(name, description, version, provider, endpointUrl, List.of());
+			AgentProvider provider, String endpointUrl, boolean signIn) {
+		return agentCard(name, description, version, provider, endpointUrl, signIn, List.of());
 	}
 
 	/**
@@ -149,22 +165,17 @@ public class A2ACodec {
 	 * (#187), where the venue front-door card lists the caller's agents as skills.
 	 */
 	public static AgentCard agentCard(String name, String description, String version,
-			AgentProvider provider, String endpointUrl, List<AgentSkill> skills) {
+			AgentProvider provider, String endpointUrl, boolean signIn, List<AgentSkill> skills) {
 		// extendedAgentCard = true: GetExtendedAgentCard is served on both the
 		// front door (the authenticated catalogue, #187) and per-agent endpoints.
 		AgentCapabilities capabilities = new AgentCapabilities(true, false, true, null);
 		AgentInterface iface = new AgentInterface("JSONRPC", endpointUrl, "", "1.0");
-		return AgentCard.builder()
-				.name(name)
-				.description(description)
-				.version(version)
-				.provider(provider)
-				.capabilities(capabilities)
-				.supportedInterfaces(List.of(iface))
-				.defaultInputModes(List.of("text/plain", "application/json"))
-				.defaultOutputModes(List.of("text/plain", "application/json"))
-				.skills(skills)
-				.build();
+		List<String> modes = List.of("text/plain", "application/json");
+		// Not the SDK's builder: it adds preferredTransport, a field A2A 1.0 removed.
+		// The last three are such fields: url, preferredTransport, additionalInterfaces.
+		return new AgentCard(name, description, provider, version, null, capabilities, modes, modes, skills,
+				SECURITY_SCHEMES, signIn ? SIGN_IN : null, null, List.of(iface), null,
+				null, null, null);
 	}
 
 	/**
