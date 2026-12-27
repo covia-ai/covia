@@ -124,8 +124,19 @@ final class ModelStream {
 		if (DONE.equals(event.data())) done = true;
 		body = null;
 		String data = event.data();
-		if (RESPONSE_FAILED.equals(event.event())) error = failure(data);
-		else if (ERROR_EVENT.equals(event.event()) || isError(data)) error = data;
+		String type = (event.event() != null) ? event.event() : failureType(data);
+		if (RESPONSE_FAILED.equals(type)) error = failure(data);
+		else if (ERROR_EVENT.equals(type) || isError(data)) error = data;
+	}
+
+	/** The {@code type} of an event that came without a name, when it may report a failure. */
+	private static String failureType(String data) {
+		if (data == null || !(data.contains(RESPONSE_FAILED) || data.contains(ERROR_MEMBER))) return null;
+		try {
+			return String.valueOf((ACell) RT.getIn(JSON.parse(data), Fields.TYPE));
+		} catch (RuntimeException e) {
+			return null; // not JSON: the model says so itself
+		}
 	}
 
 	/** The error of a failed response, as other errors come, without the rest of the response it stands in. */

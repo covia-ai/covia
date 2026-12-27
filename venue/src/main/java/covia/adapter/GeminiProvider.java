@@ -44,6 +44,10 @@ final class GeminiProvider extends ContinuingProvider {
 		super("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/");
 	}
 
+	/** Google's docs for OpenAI's formats describe Chat Completions alone. */
+	@Override
+	boolean hasResponsesApi() { return false; }
+
 	/** Each call's {@code extra_content}, under the id the call is stored with. */
 	@Override
 	AMap<AString, ACell> kept(List<AMap<AString, ACell>> parts) {

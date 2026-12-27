@@ -56,7 +56,7 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here. A model whose definition sets responsesApi takes the Responses API's names, such as reasoning.effort; older names with a counterpart there are translated."
 				},
 				"cache": {
 					"type": "boolean",

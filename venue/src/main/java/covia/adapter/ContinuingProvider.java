@@ -23,7 +23,7 @@ import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 
 /**
  * A provider of OpenAI's format that wants something back with its replies.
- * What it wants differs in name and place, so a subclass says which members of
+ * What it wants on Chat Completions differs in name and place, so a subclass says which members of
  * a reply those are ({@link #kept}) and how they go back ({@link #putBack}).
  *
  * <p>LangChain4j's model for this format has a place for one string of thinking
@@ -31,6 +31,8 @@ import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
  * string, JSON in a member named {@value #KEPT}, and is put where the provider
  * looks for it in the request's body, on its way out. The member itself never
  * reaches the provider.</p>
+ *
+ * <p>A reply of the Responses API gives its items back as any provider's does.</p>
  */
 abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelHttpClientBuilder.BodyEditor {
 
@@ -67,6 +69,8 @@ abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelH
 
 	@Override
 	final AVector<ACell> continuation(ChatResponse response) {
+		AVector<ACell> order = super.continuation(response);
+		if (order != null) return order;
 		AMap<AString, ACell> kept = kept(RawResponse.messageParts(response));
 		return (kept == null) ? null : Vectors.of(kept);
 	}
@@ -74,6 +78,7 @@ abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelH
 	/** A message that would hold nothing but what was kept is not one the provider takes, so it stays empty. */
 	@Override
 	final AiMessage resume(AVector<ACell> blocks, AiMessage message) {
+		if (OpenAiResponsesItems.isOrder(blocks)) return super.resume(blocks, message);
 		AMap<AString, ACell> kept = (blocks.count() == 1) ? RT.ensureMap(blocks.get(0)) : null;
 		if (kept == null || (message.text() == null && !message.hasToolExecutionRequests())) return message;
 		return message.toBuilder().thinking(JSON.print(kept).toString()).build();

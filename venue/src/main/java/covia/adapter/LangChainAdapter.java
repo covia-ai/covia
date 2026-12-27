@@ -104,6 +104,9 @@ public class LangChainAdapter extends AAdapter {
 	 *  venue sets no limit: how long to wait for a reply is the caller's to say. */
 	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
 
+	/** A model definition that asks for an API its provider doesn't have. */
+	public static final String NO_RESPONSES_API = "Model provider %s has no Responses API, which the model's responsesApi option asks for";
+
 	/** What a person reads of a model call at work: the job's progress line. */
 	public static final String MODEL_WORKING = "The model is working on its reply";
 
@@ -111,7 +114,7 @@ public class LangChainAdapter extends AAdapter {
 	private static final Map<String, ChatProvider> PROVIDERS = new LinkedHashMap<>();
 	static {
 		for (ChatProvider provider : List.of(new OllamaProvider(), new OpenAiProvider(), new AnthropicProvider(),
-				new GeminiProvider(), new OpenAiFormatProvider("xai", "https://api.x.ai/v1"), new DeepSeekProvider(),
+				new GeminiProvider(), new XaiProvider(), new DeepSeekProvider(),
 				new MistralProvider(), new OpenRouterProvider())) {
 			PROVIDERS.put(provider.name, provider);
 		}
@@ -496,6 +499,9 @@ public class LangChainAdapter extends AAdapter {
 		// any default, with caller input winning.
 		final String resolvedModelName = finalModelName;
 		final ModelHttpClientBuilder http = new ModelHttpClientBuilder(engine, ctx, operatorUrl);
+		if (Boolean.TRUE.equals(tuning.options().responsesApi()) && !chatProvider.hasResponsesApi()) {
+			return CompletableFuture.failedFuture(new UnsupportedException(NO_RESPONSES_API.formatted(provider)));
+		}
 		final StreamedChatModel chatModel = chatProvider.model(new ChatProvider.Call(apiKey,
 			(effectiveUrl != null) ? effectiveUrl.toString() : chatProvider.baseUrl, finalModelName, CONNECT_TIMEOUT,
 			tuning, toResponseFormat(responseFormatCell), http));

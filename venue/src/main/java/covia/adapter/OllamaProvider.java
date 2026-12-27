@@ -5,8 +5,11 @@ import covia.exception.UnsupportedException;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
 
-/** A local Ollama server, through its own API. */
-final class OllamaProvider extends ChatProvider {
+/**
+ * A local Ollama server, through its own API, or the Responses API it also has.
+ * Its Chat Completions are never used.
+ */
+final class OllamaProvider extends OpenAiFormatProvider {
 
 	OllamaProvider() {
 		super("ollama", "http://localhost:11434");
@@ -14,8 +17,13 @@ final class OllamaProvider extends ChatProvider {
 
 	@Override boolean needsApiKey() { return false; }
 
+	/** The formats it takes from OpenAI are under a path of their own. */
+	@Override
+	String responsesUrl(Call call) { return call.baseUrl().replaceAll("/+$", "") + "/v1"; }
+
 	@Override
 	StreamedChatModel model(Call call) {
+		if (usesResponses(call)) return responsesModel(call);
 		ModelTuning tuning = call.tuning();
 		if (tuning.nativeOptions() != null) {
 			throw new UnsupportedException("providerOptions are not supported by the Ollama client");

@@ -36,7 +36,7 @@ import covia.grid.Status;
 import covia.venue.TestEngine;
 import dev.langchain4j.model.openai.OpenAiResponsesChatRequestParameters;
 
-/** Models on OpenAI's Responses API, against a local server (MODELS.md §5.3). */
+/** Models on OpenAI's Responses API, against a local server (MODELS.md §5.5). */
 class OpenAiResponsesTest {
 
 	private static final String CALL = """
