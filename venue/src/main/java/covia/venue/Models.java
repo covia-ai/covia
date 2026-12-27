@@ -261,7 +261,7 @@ public final class Models {
 
 	/** {@code override} over {@code base}, one key deep: maps merge key-wise, anything else replaces. */
 	@SuppressWarnings("unchecked")
-	private static AMap<AString, ACell> layer(AMap<AString, ACell> base, AMap<AString, ACell> override) {
+	public static AMap<AString, ACell> layer(AMap<AString, ACell> base, AMap<AString, ACell> override) {
 		if (override == null) return base;
 		AMap<AString, ACell> profile = base;
 		for (Map.Entry<AString, ACell> e : override.entrySet()) {

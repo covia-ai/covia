@@ -1730,7 +1730,7 @@ public class LangChainAdapterTest {
 		LangChainAdapter.ModelTuning nativeTuning = LangChainAdapter.extractTuning(JSON.parse(
 			"{\"providerOptions\":{\"reasoning_effort\":\"low\"}}"));
 		var nativeOpenAi = ProviderModels.openAi("key", "https://api.openai.com/v1",
-			"gpt-5.4-mini", java.time.Duration.ofSeconds(5), nativeTuning);
+			"gpt-4.1", java.time.Duration.ofSeconds(5), nativeTuning);
 		var nativeParameters = (dev.langchain4j.model.openai.OpenAiChatRequestParameters)
 			nativeOpenAi.defaultRequestParameters();
 		assertEquals("low", nativeParameters.customParameters().get("reasoning_effort"));

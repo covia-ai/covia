@@ -425,8 +425,17 @@ provider reports, and a provider `error`, fail the call whatever this option
 says.
 
 OpenAI ids that start with `gpt-6` use the Responses API, since some GPT-6
-models take tools only there; a catalog entry's `responsesApi` option can say
-otherwise.
+models take tools only there. So do those that start with `gpt-5` at OpenAI's
+own endpoint, since Chat Completions gives them tools only with their reasoning
+off. At an endpoint a `url` names, such as Azure's, which may not have that API,
+GPT-5 stays on Chat Completions and doesn't reason when it has tools. A catalog
+entry's `responsesApi` option can say otherwise, either way.
+
+`providerOptions` take the names of the API in use: `reasoning.effort` on the
+Responses API is `reasoning_effort` on Chat Completions. GPT-5 takes
+`temperature` and `topP` only without reasoning, so on the Responses API a call
+that sets either runs with its reasoning off, unless it sets
+`providerOptions.reasoning.effort` itself.
 
 A call the provider declines fails with `errorCode: "model:declined"` and
 `info: {provider, model, category}`, where `category` is the provider's
@@ -649,14 +658,15 @@ conversation that changes model leaves the earlier model's state behind.
 | `deepseek` | `reasoning_content`, text | The text. When the request offers tools and thinking is on, every other assistant message carries an empty one, since DeepSeek answers 400 to a message without it |
 | `gemini` | `extra_content` on a reply's first tool call, holding a signature | The same on the same call. A call without one, which another model or the venue made, carries `skip_thought_signature_validator`, the value Google documents for it; Gemini 1 and 2 have no signatures and get neither |
 | `mistral` | `content` as a list of thinking, text and other chunks | The list, in place of the text. A streamed list is joined from its pieces. The answer is the text in it |
+| `openai`, on the Responses API | Encrypted reasoning, with a summary if the call asked for one | The same, before the reply's text and tool calls. LangChain4j keeps the first reasoning item of a reply and no other |
 
 `openrouter` gives reasoning in several forms, and none is kept yet. `openai`
-gives none in this format, and neither does an endpoint a caller's `url` names
-under it: Covia can't tell what is there. An endpoint that speaks one of the
-forms above is called through that provider's operation, with its `url`.
+on Chat Completions gives none, and neither does an endpoint a caller's `url`
+names under it: Covia can't tell what is there. An endpoint that speaks one of
+the forms above is called through that provider's operation, with its `url`.
 
-The rules for DeepSeek, Gemini and Mistral follow their documentation and have
-been tested against local servers that answer as it describes.
+The rules for OpenAI, DeepSeek, Gemini and Mistral follow their documentation
+and have been tested against local servers that answer as it describes.
 
 ## 6. Discovery
 
