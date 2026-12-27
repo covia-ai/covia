@@ -275,11 +275,13 @@ public class LangChainAdapter extends AAdapter {
 				ACell modelSpec = models.get(j);
 				AString id = RT.ensureString(RT.getIn(modelSpec, K_ID));
 				AMap<AString, ACell> options = RT.ensureMap(RT.getIn(modelSpec, Models.K_OPTIONS));
-				if (id != null && options != null) {
-					AMap<AString, ACell> old = RT.ensureMap(byModel.get(id));
-					byModel = byModel.assoc(id, layerModelProfile(old == null ? Maps.empty() : old,
-						Maps.of(Models.K_OPTIONS, options)));
-				}
+				if (id == null) continue;   // refused below, where the model is installed
+				// Every listed model has an entry, empty when it adds nothing: one
+				// with none would take its family's options (MODELS.md §5.1).
+				AMap<AString, ACell> entry = RT.ensureMap(byModel.get(id));
+				if (entry == null) entry = Maps.empty();
+				if (options != null) entry = layerModelProfile(entry, Maps.of(Models.K_OPTIONS, options));
+				byModel = byModel.assoc(id, entry);
 			}
 			providerFacet = providerFacet.assoc(Models.K_BY_MODEL, byModel);
 			AMap<AString, ACell> providerMeta = executable.assoc(

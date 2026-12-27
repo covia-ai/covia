@@ -515,9 +515,11 @@ task, chat, query or summary that made the call fails with the same code and
 such as a complete answer that cannot be read or that holds no answer, has no
 code.
 
-These defaults apply to Sonnet, Opus and Haiku 5.5 and Fable 5.1. Older and
-unknown models retain the portable system-message path and provider thinking
-policy. `cache:false` disables all cache breakpoints, including automatic
+These defaults apply to every Claude model after 5.0, from Fable 5.1 on, whether
+or not the catalog lists it: the `anthropic` operation's `byFamily` (§5.1) gives
+them to any id that starts with `claude-`, and names the older families that
+don't take them. Those, and ids that aren't Claude's, retain the portable
+system-message path and provider thinking policy. `cache:false` disables all cache breakpoints, including automatic
 caching. Automatic caching is opt-in because Covia already selects conversation
 boundaries; enabling it suppresses the explicit conversation marks to avoid
 exceeding the provider's four-breakpoint limit. One-hour caching may change
