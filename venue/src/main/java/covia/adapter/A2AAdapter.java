@@ -849,9 +849,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		}
 
 		// SendMessageResponse is a union {task: Task} | {message: Message}
-		// (spec §3.2.3). gson's StreamingEventKindTypeAdapter wraps it with
-		// the discriminator key on the wire. We unwrap to get a flat Task map
-		// for the Covia Job output.
+		// (spec §3.2.3); venues before 0.13 answer with the Task itself. Either
+		// way the Covia Job output is the flat Task map.
 		Task remoteTask;
 		ACell taskCell;
 		try {
@@ -1069,9 +1068,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	/**
 	 * Unwrap a StreamingEventKind discriminator ({@code {"task": {...}}} or
 	 * {@code {"message": {...}}}) to the inner map. Returns the cell unchanged
-	 * if it's not wrapped. Needed because gson's type-hierarchy adapter always
-	 * wraps when serialising any StreamingEventKind — including non-streaming
-	 * responses like SendMessage's single result.
+	 * if it's not wrapped: {@code GetTask} and {@code CancelTask} answer with the
+	 * Task itself, as venues before 0.13 do to {@code SendMessage} too.
 	 */
 	@SuppressWarnings("unchecked")
 	private static ACell unwrapKind(ACell cell, String kind) {

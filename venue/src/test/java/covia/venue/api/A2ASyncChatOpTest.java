@@ -83,7 +83,7 @@ public class A2ASyncChatOpTest {
 		Map<String, Object> resp = rpcCall("req-1", "SendMessage", params);
 
 		assertNull(resp.get("error"), "Unexpected JSON-RPC error: " + resp.get("error"));
-		Task task = extractTask(resp);
+		Task task = sentTask(resp);
 		assertNotNull(task, "Expected a Task result");
 		assertNotNull(task.status());
 		assertNotEquals(TaskState.TASK_STATE_FAILED, task.status().state(),
@@ -117,9 +117,12 @@ public class A2ASyncChatOpTest {
 		return JsonUtil.OBJECT_MAPPER.fromJson(resp.body(), Map.class);
 	}
 
-	private Task extractTask(Map<String, Object> rpcResp) {
-		Object result = rpcResp.get("result");
+	/** The task a {@code SendMessage} answers with: its result holds it under {@code task}, and nothing else. */
+	@SuppressWarnings("unchecked")
+	private static Task sentTask(Map<String, Object> rpcResp) {
+		Map<String, Object> result = (Map<String, Object>) rpcResp.get("result");
 		if (result == null) return null;
-		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result), Task.class);
+		assertEquals(java.util.Set.of("task"), result.keySet());
+		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result.get("task")), Task.class);
 	}
 }

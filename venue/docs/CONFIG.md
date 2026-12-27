@@ -3781,16 +3781,16 @@ curl -sS "$AGENT_URL" \
   }'
 ```
 
-The result is an A2A Task. Poll its `id` at the same `AGENT_URL` with
+The result holds an A2A Task under `task`. Poll its `id` at the same `AGENT_URL` with
 `{"jsonrpc":"2.0","id":"get-1","method":"GetTask","params":{"id":"<task-id>"}}`.
 The `Authorization` header may be omitted only when the agent accepts
 `"anyone"` and `auth.public.caps` lets anonymous callers ask.
 
-`SendMessage` never waits for the agent turn to finish. It returns the current
-Task snapshot as soon as the durable Job has been submitted: Task `id` is the
+`SendMessage` never waits for the agent turn to finish. It answers with the current
+Task snapshot, `{"task": {...}}`, as soon as the durable Job has been submitted: Task `id` is the
 Job id and `contextId` is the session id. A turn may therefore run for minutes,
 days, or longer without crossing a protocol timeout or changing identity.
-Reconnect with `GetTask`, or open `SubscribeToTask` at the same endpoint for
+Reconnect with `GetTask`, whose result is the Task itself, or open `SubscribeToTask` at the same endpoint for
 SSE updates. Both read the same Job record and converge on the same terminal
 state; closing an HTTP request or SSE connection does not fail or cancel it.
 

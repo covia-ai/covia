@@ -101,7 +101,7 @@ public class A2ATest {
 		assertNull(parsed.get("error"), "Unexpected error: " + parsed.get("error"));
 		assertEquals("req-1", parsed.get("id"));
 
-		Task task = extractTask(parsed);
+		Task task = sentTask(parsed);
 		assertNotNull(task);
 		assertNotNull(task.id(), "Task.id must be set");
 		assertNotNull(task.contextId(), "Task.contextId must be set");
@@ -126,7 +126,7 @@ public class A2ATest {
 		MessageSendParams params = new MessageSendParams(msg, null, null);
 		Map<String, Object> resp = rpcCall("req-2", "SendMessage", params);
 
-		Task task = extractTask(resp);
+		Task task = sentTask(resp);
 		assertNotNull(task);
 		List<Message> history = task.history();
 		assertNotNull(history);
@@ -143,7 +143,7 @@ public class A2ATest {
 
 	@Test
 	public void getTask_returnsExistingTask() throws Exception {
-		Task created = extractTask(rpcCall("req-3", "SendMessage",
+		Task created = sentTask(rpcCall("req-3", "SendMessage",
 				new MessageSendParams(userMessage("ping"), null, null)));
 		assertNotNull(created);
 
@@ -181,16 +181,16 @@ public class A2ATest {
 	 *  {role, parts} shape, so "done" completes the chat task (#507). */
 	@Test
 	public void sendMessage_continuationDrivesMultiTurnTaskToCompletion() throws Exception {
-		Task created = extractTask(rpcCall("req-5", "SendMessage",
+		Task created = sentTask(rpcCall("req-5", "SendMessage",
 				new MessageSendParams(userMessage("hello"), null, null)));
 		assertEquals(TaskState.TASK_STATE_INPUT_REQUIRED, created.status().state());
 
-		Task echoed = extractTask(rpcCall("req-5a", "SendMessage",
+		Task echoed = sentTask(rpcCall("req-5a", "SendMessage",
 				new MessageSendParams(continuation(created, "more"), null, null)));
 		assertEquals(created.id(), echoed.id());
 		assertEquals(TaskState.TASK_STATE_INPUT_REQUIRED, echoed.status().state());
 
-		Task finished = extractTask(rpcCall("req-5b", "SendMessage",
+		Task finished = sentTask(rpcCall("req-5b", "SendMessage",
 				new MessageSendParams(continuation(created, "done"), null, null)));
 		assertEquals(created.id(), finished.id());
 		assertEquals(TaskState.TASK_STATE_COMPLETED, finished.status().state());
@@ -202,7 +202,7 @@ public class A2ATest {
 
 	@Test
 	public void cancelTask_movesRunningTaskToCanceled() throws Exception {
-		Task created = extractTask(rpcCall("req-7", "SendMessage",
+		Task created = sentTask(rpcCall("req-7", "SendMessage",
 				new MessageSendParams(userMessage("to-be-canceled"), null, null)));
 		assertNotNull(created);
 
@@ -351,6 +351,15 @@ public class A2ATest {
 	}
 
 	/** Extract a Task record from a JSON-RPC "result" field by re-serialising it. */
+	/** The task a {@code SendMessage} answers with: its result holds it under {@code task}, and nothing else. */
+	@SuppressWarnings("unchecked")
+	private static Task sentTask(Map<String, Object> rpcResp) {
+		Map<String, Object> result = (Map<String, Object>) rpcResp.get("result");
+		if (result == null) return null;
+		assertEquals(java.util.Set.of("task"), result.keySet());
+		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result.get("task")), Task.class);
+	}
+
 	private Task extractTask(Map<String, Object> rpcResp) {
 		Object result = rpcResp.get("result");
 		if (result == null) return null;

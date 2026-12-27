@@ -473,6 +473,40 @@ class A2AAdapterTest {
 		assertEquals(Status.COMPLETE, RT.ensureString(finished.get(Fields.STATUS)));
 	}
 
+	/** A venue before 0.13 answers {@code SendMessage} with the Task itself, not under {@code task}. */
+	@Test
+	void send_followsAnAgentThatAnswersWithTheTaskItself() throws Exception {
+		HttpServer remote = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		remote.createContext("/a2a", exchange -> {
+			String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			String state = request.contains("second turn") ? "TASK_STATE_COMPLETED" : "TASK_STATE_INPUT_REQUIRED";
+			byte[] bytes = ("{\"jsonrpc\":\"2.0\",\"id\":\"reply\",\"result\":{"
+				+ "\"id\":\"older-task\",\"contextId\":\"older-context\",\"status\":{\"state\":\"" + state + "\"}}}")
+				.getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, bytes.length);
+			exchange.getResponseBody().write(bytes);
+			exchange.close();
+		});
+		remote.start();
+		try {
+			VenueHTTP covia = TestServer.COVIA;
+			Job seed = covia.startJob(Strings.create("v/ops/a2a/raw/send"), Maps.of(
+				Fields.URL, Strings.create("http://localhost:" + remote.getAddress().getPort()),
+				Fields.MESSAGE, coviaMessageRecord("hello from test")));
+			AMap<AString, ACell> asked = awaitStable(seed.getID());
+			assertEquals(Status.INPUT_REQUIRED, RT.ensureString(asked.get(Fields.STATUS)));
+			assertEquals("older-task", String.valueOf(remoteId(asked)));
+
+			covia.sendMessage(seed.getID().toHexString(), coviaMessageRecord("second turn"));
+			AMap<AString, ACell> finished = covia.getJobData(seed.getID()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+			assertEquals(Status.COMPLETE, RT.ensureString(finished.get(Fields.STATUS)));
+			assertEquals(Strings.create("older-task"), RT.getIn(finished, Fields.OUTPUT, "id"));
+		} finally {
+			remote.stop(0);
+		}
+	}
+
 	/** #507: a reply the remote agent refuses, or never acknowledges, is an error
 	 *  to the deliverer and leaves the mirror exactly where it was. */
 	@Test

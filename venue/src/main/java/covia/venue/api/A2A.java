@@ -19,6 +19,7 @@ import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
+import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskQueryParams;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -493,7 +494,7 @@ public class A2A extends ACoviaAPI {
 		Blob taskId = job.getID();
 		AString asker = rctx.getUserDID();
 		recordFirstMessage(taskId, () -> engine().jobs().appendToHistory(taskId, asker, record));
-		writeResult(ctx, id, A2ACodec.toTask(job.getData()));
+		writeSent(ctx, id, A2ACodec.toTask(job.getData()));
 	}
 
 	/** Continue one exact non-terminal {@code agent:request} Job of this agent. */
@@ -535,7 +536,7 @@ public class A2A extends ACoviaAPI {
 		engine().jobs().appendToHistory(taskId, JobManager.accountOf(taskData), record);
 
 		AMap<AString, ACell> after = engine().jobs().getJobData(taskId, rctx);
-		writeResult(ctx, id, A2ACodec.toTask(after != null ? after : taskData));
+		writeSent(ctx, id, A2ACodec.toTask(after != null ? after : taskData));
 	}
 
 	private static boolean isTerminalTaskStatus(AString status) {
@@ -657,12 +658,12 @@ public class A2A extends ACoviaAPI {
 		AMap<AString, ACell> record = A2ACodec.toMessageRecord(incoming, false);
 		if (incoming.taskId() == null) {
 			Job started = startChatTask(ctx, id, record, rctx);
-			if (started != null) writeResult(ctx, id, A2ACodec.toTask(started.getData()));
+			if (started != null) writeSent(ctx, id, A2ACodec.toTask(started.getData()));
 			return;
 		}
 		Blob taskId = deliverToTask(ctx, id, incoming.taskId(), record, rctx);
 		if (taskId == null) return;
-		writeResult(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx))));
+		writeSent(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx))));
 	}
 
 	/**
@@ -972,6 +973,16 @@ public class A2A extends ACoviaAPI {
 			if (!(e.getCause() instanceof IllegalArgumentException)) throw e;
 			throw new InvalidInputException(INVALID_PARAMS + rpc.method(), e);
 		}
+	}
+
+	/**
+	 * Answers {@code SendMessage}. Its result is a {@code SendMessageResponse},
+	 * which holds the task under {@code task} because an agent may answer with a
+	 * {@code message} instead. {@code GetTask} and {@code CancelTask} answer with
+	 * the task itself.
+	 */
+	private void writeSent(Context ctx, Object id, Task task) {
+		writeResult(ctx, id, Map.of("task", task));
 	}
 
 	private void writeResult(Context ctx, Object id, Object result) {
