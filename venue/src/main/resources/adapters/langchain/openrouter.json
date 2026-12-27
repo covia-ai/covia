@@ -90,7 +90,27 @@
 			"bytes": 128000
 		},
 		"byModel": {
+			"google/gemini-helium": {
+				"budget": {
+					"bytes": 1000000
+				}
+			},
+			"deepseek/deepseek-v4.1-flash": {
+				"budget": {
+					"bytes": 250000
+				}
+			},
+			"mistralai/mistral-large-4-0": {
+				"budget": {
+					"bytes": 250000
+				}
+			},
 			"anthropic/claude-opus-5.6": {
+				"budget": {
+					"bytes": 400000
+				}
+			},
+			"anthropic/claude-sonnet-5.5": {
 				"budget": {
 					"bytes": 400000
 				}

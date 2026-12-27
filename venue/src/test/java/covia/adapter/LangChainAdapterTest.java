@@ -2309,14 +2309,34 @@ public class LangChainAdapterTest {
 				id + " reasons with tools only on the Responses API");
 		}
 		for (String id : List.of("anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6",
-				"openai/gpt-6.3-astra", "openai/gpt-6.2-sol")) {
+				"openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "google/gemini-helium", "anthropic/claude-sonnet-5.5")) {
 			Asset model = engine.resolveAsset(Strings.create("v/models/openrouter/" + id), ctx);
 			assertNotNull(model, id);
 			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
 			assertTrue(AbstractLLMAdapter.budgetBytes(resolved.executionProfile(), 0) >= 400000L,
 				id + " has a large model's context budget, not the router's");
 		}
-		assertNotNull(engine.resolveAsset(Strings.create("v/models/anthropic/claude-opus-5-6"), ctx));
+		for (String path : List.of("anthropic/claude-opus-5-6", "gemini/gemini-helium", "gemini/gemini-4-neon",
+				"gemini/gemini-4-carbon", "deepseek/deepseek-flash", "xai/grok-4.7", "mistral/mistral-5-flash")) {
+			assertNotNull(engine.resolveAsset(Strings.create("v/models/" + path), ctx), path);
+		}
+	}
+
+	/** A provider's default and recommendations are paths a caller can run. */
+	@Test
+	public void testRecommendedModelsAreCatalogued() {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = engine.venueContext();
+		for (String provider : List.of("openai", "anthropic", "gemini", "deepseek", "xai", "mistral", "openrouter", "ollama")) {
+			Asset asset = engine.resolveAsset(Strings.create("v/ops/langchain/" + provider), ctx);
+			AMap<AString, ACell> recommended = RT.ensureMap(RT.getIn(asset.meta(), "model", "recommended"));
+			for (var entry : recommended.entrySet()) {
+				AString path = RT.ensureString(entry.getValue());
+				assertNotNull(engine.resolveAsset(path, ctx), path + " is catalogued");
+			}
+			AString def = RT.ensureString(RT.getIn(asset.meta(), "model", "default"));
+			assertNotNull(engine.resolveAsset(def, ctx), def + " is catalogued");
+		}
 	}
 
 	@Test

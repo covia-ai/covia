@@ -61,6 +61,9 @@
 			"models": [
 				{"id": "gemini-3.6-flash", "tags": ["balanced", "quality"]},
 				{"id": "gemini-3.5-flash", "tags": ["coding"]},
+				{"id": "gemini-helium"},
+				{"id": "gemini-4-neon"},
+				{"id": "gemini-4-carbon"},
 				{"id": "gemini-3.5-flash-lite", "tags": ["economical"]}
 			]
 		},
@@ -75,6 +78,7 @@
 			},
 			"models": [
 				{"id": "deepseek-v4-flash", "tags": ["balanced", "economical"]},
+				{"id": "deepseek-flash"},
 				{"id": "deepseek-v4-pro", "tags": ["quality"]}
 			]
 		},
@@ -85,12 +89,12 @@
 			"recommended": {
 				"balanced": "grok-4.3",
 				"quality": "grok-4.5",
-				"coding": "grok-build-0.1"
+				"coding": "grok-4.7"
 			},
 			"models": [
 				{"id": "grok-4.3", "tags": ["balanced"]},
 				{"id": "grok-4.5", "tags": ["quality"]},
-				{"id": "grok-build-0.1", "tags": ["coding"]}
+				{"id": "grok-4.7", "tags": ["coding"]}
 			]
 		},
 		{
@@ -101,15 +105,17 @@
 				"balanced": "mistral-medium-latest",
 				"quality": "mistral-large-latest",
 				"economical": "mistral-small-latest",
-				"coding": "codestral-latest",
-				"reasoning": "magistral-medium-latest"
+				"coding": "mistral-large-latest",
+				"reasoning": "mistral-large-latest"
 			},
 			"models": [
 				{"id": "mistral-medium-latest", "tags": ["balanced"]},
-				{"id": "mistral-large-latest", "tags": ["quality"]},
+				{"id": "mistral-large-latest", "tags": ["quality", "coding", "reasoning"]},
 				{"id": "mistral-small-latest", "tags": ["economical"]},
-				{"id": "magistral-medium-latest", "tags": ["reasoning"]},
-				{"id": "codestral-latest", "tags": ["coding"]},
+				{"id": "mistral-5-flash"},
+				{"id": "mistral-5-nano"},
+				{"id": "magistral-medium-latest", "tags": ["previous"]},
+				{"id": "codestral-latest", "tags": ["previous"]},
 				{"id": "ministral-8b-latest", "tags": ["small"]}
 			]
 		},
@@ -132,7 +138,10 @@
 				{"id": "openai/gpt-6.3-astra"},
 				{"id": "openai/gpt-6.2-sol"},
 				{"id": "google/gemini-3.5-flash", "tags": ["economical"]},
+				{"id": "google/gemini-helium"},
 				{"id": "deepseek/deepseek-v4-flash", "tags": ["economical"]},
+				{"id": "deepseek/deepseek-v4.1-flash"},
+				{"id": "mistralai/mistral-large-4-0"},
 				{"id": "mistralai/mistral-medium-latest", "tags": ["balanced"]}
 			]
 		},

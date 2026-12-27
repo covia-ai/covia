@@ -1,7 +1,7 @@
 {
 	"name": "DeepSeek Chat",
 	"creator": "Mike Anderson",
-	"description": "Chat with DeepSeek V4 through its OpenAI-compatible endpoint. V4 Flash is the balanced/economical default; V4 Pro targets harder work.",
+	"description": "Chat with DeepSeek models through its OpenAI-compatible endpoint. V4 Flash is the balanced/economical default, an older name for the model DeepSeek now calls deepseek-flash; V4 Pro targets harder work.",
 	"dateCreated": "2025-09-16T00:00:00Z",
 	"dateModified": "2025-09-16T00:00:00Z",
 	"keywords": [
