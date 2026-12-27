@@ -58,7 +58,7 @@ public final class Models {
 	}
 
 	/** A venue's default LLM operation when its config sets none ({@link Config#getDefaultLlmOperation()}). */
-	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-5");
+	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-6");
 
 	/** The {@code model} facet key on an LLM operation asset. */
 	public static final AString K_MODEL_FACET = Strings.intern("model");

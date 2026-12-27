@@ -2315,14 +2315,14 @@ name one, with or without a `systemPrompt`. An agent created with a `systemPromp
 or with no config, by anyone but an agent, has the default of that moment written into its config, so
 changing the setting later moves only agents whose config still names none. One an agent creates runs on
 its creator's model instead ([MODELS.md](./MODELS.md), §3). The built-in fallback is the model operation
-`v/models/anthropic/claude-sonnet-5-5`. Standard agent templates are
+`v/models/anthropic/claude-sonnet-5-6`. Standard agent templates are
 provider-neutral, so a later config layer can choose any provider or model
 operation without copying the template. `v/ops/langchain/models` walks the
 `v/models/` catalog and reports caller-relative provider readiness, model
 operation paths, balanced defaults, and workload recommendations (for example
 `economical`, `quality`, or `coding`).
-The built-in balanced defaults are Sonnet 5.5, GPT-5.6 Terra, Gemini 3.6 Flash,
-DeepSeek V4 Flash, Grok 4.3, Mistral Medium (`mistral-medium-latest`) and, for
+The built-in balanced defaults are Sonnet 5.6, GPT-6.1 Terra, Gemini Helium,
+DeepSeek Flash, Grok 4.3, Mistral Large (`mistral-large-latest`) and, for
 OpenRouter, `openrouter/auto` (any vendor-prefixed OpenRouter model id works).
 These choices live in `adapters/langchain/model-catalog.json`; they are
 operation presets, not allowlists, so callers may still override the model id.

@@ -19,8 +19,8 @@
 				},
 				"model": {
 					"type": "string",
-					"description": "Model name (defaults to gpt-5.6-terra)",
-					"default": "gpt-5.6-terra"
+					"description": "Model name (defaults to gpt-6.1-terra)",
+					"default": "gpt-6.1-terra"
 				},
 				"systemPrompt": {
 					"type": "string",

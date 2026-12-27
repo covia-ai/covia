@@ -3,41 +3,41 @@
 		{
 			"name": "openai",
 			"resource": "/adapters/langchain/openai.json",
-			"default": "gpt-5.6-terra",
+			"default": "gpt-6.1-terra",
 			"recommended": {
-				"balanced": "gpt-5.6-terra",
-				"quality": "gpt-5.6-sol",
-				"highVolume": "gpt-5.6-luna",
+				"balanced": "gpt-6.1-terra",
+				"quality": "gpt-6.2-sol",
+				"highVolume": "gpt-6-luna",
 				"coding": "gpt-5.4-mini",
-				"economical": "gpt-5.4-nano"
+				"economical": "gpt-6-luna"
 			},
 			"models": [
-				{"id": "gpt-5.6-terra", "tags": ["balanced"]},
-				{"id": "gpt-5.6-sol", "tags": ["quality"]},
-				{"id": "gpt-5.6-luna", "tags": ["high-volume"]},
+				{"id": "gpt-5.6-terra", "tags": ["previous"]},
+				{"id": "gpt-5.6-sol", "tags": ["previous"]},
+				{"id": "gpt-5.6-luna", "tags": ["previous"]},
 				{"id": "gpt-6.3-astra"},
-				{"id": "gpt-6.2-sol"},
-				{"id": "gpt-6.1-terra"},
-				{"id": "gpt-6-luna"},
+				{"id": "gpt-6.2-sol", "tags": ["quality"]},
+				{"id": "gpt-6.1-terra", "tags": ["balanced"]},
+				{"id": "gpt-6-luna", "tags": ["high-volume", "economical"]},
 				{"id": "gpt-5.4-mini", "tags": ["coding"]},
-				{"id": "gpt-5.4-nano", "tags": ["economical"]}
+				{"id": "gpt-5.4-nano", "tags": ["previous"]}
 			]
 		},
 		{
 			"name": "anthropic",
 			"resource": "/adapters/langchain/anthropic.json",
-			"default": "claude-sonnet-5-5",
+			"default": "claude-sonnet-5-6",
 			"recommended": {
-				"balanced": "claude-sonnet-5-5",
-				"quality": "claude-opus-5-5",
+				"balanced": "claude-sonnet-5-6",
+				"quality": "claude-opus-5-6",
 				"longRunning": "claude-fable-5-2",
 				"economical": "claude-haiku-5-5"
 			},
 			"models": [
-				{"id": "claude-sonnet-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["balanced"]},
-				{"id": "claude-sonnet-5-6", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}},
-				{"id": "claude-opus-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["quality"]},
-				{"id": "claude-opus-5-6", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}},
+				{"id": "claude-sonnet-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["previous"]},
+				{"id": "claude-sonnet-5-6", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["balanced"]},
+				{"id": "claude-opus-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["previous"]},
+				{"id": "claude-opus-5-6", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["quality"]},
 				{"id": "claude-fable-5-2", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["long-running"]},
 				{"id": "claude-fable-5-1", "default": {"maxTokens": 16000}, "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["previous"]},
 				{"id": "claude-haiku-5-5", "options": {"nativeSystemMessages": true, "thinkingPrefixMismatch": "drop", "cacheTtl": "5m", "automaticCaching": false, "preserveThinking": false, "inlineToolChanges": false, "compaction": false}, "tags": ["economical"]},
@@ -51,17 +51,17 @@
 		{
 			"name": "gemini",
 			"resource": "/adapters/langchain/gemini.json",
-			"default": "gemini-3.6-flash",
+			"default": "gemini-helium",
 			"recommended": {
-				"balanced": "gemini-3.6-flash",
-				"quality": "gemini-3.6-flash",
-				"coding": "gemini-3.5-flash",
+				"balanced": "gemini-helium",
+				"quality": "gemini-helium",
+				"coding": "gemini-helium",
 				"economical": "gemini-3.5-flash-lite"
 			},
 			"models": [
-				{"id": "gemini-3.6-flash", "tags": ["balanced", "quality"]},
-				{"id": "gemini-3.5-flash", "tags": ["coding"]},
-				{"id": "gemini-helium"},
+				{"id": "gemini-3.6-flash", "tags": ["previous"]},
+				{"id": "gemini-3.5-flash", "tags": ["previous"]},
+				{"id": "gemini-helium", "tags": ["balanced", "quality", "coding"]},
 				{"id": "gemini-4-neon"},
 				{"id": "gemini-4-carbon"},
 				{"id": "gemini-3.5-flash-lite", "tags": ["economical"]}
@@ -70,15 +70,15 @@
 		{
 			"name": "deepseek",
 			"resource": "/adapters/langchain/deepseek.json",
-			"default": "deepseek-v4-flash",
+			"default": "deepseek-flash",
 			"recommended": {
-				"balanced": "deepseek-v4-flash",
-				"economical": "deepseek-v4-flash",
+				"balanced": "deepseek-flash",
+				"economical": "deepseek-flash",
 				"quality": "deepseek-v4-pro"
 			},
 			"models": [
-				{"id": "deepseek-v4-flash", "tags": ["balanced", "economical"]},
-				{"id": "deepseek-flash"},
+				{"id": "deepseek-v4-flash", "tags": ["previous"]},
+				{"id": "deepseek-flash", "tags": ["balanced", "economical"]},
 				{"id": "deepseek-v4-pro", "tags": ["quality"]}
 			]
 		},
@@ -88,29 +88,29 @@
 			"default": "grok-4.3",
 			"recommended": {
 				"balanced": "grok-4.3",
-				"quality": "grok-4.5",
+				"quality": "grok-4.7",
 				"coding": "grok-4.7"
 			},
 			"models": [
 				{"id": "grok-4.3", "tags": ["balanced"]},
-				{"id": "grok-4.5", "tags": ["quality"]},
-				{"id": "grok-4.7", "tags": ["coding"]}
+				{"id": "grok-4.5", "tags": ["previous"]},
+				{"id": "grok-4.7", "tags": ["quality", "coding"]}
 			]
 		},
 		{
 			"name": "mistral",
 			"resource": "/adapters/langchain/mistral.json",
-			"default": "mistral-medium-latest",
+			"default": "mistral-large-latest",
 			"recommended": {
-				"balanced": "mistral-medium-latest",
+				"balanced": "mistral-large-latest",
 				"quality": "mistral-large-latest",
 				"economical": "mistral-small-latest",
 				"coding": "mistral-large-latest",
 				"reasoning": "mistral-large-latest"
 			},
 			"models": [
-				{"id": "mistral-medium-latest", "tags": ["balanced"]},
-				{"id": "mistral-large-latest", "tags": ["quality", "coding", "reasoning"]},
+				{"id": "mistral-medium-latest", "tags": ["previous"]},
+				{"id": "mistral-large-latest", "tags": ["balanced", "quality", "coding", "reasoning"]},
 				{"id": "mistral-small-latest", "tags": ["economical"]},
 				{"id": "mistral-5-flash"},
 				{"id": "mistral-5-nano"},
@@ -125,20 +125,20 @@
 			"default": "openrouter/auto",
 			"recommended": {
 				"balanced": "openrouter/auto",
-				"quality": "anthropic/claude-sonnet-5.5",
-				"economical": "google/gemini-3.5-flash"
+				"quality": "anthropic/claude-sonnet-5.6",
+				"economical": "google/gemini-helium"
 			},
 			"models": [
 				{"id": "openrouter/auto", "tags": ["balanced", "automatic"]},
-				{"id": "anthropic/claude-sonnet-5.5", "tags": ["quality"]},
+				{"id": "anthropic/claude-sonnet-5.5", "tags": ["previous"]},
 				{"id": "anthropic/claude-opus-5.6"},
-				{"id": "anthropic/claude-sonnet-5.6"},
+				{"id": "anthropic/claude-sonnet-5.6", "tags": ["quality"]},
 				{"id": "anthropic/claude-sonnet-5", "tags": ["previous"]},
 				{"id": "openai/gpt-5.4-mini", "tags": ["coding"]},
 				{"id": "openai/gpt-6.3-astra"},
 				{"id": "openai/gpt-6.2-sol"},
-				{"id": "google/gemini-3.5-flash", "tags": ["economical"]},
-				{"id": "google/gemini-helium"},
+				{"id": "google/gemini-3.5-flash", "tags": ["previous"]},
+				{"id": "google/gemini-helium", "tags": ["economical"]},
 				{"id": "deepseek/deepseek-v4-flash", "tags": ["economical"]},
 				{"id": "deepseek/deepseek-v4.1-flash"},
 				{"id": "mistralai/mistral-large-4-0"},

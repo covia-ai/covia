@@ -167,6 +167,22 @@ class OpenAiResponsesTest {
 		assertEquals("low", String.valueOf(RT.getIn(asked, "reasoning", "effort")), "the caller's own choice stands");
 	}
 
+	/** The rest refuse an effort of none, so they are sent none of Covia's choosing. */
+	@Test
+	void gpt6StopsReasoningForSamplingWhereItCan() {
+		answer = ended("completed", TEXT);
+		for (String model : new String[] {"gpt-6.1-terra", "gpt-6-luna"}) {
+			run(model, "{\"temperature\":0}");
+			assertEquals("none", String.valueOf(RT.getIn(asked, "reasoning", "effort")), model);
+			run(model, "{}");
+			assertNull(RT.getIn(asked, "reasoning", "effort"), model);
+		}
+		for (String model : new String[] {"gpt-6.3-astra", "gpt-6.2-sol"}) {
+			run(model, "{\"temperature\":0}");
+			assertNull(RT.getIn(asked, "reasoning", "effort"), model);
+		}
+	}
+
 	/** An agent saved while its model used Chat Completions holds that API's names. */
 	@Test
 	void optionsNamedForChatCompletionsGoOutRenamed() {

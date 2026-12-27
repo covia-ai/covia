@@ -1696,21 +1696,20 @@ public class LangChainAdapterTest {
 	}
 
 	/**
-	 * Regression for the actual root cause behind the reasoning_effort fix:
-	 * a caller that omits "model" (e.g. the frontend's "Venue default" option)
-	 * relies on the provider operation's data default. That resolved name, not
-	 * the raw null input, must reach the reasoning-model check.
+	 * A caller that omits "model" (e.g. the frontend's "Venue default" option)
+	 * gets the provider operation's default, which must reason and take tools:
+	 * OpenAI allows a GPT-6 model that only on the Responses API.
 	 */
 	@Test
-	public void testDefaultOpenAiModelIsARecognisedReasoningModel() {
+	public void testDefaultOpenAiModelUsesTheResponsesApi() {
 		Engine engine = covia.venue.TestEngine.ENGINE;
-		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), engine.venueContext());
-		String resolved = RT.ensureString(RT.getIn(openai.meta(), Fields.OPERATION,
-			Fields.DEFAULT, AbstractLLMAdapter.K_MODEL)).toString();
-		assertTrue(OpenAiProvider.isReasoningModel(resolved),
-			"openai's default model (" + resolved + ") must be recognised as a reasoning model, "
-			+ "since OpenAI refuses it tools on Chat Completions otherwise");
+		RequestContext ctx = engine.venueContext();
+		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), ctx);
+		var resolved = AbstractLLMAdapter.resolveModel(engine, openai, null, null, ctx);
+		assertEquals("gpt-6.1-terra", resolved.modelId().toString());
+		assertEquals(CVMBool.TRUE, RT.getIn(resolved.executionProfile(), "options", "responsesApi"));
 	}
+
 
 	// ========== #218 — temperature / topP pass-through ==========
 
@@ -2371,7 +2370,7 @@ public class LangChainAdapterTest {
 			RT.ensureVector(RT.getIn(before, "providers")).get(0));
 		assertEquals("anthropic", RT.getIn(entry, "provider").toString());
 		assertEquals("ANTHROPIC_API_KEY", RT.getIn(entry, "keySecret").toString());
-		assertEquals("claude-sonnet-5-5", RT.getIn(entry, "defaultModel").toString());
+		assertEquals("claude-sonnet-5-6", RT.getIn(entry, "defaultModel").toString());
 		assertEquals("claude-haiku-5-5",
 			RT.getIn(entry, "recommendations", "economical").toString());
 		assertEquals(convex.core.data.prim.CVMBool.FALSE, RT.getIn(entry, "ready"));
