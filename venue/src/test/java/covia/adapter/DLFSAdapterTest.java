@@ -785,6 +785,35 @@ public class DLFSAdapterTest {
 	}
 
 	@Test
+	public void testAutoReadOfABinaryFileNamesItsContent() throws Exception {
+		// Names a URL would encode, one with an escape that must stay literal
+		String name = "Lab report+日本語(1)%20.bin";
+		byte[] bytes = new byte[] {(byte) 0x89, 0x00, (byte) 0xFF};
+		String b64 = java.util.Base64.getEncoder().encodeToString(bytes);
+		run("v/ops/dlfs/create-drive", Maps.of("drive", "binary"));
+		run("v/ops/dlfs/write", Maps.of("drive", "binary", "path", name, "bytes", b64));
+		run("v/ops/vault/write", Maps.of("path", name, "bytes", b64));
+
+		AString inDrive = Strings.create("dlfs/binary/" + name);
+		assertBinaryAnswer(inDrive, bytes, run("v/ops/dlfs/read", Maps.of("drive", "binary", "path", name)));
+		assertBinaryAnswer(inDrive, bytes, run("v/ops/dlfs/read", Maps.of(
+			"drive", ALICE_DID + "/binary", "path", "/" + name)));
+		assertBinaryAnswer(inDrive, bytes, run("v/ops/file/read", Maps.of("path", inDrive)));
+		assertBinaryAnswer(Strings.create("dlfs/vault/" + name), bytes,
+			run("v/ops/vault/read", Maps.of("path", name)));
+	}
+
+	/** An answer that names the file, which its reader can resolve, and no URL: this venue has no WebDAV. */
+	private void assertBinaryAnswer(AString ref, byte[] bytes, ACell read) throws Exception {
+		assertEquals("binary", RT.getIn(read, "encoding").toString());
+		assertEquals(bytes.length, RT.ensureLong(RT.getIn(read, "size")).longValue());
+		assertEquals(ref, RT.getIn(read, "ref"));
+		assertNull(RT.getIn(read, "url"));
+		assertNull(RT.getIn(read, "content"));
+		assertArrayEquals(bytes, engine.resolveContent(ref, RequestContext.of(ALICE_DID)).content().getBlob().getBytes());
+	}
+
+	@Test
 	public void testStat() {
 		run("v/ops/dlfs/create-drive", Maps.of("name", "test-stat"));
 		run("v/ops/dlfs/write",

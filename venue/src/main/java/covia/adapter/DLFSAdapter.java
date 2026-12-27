@@ -560,11 +560,13 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * An authorised DLFS path, exposed package-locally to FileAdapter.
 	 *
+	 * @param locators where a read finds a binary file's bytes
+	 *        ({@link #locators}), or null to answer them inline
 	 * @param mayCreate whether a write was authorised to create the path; one
 	 *        that was not may only change it
 	 */
-	record AuthorisedPath(DLPath root, DLPath path, String resource, String binaryUrl,
-			boolean mayCreate) {}
+	record AuthorisedPath(DLPath root, DLPath path, String resource,
+			AMap<AString, ACell> locators, boolean mayCreate) {}
 
 	/**
 	 * Parses a DID-scoped DLFS file reference, or returns null when {@code ref}
@@ -661,8 +663,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		DLPath path = resolvePath(drive.fileSystem(), fr.path());
 		String resource = dlfsResource(fr.ownerDID(), Strings.create(fr.drive()),
 			fr.path().isEmpty() ? null : Strings.create(fr.path()));
-		String binaryUrl = isCrossUser(ctx, fr) ? null : buildWebDAVUrl(fr.drive(), fr.path());
-		return new AuthorisedPath(drive.path(), path, resource, binaryUrl, mayCreate);
+		AMap<AString, ACell> locators = isCrossUser(ctx, fr) ? null : locators(ctx, fr.drive(), fr.path());
+		return new AuthorisedPath(drive.path(), path, resource, locators, mayCreate);
 	}
 
 	/** The component root {@code fr} lies under, or null if there is none or it lies outside. */
@@ -979,7 +981,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 
 		Path path = resolvePath(drive.fileSystem(), pathCell.toString());
 		return FileOperations.read(path, mode,
-			crossUser ? null : buildWebDAVUrl(driveName, pathCell.toString()), engine, input);
+			crossUser ? null : locators(ctx, driveName, pathCell.toString()), engine, input);
 	}
 
 	/**
@@ -1050,6 +1052,22 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	static ACell metadataArg(AMap<AString, ACell> input) {
 		if (!input.containsKey(Fields.METADATA)) throw new InvalidInputException(METADATA_REQUIRED);
 		return input.get(Fields.METADATA);
+	}
+
+	/**
+	 * Where the bytes of a file in the caller's own drive are found: its content
+	 * reference, and its WebDAV URL where that opens the same file. The WebDAV
+	 * mount serves only the public identity's drives, so no other caller gets one.
+	 * The reference takes the bare own-drive form, whose names are never
+	 * percent-decoded.
+	 */
+	private AMap<AString, ACell> locators(RequestContext ctx, String drive, String path) {
+		AMap<AString, ACell> locators = Maps.of(Fields.REF, Strings.create(
+			dlfsResource(null, Strings.create(drive), Strings.create(path))));
+		if (engine.config().isWebDAVEnabled() && engine.publicPrincipal().equals(ctx.getUserDID())) {
+			locators = locators.assoc(Fields.URL, Strings.create(buildWebDAVUrl(drive, path)));
+		}
+		return locators;
 	}
 
 	/**

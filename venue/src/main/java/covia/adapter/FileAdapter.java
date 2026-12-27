@@ -439,7 +439,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	 *        may only change it.
 	 */
 	record FileTarget(Path base, Path path, String resource,
-			boolean readOnly, String binaryUrl, String rootName, boolean mayCreate) {}
+			boolean readOnly, AMap<AString, ACell> locators, String rootName, boolean mayCreate) {}
 
 	private DLFSAdapter requireDLFSAdapter() {
 		AAdapter raw = engine.getAdapter("dlfs");
@@ -477,7 +477,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			}
 			if (mustExist && !Files.exists(target.path())) throw new NoSuchFileException(userPath);
 			return new FileTarget(target.root(), target.path(), target.resource(),
-				false, target.binaryUrl(), null, target.mayCreate());
+				false, target.locators(), null, target.mayCreate());
 		}
 
 		Root root = roots.get(rootName);
@@ -507,7 +507,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			}
 			if (mustExist && !Files.exists(target.path())) throw new NoSuchFileException(userPath);
 			return new FileTarget(logicalBase, target.path(), target.resource(),
-				root.readOnly, target.binaryUrl(), rootName, target.mayCreate());
+				root.readOnly, target.locators(), rootName, target.mayCreate());
 		}
 
 		Path base = ((HostRoot) root).canonical;
@@ -874,8 +874,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (mode == null || mode.isEmpty()) mode = "auto";
 
 		try (Resolved r = resolveEntry(ctx, rootName, pathArg, Capability.CRUD_READ, true)) {
-			String binaryUrl = r.entryPath() == null ? r.target().binaryUrl() : null;
-			return FileOperations.read(r.path(), mode, binaryUrl, engine, input);
+			AMap<AString, ACell> locators = r.entryPath() == null ? r.target().locators() : null;
+			return FileOperations.read(r.path(), mode, locators, engine, input);
 		}
 	}
 

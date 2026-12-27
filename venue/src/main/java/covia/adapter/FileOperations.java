@@ -310,13 +310,17 @@ final class FileOperations {
 		return name != null ? name.toString() : path.toString();
 	}
 
-	static ACell read(Path file, String mode, String binaryUrl) throws IOException {
-		return read(file, mode, binaryUrl, null, null);
-	}
-
-	/** As above; {@code engine} and {@code input} serve {@code mode: "extract"} — the venue's
-	 *  {@link TextExtractor} and the read's {@code pages} / {@code maxChars} options. */
-	static ACell read(Path file, String mode, String binaryUrl, Engine engine,
+	/**
+	 * Reads a file as {@code mode} asks.
+	 *
+	 * @param locators the fields that say where the bytes are found, which an
+	 *        {@code auto} read of a binary file answers in place of the bytes;
+	 *        null to answer the bytes inline
+	 * @param engine with {@code input}, serves {@code mode: "extract"}: the venue's
+	 *        {@link TextExtractor} and the read's {@code pages} and
+	 *        {@code maxChars} options
+	 */
+	static ACell read(Path file, String mode, AMap<AString, ACell> locators, Engine engine,
 			AMap<AString, ACell> input) throws IOException {
 		// Inline responses need the bytes. Content references retain the blob and stream it instead.
 		byte[] bytes;
@@ -353,9 +357,8 @@ final class FileOperations {
 					yield Maps.of("content", new String(bytes, StandardCharsets.UTF_8),
 						"encoding", "utf-8", "size", size, "mime", mime);
 				}
-				if (binaryUrl != null) {
-					yield Maps.of("encoding", "binary", "size", size,
-						"mime", mime, "url", binaryUrl);
+				if (locators != null) {
+					yield locators.merge(Maps.of("encoding", "binary", "size", size, "mime", mime));
 				}
 				yield Maps.of("content", Base64.getEncoder().encodeToString(bytes),
 					"encoding", "base64", "size", size, "mime", mime);
