@@ -11,9 +11,10 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Known faults of the JDK a venue runs on that its operator should hear about
- * at startup. The venue starts all the same.
+ * at startup. The venue starts all the same. An application that embeds a venue
+ * can turn this off with {@link #skip()}.
  */
-final class JdkCheck {
+public final class JdkCheck {
 
 	private static final Logger log = LoggerFactory.getLogger(JdkCheck.class);
 
@@ -36,10 +37,19 @@ final class JdkCheck {
 		25, Runtime.Version.parse("25.0.5.1"),
 		27, Runtime.Version.parse("27.0.1.1"));
 
-	/** Whether this process has logged its JDK's faults. */
+	/** Whether this process has logged its JDK's faults, or is not to. */
 	static final AtomicBoolean DONE = new AtomicBoolean();
 
 	private JdkCheck() {}
+
+	/**
+	 * Turns off these warnings for the whole process. For an application that
+	 * embeds a venue and does not want them in its own log; call it before the
+	 * first venue starts.
+	 */
+	public static void skip() {
+		DONE.set(true);
+	}
 
 	/** Logs each fault of the running JDK as a warning, once per process however many venues it runs. */
 	static void warnOnce() {
