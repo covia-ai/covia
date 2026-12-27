@@ -681,10 +681,14 @@ may contain `/`. The `models` vector of ids is retained for compatibility;
 }
 ```
 
-Readiness stays caller-relative (a provider key in the caller's secret store
-or the venue environment that the caller may use where the profile's calls go;
-a local server's live reachability) and is
-computed per serving profile, since two deployments of one vendor can differ.
+Readiness stays caller-relative and is computed per serving profile, since two
+deployments of one vendor can differ. A hosted profile is ready when the
+caller's model calls through it find a usable key: the profile's own key
+reference, resolved with the authority such a call has and for the endpoint it
+goes to. For an agent that is its harness's authority, its controller's (§5.2),
+so a bounded agent reads `ready: true` for a provider it can be configured to
+think with, though it still needs `secret/use` to call that provider as a tool.
+A local server is ready when it can be reached.
 The endpoint and secret-name convention come from that profile's operation,
 not a provider-name branch in Java.
 

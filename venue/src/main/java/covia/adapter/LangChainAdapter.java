@@ -39,6 +39,7 @@ import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Asset;
 import covia.grid.Job;
+import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Engine;
 import covia.venue.Models;
@@ -1141,14 +1142,7 @@ public class LangChainAdapter extends AAdapter {
 		AString defaultPath = RT.ensureString(providerFacet.get(Fields.DEFAULT));
 		AMap<AString, ACell> recommended = RT.ensureMap(providerFacet.get(K_RECOMMENDED));
 		AString keySecret = RT.ensureString(RT.getIn(providerMeta, Fields.OPERATION, "secretKey"));
-		boolean ready = keySecret == null;
-		if (keySecret != null) {
-			try {
-				ready = engine.resolveSecret(keyReference(providerMeta), ctx, keyDestination(providerMeta)) != null;
-			} catch (RuntimeException e) {
-				ready = false;
-			}
-		}
+		boolean ready = keySecret == null || keyResolves(providerMeta, ctx);
 
 		AMap<AString, ACell> entry = Maps.of(
 			Fields.OP, (providerRef != null) ? providerRef : Strings.create("v/ops/langchain/" + providerName),
@@ -1171,6 +1165,28 @@ public class LangChainAdapter extends AAdapter {
 			for (var status : ollamaStatus(ctx).entrySet()) entry = entry.assoc(status.getKey(), status.getValue());
 		}
 		return entry;
+	}
+
+	/** Whether the caller's model calls through this provider find a key: resolved as such a call resolves it. */
+	private boolean keyResolves(AMap<AString, ACell> providerMeta, RequestContext ctx) {
+		try {
+			String key = resolveApiKey(providerMeta, null, modelCallContext(ctx), keyDestination(providerMeta)).value();
+			return key != null && !key.isBlank();
+		} catch (RuntimeException e) {
+			return false;   // refused, or unreadable: a call would fail on it too
+		}
+	}
+
+	/**
+	 * The context the caller's model calls run in. An agent's are its harness's,
+	 * under its controller's authority: its caps bound its tool calls, such as
+	 * the one asking, and say nothing of the key it thinks with (UCAN.md §5.4).
+	 */
+	private RequestContext modelCallContext(RequestContext ctx) {
+		AString caller = ctx.getAuthorityDID();
+		boolean actsAsAgent = ctx.getCallable() == null && Principals.isAgentDID(caller);
+		return actsAsAgent
+			? engine.harnessContext(Principals.userOf(caller), Principals.agentIdOf(caller)) : ctx;
 	}
 
 	private static AString modelIdFromPath(String provider, AString path) {

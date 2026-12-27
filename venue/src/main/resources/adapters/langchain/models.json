@@ -1,6 +1,6 @@
 {
 	"name": "LLM Models",
-	"description": "Discover model operations from v/models/, grouped by serving provider, with CALLER-RELATIVE readiness. Returns provider defaults and recommendations as catalog paths, compatible model-id lists, and detailed operation entries. Hosted readiness means YOUR secret store or the venue environment supplies the conventional key (never returned); Ollama readiness is live reachability.",
+	"description": "Discover model operations from v/models/, grouped by serving provider, with CALLER-RELATIVE readiness. Returns provider defaults and recommendations as catalog paths, compatible model-id lists, and detailed operation entries. Hosted readiness means YOUR model calls find the conventional key (never returned), an agent's being the calls it thinks with; Ollama readiness is live reachability.",
 	"dateCreated": "2026-07-17T00:00:00Z",
 	"operation": {
 		"adapter": "langchain:models",

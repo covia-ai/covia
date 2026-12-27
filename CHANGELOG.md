@@ -113,6 +113,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key, not when its caps let its tools send that key.
 - Calls to MCP servers, A2A agents, HTTP services, model providers, chat platforms and other venues no longer stall while other code in the process keeps Java's shared thread pool busy. On Java 25 with one or two processors, a single blocked task was enough.
 - More operations declare their secret fields, which their job records then show as `HIDDEN`: the token `crypto:jwt-sign` returns, and the signature `crypto:jwt-decode` does; `values` in `kubernetes:secret` and `manifest` in `kubernetes:apply`. A caller that starts `crypto:jwt-sign` as a job and reads the job (`POST /api/v1/invoke`, or `grid:run` with another venue) gets `HIDDEN` in place of the token: use `POST /api/v1/run`, which returns the result directly.
 - Where an operation takes a reference to a secret (`bearerSecret`, `secretHeaders`, A2A `auth.secret`, `auth` in `mcp:add-server` and `mcp:add-tool`, the `seed` and `mnemonic` of `crypto` operations, `seed` in `convex:sign` and `user:import`, the credentials of a new Discord, Slack, Telegram or WhatsApp bot), its job record keeps a reference and shows anything else as `HIDDEN`, and an error quotes only a reference. An operation declares such fields in `secretRefs`.
