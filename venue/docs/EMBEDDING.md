@@ -398,7 +398,8 @@ each other's keys and names through a listening hub without a direct route.
    before the first read. There is no replay.
 2. Read `v/ops/p2p/peers` through `engine.jobs().invokeInternal` with an
    empty map and a context with `p2p/read` on `<venue DID>/p2p`. The result
-   contains `joined`, `self` when joined, and a `peers` array. An active
+   contains `joined`, `self` when joined, and a `peers` array of at most
+   200 nodes, with the number known in `total`. An active
    adapter with joining off returns `joined: false` and an empty list.
 3. Have the listener schedule a refresh and return promptly. Serialize
    reads off the UI thread and repeat a read if a change arrived during it.

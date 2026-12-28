@@ -153,6 +153,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Logback 1.6.10.
 - The document of a `did:web` identity must arrive whole within 5 seconds and be at most 64 KiB; its first 32 signing keys count.
 - **Breaking:** `http:*` fails on a response body over 32 MiB unless `adapters.http.maxResponseBytes` allows more.
+- `p2p/peers` lists at most 200 nodes, with the number known in `total`, and leaves out names and addresses that aren't plain text.
 
 ### Fixed
 
