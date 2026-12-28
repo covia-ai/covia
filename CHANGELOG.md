@@ -137,6 +137,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
+- A tool call whose arguments give a key twice in one object goes back to the model to correct. The last value won and the others were lost.
 - Several thinking blocks in one Claude reply go back to Claude as they came. They were joined into one, which Anthropic refuses (#826).
 - A store from 0.11 or earlier holding an empty session id now upgrades.
 - A venue that fails to start always closes its store, so the same process can open it again.

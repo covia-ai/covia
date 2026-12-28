@@ -619,7 +619,8 @@ malformed JSON text, Covia retains that exact text long enough to record and
 return a useful tool error instead of silently replacing it.
 
 **A bad tool call is the model's to correct.** A call whose arguments are not a
-JSON object is never run and never fails the turn: a level 3 operation passes
+JSON object, or give a key twice in one object, so that one value would be lost,
+is never run and never fails the turn: a level 3 operation passes
 the text it received on as `arguments`, and the tool loop answers that call
 with an error, beside the results of the other calls in the same reply. The
 model corrects it in its next reply, within `maxToolIterations`. In the
