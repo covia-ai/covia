@@ -269,6 +269,10 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	/** Refusal: a {@code bearerSecret} naming no stored secret. */
 	public static final String BEARER_SECRET_NOT_FOUND = "No secret %s to send as the bearer";
 
+	/** Refusal: an {@code auth} naming a connected account; {@code %s} is the reference. */
+	public static final String AUTH_CONNECTION_UNSUPPORTED = "MCP auth can't use a connected account (%s);"
+		+ " store the token as a secret and give s/<name>";
+
 	/**
 	 * The bearer a tools call or list names in its input: {@code token}, the
 	 * bearer itself, or {@code bearerSecret}, a secret holding it, used with
@@ -302,12 +306,18 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	 *   <li>anything else — treated as a literal token (works, discouraged —
 	 *       same stance as raw {@code apiKey} in agent config)</li>
 	 * </ul>
+	 * A connected account, {@code oauth/<provider>}, is refused, not sent as if
+	 * it were a token.
+	 *
 	 * Fail-closed: a reference that names a missing secret throws rather than
 	 * silently connecting unauthenticated.
 	 */
 	String resolveAuthRef(RequestContext ctx, AString auth, AString serverUrl) {
 		if (auth == null) return null;
 		String ref = auth.toString();
+		if (ref.startsWith(TokenSource.PREFIX)) {
+			throw new UnsupportedException(AUTH_CONNECTION_UNSUPPORTED.formatted(ref));
+		}
 		if (!Engine.isSecretRef(ref)) return Credentials.sendable(ref, null); // literal token
 		String value = engine.resolveSecret(ref, ctx, serverUrl != null ? serverUrl.toString() : null);
 		if (value == null) throw new NotFoundException("MCP server auth secret not found: " + ref, ref);

@@ -1,6 +1,10 @@
 package covia.exception;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.Maps;
+import covia.api.Fields;
 
 /**
  * A request's authority does not cover what it tried to do. The message says
@@ -9,6 +13,9 @@ import convex.core.data.AString;
  */
 @SuppressWarnings("serial")
 public class CapabilityDeniedException extends AuthException {
+
+	/** The {@code errorCode} of a use no grant of the request covers. */
+	public static final String CODE = "capability:denied";
 
 	private final AString resource;
 	private final AString ability;
@@ -34,5 +41,19 @@ public class CapabilityDeniedException extends AuthException {
 	/** The DID of the authority refused; null for a request with no identity. */
 	public AString getAuthority() {
 		return authority;
+	}
+
+	@Override
+	public String failureCode() {
+		return CODE;
+	}
+
+	/** {@code {resource, ability}}, each present when the check named it. */
+	@Override
+	public AMap<AString, ACell> failureInfo() {
+		AMap<AString, ACell> info = Maps.empty();
+		if (resource != null) info = info.assoc(Fields.RESOURCE, resource);
+		if (ability != null) info = info.assoc(Fields.ABILITY, ability);
+		return info;
 	}
 }

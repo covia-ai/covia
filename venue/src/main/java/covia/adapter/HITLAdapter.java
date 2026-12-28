@@ -92,6 +92,10 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	public static final String THEIR_COMMENT = " Their comment: ";
 	/** A request's job error when nobody answers before it expires. */
 	public static final String REQUEST_EXPIRED = "No one answered this request before it expired, so no answer will come.";
+	/** The {@code errorCode} of a request the person asked declined. */
+	public static final String REJECTED_CODE = "hitl:rejected";
+	/** The {@code errorCode} of a request nobody answered before it expired. */
+	public static final String EXPIRED_CODE = "hitl:expired";
 	/** Refusal of a request to a user the venue does not host. */
 	public static final String TARGET_NOT_REGISTERED = "HITL target user is not registered at this venue: ";
 	/** A request's job error when the person asked loses their account; {@code %s} is their DID. */
@@ -395,9 +399,9 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		// Older records lack a prepared result. Never reissue a grant or pretend
 		// a redacted token is the original answer.
 		if (Hitl.CANCELLED.equals(status)) job.cancel();
-		else if (Hitl.EXPIRED.equals(status)) failWithRequest(job, REQUEST_EXPIRED);
-		else if (Hitl.REJECTED.equals(status)) failWithRequest(job, rejection(target, RT.getIn(request.getRecord(), Hitl.RESPONSE, Hitl.COMMENT)));
-		else failWithRequest(job, RESOLVED_WITHOUT_RESULT);
+		else if (Hitl.EXPIRED.equals(status)) failWithRequest(job, EXPIRED_CODE, REQUEST_EXPIRED);
+		else if (Hitl.REJECTED.equals(status)) failWithRequest(job, REJECTED_CODE, rejection(target, RT.getIn(request.getRecord(), Hitl.RESPONSE, Hitl.COMMENT)));
+		else failWithRequest(job, null, RESOLVED_WITHOUT_RESULT);
 	}
 
 	/**
@@ -432,18 +436,20 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		ACell result = Maps.of(Hitl.ID, id, Hitl.STATUS, Hitl.CANCELLED, Fields.ERROR, error);
 		// Null when the job finished first
 		Resolution resolution = engine.getVenueState().transact(venue ->
-			settle(venue, job, data -> failed(data, error), owner, agentId, session, engine.getDIDString(), null, result));
+			settle(venue, job, data -> failed(data, null, error), owner, agentId, session, engine.getDIDString(), null, result));
 		if (resolution != null) afterResolution(resolution, id, wake);
 	}
 
-	private static AMap<AString, ACell> failed(AMap<AString, ACell> data, String error) {
-		return Job.withFailure(data.assoc(Fields.STATUS, Status.FAILED), Maps.of(Fields.ERROR, error));
+	/** {@code code} is the failure's {@code errorCode}, or null for none. */
+	private static AMap<AString, ACell> failed(AMap<AString, ACell> data, String code, String error) {
+		return Job.withFailure(data.assoc(Fields.STATUS, Status.FAILED),
+			Maps.of(Fields.ERROR, error, Fields.ERROR_CODE, (code == null) ? null : Strings.create(code)));
 	}
 
 	/** Fails a request job and ends the asking agent's wait in one transaction. */
-	private void failWithRequest(Job job, String message) {
+	private void failWithRequest(Job job, String code, String message) {
 		Runnable failed = engine.getVenueState().transact(venue -> {
-			Runnable changed = ((VenueJob) job).failIn(venue, message);
+			Runnable changed = ((VenueJob) job).failIn(venue, code, message, null);
 			if (changed != null) removePending(venue, job);
 			return changed;
 		});
@@ -980,7 +986,10 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 			if (record == null || !request.resolve(status, response)) return null;
 			Resolution settled = settle(venue, job, data -> {
 				if (Hitl.ANSWERED.equals(status)) return data.assoc(Fields.STATUS, Status.COMPLETE).assoc(Fields.OUTPUT, result);
-				return failed(data, Hitl.REJECTED.equals(status) ? rejection(targetDID, RT.getIn(result, Hitl.COMMENT)) : REQUEST_EXPIRED);
+				if (Hitl.REJECTED.equals(status)) {
+					return failed(data, REJECTED_CODE, rejection(targetDID, RT.getIn(result, Hitl.COMMENT)));
+				}
+				return failed(data, EXPIRED_CODE, REQUEST_EXPIRED);
 			}, Principals.userOf(Attribution.caller(record, targetDID)), RT.ensureString(record.get(Hitl.AGENT)),
 				Ids.stored(record.get(Fields.SESSION_ID)), responder, route, result);
 			if (settled == null) throw new ConflictException(REQUEST_ALREADY_RESOLVED);

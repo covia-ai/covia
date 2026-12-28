@@ -529,7 +529,7 @@ answered with an error, fails with a code that says what became of it:
 
 | `errorCode` | What happened |
 |---|---|
-| `model:not-sent` | No connection was made (an unknown host, a refused connection, a failed TLS handshake, no connection in time), so the provider received nothing and sending it again is safe |
+| `model:not-sent` | No connection was made (an unknown host, a refused connection, a failed TLS handshake, no connection in time), or there was no API key to send, so the provider received nothing and sending it again is safe |
 | `model:no-response` | The connection was made, and it broke or the time ran out before the answer was complete. The provider may have run the request and charged for it |
 | `model:provider-error` | The provider answered with an HTTP error, or reported one part-way through its reply |
 
@@ -542,6 +542,17 @@ these the answer gave:
 | `providerCode` | The error's own `code`, a string or a number, else its `type` |
 | `providerMetadata` | The error's `metadata`, when it is an object |
 | `retryAfter` | The seconds the answer's `Retry-After` asks the caller to wait |
+
+`reason` says what stopped the call, in the same words for every provider, where
+it is something the caller or the operator can act on:
+
+| `reason` | What to do |
+|---|---|
+| `no-api-key` | Store a key for the provider: none was given or found (`model:not-sent`) |
+| `api-key-refused` | Replace the key: the provider did not accept it |
+| `model-not-found` | Check the model id and the `url` |
+| `rate-limited` | Wait, for `retryAfter` seconds when it is given |
+| `context-too-large` | Send less: the request is larger than the model takes |
 
 The message is complete without them ([ERRORS.md](ERRORS.md#messages)). An agent
 task, chat, query or summary that made the call fails with the same code and

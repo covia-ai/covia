@@ -9,10 +9,15 @@ import org.junit.jupiter.api.function.Executable;
 
 import convex.auth.ucan.Capability;
 import convex.core.data.AString;
+import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import covia.api.Abilities;
+import covia.api.Fields;
 import covia.exception.CapabilityDeniedException;
+import covia.exception.JobFailedException;
+import covia.exception.RuleRefusedException;
+import covia.grid.Job;
 
 /**
  * A capability denial carries, as typed values, the capability the request
@@ -66,6 +71,22 @@ class CapabilityDeniedTest {
 		RequestContext ctx = engine.context(alice, covia.grid.Principals.agentDID(alice, helper));
 		assertDenied(path(alice + "/w/notes"), READ, bob,
 			() -> engine.requireAuthority(ctx, path("w/notes"), READ));
+	}
+
+	/** A job refused what it needs says so in its code and info, as well as in words. */
+	@Test void aRefusedJobCarriesACodeAndWhatItLacked() {
+		AString alice = TestEngine.uniqueDID("DeniedJob");
+		RequestContext ctx = RequestContext.of(alice).withCaps(Vectors.of(
+			Capability.create(path("w/shared/"), READ), Capability.create(path("v/ops/"), Abilities.INVOKE)));
+		Job job = engine.jobs().invokeOperation("v/ops/covia/read", Maps.of(Fields.PATH, "w/private"), ctx);
+		assertThrows(JobFailedException.class, () -> job.awaitResult(5000));
+		assertEquals(CapabilityDeniedException.CODE, job.getErrorCode());
+		assertEquals(Maps.of(Fields.RESOURCE, alice + "/w/private", Fields.ABILITY, READ), job.getInfo());
+
+		assertEquals(Maps.empty(), new CapabilityDeniedException("no", null, null, null).failureInfo());
+		RuleRefusedException rule = new RuleRefusedException("no", path("w/x"), READ, alice);
+		assertEquals(RuleRefusedException.CODE, rule.failureCode());
+		assertEquals(Maps.of(Fields.RESOURCE, "w/x", Fields.ABILITY, READ), rule.failureInfo());
 	}
 
 	@Test void invokingAnOperationNamesTheOperation() {

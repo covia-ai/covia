@@ -36,7 +36,11 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A person is notified when a human request to them opens and when it expires unanswered.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
-- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
+- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter`, and a `reason` such as `no-api-key`, `rate-limited` or `context-too-large` (#785, #792).
+- A job refused for want of authority has `errorCode` `capability:denied`, or `capability:refused-by-rule`, and `info` `{resource, ability}`.
+- A request to a person that is declined or expires has `errorCode` `hitl:rejected` or `hitl:expired`.
+- An agent's timeline marks a failed cycle's entry `failed: true`.
+- `job:cancel` takes a `reason`, which becomes the job's error, as the REST route does.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.6). Not yet tried with real providers (#860).
 - A response or tool schema reaches the model with its properties in the order `required` lists them (#861).
@@ -144,6 +148,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
+- `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.

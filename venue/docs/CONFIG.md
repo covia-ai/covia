@@ -2293,7 +2293,8 @@ not enough.
 Server URLs pass the same SSRF validation (and operator allow/block lists) as
 the http adapter. `auth` should be a secret reference (`s/<name>`, stored via
 `v/ops/secret/set`; bare refs are stored DID-qualified to the registrar) —
-resolved at call time, never persisted raw; raw tokens warn.
+resolved at call time, never persisted raw; raw tokens warn. A connected
+account (`oauth/<provider>`) is not supported there and is refused.
 
 Bridged assets are self-contained — a hand-authored asset with
 `operation: {adapter: "mcp:tools:call", remoteToolName, server, auth?}` works

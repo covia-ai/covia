@@ -256,6 +256,8 @@ inferences that ran before it, and a stopped cycle's entry says it was stopped
 | `result` | any | The cycle's response, or its error, or for a stopped cycle why it stopped. |
 | `taskResults` | index? | Task completions by the task's job id: `{status, output}` or `{status, error}`. |
 | `cancelled` | boolean? | `true` for a stopped cycle (§2.5.1). |
+| `failed` | boolean? | `true` for a cycle that failed, whose `result` is its error. Entries written before 0.13.0 don't have it. |
+| `errorCode`, `info` | string?, map? | A failed cycle's code and facts, when its failure has them ([JOBS.md](JOBS.md#optional-adapter-specific-error-codes)). |
 | `suspension` | map? | On a stopped cycle, the `agent:suspend` that stopped it. |
 
 An inference record:
