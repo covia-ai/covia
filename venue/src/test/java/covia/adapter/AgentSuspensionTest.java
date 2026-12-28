@@ -179,6 +179,23 @@ public class AgentSuspensionTest {
 		});
 	}
 
+	/** The next unit of work may well find the store working, so the agent carries on with it. */
+	@Test
+	public void aStoreFailureFailsOnlyThatWork(TestInfo info) throws Exception {
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));
+		Agent agent = createTaskAgent(owner, "store-failure", "store");
+		TestLogs.quiet(covia.exception.FaultException.class, () -> {
+			for (String ask : new String[] {"first", "second"}) {
+				Job job = request(owner, "store-failure", ask);
+				assertThrows(Exception.class, () -> job.awaitResult(10_000));
+				assertEquals(Status.FAILED, job.getStatus());
+				assertEquals(Agent.SLEEPING, awaitRest(agent, owner));
+			}
+		});
+		assertEquals(0, agent.getTasks().count());
+		assertEquals(2, timelineCount(agent), "each failed cycle ran once");
+	}
+
 	@Test
 	public void anIntegrityFailureSuspendsTheAgent(TestInfo info) throws Exception {
 		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));

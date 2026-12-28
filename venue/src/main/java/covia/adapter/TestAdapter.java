@@ -1918,6 +1918,7 @@ public class TestAdapter extends AAdapter implements covia.adapter.token.TokenAc
                 case "context" -> throw new InvalidInputException(covia.adapter.agent.AbstractLLMAdapter.CONTEXT_TOO_LARGE
                     + ": " + reason).recording(LangChainAdapter.PROVIDER_ERROR, Maps.of(Fields.HTTP_STATUS, 400));
                 case "bug" -> throw new IllegalStateException(reason);
+                case "store" -> throw new convex.core.exceptions.StoreException(reason);
                 case "integrity" -> throw new covia.exception.IntegrityException(reason);
                 case "declined" -> throw new covia.exception.ModelDeclinedException(reason, "test", model[0], null);
                 case "long-setup" -> throw new covia.exception.ConfigurationException(FAILLLM_LONG);

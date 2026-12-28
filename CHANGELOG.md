@@ -189,6 +189,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A store failure during publication leaves a committed multi-venue change visible at every participating venue.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
+- An unexpected failure while the venue starts scheduled events no longer loses events that are due or stops the scheduler until the next event is added.
+- A failure of the venue's store during an agent's turn fails that turn's work and leaves the agent running, rather than suspending it.
+- A failure of the venue's store while a venue starts no longer leaves an adapter off until it is restarted.
 - A scheduled event that an embedder's own transaction cancels as it comes due stays cancelled. A recurring one could come back.
 - A Claude 5 model the catalogue doesn't list runs with its family's options.
 - `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
