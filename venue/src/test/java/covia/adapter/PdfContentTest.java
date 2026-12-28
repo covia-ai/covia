@@ -108,6 +108,15 @@ public class PdfContentTest {
 	}
 
 	@Test
+	public void anImageKeepsItsDetailBesideAPdf() {
+		ask("openai", Maps.of("type", "image", "source",
+			Maps.of("type", "base64", "mediaType", "image/png", "data", DATA, "detail", "high")), document("application/pdf"));
+		ACell content = RT.getIn(JSON.parse(requests.get(0)), "messages", 0L, "content");
+		assertEquals("high", RT.getIn(content, 0L, "image_url", "detail").toString());
+		assertEquals(URI, RT.getIn(content, 1L, "file", "file_data").toString());
+	}
+
+	@Test
 	public void aProviderThatTakesNoneIsNotAsked() {
 		for (String provider : List.of("xai", "deepseek", "ollama")) {
 			for (boolean responsesApi : new boolean[] {false, true}) {

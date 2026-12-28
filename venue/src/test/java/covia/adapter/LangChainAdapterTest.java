@@ -701,7 +701,7 @@ public class LangChainAdapterTest {
 
 		var messages = Vectors.of(
 			Maps.of("role", "user", "content", Vectors.of(
-				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", id)),
+				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", id, "detail", "high")),
 				Maps.of("type", "text", "text", "what is this?"))));
 
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
@@ -720,6 +720,7 @@ public class LangChainAdapterTest {
 		List<ChatMessage> chat = LangChainAdapter.toChatMessages(resolved);
 		UserMessage um = assertInstanceOf(UserMessage.class, chat.get(0));
 		assertEquals(2, um.contents().size());
+		assertEquals(ImageContent.DetailLevel.HIGH, ((ImageContent) um.contents().get(0)).detailLevel());
 	}
 
 	@Test
@@ -890,6 +891,32 @@ public class LangChainAdapterTest {
 		assertEquals("image/jpeg", img.image().mimeType());
 		TextContent txt = assertInstanceOf(TextContent.class, um.contents().get(1));
 		assertEquals("Extract structured health information", txt.text());
+	}
+
+	private static AMap<AString, ACell> image(ACell detail) {
+		AMap<AString, ACell> source = Maps.of("type", "base64", "mediaType", "image/png", "data", "aGVsbG8=");
+		if (detail != null) source = source.assoc(LangChainAdapter.K_DETAIL, detail);
+		return Maps.of("type", "image", "source", source);
+	}
+
+	@Test
+	public void testEachImageHasItsOwnDetail() {
+		List<ChatMessage> result = LangChainAdapter.toChatMessages(Vectors.of(
+			Maps.of("role", "user", "content", Vectors.of(
+				image(null), image(Strings.create("low")), image(Strings.create("auto")), image(Strings.create("high"))))));
+		var levels = assertInstanceOf(UserMessage.class, result.get(0)).contents().stream()
+			.map(c -> ((ImageContent) c).detailLevel()).toList();
+		assertEquals(List.of(ImageContent.from("aGVsbG8=", "image/png").detailLevel(),
+			ImageContent.DetailLevel.LOW, ImageContent.DetailLevel.AUTO, ImageContent.DetailLevel.HIGH), levels);
+	}
+
+	@Test
+	public void testAnUnknownImageDetailIsRefused() {
+		for (ACell detail : List.<ACell>of(Strings.create("HIGH"), Strings.create("original"), Strings.EMPTY, CVMLong.ONE)) {
+			Exception e = assertThrows(InvalidInputException.class, () -> LangChainAdapter.toChatMessages(Vectors.of(
+				Maps.of("role", "user", "content", Vectors.of(image(null), image(detail))))));
+			assertEquals("content[1]: " + LangChainAdapter.IMAGE_DETAIL_INVALID, e.getMessage());
+		}
 	}
 
 	@Test

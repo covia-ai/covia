@@ -511,7 +511,7 @@ public class HTTPAdapter extends AAdapter {
 		AMap<AString, ACell> headers = optionalMap(input, Fields.HEADERS);
 		AMap<AString, ACell> queryParams = optionalMap(input, Fields.QUERY_PARAMS);
 		ACell bodyField=RT.getIn(input, Fields.BODY);
-		AString bearerSecret=RT.ensureString(RT.getIn(input, Fields.BEARER_SECRET));
+		AString bearerSecret = Credentials.input(input, Fields.BEARER_SECRET);
 		AMap<AString, ACell> secretHeaders = optionalMap(input, Fields.SECRET_HEADERS);
 		boolean follow = !CVMBool.FALSE.equals(RT.getIn(input, Fields.FOLLOW_REDIRECTS)) && maxRedirects > 0;
 		Map<String, String> urlRedactions = new LinkedHashMap<>();

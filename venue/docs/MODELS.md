@@ -794,6 +794,14 @@ is made, under the caller's authority; or `{type: "base64", mediaType, data}`,
 holding it. A reference is preferred: the job record keeps the input, and an
 inline file with it. A `document` is a PDF and nothing else.
 
+An image's `source`, of either kind, may add `detail`, which says how closely
+the model looks at that image: `low`, `auto` or `high`, anything else being
+refused. Without it the request says `low`, the cheapest, which can be too
+coarse for small print. It is sent as the image's `detail` in OpenAI's formats,
+both Chat Completions and Responses, and what the provider makes of it is the
+provider's affair. Anthropic's API and Ollama's own have no such setting: there a
+valid `detail` changes nothing.
+
 Each provider gets a PDF in its own form, or the call fails before anything is
 sent. The forms below are for Chat Completions or a provider's own API; on the
 Responses API (§5.5) those that take one get an `input_file`:

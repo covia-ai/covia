@@ -1213,8 +1213,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	 * transport credentials only — they are never added to the A2A payload.
 	 */
 	String resolveBearer(ACell input, RequestContext ctx, String destination) {
-		AString secret = RT.ensureString(RT.getIn(input, Fields.BEARER_SECRET));
-		AString literal = RT.ensureString(RT.getIn(input, Fields.BEARER_TOKEN));
+		AString secret = Credentials.input(input, Fields.BEARER_SECRET);
+		AString literal = Credentials.input(input, Fields.BEARER_TOKEN);
 		if (secret != null && literal != null) {
 			throw new InvalidInputException("Specify only one of 'bearerSecret' or 'bearerToken'");
 		}
@@ -1236,7 +1236,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 
 	/** {@link #resolveBearer} as a request's authentication, keeping the reference a secret was read from. */
 	private RequestAuth bearerAuth(ACell input, RequestContext ctx, String destination) {
-		AString secret = RT.ensureString(RT.getIn(input, Fields.BEARER_SECRET));
+		AString secret = Credentials.input(input, Fields.BEARER_SECRET);
 		return RequestAuth.bearer(resolveBearer(input, ctx, destination), secret == null ? null : secret.toString());
 	}
 

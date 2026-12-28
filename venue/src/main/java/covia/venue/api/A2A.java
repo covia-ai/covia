@@ -92,8 +92,9 @@ public class A2A extends ACoviaAPI {
 
 	public static final Logger log = LoggerFactory.getLogger(A2A.class);
 
-	/** A2A-specific response content type per spec §9 / §11. */
-	static final String A2A_JSON = "application/a2a+json; charset=utf-8";
+	/** Content type of JSON-RPC answers and agent cards (spec §9.1). {@code application/a2a+json}
+	 *  is for the HTTP+JSON/REST binding, which Covia doesn't offer. */
+	static final String JSON_TYPE = "application/json";
 
 	/** The A2A well-known Agent Card path — at the origin for the venue front-door
 	 *  agent, and relative to a per-agent base endpoint for per-agent cards. */
@@ -1090,7 +1091,7 @@ public class A2A extends ACoviaAPI {
 
 	private void writeJson(Context ctx, int status, Object payload) {
 		ctx.status(status);
-		ctx.header("Content-Type", A2A_JSON);
+		ctx.header("Content-Type", JSON_TYPE);
 		ctx.result(JsonUtil.OBJECT_MAPPER.toJson(payload).getBytes(StandardCharsets.UTF_8));
 	}
 

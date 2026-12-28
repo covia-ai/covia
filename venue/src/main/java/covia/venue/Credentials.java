@@ -4,6 +4,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import convex.core.data.ACell;
+import convex.core.data.AString;
+import convex.core.lang.RT;
 import covia.exception.InvalidInputException;
 
 /**
@@ -32,6 +35,9 @@ public final class Credentials {
 	/** Refuses a credential that can't be a header's value; takes what {@link #shown} says of it. */
 	public static final String NOT_SENDABLE = "The credential %s cannot be sent: it holds a line break or another character no HTTP header can. Store it again without it";
 
+	/** Refuses a credential field that isn't text; takes the field's name. */
+	public static final String NOT_TEXT = "%s must be text";
+
 	/** Stands in a message for what was given where a reference belongs. */
 	static final String NOT_SHOWN = "(not shown: it is not an s/<name> reference)";
 
@@ -45,6 +51,20 @@ public final class Credentials {
 	/** Whether {@code value} has the form of a reference to a stored credential, whether or not it names one. */
 	public static boolean isReference(String value) {
 		return REFERENCE.matcher(value).matches();
+	}
+
+	/**
+	 * The credential, or the reference to one, in a field of an operation's input.
+	 *
+	 * @return the text, or null when the field is absent
+	 * @throws InvalidInputException naming the field when it holds anything but text, so
+	 *         that no request is sent without the credential its caller meant to give
+	 */
+	public static AString input(ACell input, AString field) {
+		ACell value = RT.getIn(input, field);
+		if (value == null) return null;
+		if (!(value instanceof AString text)) throw new InvalidInputException(NOT_TEXT.formatted(field));
+		return text;
 	}
 
 	/** Whether an HTTP header can have this value: Latin-1 text without control characters but tabs. */
