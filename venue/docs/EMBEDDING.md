@@ -248,6 +248,17 @@ the path as sent. Register the filter with `beforeMatched` and read the matched
 route's roles, `ctx.routeRoles()`, as the venue's own admission does, or the
 path it was registered with, `ctx.endpoints().matchedHttpEndpoint().path`.
 
+A response that fails after it has started can no longer change its status, and
+one that ended normally would pass for whole. When a handler of yours throws by
+then, the venue closes the connection instead, so the caller sees a response cut
+short; before then, it drops what the handler had written and answers with the
+error alone. `ctx.result(stream)` is read after the handler has returned, where
+the venue doesn't see it fail: give a stream that may fail to
+`StreamedBody.send(ctx, stream)` instead. It reads the first block before it
+returns, so a source that is down gets the caller an error, and one that fails
+later cuts the response off. A handler that finds its response wrong without
+throwing cuts it off with `StreamedBody.abort(ctx)`.
+
 ### WebSocket routes
 
 A route added with `routes.ws(path, handler, roles…)` opts into the venue's
