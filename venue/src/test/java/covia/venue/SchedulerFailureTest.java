@@ -18,6 +18,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
@@ -48,8 +49,16 @@ class SchedulerFailureTest {
 		/** How many readings then fail. */
 		final AtomicInteger failures = new AtomicInteger();
 		final AtomicBoolean failed = new AtomicBoolean();
+		final AtomicBoolean onlyNext = new AtomicBoolean();
+
+		/** Fails once, where a change to the schedule has been made and the next due time is worked out. */
+		void failWhenLookingForWhatIsNext() {
+			failAt(0, 1);
+			onlyNext.set(true);
+		}
 
 		void failAt(int reading, int times) {
+			onlyNext.set(false);
 			failed.set(false);
 			failures.set(times);
 			until.set(reading);
@@ -64,9 +73,9 @@ class SchedulerFailureTest {
 			return time.get();
 		}
 
-		private static boolean startingEvents() {
+		private boolean startingEvents() {
 			return StackWalker.getInstance().walk(frames -> frames.anyMatch(f ->
-				f.getClassName().equals(Scheduler.class.getName()) && f.getMethodName().equals("claim")
+				f.getClassName().equals(Scheduler.class.getName()) && f.getMethodName().equals("claim") && !onlyNext.get()
 					|| f.getMethodName().equals("nextUpdateTimeLocked")));
 		}
 
@@ -200,6 +209,51 @@ class SchedulerFailureTest {
 			assertTrue(clock.failed.get());
 			assertTrue(clock.delays.stream().allMatch(delay -> delay == Scheduler.RETRY_MS) && !clock.delays.isEmpty(), "not at once, so a failure that lasts does not spin");
 			assertEquals(1, venue.gridScheduler().list(RequestContext.of(did)).count(), "the event is still scheduled");
+		} finally {
+			clock.until.set(-1);
+			application.close();
+		}
+	}
+
+	/** A change that was made is answered as made, though what is due next could not be worked out. */
+	@Test
+	void aFailureAfterTheScheduleChangedDoesNotFailTheChange(TestInfo info) throws Exception {
+		FailingClock clock = new FailingClock();
+		CoviaApplication application = TestEngine.application(clock);
+		try {
+			Engine venue = application.mount(AKeyPair.generate(),
+				new Config(Maps.of(Config.USERS, Maps.of(Config.AUTO_CREATE, true)))).launch();
+			AString did = TestEngine.uniqueDID(info);
+			venue.getVenueState().users().ensure(did);
+			RequestContext ctx = RequestContext.of(did);
+			Scheduler scheduler = venue.gridScheduler();
+			long due = clock.time.millis() + HOUR;
+			scheduler.schedule(APPEND, Maps.of(Fields.PATH, "w/ran", Fields.VALUE, CVMLong.ZERO), ctx, due);
+
+			clock.failWhenLookingForWhatIsNext();
+			Blob handle = scheduler.schedule(APPEND, Maps.of(Fields.PATH, "w/ran", Fields.VALUE, CVMLong.ONE), ctx, due + 1);
+			assertTrue(clock.failed.get());
+			assertNotNull(handle);
+			assertEquals(2, scheduler.list(ctx).count());
+			assertTrue(clock.delays.contains(Scheduler.RETRY_MS), "the application looks again shortly: " + clock.delays);
+
+			for (Boolean tracked : new Boolean[] {false, true}) {
+				Blob event = scheduler.schedule(APPEND,
+					Maps.of(Fields.PATH, "w/ran", Fields.VALUE, CVMLong.create(tracked ? 3 : 2)), ctx, due + 2, null, tracked);
+				clock.failWhenLookingForWhatIsNext();
+				scheduler.trigger(event, ctx).get(TestSignal.TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+				assertTrue(clock.failed.get());
+			}
+			assertEquals(convex.core.data.Vectors.of(CVMLong.create(2), CVMLong.create(3)), ran(venue, ctx));
+
+			clock.failWhenLookingForWhatIsNext();
+			assertTrue(scheduler.cancel(handle, ctx));
+			assertTrue(clock.failed.get());
+
+			clock.failWhenLookingForWhatIsNext();
+			scheduler.scheduleChanged();
+			assertTrue(clock.failed.get());
+			assertEquals(1, scheduler.list(ctx).count());
 		} finally {
 			clock.until.set(-1);
 			application.close();

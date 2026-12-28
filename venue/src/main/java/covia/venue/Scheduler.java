@@ -445,10 +445,18 @@ public class Scheduler {
 	/**
 	 * Tells the application when the venue next needs an update. For a caller
 	 * whose own venue transaction changed the schedule ({@link VenueState#schedule}),
-	 * once it has committed.
+	 * once it has committed. Does not fail that caller when the time cannot be
+	 * worked out: the application looks again shortly.
 	 */
 	public void scheduleChanged() {
-		reportDue(nextUpdateTime());
+		long due;
+		lock.lock();
+		try {
+			due = dueAfterChange();
+		} finally {
+			lock.unlock();
+		}
+		reportDue(due);
 	}
 
 	/** Whether this scheduler starts events: from its start until the venue begins closing. */
@@ -462,6 +470,20 @@ public class Scheduler {
 		if (due == null) return Long.MAX_VALUE;
 		// Never further off than a retry is, should the clock have stepped back
 		return Math.max(due.longValue(), Math.min(retryAt, now() + RETRY_MS));
+	}
+
+	/**
+	 * When the venue next needs an update, for a change already committed. Not
+	 * being able to tell does not fail the change, whose caller would take it as
+	 * not made: the application looks again {@link #RETRY_MS} from now, and
+	 * reports the failure if it is still there.
+	 */
+	private long dueAfterChange() {
+		try {
+			return nextUpdateTimeLocked();
+		} catch (RuntimeException e) {
+			return now() + RETRY_MS;
+		}
 	}
 
 	private CVMLong nextDueLocked() {
@@ -850,7 +872,7 @@ public class Scheduler {
 		lock.lock();
 		try {
 			result = body.get();
-			due = nextUpdateTimeLocked();
+			due = dueAfterChange();
 		} finally {
 			lock.unlock();
 		}
