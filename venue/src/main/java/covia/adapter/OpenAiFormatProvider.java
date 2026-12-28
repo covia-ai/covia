@@ -32,6 +32,13 @@ class OpenAiFormatProvider extends ChatProvider {
 		return call.tuning().nativeOptions();
 	}
 
+	/** The names Chat Completions has had for a limit on the reply's length. */
+	static final String MAX_TOKENS = "max_tokens";
+	static final String MAX_COMPLETION_TOKENS = "max_completion_tokens";
+
+	/** Which name a call's limit goes under on Chat Completions: {@link #MAX_TOKENS} or {@link #MAX_COMPLETION_TOKENS}. */
+	String limitName(Call call) { return MAX_TOKENS; }
+
 	/** The transport for this provider's requests. */
 	ModelHttpClientBuilder transport(ModelHttpClientBuilder http) { return http; }
 
@@ -69,7 +76,7 @@ class OpenAiFormatProvider extends ChatProvider {
 		// Each call sends the whole conversation, so the provider is told to store none of it
 		var streaming = OpenAiResponsesStreamingChatModel.builder().httpClientBuilder(call.http())
 			.apiKey(call.apiKey()).baseUrl(baseUrl).modelName(call.model())
-			.temperature(tuning.temperature()).topP(tuning.topP())
+			.temperature(tuning.temperature()).topP(tuning.topP()).maxOutputTokens(tuning.maxTokens())
 			.store(false).strictJsonSchema(true);
 		configure(streaming, call);
 		// Every setting reaches this one too, with the request
@@ -109,6 +116,12 @@ class OpenAiFormatProvider extends ChatProvider {
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		Map<String, Object> fields = requestFields(call);
+		// A limit the caller wrote in the provider's own words is the one sent
+		boolean limited = fields != null && (fields.containsKey(MAX_TOKENS) || fields.containsKey(MAX_COMPLETION_TOKENS));
+		if (tuning.maxTokens() != null && !limited) {
+			builder = MAX_COMPLETION_TOKENS.equals(limitName(call))
+				? builder.maxCompletionTokens(tuning.maxTokens()) : builder.maxTokens(tuning.maxTokens());
+		}
 		if (fields != null) builder = builder.customParameters(fields);
 		configure(builder);
 		return new StreamedChatModel(builder.build(), OpenAiChatModel.builder().httpClientBuilder(http)

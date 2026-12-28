@@ -89,6 +89,7 @@ class ResponsesProvidersTest {
 	private volatile String askedPath;
 	private volatile String askedKey;
 	private volatile ACell asked;
+	private volatile String askedText;
 
 	@BeforeEach
 	void start() throws Exception {
@@ -96,7 +97,8 @@ class ResponsesProvidersTest {
 		server.createContext("/", exchange -> {
 			askedPath = exchange.getRequestURI().getPath();
 			askedKey = exchange.getRequestHeaders().getFirst("Authorization");
-			asked = JSON.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			askedText = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			asked = JSON.parse(askedText);
 			byte[] body = answer.getBytes(StandardCharsets.UTF_8);
 			exchange.getResponseHeaders().set("content-type", type);
 			CountDownLatch held = seen;
@@ -451,6 +453,36 @@ class ResponsesProvidersTest {
 			assertEquals(CVMLong.create(429), RT.getIn(limited.getInfo(), Fields.HTTP_STATUS), provider.name());
 			assertEquals("slow_down", member(limited.getInfo(), Fields.PROVIDER_CODE), provider.name());
 			status = 200;
+		}
+	}
+
+	/** A model writes its answer in the order of the schema as sent, on either API. */
+	@Test
+	void aSchemaGoesOutInTheOrderOfItsRequiredList() {
+		List<String> order = List.of("reasoning", "evidence", "score", "verdict", "notes", "confidence");
+		String properties = order.stream().sorted().map(name -> "\"" + name + "\":{\"type\":\"string\"}").collect(Collectors.joining(","));
+		String input = """
+			{"responseFormat":{"name":"Answer","schema":{"type":"object","properties":{%s},"required":%s}}}"""
+			.formatted(properties, JSON.print(Vectors.of(order.stream().map(Strings::create).toArray(ACell[]::new))));
+		for (Provider provider : ALL) {
+			answer = streamed(provider, text("{}"));
+			run(provider, input, QUESTION);
+			assertInOrder(order, provider.name());
+			// Its other API: this answer is not in that one's form, and what was asked is all that counts
+			AMap<AString, ACell> own = RT.ensureMap(JSON.parse(input));
+			run("v/ops/langchain/" + provider.name(), MODEL, own.assoc(Strings.create("messages"), Vectors.of(QUESTION)));
+			assertNotEquals(provider.path(), askedPath, provider.name());
+			assertInOrder(order, provider.name());
+		}
+	}
+
+	private void assertInOrder(List<String> names, String provider) {
+		int last = -1;
+		for (String name : names) {
+			int at = askedText.indexOf("\"" + name + "\":{\"type\"");
+			if (at < 0) at = askedText.indexOf("\"" + name + "\" : {");
+			assertTrue(at > last, provider + " " + name + " " + askedText);
+			last = at;
 		}
 	}
 

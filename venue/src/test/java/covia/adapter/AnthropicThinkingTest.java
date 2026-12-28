@@ -80,6 +80,16 @@ class AnthropicThinkingTest {
 		}
 	}
 
+	/** The request holds the whole file, which is one string to whoever edits it. */
+	@Test
+	void severalBlocksGoBackBesideALargePdf() {
+		ACell stored = ask(false, new String[] {FIRST, EMPTY, TEXT}, QUESTION);
+		ACell pdf = Maps.of("role", "user", "content", Vectors.of(Maps.of("type", "document", "source",
+			Maps.of("type", "base64", "mediaType", "application/pdf", "data", "A".repeat(21_000_000)))));
+		ask(false, new String[] {TEXT}, QUESTION, stored, pdf);
+		assertEquals(content(FIRST, EMPTY, TEXT), blocks(1));
+	}
+
 	/** Thinking after the result of a tool that ran at Anthropic has lost what came before it. */
 	@Test
 	void onlyTheThinkingAReplyOpensWithGoesBack() {

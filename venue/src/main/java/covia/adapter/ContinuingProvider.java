@@ -1,12 +1,16 @@
 package covia.adapter;
 
 import java.util.List;
+import java.util.function.Function;
 
+import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -39,8 +43,9 @@ abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelH
 	/** The member that carries what was kept, between LangChain4j and the transport. */
 	private static final String KEPT = "covia_kept";
 
-	/** Numbers keep the digits they came with. */
-	private static final ObjectMapper JSON_BODIES = JsonMapper.builder()
+	/** Numbers keep the digits they came with, and a string may be as long as the file it holds. */
+	private static final ObjectMapper JSON_BODIES = JsonMapper.builder(JsonFactory.builder()
+			.streamReadConstraints(StreamReadConstraints.builder().maxStringLength(Integer.MAX_VALUE).build()).build())
 		.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
 		.nodeFactory(JsonNodeFactory.withExactBigDecimals(true)).build();
 
@@ -113,6 +118,22 @@ abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelH
 		if (!(parse(body) instanceof ObjectNode response)) return body;
 		read(response);
 		return response.toString();
+	}
+
+	/**
+	 * Puts a content part of the provider's own where LangChain4j wrote a file
+	 * in OpenAI's form.
+	 *
+	 * @param part makes the part from the file's data URI
+	 */
+	static void replaceFiles(ObjectNode request, Function<String, ObjectNode> part) {
+		for (JsonNode message : request.path("messages")) {
+			if (!(message.path("content") instanceof ArrayNode content)) continue;
+			for (int i = 0; i < content.size(); i++) {
+				if (!"file".equals(content.get(i).path("type").asText())) continue;
+				content.set(i, part.apply(content.get(i).path("file").path("file_data").asText()));
+			}
+		}
 	}
 
 	static boolean isAssistant(JsonNode message) {

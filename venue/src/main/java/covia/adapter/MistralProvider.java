@@ -37,6 +37,8 @@ final class MistralProvider extends ContinuingProvider {
 		super("mistral", "https://api.mistral.ai/v1");
 	}
 
+	@Override boolean takesPdf() { return true; }
+
 	@Override
 	void read(ObjectNode response) {
 		for (JsonNode choice : response.path("choices")) {
@@ -123,6 +125,7 @@ final class MistralProvider extends ContinuingProvider {
 	@Override
 	void complete(ObjectNode request) {
 		request.remove("stream_options");
+		replaceFiles(request, data -> request.objectNode().put("type", "document_url").put("document_url", data));
 		// Calls the venue wrote itself, or another model made, have ids of other forms
 		for (JsonNode message : request.path("messages")) {
 			if (message instanceof ObjectNode result) fitId(result, "tool_call_id");

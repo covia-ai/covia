@@ -37,6 +37,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
 - A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
+- A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.6). Not yet tried with real providers (#860).
+- A response or tool schema reaches the model with its properties in the order `required` lists them (#861).
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
 - Model streams recognise the optional `Covia-Relay-Probe: v1` header so relay disconnect checks cannot keep a stalled provider active (#651).
@@ -77,6 +79,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- **Breaking:** `maxTokens` limits the reply with every provider, not Anthropic alone. A call or agent that already sets it for another one, which ignored it, is now held to it, and with most, Mistral included, hidden reasoning counts: a low limit can end a reply (`finishReason` `length`) before it has any text. Leave `maxTokens` out for the provider's own limit, or allow for the reasoning (`venue/docs/MODELS.md` §5.3). Not yet tried with real providers (#862).
+- A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
 - A2A answers and agent cards are `application/json`, as A2A 1.0 specifies for JSON-RPC, instead of `application/a2a+json` (#953).
 - A2A agent cards say how to sign in, and whether a caller has to, and no longer carry `preferredTransport`, which A2A 1.0 removed (#947).
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).

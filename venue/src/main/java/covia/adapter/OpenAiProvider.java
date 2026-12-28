@@ -21,6 +21,21 @@ final class OpenAiProvider extends OpenAiFormatProvider {
 		super("openai", "https://api.openai.com/v1");
 	}
 
+	@Override boolean takesPdf() { return true; }
+
+	/** OpenAI's reasoning models, wherever they are served. */
+	private static final Pattern NO_MAX_TOKENS = Pattern.compile("(gpt-[5-9]|o\\d).*", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * OpenAI has deprecated {@code max_tokens} on Chat Completions, and its
+	 * reasoning models refuse it. Another endpoint, which a caller's {@code url}
+	 * names, may know only the old name.
+	 */
+	@Override
+	String limitName(Call call) {
+		return (baseUrl.equals(call.baseUrl()) || NO_MAX_TOKENS.matcher(call.model()).matches()) ? MAX_COMPLETION_TOKENS : MAX_TOKENS;
+	}
+
 	/**
 	 * Whether a call goes to the Responses API rather than Chat Completions. The
 	 * model definition's {@code responsesApi} option decides. Where it says

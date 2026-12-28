@@ -14,7 +14,7 @@
 			"properties": {
 				"messages": {
 					"type": "array",
-					"description": "Conversation messages array [{role, content}]. Used by the agent tool call loop. A user message's content may be an array of blocks: {type:'text', text}, and {type:'image', source} whose source is stored content {type:'asset', ref} or {type:'base64', mediaType, data}. An image's source may add detail, how closely the model looks at it: 'low' (the default), 'auto' or 'high'; higher costs more tokens."
+					"description": "Conversation messages array [{role, content}]. Used by the agent tool call loop. A user message's content may be a string, or an array of blocks: {type:'text', text}, {type:'image', source} or {type:'document', source} for a PDF, with source {type:'asset', ref} for stored content or {type:'base64', mediaType, data}. An image's source may add detail, how closely the model looks at it: 'low' (the default), 'auto' or 'high'; higher costs more tokens."
 				},
 				"prompt": {
 					"type": "string",
@@ -39,6 +39,11 @@
 					"description": "Base URL. Defaults to OpenAI. Set to use other providers (e.g. https://api.deepseek.com/v1).",
 					"default": "https://api.openai.com/v1"
 				},
+				"maxTokens": {
+					"type": "integer",
+					"minimum": 1,
+					"description": "Maximum tokens the model may write (bounds cost and latency); the provider's default when omitted. Hidden reasoning counts towards it."
+				},
 				"temperature": {
 					"type": "number",
 					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted. GPT-5 models take it only without reasoning, so setting it turns their reasoning off."
@@ -49,7 +54,7 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here. GPT-5 (at OpenAI) and GPT-6 models take the Responses API's fields, such as {\"reasoning\": {\"effort\": \"high\"}}; others take those of Chat Completions."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here; a length limit given here replaces maxTokens. GPT-5 (at OpenAI) and GPT-6 models take the Responses API's fields, such as {\"reasoning\": {\"effort\": \"high\"}}; others take those of Chat Completions."
 				},
 				"stream": {
 					"type": "boolean",
@@ -89,7 +94,9 @@
 			"bytes": 500000
 		},
 		"byFamily": {
-			"gpt-6": {"options": {"responsesApi": true}}
+			"gpt-6": {"options": {"responsesApi": true}},
+			"gpt-6.3-astra": {"mayRefuse": {"temperature": "This model always reasons, and OpenAI refuses it while a model reasons; leave it out", "topP": "This model always reasons, and OpenAI refuses it while a model reasons; leave it out"}},
+			"gpt-6.2-sol": {"mayRefuse": {"temperature": "This model always reasons, and OpenAI refuses it while a model reasons; leave it out", "topP": "This model always reasons, and OpenAI refuses it while a model reasons; leave it out"}}
 		}
 	}
 }

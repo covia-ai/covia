@@ -44,6 +44,8 @@ final class GeminiProvider extends ContinuingProvider {
 		super("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/");
 	}
 
+	@Override boolean takesPdf() { return true; }
+
 	/** Google's docs for OpenAI's formats describe Chat Completions alone. */
 	@Override
 	boolean hasResponsesApi() { return false; }
@@ -77,6 +79,12 @@ final class GeminiProvider extends ContinuingProvider {
 
 	@Override
 	void complete(ObjectNode request) {
+		// Google's endpoint refuses OpenAI's file part, and reads a PDF given as an image is
+		replaceFiles(request, data -> {
+			ObjectNode part = request.objectNode().put("type", "image_url");
+			part.putObject("image_url").put("url", data);
+			return part;
+		});
 		if (NEVER_SIGNS.matcher(request.path("model").asText()).matches()) return;
 		for (JsonNode message : request.path("messages")) {
 			JsonNode calls = message.path(TOOL_CALLS);
