@@ -254,6 +254,19 @@ introduce a Covia-specific A2A wire extension. Native Grid calls remain
 preferable for Covia-to-Covia work; the profile form allows the same agent Asset
 to participate when standard A2A interop is specifically required.
 
+An import is reached in one of two ways, under different authority:
+
+- **As an agent.** `agent:create` with the binding as `definition` makes an agent
+  that `agent:chat` and `agent:request` reach like any other. The asker needs
+  `agent/message` or `agent/request` on it, or its admission. Reaching the
+  endpoint is the agent's harness at work, under its controller's authority, so
+  the asker needs no outbound or secret grant.
+- **Directly.** The `a2a` operations act as their caller, who needs `crud/read`
+  on the binding, `outbound/http/post` on `outbound`, and `secret/use` on the
+  secret when the import has `auth`. Bind the last two to the endpoint with
+  `nb.url`. The `agent-card` operation reads the stored snapshot and sends
+  nothing.
+
 Authentication is also part of the imported profile. Assets retain only a
 caller-owned SecretStore reference (`s/NAME`), never the secret value. The
 binding can select a card-declared API-key or HTTP-Bearer security scheme, or
