@@ -407,11 +407,12 @@ public final class AgentEvents {
 			emit(INFERENCE_END, depth(m, depth));
 		}
 
-		/** A tool call is being dispatched; its decoded input rides under {@code detail}. */
-		public void toolStart(AString id, String name, String activityLabel, ACell input, int depth) {
+		/** A tool call is being dispatched, to {@code operation} when it runs one, else null; its decoded input rides under {@code detail}. */
+		public void toolStart(AString id, String name, String activityLabel, AString operation, ACell input, int depth) {
 			AMap<AString, ACell> m = Maps.of(
 				Fields.NAME, Strings.create(name),
 				Fields.ACTIVITY_LABEL, Strings.create(activityLabel));
+			if (operation != null) m = m.assoc(Fields.OPERATION, operation);
 			if (id != null) m = m.assoc(Fields.ID, id);
 			AMap<AString, ACell> detail = Maps.empty();
 			if (input != null) detail = detail.assoc(Fields.INPUT, input);

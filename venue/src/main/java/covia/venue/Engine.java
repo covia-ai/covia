@@ -6501,10 +6501,18 @@ public class Engine {
 	 * @throws covia.exception.AuthException when the caller lacks the authority
 	 */
 	public void requireVenueAuthority(RequestContext ctx, String resource, AString ability) {
-		if (hasVenueAuthority(ctx, resource, ability)) return;
-		throw new covia.exception.AuthException(VENUE_AUTHORITY_DENIED + ": requires " + ability
-			+ " on " + getDIDString() + "/" + resource + " from the venue (call as the venue, as one of "
-			+ "its agents whose caps include it, or present a venue-issued delegation)");
+		AString target = venuePathPrefix.append(resource);
+		try {
+			requireAuthority(ctx, target, ability, null);
+		} catch (covia.exception.RuleRefusedException e) {
+			throw e; // no grant lifts it, so what to be granted is no help
+		} catch (covia.exception.CapabilityDeniedException e) {
+			// A gate that did not pass is the reason, not a missing grant
+			String gate = e.getMessage().startsWith(CapabilityChecker.DENIED_BY_GATE) ? ". " + e.getMessage() : "";
+			throw RequestContext.denied(ctx, VENUE_AUTHORITY_DENIED + ": requires " + ability
+				+ " on " + target + " from the venue (call as the venue, as one of "
+				+ "its agents whose caps include it, or present a venue-issued delegation)" + gate, target, ability);
+		}
 	}
 
 	/**
@@ -6623,7 +6631,7 @@ public class Engine {
 		java.net.URI destination;
 		try { destination = java.net.URI.create(covia.utils.HTTPURLs.httpForm(url)); }
 		catch (IllegalArgumentException e) { throw new InvalidInputException(covia.utils.HTTPURLs.INVALID_URL); }
-		String origin = covia.utils.HTTPURLs.normalize(destination.getScheme() + "://" + destination.getRawAuthority() + "/").toString();
+		String origin = covia.utils.HTTPURLs.origin(destination);
 		try {
 			requireAuthority(ctx, Abilities.OUTBOUND, ability, Strings.create(url));
 		} catch (covia.exception.AuthException e) {
@@ -6631,7 +6639,7 @@ public class Engine {
 			// the missing capability, never echo the credential-bearing target.
 			String reason = e.getMessage().replace(url, OUTBOUND_DESTINATION);
 			if (e instanceof covia.exception.CapabilityDeniedException denied) {
-				throw new covia.exception.CapabilityDeniedException(reason, denied.getResource(), denied.getAbility(), denied.getAuthority());
+				throw denied.withMessage(reason);
 			}
 			throw new covia.exception.AuthException(reason);
 		}
@@ -6642,8 +6650,7 @@ public class Engine {
 	private static String configuredOrigin(String configured) {
 		if (configured == null) return null;
 		try {
-			java.net.URI endpoint = java.net.URI.create(configured);
-			return covia.utils.HTTPURLs.normalize(endpoint.getScheme() + "://" + endpoint.getRawAuthority() + "/").toString();
+			return covia.utils.HTTPURLs.origin(java.net.URI.create(configured));
 		} catch (IllegalArgumentException | covia.exception.CoviaException e) {
 			return null;
 		}

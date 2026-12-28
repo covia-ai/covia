@@ -124,6 +124,7 @@ top level of a legacy flat config map):
 | `responseFormat` | object | Structured output schema ({name, schema}) |
 | `defaultTools` | boolean | Whether to include the platform default tool pack on top of `tools` (default: false — strict allowlist) |
 | `acceptTasks` | boolean | Whether the agent takes tasks: `agent:request` and the task tools (default: false; [AGENT_TASKS.md](./AGENT_TASKS.md) §2) |
+| `maxToolIterations` | integer | Most rounds of tool calls in one turn, 1 or more, after which the turn fails (default: the venue's, [CONFIG.md](./CONFIG.md#limit-on-tool-calls-in-a-turn); a goal-tree agent: 50 for each goal) |
 | `compactKeep` | integer | Exchanges compaction keeps after its summary, as their messages and answers, 0 or more (default: 5; [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §5.6) |
 | `state` | any | Initial state for the agent (optional) |
 

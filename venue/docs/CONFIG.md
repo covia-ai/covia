@@ -143,6 +143,10 @@ the venue's store — including **encrypted Etch v3**:
   Convex's `EtchConfig` unchanged. A v3 store keeps only what its last flush
   wrote, and one that crashes with writes since that flush needs repair before
   it opens ([PERSISTENCE.md](PERSISTENCE.md)).
+- An encrypted store's reads can fail with "Etch mapping changed during
+  encrypted read" at the moment its file grows (Convex 0.8.21, Java 22 or
+  later). Nothing is damaged, and the same read then works.
+  `"mapping": "mapped-byte-buffer"` avoids it.
 - `key` is Covia-side: the 32-byte store encryption key as hex, sourced from
   `{"env": "VAR"}`, `{"file": "path"}` (operator-secured file, such as a
   mounted Kubernetes Secret), or an inline hex string (dev/test only — never
@@ -676,6 +680,10 @@ Job cancels the cycle. Constraints:
 - Needs free disk of about the current file size; about 2× disk is used until
   the superseded file is deleted, and reads cost a little more during the
   cycle. `temp`/`memory` stores are refused.
+- **Not on an encrypted store without a backup.** If the venue crashes during
+  the cycle, an encrypted (Etch v3) store can't be reopened. Take a stopped
+  backup first, or collect at startup instead (`etch.gc.onStart`), which this
+  does not affect.
 - **Venue-owned**: venue authority for `admin/venue/gc` on `<venueDID>/store`,
   checked like `admin/venue/restart`. `restart: true`
   additionally requires `admin/venue/restart` on `<venueDID>/process` and a
@@ -1056,7 +1064,10 @@ check or, for a `did:web` subject, an outbound fetch (#539).
   token's choice, so it passes the outbound guard (see `http.allowedHosts`):
   a `did:web` whose name resolves to a private address is never fetched
   unless its host is allowed, and with the `http` adapter disabled no remote
-  `did:web` identity resolves.
+  `did:web` identity resolves. A document must arrive whole within 5 seconds
+  and be at most 64 KiB, its first 32 signing keys count, and a `did:web` has
+  at most 2,048 characters. No document is fetched for a token that has
+  expired, is not valid yet or names another audience.
 
 ```json
 {
@@ -1600,6 +1611,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   secrets constrain the whole chain to their granted destinations, even if a
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
+- `http.maxResponseBytes` — the longest response body `http:*` takes, in bytes
+  (default `33554432`, 32 MiB; at most 1 GiB). A longer one fails the request.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
   (default `peer.convex.live:18888`). Choose `local` for the
   [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or
@@ -1611,6 +1624,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   operation's metadata, is refused. On, the venue relays, and the peer's host
   passes the outbound guard (see `http.allowedHosts`). Only the operator
   can select `local`. A caller may repeat that selection.
+  A call refused its peer, or that can't connect to it, has `errorCode`
+  `convex:not-sent`: nothing was submitted.
 - `convex.timeoutMillis` — how long `convex:query` and `convex:transact` wait
   for the peer's result, in milliseconds (default `20000`, the Convex client's
   own default). A call with no result by then completes with Convex's
@@ -2189,6 +2204,23 @@ off by default: a call is then recorded only if it outlasts the agent's
 `toolCallTimeoutMs` (see the agent-side bounds under
 [LLM providers](#llm-providers-langchain)).
 
+## Limit on tool calls in a turn
+
+`maxToolIterations` (default 100, minimum 1) is the most rounds of tool calls
+an agent makes in one turn; a reply that asks for several tools is one round. A
+turn that reaches it fails, and the agent carries on with its next work. It
+stops a runaway loop, so set it to what the venue can afford: every round sends
+the conversation to the model again.
+
+```json
+{ "maxToolIterations": 100 }
+```
+
+An agent's own `config.maxToolIterations` takes precedence, higher or lower
+(`agent:create`, `agent:update`). A goal-tree agent counts each goal by
+itself, and does not read the venue's setting: a goal gets 50 rounds unless the
+agent's config says otherwise.
+
 ## Scheduler
 
 A scheduled event (`scheduler:schedule`) fires as a transient Job by default —
@@ -2279,6 +2311,41 @@ calls. It closes one that has gone unused for five minutes, and all of a
 mirrored server's when it is removed or refreshed, once the calls running over
 them have finished; the next call connects again.
 
+A call to a tool on another server waits for as long as the tool runs: MCP
+leaves that to the sender, and a tool that works through an agent or a person
+can take minutes or more. The call is its job, as any operation's is. An agent
+that made it carries on after its own `toolCallTimeoutMs` and is given the
+outcome when it comes ([AGENT_LOOP.md §3.4.2](AGENT_LOOP.md#342-deferred-results)),
+and cancelling the job ends the wait.
+
+```json
+{
+  "mcp": {
+    "outboundToolCallTimeout": 3600000
+  }
+}
+```
+
+- `outboundToolCallTimeout` (ms, default an hour) is the most the venue waits
+  for a tool's answer. Connecting to a server and listing its tools wait ten
+  seconds.
+- A call that is cancelled, or passes that limit, is cancelled at the server
+  with `notifications/cancelled`. Whether the tool then stops is the server's
+  to decide.
+- A call that ends without an answer says whether the tool may have run.
+  `errorCode` `mcp:not-sent`: no connection was made, so the server received
+  nothing and calling again is safe. `mcp:no-response`: the call was sent, and
+  the connection broke, the limit passed, or what came back was an HTTP error
+  or not MCP, as from a gateway that gave up waiting (502, 504), so the tool
+  may have run or still be running. `info` holds the `server`, as its origin.
+  A refused credential (401, 403) stays `mcp:credential-refused`.
+- A server that has restarted no longer holds the venue's session. It refuses
+  the next call unrun, which fails saying so and can be made again; a call it
+  had accepted before fails with `mcp:no-response`.
+- An answer lost on the way is not noticed before the limit: a server, or a
+  proxy in front of it, that closes the call's stream without answering leaves
+  the call waiting. Its caller is not held up meanwhile, and can cancel it.
+
 `v/ops/mcp/refresh` follows the same split: `{name}` reconciles a mirror
 fully (vanished tools deleted); `{path}` refreshes curated tools in place —
 schemas/annotations update, name/description untouched, vanished tools
@@ -2293,7 +2360,8 @@ not enough.
 Server URLs pass the same SSRF validation (and operator allow/block lists) as
 the http adapter. `auth` should be a secret reference (`s/<name>`, stored via
 `v/ops/secret/set`; bare refs are stored DID-qualified to the registrar) —
-resolved at call time, never persisted raw; raw tokens warn.
+resolved at call time, never persisted raw; raw tokens warn. A connected
+account (`oauth/<provider>`) is not supported there and is refused.
 
 Bridged assets are self-contained — a hand-authored asset with
 `operation: {adapter: "mcp:tools:call", remoteToolName, server, auth?}` works
@@ -3419,8 +3487,8 @@ can use only one):
 - `resources {cluster?, filter?, refresh?}` — the kinds a cluster serves,
   custom resources included, from its API discovery (cached for five
   minutes; a kind it does not know is looked for again in a fresh discovery
-  once the cached one is more than 30 seconds old; `refresh: true` forces
-  one).
+  once the cached one is more than 30 seconds old, or once `apply` has
+  defined a custom resource; `refresh: true` forces one).
 - `get {kind, name, namespace?, apiVersion?}` — one object.
 - `list {kind, namespace?, allNamespaces?, labelSelector?, fieldSelector?,
   limit?, continue?, full?}` — the server's table, the columns `kubectl get`
@@ -3508,6 +3576,7 @@ can use only one):
   or Pod, a Pod that has run to completion. An object deleted while awaited is
   `NotFoundException`. Each watch lasts at most 50 seconds, within the
   client's read timeout, and a longer wait watches again from where it was.
+  Cancelling the job ends the watch.
 - `overview {namespace?, allNamespaces?}` — what a cluster looks like, from
   one survey of what the caller may read. Without a `namespace` that is the
   whole cluster for a caller who may read all of it (on a cluster without an
@@ -3548,7 +3617,9 @@ can use only one):
     waits for a reason that does not clear by itself (`CrashLoopBackOff`,
     `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`,
     `InvalidImageName`, `CreateContainerConfigError`,
-    `CreateContainerError`, `RunContainerError`);
+    `CreateContainerError`, `RunContainerError`), or that has ended after an
+    earlier restart and waits for the next, as a crash loop shows for part of
+    each back-off;
   - a pod stuck terminating more than 10 minutes past its grace period;
   - a failed Job, named with its CronJob, until that CronJob succeeds again,
     or a running one whose pods cannot run;
@@ -3605,6 +3676,61 @@ server `UnavailableException`. The module ships a family of agent skills at
 general agents see it, which opens `kubernetes-deploy`,
 `kubernetes-troubleshoot`, `kubernetes-monitoring`, `kubernetes-operations`,
 `kubernetes-secrets`, `kubernetes-networking` and `kubernetes-venue`.
+
+**Alerts from Alertmanager.** Alertmanager can hand its alerts to an agent as
+tasks, through the agent's own A2A endpoint ([A2A protocol](#a2a-protocol)).
+It needs Alertmanager 0.32 or later, whose webhook receiver takes a `payload`,
+an `a2a` block in the venue's config, and `acceptTasks: true` in the agent's.
+
+1. As the agent's owner, create an access token that can ask this agent and do
+   nothing else, and put the `token` it returns in a file Alertmanager can
+   read. Use `POST /api/v1/run`: a job's record hides the token.
+
+   ```json
+   {
+     "operation": "v/ops/token/create",
+     "input": {
+       "name": "alertmanager",
+       "access": { "a2a": {} },
+       "caps": [{ "with": "<ownerDID>/g/<agentId>", "can": "agent/request" }]
+     }
+   }
+   ```
+
+2. Add a receiver, and name it in a route:
+
+   ```yaml
+   receivers:
+   - name: covia
+     webhook_configs:
+     - url: https://venue.example.com/a2a/<ownerDID>/g/<agentId>
+       max_alerts: 20
+       http_config:
+         authorization:
+           credentials_file: /etc/alertmanager/covia-token
+       payload:
+         jsonrpc: '"2.0"'
+         id: alertmanager
+         method: SendMessage
+         params:
+           configuration: { returnImmediately: true }
+           message:
+             role: ROLE_USER
+             messageId: alertmanager
+             parts:
+             - text: '"Alertmanager notification, {{ .Status }}. Find the cause and report it."'
+             - data: '{{ .Alerts | toJson }}'
+   ```
+
+Alertmanager reads each value of `payload` as YAML once it is filled in, so
+text keeps its double quotes inside the single ones. Each notification, firing
+or resolved, starts a session of its own; a `contextId` beside `messageId`,
+the id of a session the owner has with the agent, without `0x`, keeps them in
+that one. Alertmanager groups and repeats alerts, and tries again when the
+venue does not answer or refuses the token, which its log shows. A malformed
+message is answered as JSON-RPC answers it, with HTTP 200 and an `error`, which
+Alertmanager takes as delivered: send a test alert and see that the task reaches
+the agent.
 
 ## Agent-visible effective configuration
 
@@ -3975,6 +4101,11 @@ is configured separately.
 
 Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
 venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+It lists at most 200 nodes, connected ones first, then those that declare a
+relay, then the latest updated, and counts all it knows in `total`. A name or
+version that isn't one line of at most 64 characters, or an address that isn't
+written as a DID or URL of at most 256, is left out, and at most eight
+transports are shown.
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
 peer to dial for the life of the node, unless its job is cancelled before it
 connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to

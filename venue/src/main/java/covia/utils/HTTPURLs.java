@@ -70,6 +70,20 @@ public final class HTTPURLs {
 		return url;
 	}
 
+	/**
+	 * The origin of {@code uri} with {@code /} as its path, in one form however
+	 * the address is written: the scheme and host in lower case, and no port
+	 * where it is the scheme's own, which clients leave out of what they send.
+	 */
+	public static String origin(URI uri) {
+		URI root = normalize(uri.getScheme() + "://" + uri.getRawAuthority() + "/");
+		String user = root.getRawUserInfo();
+		int port = root.getPort();
+		boolean implied = port == -1 || port == (root.getScheme().equals("https") ? 443 : 80);
+		return root.getScheme() + "://" + (user == null ? "" : user + "@") + root.getHost().toLowerCase(Locale.ROOT)
+			+ (implied ? "" : ":" + port) + "/";
+	}
+
 	public static URI normalize(URI uri) {
 		String scheme = uri.getScheme();
 		if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))

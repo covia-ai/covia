@@ -452,4 +452,39 @@ public class A2ACodecTest {
 			}
 		}
 	}
+
+	@Test
+	public void replyAnswer_isTheTextOfAMessageOrOfATasksResults() {
+		assertReplyText("one\ntwo", "{'parts': [{'text': 'one'}, {'data': {'n': 1}}, {'kind': 'text', 'text': 'two'}]}");
+		assertReplyText("result\nmore", "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED', 'message': {'parts': [{'text': 'done'}]}},"
+			+ " 'artifacts': [{'parts': [{'text': 'result'}]}, {'parts': [{'url': 'https://x.example/f'}, {'text': 'more'}]}]}");
+		assertReplyText("done", "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED', 'message': {'parts': [{'text': 'done'}]}},"
+			+ " 'artifacts': [{'parts': [{'url': 'https://x.example/f'}]}]}");
+	}
+
+	@Test
+	public void replyAnswer_isTheValueOfASingleDataPart() {
+		ACell value = Maps.of("n", CVMLong.create(1));
+		assertReplyAnswer(value, "{'parts': [{'data': {'n': 1}}]}");
+		assertReplyAnswer(value, "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED', 'message': {'parts': [{'text': 'done'}]}},"
+			+ " 'artifacts': [{'parts': [{'data': {'n': 1}}]}]}");
+	}
+
+	@Test
+	public void replyAnswer_isNullWithoutOne() {
+		assertReplyAnswer(null, "{'parts': [{'data': {'n': 1}}, {'text': ' '}, {'text': 5}, 7]}");
+		assertReplyAnswer(null, "{'parts': [{'url': 'https://x.example/f'}]}");
+		assertReplyAnswer(null, "{'parts': 'none'}");
+		assertReplyAnswer(null, "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED'}}");
+		assertNull(A2ACodec.replyAnswer(Strings.create("bare")));
+		assertNull(A2ACodec.replyAnswer(null));
+	}
+
+	private static void assertReplyText(String expected, String reply) {
+		assertReplyAnswer(Strings.create(expected), reply);
+	}
+
+	private static void assertReplyAnswer(ACell expected, String reply) {
+		assertEquals(expected, A2ACodec.replyAnswer(JSON.parse(reply.replace('\'', '"'))), reply);
+	}
 }

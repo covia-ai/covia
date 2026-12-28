@@ -1028,7 +1028,9 @@ its venue.
 ### Agent dispatch hooks
 
 Adapters implement `validateAgent`, `agentInvocation`, `agentSession` and,
-when needed, `agentOutput` on the shared base. `agentInvocation` is a pure
+when needed, `agentOutput` on the shared base. An adapter whose `agentOutput`
+gives only part of what the provider answered, as A2A's text, returns the whole
+from `agentReply`, which the result carries as `reply`. `agentInvocation` is a pure
 translation into a backend operation and input; it must not submit work. The
 venue calls the form that is also given the line naming who sent the turn, or
 null where a native agent would see none (AGENT_SESSIONS.md §2.2); by default
@@ -1372,7 +1374,9 @@ route of one record by the adapter vouching for it, and
 `AgentAdapter.deliverSessionMessage(from, owner, agentId, sessionId, message)`
 delivers a message from that context to a session the adapter has made sure
 may have it. An agent reads it as `adapter x/rooms/design-review (<text>)`,
-never as its owner's message, whoever the text names.
+never as its owner's message, whoever the text names. A session with 50
+messages waiting takes no more this way until its agent has read some: the
+call throws an `UnavailableException`, for the adapter to report.
 
 The venue shows a record's text by asking the adapter that wrote it,
 `routeText(record, reader)`, each time it shows the record. The default

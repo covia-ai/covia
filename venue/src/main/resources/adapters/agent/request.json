@@ -53,7 +53,7 @@
 		},
 		"output": {
 			"type": "object",
-			"description": "Either the agent's structured response (if it completed within the timeout) or a snapshot {id, status: STARTED, agentId, address, sessionId} to follow with the advertised Job tools on this venue. address is the canonical <ownerDID>/g/<agentId> target. Always carries the sessionId the task belonged to.",
+			"description": "Either the agent's structured response (if it completed within the timeout) or a snapshot {id, status: STARTED, agentId, address, sessionId} to follow with the advertised Job tools on this venue. address is the canonical <ownerDID>/g/<agentId> target. Always carries the sessionId the task belonged to. An answer from an A2A agent has its text or data in output and the whole reply, as it was received, in reply.",
 			"additionalProperties": true
 		}
 	}

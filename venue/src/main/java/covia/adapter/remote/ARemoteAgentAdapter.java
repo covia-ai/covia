@@ -90,6 +90,21 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 	/** Provider reply projected into the common chat response / request output. */
 	public ACell agentOutput(Job job) { return job.getOutput(); }
 
+	/**
+	 * The provider's reply as it came, for the result to carry beside
+	 * {@link #agentOutput} when that gives only part of it. Null by default.
+	 */
+	public ACell agentReply(Job job) { return null; }
+
+	/**
+	 * Whether the backend job waits for the caller's answer in a way the next
+	 * turn of the conversation gives, by the identity {@link #agentSession}
+	 * returns for it. A chat then ends with {@link #agentOutput}, the question,
+	 * and the job completes; a request waits. False by default: the turn stays
+	 * open until the backend finishes it.
+	 */
+	public boolean asksNextTurn(Job job) { return false; }
+
 	/** Whether this operation uses the interaction lifecycle. */
 	protected abstract boolean isInteractionOperation(String operation);
 

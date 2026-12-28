@@ -35,6 +35,7 @@ import covia.adapter.agent.GoalTreeContext;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
+import covia.exception.UnavailableException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -752,6 +753,27 @@ public class AgentAdapterTest {
 		AMap<AString, ACell> turn = firstTurn(agent, sid);
 		assertEquals(rooms.principal("design-review"), turn.get(Fields.CALLER));
 		assertEquals(from.getRoute(), turn.get(Fields.ROUTE));
+	}
+
+	@Test
+	public void testASessionTakesOnlySoManyMessagesFromAnAdapterAtOnce() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		createTaskAgentAs(alice, "adapter-flood", null);
+		AgentAdapter agents = (AgentAdapter) engine.getAdapter("agent");
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("adapter-flood");
+		agent.suspend(Strings.create("so that the messages wait"));
+		Blob sid = Blob.fromHex("55555555555555555555555555555556");
+		agent.sessions().create(sid, ALICE_DID, null);
+		RequestContext from = engine.getAdapter("test").sourceContext("flood", Maps.empty(), covia.venue.RouteText.of("a post"));
+		for (int i = 0; i < AgentAdapter.MAX_SESSION_WAITING; i++) {
+			assertTrue(agents.deliverSessionMessage(from, ALICE_DID, agent.getAgentId(), sid, CVMLong.create(i)));
+		}
+		UnavailableException full = assertThrows(UnavailableException.class,
+			() -> agents.deliverSessionMessage(from, ALICE_DID, agent.getAgentId(), sid, Strings.create("one more")));
+		assertEquals(AgentAdapter.SESSION_FULL.formatted(AgentAdapter.MAX_SESSION_WAITING), full.getMessage());
+		assertEquals(AgentAdapter.MAX_SESSION_WAITING, agent.session(sid).pending().count());
+		assertTrue(agents.deliverSessionMessage(ALICE_DID, agent.getAgentId(), sid, ALICE_DID, Blob.fromHex("77770003"),
+			Strings.create("a chat")), "a chat is still taken");
 	}
 
 	@Test
@@ -2045,6 +2067,11 @@ public class AgentAdapterTest {
 			assertEquals(3, inferences.count(), runtime + ": " + inferences);
 			assertNull(RT.getIn(inferences.get(1), Fields.TOOLS),
 				runtime + " emitted a per-inference tools delta");
+			assertNull(RT.getIn(inferences.get(0), Fields.CALLS, CVMLong.ZERO, Fields.OPERATION),
+				runtime + " named an operation for a tool of the harness");
+			assertEquals(Strings.create("v/test/ops/echo"),
+				RT.getIn(inferences.get(1), Fields.CALLS, CVMLong.ZERO, Fields.OPERATION),
+				runtime + " does not record what the added tool ran: " + inferences.get(1));
 			ACell session = agent.getSessions().entrySet().iterator().next().getValue();
 			assertTrue(GoalTreeContext.activeConversation(RT.ensureMap(RT.getIn(session, Fields.FRAMES, CVMLong.ZERO))).toString().contains("toolAddition"),
 				runtime + " did not persist appended tool state");
@@ -4496,6 +4523,9 @@ public class AgentAdapterTest {
 			assertEquals(1, agent.getTimeline().count());
 			ACell entry = agent.getTimeline().get(0);
 			assertEquals(CVMBool.TRUE, RT.getIn(entry, Fields.CANCELLED));
+			for (AString key : new AString[] {Fields.FAILED, Fields.ERROR_CODE, Fields.INFO}) {
+				assertNull(RT.getIn(entry, key), "a stopped cycle did not fail: " + entry);
+			}
 			assertEquals(detail, RT.getIn(entry, Fields.RESULT));
 			assertEquals(agent.getRecord().get(Agent.KEY_SUSPENSION), RT.getIn(entry, Agent.KEY_SUSPENSION));
 			for (var session : agent.getSessions().entrySet()) {
@@ -7608,14 +7638,16 @@ public class AgentAdapterTest {
 	}
 
 	@Test
-	public void compactKeepMustBeAWholeNumber() {
+	public void agentLimitsMustBeWholeNumbers() {
 		RequestContext alice = RequestContext.of(ALICE_DID);
-		for (ACell keep : new ACell[] { CVMLong.create(-1), Strings.create("five") }) {
+		for (AMap<AString, ACell> bad : List.<AMap<AString, ACell>>of(
+				Maps.of("compactKeep", CVMLong.create(-1)), Maps.of("compactKeep", "five"),
+				Maps.of("maxToolIterations", CVMLong.ZERO), Maps.of("maxToolIterations", "50"))) {
 			Job create = engine.jobs().invokeOperation("v/ops/agent/create",
-				Maps.of(Fields.AGENT_ID, "bad-keep-agent", Fields.CONFIG, Maps.of(
-					Fields.OPERATION, "v/ops/llmagent/chat", "compactKeep", keep)), alice);
+				Maps.of(Fields.AGENT_ID, "bad-limit-agent", Fields.CONFIG,
+					bad.assoc(Fields.OPERATION, Strings.create("v/ops/llmagent/chat"))), alice);
 			assertThrows(Exception.class, () -> create.awaitResult(5000));
-			assertEquals(Status.FAILED, create.getStatus(), "compactKeep " + keep + " is refused");
+			assertEquals(Status.FAILED, create.getStatus(), bad + " is refused");
 		}
 	}
 

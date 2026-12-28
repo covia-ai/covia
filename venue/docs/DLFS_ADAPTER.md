@@ -230,7 +230,8 @@ accept the same forms in `from` and `to`. Each endpoint is authorised under
 its own root. The adapter uses `localPath` to check containment across NIO
 handles, then passes the original paths to the provider. Moves between aliases
 of one working drive are atomic. Different owners' drives stay distinct even
-when their names match. A directory copy is shallow. A read-only alias can
+when their names match. Copying a directory that holds anything is refused, since a copy
+takes no contents. A read-only alias can
 supply a copy source. A move requires writable roots at both ends. The
 alias's read-only flag applies to access through that alias. Use a resource
 rule to restrict the underlying path across adapters.

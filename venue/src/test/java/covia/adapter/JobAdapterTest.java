@@ -63,6 +63,11 @@ class JobAdapterTest {
 			assertEquals(CVMBool.TRUE, RT.getIn(run("cancel", job), Fields.ACCEPTED));
 			assertEquals(Status.CANCELLED, job.getStatus());
 		} finally { job.cancel(); }
+		Job explained = task("never", Maps.empty());
+		assertThrows(Exception.class, () -> invoke("cancel", target(explained).assoc(Fields.REASON, CVMLong.ONE)).awaitResult(5000));
+		invoke("cancel", target(explained).assoc(Fields.REASON, Strings.create("Not needed now"))).awaitResult(5000);
+		assertEquals(Status.CANCELLED, explained.getStatus());
+		assertEquals(Strings.create("Not needed now"), explained.getData().get(Fields.ERROR));
 		Job completed = task("echo", Strings.create("kept"));
 		completed.awaitResult(5000);
 		assertEquals(CVMBool.TRUE, RT.getIn(run("cancel", completed), Fields.ACCEPTED));

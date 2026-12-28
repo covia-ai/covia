@@ -155,7 +155,7 @@
 					"bytes": 250000
 				}
 			},
-			"mistralai/mistral-medium-latest": {
+			"mistralai/mistral-medium-3-5": {
 				"budget": {
 					"bytes": 250000
 				}

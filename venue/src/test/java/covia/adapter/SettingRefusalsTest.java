@@ -40,7 +40,8 @@ class SettingRefusalsTest {
 		assertNothingTyped(ConvexPeerAdapter::new, UNKNOWN, Maps.of("testNetwork", TYPED), Maps.of("port", TYPED),
 			Maps.of("genesisKey", TYPED));
 		assertNothingTyped(HTTPAdapter::new, Maps.of("allowedHosts", TYPED), Maps.of("allowedHosts", Vectors.of(TYPED + " x")),
-			Maps.of("blockedHosts", Vectors.of("ok", TYPED + " x")), Maps.of("maxRedirects", TYPED));
+			Maps.of("blockedHosts", Vectors.of("ok", TYPED + " x")), Maps.of("maxRedirects", TYPED),
+			Maps.of("maxResponseBytes", TYPED));
 		assertNothingTyped(SkillsAdapter::new, Maps.of("defaultSkills", TYPED), Maps.of("defaultSkillsets", Vectors.of(Maps.of(TYPED, 1))));
 		assertNothingTyped(PreferencesAdapter::new, UNKNOWN, Maps.of("maxBytes", TYPED), Maps.of("users", TYPED),
 			Maps.of("users", Maps.of(TYPED, Maps.empty())), Maps.of("users", Maps.of("did:web:" + TYPED, TYPED)),

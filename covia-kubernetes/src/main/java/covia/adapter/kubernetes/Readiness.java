@@ -242,7 +242,7 @@ final class Readiness {
 		if ("False".equals(str(scheduled, "status"))) return "not scheduled" + reasonOf(scheduled);
 		// Init containers run first, so one that has not finished explains the rest
 		for (ACell s : list(pod, "status", "initContainerStatuses")) {
-			String problem = containerProblem("init container ", s);
+			String problem = containerProblem(pod, true, s);
 			if (problem != null) return problem;
 			if (KubeObject.at(s, "state", "running") != null && !isTrue(s, "ready")) {
 				return "init container " + str(s, "name") + " still running";
@@ -251,7 +251,7 @@ final class Readiness {
 		AVector<ACell> main = list(pod, "status", "containerStatuses");
 		boolean allReady = !main.isEmpty();
 		for (ACell s : main) {
-			String problem = containerProblem("container ", s);
+			String problem = containerProblem(pod, false, s);
 			if (problem != null) return problem;
 			if (isTrue(s, "ready")) continue;
 			allReady = false;
@@ -275,21 +275,41 @@ final class Readiness {
 	/**
 	 * Why a pod is failing outright, as {@link #podProblem} says it, or null
 	 * when it is not: a container, init containers included, waiting for a
-	 * reason that does not clear by itself. A pod still being scheduled or
+	 * reason that does not clear by itself, or ended and waiting to be
+	 * restarted again. A pod still being scheduled or
 	 * started is not failing outright, however long it takes.
 	 */
 	static String failingOutright(ACell pod) {
-		for (String field : List.of("initContainerStatuses", "containerStatuses")) {
-			for (ACell s : list(pod, "status", field)) {
+		for (boolean init : new boolean[] { true, false }) {
+			for (ACell s : list(pod, "status", init ? "initContainerStatuses" : "containerStatuses")) {
 				String waiting = str(s, "state", "waiting", "reason");
-				if (waiting != null && STUCK_WAITING.contains(waiting)) return podProblem(pod);
+				if ((waiting != null && STUCK_WAITING.contains(waiting)) || crashLooping(pod, init, s)) return podProblem(pod);
 			}
 		}
 		return null;
 	}
 
+	/**
+	 * Whether a container that has been restarted before has ended again and is
+	 * to be restarted. A crash loop shows this way first, for a minute or more
+	 * of each back-off, and only then as waiting with {@code CrashLoopBackOff}.
+	 */
+	private static boolean crashLooping(ACell pod, boolean init, ACell s) {
+		String phase = str(pod, "status", "phase");
+		if ("Failed".equals(phase) || "Succeeded".equals(phase)) return false;
+		if (KubeObject.at(s, "state", "terminated") == null || num(s, 0, "restartCount") == 0) return false;
+		String own = null;
+		for (ACell c : list(pod, "spec", init ? "initContainers" : "containers")) if (str(s, "name").equals(str(c, "name"))) own = str(c, "restartPolicy");
+		String policy = own != null ? own : str(pod, "spec", "restartPolicy");
+		if ("Never".equals(policy)) return false;
+		// An init container that is not a sidecar, one with a policy of its own, is done once it succeeds
+		boolean onlyOnFailure = "OnFailure".equals(policy) || (own == null && init);
+		return !onlyOnFailure || num(s, 0, "state", "terminated", "exitCode") != 0;
+	}
+
 	/** A container that is waiting, or ended other than by completing, in a few words; else null. */
-	private static String containerProblem(String what, ACell s) {
+	private static String containerProblem(ACell pod, boolean init, ACell s) {
+		String what = init ? "init container " : "container ";
 		String container = str(s, "name");
 		long restarts = num(s, 0, "restartCount");
 		String waiting = str(s, "state", "waiting", "reason");
@@ -298,6 +318,10 @@ final class Readiness {
 			return what + container + " " + waiting + (message == null ? "" : ": " + clip(message)) + lastRun(s, restarts);
 		}
 		String terminated = str(s, "state", "terminated", "reason");
+		if (crashLooping(pod, init, s)) {
+			return what + container + WAITS_TO_RESTART + (terminated == null ? "" : ", last run " + terminated)
+				+ " (exit code " + num(s, 0, "state", "terminated", "exitCode") + ")" + lastRun(null, restarts);
+		}
 		if (terminated != null && !"Completed".equals(terminated)) {
 			long code = num(s, -1, "state", "terminated", "exitCode");
 			return what + container + " terminated: " + terminated + (code < 0 ? "" : " (exit code " + code + ")") + lastRun(s, restarts);
@@ -322,6 +346,9 @@ final class Readiness {
 		if (message == null) return " (" + reason + ")";
 		return " (" + (reason == null ? "" : reason + ": ") + clip(message) + ")";
 	}
+
+	/** A container in a crash loop, between its runs. */
+	public static final String WAITS_TO_RESTART = " keeps ending and waits to be restarted";
 
 	static final int MAX_MESSAGE = 200;
 

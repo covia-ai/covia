@@ -34,6 +34,7 @@ public final class ExternalAgents {
 	public static final AString CHILD = Strings.intern("agentBackendJob");
 	/** In the adapter's data: the asking operation, {@code chat} or {@code request}. */
 	public static final AString KIND = Strings.intern("agentInteraction");
+	private static final AString CHAT = Strings.intern("chat");
 	/** In the adapter's data: the DID of the user whose agent it is. */
 	public static final AString OWNER = Strings.intern("agentOwner");
 	/**
@@ -181,8 +182,15 @@ public final class ExternalAgents {
 
 	private void attach(Job parent, Job child, Agent agent, Blob sid, ARemoteAgentAdapter<?> adapter) {
 		AtomicBoolean settled = new AtomicBoolean();
+		boolean chat = CHAT.equals(kept(parent, KIND));
 		Consumer<Job> listener = j -> {
 			try {
+				// A cancelled chat's backend job is left to be cancelled
+				if (chat && !j.isFinished() && !parent.isFinished() && adapter.asksNextTurn(j)) {
+					// Completing it calls this listener again, to end the turn
+					j.completeWith(j.getData().get(Fields.OUTPUT));
+					return;
+				}
 				if (j.isFinished()) {
 					if (!settled.compareAndSet(false, true)) return;
 					ACell response = Status.COMPLETE.equals(j.getStatus()) ? adapter.agentOutput(j) : null;
@@ -191,12 +199,14 @@ public final class ExternalAgents {
 						AMap<AString, ACell> data = parent.getData();
 						AMap<AString, ACell> result = Maps.of(Fields.AGENT_ID, data.get(Fields.AGENT_ID),
 							Fields.ADDRESS, data.get(Fields.ADDRESS), Fields.SESSION_ID, data.get(Fields.SESSION_ID));
-						if (Strings.create("chat").equals(kept(parent, KIND))) {
+						if (chat) {
 							result = result.assoc(Fields.RESPONSE, response);
 						} else {
 							result = result.assoc(Fields.ID, parent.getID())
 								.assoc(Fields.STATUS, Status.COMPLETE).assoc(Fields.OUTPUT, response);
 						}
+						ACell reply = adapter.agentReply(j);
+						if (reply != null) result = result.assoc(Fields.REPLY, reply);
 						parent.completeWith(result);
 					} else if (Status.CANCELLED.equals(j.getStatus())) parent.cancel();
 					else parent.fail(j.getErrorCode(), j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage(), j.getInfo());

@@ -253,7 +253,9 @@ settings:
 - **`callers`** lists principals that pass as well, each with whatever acts
   for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
   say. Nothing else in the account makes itself one of them
-  ([Listing an agent](#listing-an-agent)).
+  ([Listing an agent](#listing-an-agent)). It is the principal whose authority
+  applies that is compared, so a listed principal calling as the owner through
+  `user:sudo` is not passed as itself: it calls directly instead.
 
 A third, letting anyone through whose exact call the owner has approved, is
 [a design](#asking-the-owner).

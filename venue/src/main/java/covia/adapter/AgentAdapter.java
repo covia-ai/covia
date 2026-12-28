@@ -55,6 +55,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.JobFailedException;
 import covia.exception.NotFoundException;
+import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.adapter.agent.ExternalAgents;
 import covia.grid.HexId;
@@ -155,6 +156,9 @@ public class AgentAdapter extends AAdapter {
 	public static final String SUSPENDED_CODE = "agent:suspended";
 	public static final String SUSPEND_REASON_INVALID = "Suspension reason must be a string";
 	public static final String SUSPEND_AGENT_GONE = "Agent was removed or terminated before suspension";
+	/** A session with this many messages waiting takes no more from an adapter until its agent has read some. */
+	public static final int MAX_SESSION_WAITING = 50;
+	public static final String SESSION_FULL = "The session has %d messages waiting, so this one was not added";
 	public static final String TRANSITION_CANCELLED = "Transition cancelled";
 	/** Why an agent operation refused input missing a field it needs: the field named. */
 	public static final String REQUIRED_FIELD = "%s is required";
@@ -163,6 +167,8 @@ public class AgentAdapter extends AAdapter {
 	/** Refusal of a request whose {@code outputPath} is in the request's own scratch, which goes when the request ends. */
 	public static final String OUTPUT_PATH_OWN_SCRATCH =
 		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
+	/** Why an agent config refused its limit on rounds of tool calls: the value's type. */
+	public static final String MAX_TOOL_ITERATIONS_INVALID = "config.maxToolIterations must be a whole number, 1 or more; got %s";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
 	/** Why {@code agent:compactSession} refuses a {@code keepLoads}; what it was given goes in. */
@@ -4769,10 +4775,17 @@ public class AgentAdapter extends AAdapter {
 	 * its route how it came, such as an adapter's own message
 	 * ({@link AAdapter#sourceContext}). The caller owns authorization.
 	 *
-	 * @return whether the session took the message
+	 * @return false when there is no such session
+	 * @throws UnavailableException when {@link #MAX_SESSION_WAITING} messages already wait there
 	 */
 	public boolean deliverSessionMessage(RequestContext from, AString ownerDID, AString agentId, Blob sessionId,
 			ACell message) {
+		Agent agent = engine.getAgent(ownerDID, agentId);
+		Session session = (agent == null) ? null : agent.session(sessionId);
+		AVector<ACell> waiting = (session == null) ? null : session.pending();
+		if (waiting != null && waiting.count() >= MAX_SESSION_WAITING) {
+			throw new UnavailableException(SESSION_FULL.formatted(waiting.count()));
+		}
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId,
 				from.getAuthorityDID(), null, message, from.getRoute(), null)) return false;
 		engine.flush();
@@ -5488,7 +5501,9 @@ public class AgentAdapter extends AAdapter {
 			K_END, CVMLong.create(endTs),
 			Fields.OP, transitionOp,
 			Fields.RESULT, result);
-		if (leanError != null) timelineEntry = withFailureCode(timelineEntry, transitionResult);
+		if (leanError != null) {
+			timelineEntry = withFailureCode(timelineEntry.assoc(Fields.FAILED, CVMBool.TRUE), transitionResult);
+		}
 		// Only include non-empty collections to avoid bloat. The timeline is a
 		// view outside the runtime, so routes stay out of it
 		if (formattedTasks != null && formattedTasks.count() > 0) {
@@ -5577,6 +5592,8 @@ public class AgentAdapter extends AAdapter {
 		record Merge(AMap<AString, ACell> record, Handback handback, boolean stopped, boolean parked) {}
 		Map<Blob, WriteContext> writeContexts = new java.util.HashMap<>();
 		AMap<AString, ACell> cycleEntry = timelineEntry;
+		// A stopped cycle did not fail, whatever its transition returned as it ended
+		AMap<AString, ACell> stoppedEntry = timelineEntry.dissoc(Fields.FAILED).dissoc(Fields.ERROR_CODE).dissoc(Fields.INFO);
 		AVector<ACell> cycleTurns = turnsToAppend;
 		// Where a task that parks goes in the queue: to the back, as it is now
 		long parkedAt = (pickedTask != null && leanError == null) ? engine.jobs().nextSequence() : 0L;
@@ -5587,7 +5604,7 @@ public class AgentAdapter extends AAdapter {
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
 			if (!current.holdsClaim(claim)) {
 				AMap<AString, ACell> record = (current.getRecord() == null) ? null : current.recordStoppedCycle(
-					cycleEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
+					stoppedEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
 					pickedSession, tap.unfinishedReply());
 				return new Merge(record, run, true, false);
 			}
@@ -6890,6 +6907,7 @@ public class AgentAdapter extends AAdapter {
 		if (value instanceof AMap<?,?>) return "map";
 		if (value instanceof AVector<?>) return "array";
 		if (value instanceof AString) return "string";
+		if (value instanceof CVMLong) return value.toString();
 		return value.getClass().getSimpleName();
 	}
 
@@ -6922,6 +6940,10 @@ public class AgentAdapter extends AAdapter {
 		requireConfigType(config, K_API_KEY, AString.class, "a string secret reference");
 		requireConfigType(config, K_DEFAULT_TOOLS, CVMBool.class, "a boolean");
 		requireConfigType(config, K_ACCEPT_TASKS, CVMBool.class, "a boolean");
+		ACell iterations = config.get(AbstractLLMAdapter.K_MAX_TOOL_ITERATIONS);
+		if (iterations != null && !(iterations instanceof CVMLong n && n.longValue() >= 1)) {
+			throw new InvalidInputException(MAX_TOOL_ITERATIONS_INVALID.formatted(configValueType(iterations)));
+		}
 		ACell compactKeep = config.get(AbstractLLMAdapter.K_COMPACT_KEEP);
 		if (compactKeep != null && !(compactKeep instanceof CVMLong n && n.longValue() >= 0)) {
 			throw new InvalidInputException(COMPACT_KEEP_INVALID.formatted(

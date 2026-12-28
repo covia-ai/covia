@@ -65,9 +65,13 @@ public class DLFSAdapterTest {
 
 	/** The error message of an operation that must fail. */
 	private String failure(String op, ACell input, RequestContext ctx) {
+		return failed(op, input, ctx).getErrorMessage();
+	}
+
+	private Job failed(String op, ACell input, RequestContext ctx) {
 		Job job = engine.jobs().callOperation(op, input, ctx);
 		assertThrows(Exception.class, () -> job.awaitResult(5000), op + " " + input);
-		return job.getErrorMessage();
+		return job;
 	}
 
 	private AVector<?> driveNames() {
@@ -602,6 +606,21 @@ public class DLFSAdapterTest {
 		assertEquals(Vectors.of("old"), driveNames());
 	}
 
+	/** A copy takes no contents, so a folder that has some is refused rather than copied empty. */
+	@Test
+	public void testCopyOfAFolderWithContentsIsRefused() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		run("v/ops/dlfs/create-drive", Maps.of("name", "folders"));
+		run("v/ops/dlfs/mkdir", Maps.of("drive", "folders", "path", "full"));
+		run("v/ops/dlfs/mkdir", Maps.of("drive", "folders", "path", "empty"));
+		run("v/ops/dlfs/write", Maps.of("drive", "folders", "path", "full/a.txt", "content", "kept"));
+		assertEquals(FileAdapter.COPY_FOLDER_NOT_EMPTY.formatted("dlfs/folders/full"),
+			failure("v/ops/file/copy", Maps.of("from", "dlfs/folders/full", "to", "dlfs/folders/copy"), alice));
+		assertFalse(RT.bool(RT.getIn(run("v/ops/dlfs/stat", Maps.of("drive", "folders", "path", "copy")), "exists")));
+		run("v/ops/file/copy", Maps.of("from", "dlfs/folders/empty", "to", "dlfs/folders/copy"));
+		assertTrue(RT.bool(RT.getIn(run("v/ops/dlfs/stat", Maps.of("drive", "folders", "path", "copy")), "exists")));
+	}
+
 	@Test
 	public void testRenameDriveRefusals() {
 		RequestContext alice = RequestContext.of(ALICE_DID);
@@ -614,6 +633,7 @@ public class DLFSAdapterTest {
 		run("v/ops/dlfs/create-drive", Maps.of("drive", "two"));
 		assertTrue(failure(rename, Maps.of("drive", "one", "to", "two"), alice).contains(DLFSAdapter.DRIVE_EXISTS));
 		assertTrue(failure(rename, Maps.of("drive", "one", "to", "one"), alice).contains(DLFSAdapter.DRIVE_EXISTS));
+		assertEquals(DLFSAdapter.DRIVE_EXISTS_CODE, failed(rename, Maps.of("drive", "one", "to", "two"), alice).getErrorCode());
 		assertTrue(failure(rename, Maps.of("drive", "gone", "to", "gone"), alice).contains(DLFSAdapter.DRIVE_NOT_FOUND));
 		assertTrue(failure(rename, Maps.of("drive", "one"), alice).contains(DLFSAdapter.NEW_NAME_REQUIRED));
 		for (String to : new String[] {"", "a/b", ALICE_DID + "/three"}) {
@@ -625,6 +645,7 @@ public class DLFSAdapterTest {
 		run("v/ops/vault/write", Maps.of("path", "a.txt", "content", "x"));
 		assertTrue(failure(rename, Maps.of("drive", "vault", "to", "mine"), alice)
 			.contains(DLFSAdapter.DRIVE_NAME_CONFIGURED));
+		assertEquals(DLFSAdapter.DRIVE_CONFIGURED_CODE, failed(rename, Maps.of("drive", "vault", "to", "mine"), alice).getErrorCode());
 		assertEquals(java.util.List.of("one", "two", "vault"),
 			((DLFSAdapter) engine.getAdapter("dlfs")).drives(alice).driveNames());
 	}

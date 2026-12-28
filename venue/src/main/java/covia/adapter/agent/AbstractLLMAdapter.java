@@ -1101,7 +1101,8 @@ public abstract class AbstractLLMAdapter extends AAdapter implements ContextInsp
 	/**
 	 * Resolves the tool-call iteration limit for a transition: the agent's
 	 * {@code config.maxToolIterations} when valid ({@code >= 1}), else the
-	 * venue default ({@code maxToolIterations} in venue config, 30 unset).
+	 * venue default ({@code maxToolIterations} in venue config,
+	 * {@link Config#DEFAULT_MAX_TOOL_ITERATIONS} unset).
 	 * A backstop against runaway loops, not a work quota — operators size it
 	 * to the venue's spend tolerance, agents doing legitimately long tool
 	 * sequences raise their own.

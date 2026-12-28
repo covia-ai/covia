@@ -121,6 +121,14 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 	public static final String PUBLIC_HAS_NO_CONNECTIONS =
 		"Connected accounts belong to a signed-in user, and the public principal has none";
 
+	/** The provider refused the refresh token, so only connecting again helps; {@code %s} is the provider. */
+	public static final String REFRESH_REFUSED = "The connection to %s has expired and the provider no longer renews it"
+		+ " — reconnect with oauth:connect";
+
+	/** A refresh that may work later: the provider, then what went wrong. */
+	public static final String REFRESH_FAILED = "The connection to %s could not be refreshed (%s)"
+		+ " — try again, and reconnect with oauth:connect if it keeps failing";
+
 	/** A completion for an account deleted since its connect began. */
 	public static final String ACCOUNT_GONE =
 		"The account that started this connection no longer exists; nothing was connected";
@@ -704,9 +712,10 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 			try {
 				refreshed = refresh(p, refreshToken);
 			} catch (Exception e) {
-				throw new UnavailableException("The connection to " + provider
-					+ " could not be refreshed (" + FaultException.describe(faultOwner(), e)
-					+ ") — reconnect with oauth:connect", e);
+				if (e instanceof TokenRefused refused && INVALID_GRANT.equals(refused.error)) {
+					throw new AuthException(REFRESH_REFUSED.formatted(provider));
+				}
+				throw new UnavailableException(REFRESH_FAILED.formatted(provider, FaultException.describe(faultOwner(), e)), e);
 			}
 			AMap<AString, ACell> fresh = tokens
 				.assoc(G_ACCESS_TOKEN, Strings.create(str(refreshed, Strings.intern("access_token"))));
@@ -770,6 +779,20 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 		form.append("&client_secret=").append(enc(secret));
 	}
 
+	/** The error a token endpoint gives for a grant or refresh token it no longer accepts (RFC 6749 §5.2). */
+	private static final String INVALID_GRANT = "invalid_grant";
+
+	/** A token endpoint's refusal, with its OAuth error code, or null when it gave none. */
+	@SuppressWarnings("serial")
+	private static final class TokenRefused extends ResponseException {
+		private final String error;
+
+		TokenRefused(String message, HttpResponse<?> response, String error) {
+			super(message, response);
+			this.error = error;
+		}
+	}
+
 	private AMap<AString, ACell> tokenCall(Provider p, String form) throws IOException {
 		HttpRequest request = HttpRequest.newBuilder()
 			.uri(URI.create(p.tokenEndpoint()))
@@ -800,8 +823,8 @@ public class OAuthAdapter extends AAdapter implements TokenSource {
 		if (response.statusCode() != 200 || tokens == null || error != null) {
 			// The OAuth error code is quoted; its description is the provider's free text
 			String code = identifier(error);
-			throw new ResponseException(p.name() + " token endpoint returned " + response.statusCode()
-				+ ((code != null) ? ": " + code : ""), response);
+			throw new TokenRefused(p.name() + " token endpoint returned " + response.statusCode()
+				+ ((code != null) ? ": " + code : ""), response, code);
 		}
 		if (str(tokens, Strings.intern("access_token")) == null) {
 			throw new ResponseException(p.name() + " token endpoint returned no access_token", response);
