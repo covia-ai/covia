@@ -6019,27 +6019,6 @@ public class Engine {
 		return actsDirectlyAs(ctx, owner);
 	}
 
-	/** Refusal to make another way to act as an agent; the agent's DID follows, twice. */
-	public static final String NOT_ITS_OWN = "Only %s itself, or its owner acting directly, makes another way to act as %s";
-
-	/**
-	 * Why {@code ctx} may not make another way to act as {@code principal},
-	 * such as an access token that is it, an agent it controls or a change to
-	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
-	 * then let through too, so making such a way for an agent the request is
-	 * not itself is as much as changing its account's rules and needs the same
-	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal
-	 * a listed one (RULES.md). A user is listed by no rule that its agents and
-	 * tokens do not pass already, so this refuses none for one; what guards a
-	 * user's own bearer is its adapter's.
-	 */
-	public String standInDenial(RequestContext ctx, AString principal) {
-		if (principal == null || !covia.grid.Principals.isAgentDID(principal)) return null;
-		if (ctx != null && principal.equals(actingPrincipal(ctx))) return null;
-		if (mayChangeRulesOf(ctx, accountOf(principal))) return null;
-		return NOT_ITS_OWN.formatted(principal, principal);
-	}
-
 	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
 	private volatile AdapterState ruleState;
 
@@ -6612,7 +6591,7 @@ public class Engine {
 	/**
 	 * Authorises opening a WebSocket to an address the caller chose, or sending
 	 * on one open to it: {@link Abilities#OUTBOUND_WEBSOCKET} on the caller's
-	 * {@code outbound}, whose {@code nb.url} is a {@code wss} address, and the
+	 * {@code outbound}, whose {@code nb.url} is a {@code ws} or {@code wss} address, and the
 	 * address policy.
 	 *
 	 * @return the address to connect to

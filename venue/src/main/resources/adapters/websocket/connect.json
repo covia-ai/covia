@@ -15,7 +15,7 @@
         },
         "url": {
           "type": "string",
-          "description": "The wss address to connect to. Never put a credential in it: use bearerSecret or secretHeaders."
+          "description": "The wss or ws address to connect to. Never put a credential in it: use bearerSecret or secretHeaders."
         },
         "bearerSecret": {
           "type": "string",
