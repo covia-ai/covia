@@ -6,12 +6,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpServer;
@@ -30,6 +34,7 @@ import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.UnavailableException;
 import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Status;
@@ -38,6 +43,8 @@ import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.TestEngine;
 import covia.venue.TestServer;
+import covia.venue.TestSignal;
+import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 
@@ -276,6 +283,53 @@ public class MCPBridgeTest {
 		});
 		assertTrue(tools > 0);
 		assertFalse(session.isConnected());
+	}
+
+	/** A request that fails takes the connection out of use, and the others running over it still finish. */
+	@Test
+	public void testAFailedRequestLeavesOthersTheirConnection() throws Exception {
+		try (McpClientSession session = new McpClientSession(TestServer.BASE_URL, null)) {
+			CompletableFuture<McpSyncClient> running = new CompletableFuture<>();
+			CountDownLatch replaced = new CountDownLatch(1);
+			CompletableFuture<Integer> slow = CompletableFuture.supplyAsync(() -> session.request(McpClientSession.TOOLS_LIST, client -> {
+				running.complete(client);
+				try {
+					assertTrue(replaced.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
+				} catch (InterruptedException e) {
+					throw new IllegalStateException(e);
+				}
+				return client.listTools().tools().size();
+			}), AAdapter.VIRTUAL_EXECUTOR);
+			McpSyncClient shared = running.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
+
+			assertThrows(UnavailableException.class, () -> session.request(McpClientSession.TOOLS_LIST, client -> {
+				assertSame(shared, client, "callers share a connection");
+				throw new RuntimeException(new IOException("injected"));
+			}));
+			assertFalse(session.isConnected());
+			McpSyncClient next = session.request(McpClientSession.TOOLS_LIST, client -> client);
+			assertNotSame(shared, next, "a connection that failed is replaced");
+			assertTrue(session.isConnected());
+
+			replaced.countDown();
+			assertTrue(slow.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS) > 0);
+			assertThrows(RuntimeException.class, shared::listTools, "the last request over it closes it");
+			assertSame(next, session.request(McpClientSession.TOOLS_LIST, client -> client), "the new one stays in use");
+		}
+	}
+
+	/** A request that comes as the pool lets a session go neither loses its connection nor leaves one open. */
+	@Test
+	public void testARequestOverARetiredSessionClosesItsConnection() {
+		McpClientSession session = new McpClientSession(TestServer.BASE_URL, null);
+		session.retire();
+		McpSyncClient[] used = new McpSyncClient[1];
+		assertTrue(session.request(McpClientSession.TOOLS_LIST, client -> {
+			used[0] = client;
+			return client.listTools().tools().size();
+		}) > 0);
+		assertFalse(session.isConnected());
+		assertThrows(RuntimeException.class, used[0]::listTools);
 	}
 
 	/** tools-list shows what a server says of a tool, as a bridged operation does (#772). */

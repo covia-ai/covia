@@ -157,8 +157,8 @@ public class McpClientSessionTest {
 	@Test
 	public void testExpectedAndUnexpectedFailuresPassThrough() {
 		InvalidInputException expected = new InvalidInputException("server is required");
-		assertSame(expected, McpClientSession.failure(URL, McpClientSession.HANDSHAKE, expected));
+		assertSame(expected, McpClientSession.failure(URL, McpClientSession.TOOLS_LIST, expected));
 		IllegalStateException bug = new IllegalStateException(SERVER_TEXT);
-		assertSame(bug, McpClientSession.failure(URL, McpClientSession.HANDSHAKE, bug));
+		assertSame(bug, McpClientSession.failure(URL, McpClientSession.TOOLS_LIST, bug));
 	}
 }

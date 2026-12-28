@@ -452,4 +452,26 @@ public class A2ACodecTest {
 			}
 		}
 	}
+
+	@Test
+	public void replyText_isTheTextOfAMessageOrOfATasksResults() {
+		assertReplyText("one\ntwo", "{'parts': [{'text': 'one'}, {'data': {'n': 1}}, {'kind': 'text', 'text': 'two'}]}");
+		assertReplyText("result\nmore", "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED', 'message': {'parts': [{'text': 'done'}]}},"
+			+ " 'artifacts': [{'parts': [{'text': 'result'}]}, {'parts': [{'url': 'https://x.example/f'}, {'text': 'more'}]}]}");
+		assertReplyText("done", "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED', 'message': {'parts': [{'text': 'done'}]}},"
+			+ " 'artifacts': [{'parts': [{'data': {'n': 1}}]}]}");
+	}
+
+	@Test
+	public void replyText_isNullWithoutText() {
+		assertReplyText(null, "{'parts': [{'data': {'n': 1}}, {'text': ' '}, {'text': 5}, 7]}");
+		assertReplyText(null, "{'parts': 'none'}");
+		assertReplyText(null, "{'id': 't', 'status': {'state': 'TASK_STATE_COMPLETED'}}");
+		assertNull(A2ACodec.replyText(Strings.create("bare")));
+		assertNull(A2ACodec.replyText(null));
+	}
+
+	private static void assertReplyText(String expected, String reply) {
+		assertEquals(Strings.create(expected), A2ACodec.replyText(JSON.parse(reply.replace('\'', '"'))), reply);
+	}
 }

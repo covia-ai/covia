@@ -213,6 +213,15 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		return RT.getIn(job.getData(), Fields.OUTPUT, "contextId");
 	}
 
+	/** The reply's text, as a native agent answers; a reply without text is given whole. */
+	@Override public ACell agentOutput(Job job) {
+		AString text = A2ACodec.replyText(job.getOutput());
+		return (text != null) ? text : job.getOutput();
+	}
+
+	/** The Message or Task as the remote sent it, with the parts that are not text. */
+	@Override public ACell agentReply(Job job) { return job.getOutput(); }
+
 	@Override
 	protected void startInteraction(Job job, RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
 		doSendMirrored(job, ctx, input, "rawSend".equals(getSubOperation(meta)));

@@ -39,6 +39,8 @@ import io.modelcontextprotocol.spec.McpTransportSessionNotFoundException;
  * across multiple tool calls to the same server.
  *
  * <p>Sessions are lazily connected on first use and auto-reconnect on failure.
+ * Requests of many callers share its {@link Connection}: one that fails takes
+ * the connection out of use, and it closes once the others over it have ended.
  * Uses {@link ReentrantLock} instead of {@code synchronized} to avoid pinning
  * virtual threads during network I/O (connection handshake).</p>
  */
@@ -51,8 +53,6 @@ public class McpClientSession implements AutoCloseable {
 	// credential in its path or query, and never in its own words. Each takes
 	// the server, then the request as one of the request names below.
 
-	/** The request a failure names: opening the session. */
-	public static final String HANDSHAKE = "the session handshake";
 	/** The request a failure names: listing the server's tools. */
 	public static final String TOOLS_LIST = "the tool list request";
 	/** The request a failure names: calling one tool, by name. */
@@ -81,12 +81,12 @@ public class McpClientSession implements AutoCloseable {
 	private final String accessToken;
 	private final ReentrantLock lock = new ReentrantLock();
 
-	private McpSyncClient client;
-	private volatile boolean connected = false;
+	/** The connection new requests use, or null before the first; one no longer in use is replaced. */
+	private volatile Connection connection;
 	private volatile long lastActivity = System.currentTimeMillis();
 	/** Requests now running over this session. */
 	private final AtomicInteger inFlight = new AtomicInteger();
-	/** Whether the pool has let this session go: it closes once nothing is in flight. */
+	/** Whether the pool has let this session go: it keeps no connection that nothing uses. */
 	private volatile boolean retired = false;
 
 	public McpClientSession(String serverUrl, String accessToken) {
@@ -154,19 +154,54 @@ public class McpClientSession implements AutoCloseable {
 	}
 
 	/**
-	 * Get a connected MCP client, creating or reconnecting as needed.
-	 * @return Connected McpSyncClient
-	 * @throws CoviaException if the session cannot be opened ({@link #failure})
+	 * One connection to the server, closed when it is out of use and no request
+	 * runs over it, so that no request loses it part-way.
 	 */
-	public McpSyncClient getClient() {
-		return connected(HANDSHAKE);
+	private static final class Connection {
+		private final McpSyncClient client;
+		private int requests = 0;
+		private boolean dropped = false;
+
+		Connection(McpSyncClient client) { this.client = client; }
+
+		/** Takes this connection for a request, which must {@link #release} it; false once it is out of use. */
+		synchronized boolean acquire() {
+			if (dropped) return false;
+			requests++;
+			return true;
+		}
+
+		void release() {
+			synchronized (this) {
+				if (--requests > 0 || !dropped) return;
+			}
+			closeQuietly(client);
+		}
+
+		/** Takes this connection out of use, for new requests to open another. */
+		void drop() {
+			synchronized (this) {
+				if (dropped) return;
+				dropped = true;
+				if (requests > 0) return;
+			}
+			closeQuietly(client);
+		}
+
+		/** Closes this connection now, whatever is running over it. */
+		void close() {
+			synchronized (this) { dropped = true; }
+			closeQuietly(client);
+		}
+
+		synchronized boolean inUse() { return !dropped; }
 	}
 
 	/**
 	 * Runs one request over this session, connecting first if need be. A
 	 * failure is reported as the Covia type for it ({@link #failure}). One
 	 * from the connection or the server drops the connection, so the next
-	 * request reconnects; the venue's own refusal of this caller, such as its
+	 * request reconnects, while requests running over it finish; the venue's own refusal of this caller, such as its
 	 * outbound check, sends nothing and leaves the connection to the other
 	 * callers sharing it, whose requests may be in flight.
 	 *
@@ -176,16 +211,19 @@ public class McpClientSession implements AutoCloseable {
 	public <T> T request(String what, Function<McpSyncClient, T> request) {
 		inFlight.incrementAndGet();
 		try {
-			McpSyncClient connectedClient = connected(what);
+			Connection used = connected(what);
 			try {
-				return request.apply(connectedClient);
+				return request.apply(used.client);
 			} catch (RuntimeException e) {
-				if (find(e, CoviaException.class) == null) invalidate();
+				if (find(e, CoviaException.class) == null) used.drop();
 				throw failure(serverUrl, what, e);
+			} finally {
+				if (retired) used.drop();
+				used.release();
 			}
 		} finally {
 			touch();
-			if (inFlight.decrementAndGet() == 0 && retired) close();
+			inFlight.decrementAndGet();
 		}
 	}
 
@@ -197,19 +235,20 @@ public class McpClientSession implements AutoCloseable {
 		finally { caller.remove(); }
 	}
 
-	private McpSyncClient connected(String what) {
+	/** The connection, taken for a request: the one in use, or a new one. */
+	private Connection connected(String what) {
 		lock.lock();
 		try {
-			if (client != null && connected) {
-				lastActivity = System.currentTimeMillis();
-				return client;
-			}
-			closeQuietly();
+			Connection current = connection;
+			if (current != null && current.acquire()) return current;
 			try {
-				return doConnect();
+				current = new Connection(connect());
 			} catch (RuntimeException e) {
 				throw failure(serverUrl, what, e);
 			}
+			current.acquire();
+			connection = current;
+			return current;
 		} finally {
 			lock.unlock();
 		}
@@ -290,7 +329,7 @@ public class McpClientSession implements AutoCloseable {
 		};
 	}
 
-	private McpSyncClient doConnect() {
+	private McpSyncClient connect() {
 		McpClientTransport transport = HttpClientStreamableHttpTransport.builder(endpointUrl)
 				.clientBuilder(HttpClients.newBuilder().version(HttpClient.Version.HTTP_1_1))
 				.httpRequestCustomizer((builder, method, endpoint, body, context) -> {
@@ -299,37 +338,20 @@ public class McpClientSession implements AutoCloseable {
 					bearerAuthCustomizer(accessToken).customize(builder, method, endpoint, body, context);
 				})
 				.build();
-		client = McpClient.sync(transport)
+		McpSyncClient client = McpClient.sync(transport)
 				.transportContextProvider(() -> caller.get() == null
 					? io.modelcontextprotocol.common.McpTransportContext.EMPTY
 					: io.modelcontextprotocol.common.McpTransportContext.create(java.util.Map.of(CALLER_CONTEXT, caller.get())))
 				.requestTimeout(Duration.ofSeconds(10))
 				.build();
-		client.initialize();
-		connected = true;
-		lastActivity = System.currentTimeMillis();
+		try {
+			client.initialize();
+		} catch (RuntimeException | Error e) {
+			closeQuietly(client);
+			throw e;
+		}
 		log.debug("MCP client session connected to {}", serverUrl);
 		return client;
-	}
-
-	/**
-	 * Mark this session as disconnected (e.g. after an error), so next
-	 * {@link #getClient()} will reconnect.
-	 */
-	public void invalidate() {
-		lock.lock();
-		try {
-			connected = false;
-		} finally {
-			lock.unlock();
-		}
-	}
-
-	/**
-	 * Get time of last activity in millis since epoch.
-	 */
-	public long getLastActivity() {
-		return lastActivity;
 	}
 
 	/** Notes a use of this session now. */
@@ -347,34 +369,35 @@ public class McpClientSession implements AutoCloseable {
 		return endpointUrl;
 	}
 
-	/** Closes this session once no request is running over it. */
+	/** Closes this session's connection once no request is running over it. */
 	void retire() {
 		retired = true;
-		if (inFlight.get() == 0) close();
+		Connection current = connection;
+		if (current != null) current.drop();
 	}
 
-	/** Whether this session holds a connection. */
+	/** Whether this session holds a connection for new requests. */
 	boolean isConnected() {
-		return connected;
+		Connection current = connection;
+		return current != null && current.inUse();
 	}
 
-	private void closeQuietly() {
-		if (client != null) {
-			try {
-				client.close();
-			} catch (Exception e) {
-				log.debug("Error closing MCP client session", e);
-			}
-			client = null;
-			connected = false;
+	private static void closeQuietly(McpSyncClient client) {
+		try {
+			client.close();
+		} catch (Exception e) {
+			log.debug("Error closing MCP client session", e);
 		}
 	}
 
+	/** Closes the connection now, whatever is running over it. */
 	@Override
 	public void close() {
 		lock.lock();
 		try {
-			closeQuietly();
+			Connection current = connection;
+			if (current == null) return;
+			current.close();
 			log.debug("MCP client session closed for {}", serverUrl);
 		} finally {
 			lock.unlock();

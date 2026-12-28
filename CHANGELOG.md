@@ -88,6 +88,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
 - **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
+- **Breaking:** an agent made from an imported A2A agent answers with its reply's text, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply without text is still given whole.
 - **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
 - Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
@@ -153,6 +154,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `VenueServer.launchAsync`, and `launch` called from a virtual thread, no longer hang on Java 21 to 23 with few processors.
 - A venue whose port is taken refuses to start before it upgrades its store or resumes any work.
 - MCP servers in the config are contacted together at startup, so several that do not answer cost one wait rather than one each.
+- A failed request to a remote MCP server no longer breaks other callers' requests to it that are still running.
 - `grid:run` and `remoteagent` calls to another venue fail when this venue refuses to send them, such as to a caller without `outbound/http/post`, or the target answers only HTTP 429; the job stayed `STARTED`.
 - A download or other response that fails after it has started is cut off, so its caller sees that it is not whole; it ended as a normal 200, sometimes with the error's text in it (#963).
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
