@@ -35,6 +35,7 @@ import covia.adapter.agent.GoalTreeContext;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
+import covia.exception.UnavailableException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -752,6 +753,27 @@ public class AgentAdapterTest {
 		AMap<AString, ACell> turn = firstTurn(agent, sid);
 		assertEquals(rooms.principal("design-review"), turn.get(Fields.CALLER));
 		assertEquals(from.getRoute(), turn.get(Fields.ROUTE));
+	}
+
+	@Test
+	public void testASessionTakesOnlySoManyMessagesFromAnAdapterAtOnce() {
+		RequestContext alice = RequestContext.of(ALICE_DID);
+		createTaskAgentAs(alice, "adapter-flood", null);
+		AgentAdapter agents = (AgentAdapter) engine.getAdapter("agent");
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("adapter-flood");
+		agent.suspend(Strings.create("so that the messages wait"));
+		Blob sid = Blob.fromHex("55555555555555555555555555555556");
+		agent.sessions().create(sid, ALICE_DID, null);
+		RequestContext from = engine.getAdapter("test").sourceContext("flood", Maps.empty(), covia.venue.RouteText.of("a post"));
+		for (int i = 0; i < AgentAdapter.MAX_SESSION_WAITING; i++) {
+			assertTrue(agents.deliverSessionMessage(from, ALICE_DID, agent.getAgentId(), sid, CVMLong.create(i)));
+		}
+		UnavailableException full = assertThrows(UnavailableException.class,
+			() -> agents.deliverSessionMessage(from, ALICE_DID, agent.getAgentId(), sid, Strings.create("one more")));
+		assertEquals(AgentAdapter.SESSION_FULL.formatted(AgentAdapter.MAX_SESSION_WAITING), full.getMessage());
+		assertEquals(AgentAdapter.MAX_SESSION_WAITING, agent.session(sid).pending().count());
+		assertTrue(agents.deliverSessionMessage(ALICE_DID, agent.getAgentId(), sid, ALICE_DID, Blob.fromHex("77770003"),
+			Strings.create("a chat")), "a chat is still taken");
 	}
 
 	@Test

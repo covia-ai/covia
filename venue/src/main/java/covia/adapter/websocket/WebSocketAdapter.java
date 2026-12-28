@@ -92,8 +92,6 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	private static final long CONNECT_WAIT_MILLIS = 15_000;
 	private static final long MAX_WAIT_MILLIS = 120_000;
 	private static final long DEFAULT_LIMIT = 20;
-	/** A session with this many messages waiting takes no more from a socket until its agent has read some. */
-	static final long MAX_SESSION_WAITING = 50;
 	/** The most characters of one message an agent session is sent; the whole of it can be read. */
 	static final int MAX_SESSION_TEXT = 16_000;
 
@@ -115,7 +113,8 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	public static final String TWO_HEADERS = "Header %s is given twice";
 	public static final String NOTIFY_NEEDS_SESSION = "notify needs an agent session: only an agent can ask for messages in its conversation";
 	public static final String NOTIFY_OR_OPERATION = "Give either notify or operation, not both";
-	public static final String SESSION_BUSY = "The session that opened the WebSocket has %d messages waiting, so this one was not added: it can still be read with receive";
+	/** Follows {@link AgentAdapter#SESSION_FULL}. */
+	public static final String STILL_READABLE = ": it can still be read with receive";
 	public static final String SESSION_GONE = "The session that opened the WebSocket no longer takes messages: they can still be read with receive";
 	public static final String BAD_LIMIT = "adapters.websocket.maxPerUser must be a positive integer";
 
@@ -408,16 +407,18 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		Agent agent = (agentId == null) ? null : engine.getAgent(socket.owner, agentId);
 		Session session = (agent == null) ? null : agent.session(sessionId);
 		if (session == null) throw new UnavailableException(SESSION_GONE);
-		AVector<ACell> waiting = session.pending();
-		if (waiting != null && waiting.count() >= MAX_SESSION_WAITING) throw new UnavailableException(SESSION_BUSY.formatted(waiting.count()));
 		AMap<AString, ACell> message = Maps.of(K_SOCKET, socket.name, Fields.ID, CVMLong.create(id));
 		message = (text.length() <= MAX_SESSION_TEXT) ? message.assoc(Fields.TEXT, Strings.create(text))
 			: message.assoc(Fields.TEXT, Strings.create(head(text))).assoc(K_TRUNCATED, CVMBool.TRUE);
 		RequestContext from = sourceContext(socket.name.toString(), source(socket, id), text());
-		if (!(engine.getAdapter("agent") instanceof AgentAdapter agents)
-				|| !agents.deliverSessionMessage(from, socket.owner, agentId, sessionId, message)) {
-			throw new UnavailableException(SESSION_GONE);
+		boolean delivered;
+		try {
+			delivered = engine.getAdapter("agent") instanceof AgentAdapter agents
+				&& agents.deliverSessionMessage(from, socket.owner, agentId, sessionId, message);
+		} catch (UnavailableException e) {
+			throw new UnavailableException(e.getMessage() + STILL_READABLE);
 		}
+		if (!delivered) throw new UnavailableException(SESSION_GONE);
 	}
 
 	/** The start of a long message, never half of a character. */

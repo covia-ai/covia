@@ -7,8 +7,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import convex.core.data.ACell;
 import convex.core.util.JSON;
@@ -107,42 +105,20 @@ public final class MessagingHttp {
 	 */
 	private static HttpResponse<byte[]> exchange(HttpRequest request, Duration timeout, int max, String oversize) {
 		try {
-			// HttpRequest.timeout does not bound a stalled response body. Bound the
-			// complete exchange and cancel unfinished I/O on timeout or interruption.
-			var pending = CLIENT.sendAsync(request, info -> new LimitedBodySubscriber(max));
+			var pending = HttpClients.sendAsync(CLIENT, request, HttpClients.limited(HttpResponse.BodyHandlers.ofByteArray(), max), timeout);
 			HttpResponse<byte[]> response;
-			try { response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS); }
+			try { response = pending.get(); }
 			finally { if (!pending.isDone()) pending.cancel(true); }
 			if (response.statusCode() < 200 || response.statusCode() >= 300) throw new ResponseException(HTTP_ERROR.formatted(response.statusCode()));
 			return response;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt(); throw new UnavailableException(IO_ERROR);
 		} catch (ExecutionException e) {
-			// The subscriber's refusal is the cause, or (JDK 27 on) wrapped in an IOException beneath it.
+			// The limit's refusal is the cause, or (JDK 27 on) wrapped in an IOException beneath it.
 			for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
-				if (t instanceof IllegalStateException s && RESPONSE_ERROR.equals(s.getMessage())) throw new ResponseException(oversize);
+				if (t instanceof ResponseException) throw new ResponseException(oversize);
 			}
 			throw new UnavailableException(IO_ERROR);
-		} catch (TimeoutException e) { throw new UnavailableException(IO_ERROR); }
-	}
-	private static final class LimitedBodySubscriber implements HttpResponse.BodySubscriber<byte[]> {
-		private final java.util.concurrent.CompletableFuture<byte[]> result = new java.util.concurrent.CompletableFuture<>();
-		private final java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-		private final int max;
-		private java.util.concurrent.Flow.Subscription subscription;
-		LimitedBodySubscriber(int max) { this.max = max; }
-		@Override public java.util.concurrent.CompletionStage<byte[]> getBody() { return result; }
-		@Override public void onSubscribe(java.util.concurrent.Flow.Subscription s) { subscription = s; s.request(1); }
-		@Override public void onNext(java.util.List<java.nio.ByteBuffer> buffers) {
-			for (var buffer : buffers) {
-				if (buffer.remaining() > max - bytes.size()) {
-					subscription.cancel(); result.completeExceptionally(new IllegalStateException(RESPONSE_ERROR)); return;
-				}
-				byte[] chunk = new byte[buffer.remaining()]; buffer.get(chunk); bytes.writeBytes(chunk);
-			}
-			subscription.request(1);
 		}
-		@Override public void onError(Throwable failure) { result.completeExceptionally(failure); }
-		@Override public void onComplete() { result.complete(bytes.toByteArray()); }
 	}
 }

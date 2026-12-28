@@ -55,6 +55,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.JobFailedException;
 import covia.exception.NotFoundException;
+import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.adapter.agent.ExternalAgents;
 import covia.grid.HexId;
@@ -155,6 +156,9 @@ public class AgentAdapter extends AAdapter {
 	public static final String SUSPENDED_CODE = "agent:suspended";
 	public static final String SUSPEND_REASON_INVALID = "Suspension reason must be a string";
 	public static final String SUSPEND_AGENT_GONE = "Agent was removed or terminated before suspension";
+	/** A session with this many messages waiting takes no more from an adapter until its agent has read some. */
+	public static final int MAX_SESSION_WAITING = 50;
+	public static final String SESSION_FULL = "The session has %d messages waiting, so this one was not added";
 	public static final String TRANSITION_CANCELLED = "Transition cancelled";
 	/** Why an agent operation refused input missing a field it needs: the field named. */
 	public static final String REQUIRED_FIELD = "%s is required";
@@ -4769,10 +4773,17 @@ public class AgentAdapter extends AAdapter {
 	 * its route how it came, such as an adapter's own message
 	 * ({@link AAdapter#sourceContext}). The caller owns authorization.
 	 *
-	 * @return whether the session took the message
+	 * @return false when there is no such session
+	 * @throws UnavailableException when {@link #MAX_SESSION_WAITING} messages already wait there
 	 */
 	public boolean deliverSessionMessage(RequestContext from, AString ownerDID, AString agentId, Blob sessionId,
 			ACell message) {
+		Agent agent = engine.getAgent(ownerDID, agentId);
+		Session session = (agent == null) ? null : agent.session(sessionId);
+		AVector<ACell> waiting = (session == null) ? null : session.pending();
+		if (waiting != null && waiting.count() >= MAX_SESSION_WAITING) {
+			throw new UnavailableException(SESSION_FULL.formatted(waiting.count()));
+		}
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId,
 				from.getAuthorityDID(), null, message, from.getRoute(), null)) return false;
 		engine.flush();
