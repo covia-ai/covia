@@ -257,6 +257,7 @@ public class AgentEventsTest {
 		assertEquals(Strings.create("v/test/ops/echo"), str(toolStart, Fields.NAME));
 		assertEquals(Strings.create("Echo Operation"), str(toolStart, Fields.ACTIVITY_LABEL),
 			"the operation asset name is the default activity label");
+		assertEquals(Strings.create("v/test/ops/echo"), str(toolStart, Fields.OPERATION));
 		assertEquals(Strings.create("hello events"),
 			RT.getIn(toolStart.data(), Fields.DETAIL, Fields.INPUT, "echo"),
 			"the decoded input rides under detail");

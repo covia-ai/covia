@@ -1,6 +1,6 @@
 {
   "name": "Copy File",
-  "description": "Copy a file or directory. Endpoints may be relative paths plus root/toRoot, file://<root>/<path>, or canonical DLFS references. Bytes stay inside the filesystem providers; directory copies use shallow-copy semantics. The destination must be writable; the source may be read-only.",
+  "description": "Copy a file, or an empty directory: one that holds anything is refused, since its contents would not be copied. Endpoints may be relative paths plus root/toRoot, file://<root>/<path>, or canonical DLFS references. Bytes stay inside the filesystem providers. The destination must be writable; the source may be read-only.",
   "creator": "Covia",
   "mcp": {
     "annotations": {

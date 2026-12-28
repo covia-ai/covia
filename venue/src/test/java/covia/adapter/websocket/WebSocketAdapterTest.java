@@ -27,6 +27,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.adapter.AgentAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -241,7 +242,7 @@ class WebSocketAdapterTest {
 			assertEquals(CVMBool.TRUE, RT.getIn(all, "missed"), "the long one is no longer kept");
 
 			AVector<ACell> waiting = engine.getAgent(owner, Strings.create("busy")).session(agent.getSessionId()).pending();
-			assertEquals(WebSocketAdapter.MAX_SESSION_WAITING, waiting.count());
+			assertEquals(AgentAdapter.MAX_SESSION_WAITING, waiting.count());
 			ACell first = RT.getIn(waiting.get(0), Fields.MESSAGE);
 			assertEquals(WebSocketAdapter.MAX_SESSION_TEXT, RT.getIn(first, Fields.TEXT).toString().length());
 			assertEquals(CVMBool.TRUE, RT.getIn(first, "truncated"));

@@ -5,6 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 import convex.api.Convex;
 import convex.auth.ucan.UCAN;
@@ -160,6 +162,19 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public static final AString INBOUND = Strings.intern("inbound");
 	public static final AString VIA_RELAY = Strings.intern("relay");
 	public static final AString NONE = Strings.intern("none");
+
+	static final AString K_TOTAL = Strings.intern("total");
+
+	/** Most nodes {@code p2p/peers} lists, the best reached first. */
+	static final int MAX_LISTED = 200;
+	/** Most transports shown for one node. */
+	static final int MAX_TRANSPORTS = 8;
+	/** Longest DID or transport URL shown for a node. */
+	private static final int MAX_ADDRESS = 256;
+	private static final Pattern DID_SYNTAX = Pattern.compile("did:[a-z0-9]+:[A-Za-z0-9._:%-]+");
+	private static final Pattern URL_SYNTAX = Pattern.compile("[a-z][a-z0-9+.-]*://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+");
+	/** How a node is reached, best first. */
+	private static final List<AString> REACHES = List.of(OUTBOUND, INBOUND, VIA_RELAY, NONE);
 
 	private static final Keyword ID_DID = Keyword.intern("did");
 
@@ -332,9 +347,27 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	private ACell peers() {
 		Running r = running;
 		if (r == null) return Maps.of(K_JOINED, CVMBool.FALSE, K_PEERS, Vectors.empty());
+		List<AMap<AString, ACell>> known = List.copyOf(list(r.node).values());
 		return Maps.of(K_JOINED, CVMBool.TRUE,
 			K_SELF, describe(r.node, engine.getAccountKey()),
-			K_PEERS, Vectors.create(list(r.node).values()));
+			K_PEERS, Vectors.create(listed(known, MAX_LISTED)),
+			K_TOTAL, CVMLong.create(known.size()));
+	}
+
+	/** At most {@code max} of {@code known}, in the order given: the best reached, then the latest updated. */
+	static List<AMap<AString, ACell>> listed(List<AMap<AString, ACell>> known, int max) {
+		if (known.size() <= max) return known;
+		Comparator<AMap<AString, ACell>> best = Comparator.comparingInt(peer -> REACHES.indexOf(peer.get(K_REACH)));
+		Set<ACell> kept = new HashSet<>();
+		known.stream()
+			.sorted(best.thenComparing(P2PAdapter::updated, Comparator.reverseOrder()))
+			.limit(max)
+			.forEach(peer -> kept.add(peer.get(Fields.DID)));
+		return known.stream().filter(peer -> kept.contains(peer.get(Fields.DID))).toList();
+	}
+
+	private static long updated(AMap<AString, ACell> peer) {
+		return (peer.get(K_UPDATED) instanceof CVMLong at) ? at.longValue() : 0;
 	}
 
 	private CompletableFuture<ACell> connect(ACell input) {
@@ -591,7 +624,12 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		return out;
 	}
 
-	/** One node's entry from its signed NodeInfo and identity records; both come from the network, so types are checked. */
+	/**
+	 * One node's entry from its signed NodeInfo and identity records. Both come
+	 * from the network and agents read them, so a value of the wrong type or
+	 * form is left out: a name or version must be plain text, an address a DID
+	 * or a URL.
+	 */
 	private static AMap<AString, ACell> describe(P2PNode node, AccountKey key) {
 		AString did = UCAN.toDIDKey(key);
 		AMap<AString, ACell> entry = Maps.of(Fields.DID, did);
@@ -600,26 +638,38 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			AVector<?> transports = RT.ensureVector(RT.getIn(info, Keywords.TRANSPORTS));
 			if (transports != null) {
 				AVector<AString> urls = Vectors.empty();
-				for (long i = 0; i < transports.count(); i++) {
-					AString url = RT.ensureString(transports.get(i));
+				for (long i = 0; i < transports.count() && urls.count() < MAX_TRANSPORTS; i++) {
+					AString url = address(transports.get(i), URL_SYNTAX);
 					if (url != null) urls = urls.conj(url);
 				}
 				entry = entry.assoc(K_TRANSPORTS, urls);
 			}
 			entry = entry.assoc(K_RELAY, CVMBool.of(CVMBool.TRUE.equals(RT.getIn(info, Keywords.RELAY))));
-			AString version = RT.ensureString(RT.getIn(info, Keywords.VERSION));
+			AString version = plain(RT.getIn(info, Keywords.VERSION));
 			if (version != null) entry = entry.assoc(Fields.VERSION, version);
 			CVMLong updated = RT.ensureLong(RT.getIn(info, Keywords.TIMESTAMP));
 			if (updated != null) entry = entry.assoc(K_UPDATED, updated);
 		}
 		ACell identity = signedValue(owners(node, P2PLattice.KEY_ID), key);
 		if (identity != null) {
-			AString name = RT.ensureString(RT.getIn(identity, P2PLattice.ID_NAME));
+			AString name = plain(RT.getIn(identity, P2PLattice.ID_NAME));
 			if (name != null) entry = entry.assoc(Fields.NAME, name);
-			AString declared = RT.ensureString(RT.getIn(identity, P2PLattice.ID_METADATA, ID_DID));
+			AString declared = address(RT.getIn(identity, P2PLattice.ID_METADATA, ID_DID), DID_SYNTAX);
 			if (declared != null && !declared.equals(did)) entry = entry.assoc(K_ALSO_KNOWN_AS, Vectors.of(declared));
 		}
 		return entry;
+	}
+
+	/** A name or version as a node published it, or null when it isn't one {@link SavedPeers} would take. */
+	static AString plain(ACell value) {
+		AString text = RT.ensureString(value);
+		return (text != null && text.count() <= MAX_ADDRESS && SavedPeers.isPlain(text.toString())) ? text : null;
+	}
+
+	/** A DID or URL as a node published it, or null when it isn't written as one. */
+	private static AString address(ACell value, Pattern syntax) {
+		AString text = RT.ensureString(value);
+		return (text != null && text.count() <= MAX_ADDRESS && syntax.matcher(text.toString()).matches()) ? text : null;
 	}
 
 	@SuppressWarnings("unchecked")

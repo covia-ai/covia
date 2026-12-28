@@ -103,6 +103,15 @@ public final class UcanJwtValidator {
 			return failure(REASON_MALFORMED_CLAIM + "\"prf\": expected an array");
 		}
 
+		// Verifying may fetch a DID document from a host the token names, so a
+		// token outside its times is refused first.
+		if (expiry instanceof CVMLong exp && exp.longValue() <= nowSeconds) {
+			return failure(REASON_EXPIRED + exp + " is not after current time " + nowSeconds);
+		}
+		if (claims.get(UCAN.NBF) instanceof CVMLong nbf && nbf.longValue() > nowSeconds) {
+			return failure("not yet valid: nbf " + nbf + " is after current time " + nowSeconds);
+		}
+
 		Blob signingInput = Blob.wrap(jwt.getSigningInput().getBytes(StandardCharsets.UTF_8));
 		Blob signature = Blob.wrap(jwt.getSignatureBytes());
 		boolean signatureValid;
@@ -123,15 +132,6 @@ public final class UcanJwtValidator {
 			token = UCAN.fromPayload(normalised, ASignature.fromBlob(signature));
 		} catch (RuntimeException e) {
 			return failure("malformed UCAN payload or signature");
-		}
-
-		Long exp = token.getExpiry();
-		if (exp != null && exp <= nowSeconds) {
-			return failure(REASON_EXPIRED + exp + " is not after current time " + nowSeconds);
-		}
-		Long nbf = token.getNotBefore();
-		if (nbf != null && nbf > nowSeconds) {
-			return failure("not yet valid: nbf " + nbf + " is after current time " + nowSeconds);
 		}
 
 		@SuppressWarnings("unchecked")

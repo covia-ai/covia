@@ -356,11 +356,13 @@ public final class VenueAuthenticator {
 	 *
 	 * <p>Reasons describe the presented token only: its shape, its own claims,
 	 * whether its signature verifies for the key it asserts. Checks that depend
-	 * on venue state — key status, audience, user records — run after the
-	 * signature, and their wording never says whether a named account exists
-	 * (AUTH.md §11): on the named-user path the signature authenticates a
-	 * statement by the key {@code kid} names, so an unknown user and
-	 * an unregistered key read the same.</p>
+	 * on venue state — key status, user records — run after the signature, and
+	 * their wording never says whether a named account exists (AUTH.md §11). So
+	 * does the audience check, except where verifying may fetch a remote DID
+	 * document: there a token's times and audience are judged first. On the
+	 * named-user path the signature authenticates a statement by the key
+	 * {@code kid} names, so an unknown user and an unregistered key read the
+	 * same.</p>
 	 *
 	 * @return verified identities and established evidence, without retaining
 	 *         the credential or admitting a user
@@ -564,6 +566,12 @@ public final class VenueAuthenticator {
 		} catch (RuntimeException e) {
 			return Verdict.fail(Reason.MALFORMED_SUBJECT + sub);
 		}
+		// Verifying may fetch a document from a host the token names, so a token
+		// this venue would refuse anyway is refused first.
+		String when = temporalProblem(claims, now);
+		if (when != null) return Verdict.fail(when);
+		String audience = audienceProblem(claims.get(AUD));
+		if (audience != null) return Verdict.fail(audience);
 		boolean verifies;
 		try {
 			Blob message = Blob.wrap(parsed.getSigningInput().getBytes(StandardCharsets.UTF_8));
@@ -576,10 +584,6 @@ public final class VenueAuthenticator {
 			return Verdict.fail(Reason.DID_METHOD_FAILURE + sub);
 		}
 		if (!verifies) return Verdict.fail(Reason.SIGNATURE_FAILS + sub + Reason.SIGNATURE_FAILS_PER_DID_DOCUMENT);
-		String when = temporalProblem(claims, now);
-		if (when != null) return Verdict.fail(when);
-		String audience = audienceProblem(claims.get(AUD));
-		if (audience != null) return Verdict.fail(audience);
 		return keyResult(sub, sub, claims);
 	}
 

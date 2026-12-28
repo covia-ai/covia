@@ -183,6 +183,7 @@ class ConvexPeerPolicyTest {
 		Job job = relayOn.jobs().invokeOperation(QUERY, query("localhost:1"), ctx);
 		assertThrows(Exception.class, () -> job.awaitResult(10_000));
 		assertEquals(ConvexAdapter.PEER_UNREACHABLE + "tcp://localhost:1", job.getErrorMessage());
+		assertEquals(ConvexAdapter.NOT_SENT, job.getErrorCode());
 	}
 
 	@Test

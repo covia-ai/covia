@@ -5,11 +5,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
@@ -26,6 +27,7 @@ import convex.core.data.AccountKey;
 import convex.core.data.Blob;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.grid.client.HttpClients;
 import covia.venue.Config;
 import covia.venue.Engine;
 
@@ -59,21 +61,31 @@ public final class VenueDIDVerifier implements DIDVerifier {
 	 *  for one unresolvable did:web costs one fetch, not one per token (covia#539). */
 	private static final long NEGATIVE_CACHE_TTL_MILLIS = 60_000;
 
+	/** Most resolutions remembered at once: whoever sends tokens chooses the DIDs. */
+	static final int MAX_REMEMBERED = 1_000;
+	/** Most keys taken from one document, in the order it lists them. */
+	static final int MAX_KEYS = 32;
+	/** Longest {@code did:web} resolved, in characters. */
+	static final int MAX_DID = 2_048;
+
+	/** The whole fetch of a document, its body included. */
 	private static final Duration FETCH_TIMEOUT = Duration.ofSeconds(5);
-	private static final HttpClient HTTP = HttpClient.newBuilder()
+	/** Largest document read, in bytes; one with a dozen keys is a few thousand. */
+	static final int MAX_DOCUMENT = 64 * 1024;
+	private static final HttpClient HTTP = HttpClients.newBuilder()
 		.connectTimeout(FETCH_TIMEOUT)
 		.build();
 
 	private final Engine engine;
 	private final ConcurrentHashMap<String, DIDVerifier> methodVerifiers =
 		new ConcurrentHashMap<>();
-	private final ConcurrentHashMap<String, CachedKeys> remoteCache = new ConcurrentHashMap<>();
+	final ConcurrentHashMap<String, CachedKeys> remoteCache = new ConcurrentHashMap<>();
 	private final ConcurrentHashMap<String, Long> mismatchRefreshes = new ConcurrentHashMap<>();
 	/** Outbound document fetches attempted — for tests and metrics. */
 	final AtomicLong remoteFetches = new AtomicLong();
 
 	/** A resolution outcome: the document's keys, or no keys for a failed resolution remembered for a while. */
-	private record CachedKeys(List<AccountKey> keys, long expiresAtMillis) {}
+	record CachedKeys(List<AccountKey> keys, long expiresAtMillis) {}
 
 	public VenueDIDVerifier(Engine engine) {
 		if (engine == null) throw new IllegalArgumentException("engine is required");
@@ -137,7 +149,7 @@ public final class VenueDIDVerifier implements DIDVerifier {
 
 	private boolean verifyRemoteWeb(AString did, Blob message, Blob signature) {
 		String value = did.toString();
-		if (!value.startsWith("did:web:")) return false;
+		if (!value.startsWith("did:web:") || value.length() > MAX_DID) return false;
 		long now = System.currentTimeMillis();
 		CachedKeys before = remoteCache.get(value);
 		boolean usedFreshCache = before != null && now < before.expiresAtMillis() && !before.keys().isEmpty();
@@ -191,9 +203,7 @@ public final class VenueDIDVerifier implements DIDVerifier {
 		}
 		remoteFetches.incrementAndGet();
 		try {
-			HttpResponse<String> resp = HTTP.send(
-				HttpRequest.newBuilder(URI.create(url)).timeout(FETCH_TIMEOUT).GET().build(),
-				HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> resp = fetch(URI.create(url), FETCH_TIMEOUT);
 			if (resp.statusCode() != 200) return unresolved(did, cached, now);
 			ACell doc = JSON.parse(resp.body());
 			// Resolution integrity: the document must be about the DID we asked for.
@@ -201,8 +211,11 @@ public final class VenueDIDVerifier implements DIDVerifier {
 			if (id == null || !did.equals(id.toString())) return unresolved(did, cached, now);
 			List<AccountKey> keys = authorisedVerificationKeys(doc);
 			if (keys.isEmpty()) return unresolved(did, cached, now);
-			remoteCache.put(did, new CachedKeys(List.copyOf(keys), now + REMOTE_CACHE_TTL_MILLIS));
+			remember(did, new CachedKeys(List.copyOf(keys), now + REMOTE_CACHE_TTL_MILLIS), now);
 			return keys;
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return null;   // says nothing about the DID
 		} catch (Exception e) {
 			log.debug("did:web resolution failed for {}: {}", did, e.getMessage());
 			return unresolved(did, cached, now);
@@ -215,13 +228,36 @@ public final class VenueDIDVerifier implements DIDVerifier {
 	 */
 	private List<AccountKey> unresolved(String did, CachedKeys cached, long now) {
 		if (cached == null || cached.keys().isEmpty() || now >= cached.expiresAtMillis()) {
-			remoteCache.put(did, new CachedKeys(List.of(), now + NEGATIVE_CACHE_TTL_MILLIS));
+			remember(did, new CachedKeys(List.of(), now + NEGATIVE_CACHE_TTL_MILLIS), now);
 		}
 		return null;
 	}
 
-	/** Extracts only verification methods authorised for a signing purpose. */
-	private static List<AccountKey> authorisedVerificationKeys(ACell doc) {
+	/** Remembers a resolution, making room first when there are too many: a forgotten one costs a fetch. */
+	private void remember(String did, CachedKeys resolved, long now) {
+		if (remoteCache.size() >= MAX_REMEMBERED) {
+			remoteCache.values().removeIf(known -> now >= known.expiresAtMillis());
+			if (remoteCache.size() >= MAX_REMEMBERED) remoteCache.values().removeIf(known -> known.keys().isEmpty());
+			if (remoteCache.size() >= MAX_REMEMBERED) remoteCache.clear();
+			mismatchRefreshes.keySet().retainAll(remoteCache.keySet());
+		}
+		remoteCache.put(did, resolved);
+	}
+
+	/** Reads a document from a host the token chose: at most {@link #MAX_DOCUMENT} bytes, within {@code limit}. */
+	static HttpResponse<String> fetch(URI url, Duration limit) throws InterruptedException, ExecutionException {
+		CompletableFuture<HttpResponse<String>> pending = HttpClients.sendAsync(HTTP,
+			HttpRequest.newBuilder(url).GET().build(),
+			HttpClients.limited(HttpResponse.BodyHandlers.ofString(), MAX_DOCUMENT), limit);
+		try {
+			return pending.get();
+		} finally {
+			pending.cancel(true);
+		}
+	}
+
+	/** Extracts only verification methods authorised for a signing purpose, at most {@link #MAX_KEYS}. */
+	static List<AccountKey> authorisedVerificationKeys(ACell doc) {
 		var methodsById = new java.util.HashMap<String, AccountKey>();
 		ACell methods = RT.getIn(doc, "verificationMethod");
 		if (methods instanceof AVector<?> mv) {
@@ -245,7 +281,7 @@ public final class VenueDIDVerifier implements DIDVerifier {
 				addAuthorisedMethod(refs, methodsById, authorised);
 			}
 		}
-		return new ArrayList<>(authorised);
+		return authorised.stream().limit(MAX_KEYS).toList();
 	}
 
 	/** A verification relationship may reference a method by id or embed it. */

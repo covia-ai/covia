@@ -103,11 +103,21 @@ public final class SavedPeers {
 		if (name == null) return null;
 		String text = name.strip();
 		if (text.isEmpty()) return null;
-		if (text.codePointCount(0, text.length()) > 64 || text.regionMatches(true, 0, "<html>", 0, 6)
-				|| text.codePoints().anyMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT)) {
-			throw new InvalidInputException(BAD_NAME);
-		}
+		if (!isPlain(text)) throw new InvalidInputException(BAD_NAME);
 		return Strings.create(text);
+	}
+
+	/** Whether {@code text} may be shown as a node's name: at most 64 characters, one line, nothing invisible. */
+	static boolean isPlain(String text) {
+		return text.codePointCount(0, text.length()) <= 64 && !text.regionMatches(true, 0, "<html>", 0, 6)
+			&& text.codePoints().noneMatch(SavedPeers::isUnseen);
+	}
+
+	private static boolean isUnseen(int c) {
+		return switch (Character.getType(c)) {
+			case Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> true;
+			default -> false;
+		};
 	}
 
 	ACell invoke(String op, ACell input) {

@@ -25,6 +25,7 @@ import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.UnsupportedException;
+import covia.lattice.CapabilityChecker;
 
 /** The admin namespace changes delegation, not operation paths or resource ownership. */
 class AdminCapabilitiesTest {
@@ -66,6 +67,25 @@ class AdminCapabilitiesTest {
 	void readingAdaptersIsApartFromManagingThem() {
 		denied("v/ops/venue/adapters", Maps.empty(), venueGrant("adapters", "admin/adapter/manage"));
 		denied("v/ops/venue/adapter/disable", Maps.of(Fields.NAME, "test"), venueGrant("adapters", "admin/adapter/read"));
+	}
+
+	/** A gate on an admin ability decides, and a refusal gives its reason. */
+	@Test
+	void aGateOnAnAdminAbilityDecidesAndSaysWhy() throws Exception {
+		assertNotNull(run("v/ops/user/list", Maps.empty(), readingUsersThrough("v/test/ops/echo")), "a gate that passes");
+		String refusing = "v/test/ops/error";
+		ExecutionException refused = assertThrows(ExecutionException.class,
+			() -> run("v/ops/user/list", Maps.empty(), readingUsersThrough(refusing)));
+		String reason = refused.getCause().getMessage();
+		assertTrue(reason.contains(CapabilityChecker.DENIED_BY_GATE) && reason.contains(refusing), reason);
+	}
+
+	/** The venue, able to read its accounts only when {@code gate} passes. */
+	private RequestContext readingUsersThrough(String gate) {
+		return RequestContext.of(engine.getDIDString()).withCaps(Vectors.of(
+			Capability.create(Strings.create("v/ops/"), Abilities.INVOKE),
+			Capability.create(engine.getDIDString().append("/users"), Strings.create("admin/user/read"),
+				Maps.of(Strings.create("gate"), Strings.create(gate)))));
 	}
 
 	private void checkRead(String operation, String resource,

@@ -143,6 +143,10 @@ the venue's store — including **encrypted Etch v3**:
   Convex's `EtchConfig` unchanged. A v3 store keeps only what its last flush
   wrote, and one that crashes with writes since that flush needs repair before
   it opens ([PERSISTENCE.md](PERSISTENCE.md)).
+- An encrypted store's reads can fail with "Etch mapping changed during
+  encrypted read" at the moment its file grows (Convex 0.8.21, Java 22 or
+  later). Nothing is damaged, and the same read then works.
+  `"mapping": "mapped-byte-buffer"` avoids it.
 - `key` is Covia-side: the 32-byte store encryption key as hex, sourced from
   `{"env": "VAR"}`, `{"file": "path"}` (operator-secured file, such as a
   mounted Kubernetes Secret), or an inline hex string (dev/test only — never
@@ -676,6 +680,10 @@ Job cancels the cycle. Constraints:
 - Needs free disk of about the current file size; about 2× disk is used until
   the superseded file is deleted, and reads cost a little more during the
   cycle. `temp`/`memory` stores are refused.
+- **Not on an encrypted store without a backup.** If the venue crashes during
+  the cycle, an encrypted (Etch v3) store can't be reopened. Take a stopped
+  backup first, or collect at startup instead (`etch.gc.onStart`), which this
+  does not affect.
 - **Venue-owned**: venue authority for `admin/venue/gc` on `<venueDID>/store`,
   checked like `admin/venue/restart`. `restart: true`
   additionally requires `admin/venue/restart` on `<venueDID>/process` and a
@@ -1056,7 +1064,10 @@ check or, for a `did:web` subject, an outbound fetch (#539).
   token's choice, so it passes the outbound guard (see `http.allowedHosts`):
   a `did:web` whose name resolves to a private address is never fetched
   unless its host is allowed, and with the `http` adapter disabled no remote
-  `did:web` identity resolves.
+  `did:web` identity resolves. A document must arrive whole within 5 seconds
+  and be at most 64 KiB, its first 32 signing keys count, and a `did:web` has
+  at most 2,048 characters. No document is fetched for a token that has
+  expired, is not valid yet or names another audience.
 
 ```json
 {
@@ -1600,6 +1611,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   secrets constrain the whole chain to their granted destinations, even if a
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
+- `http.maxResponseBytes` — the longest response body `http:*` takes, in bytes
+  (default `33554432`, 32 MiB; at most 1 GiB). A longer one fails the request.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
   (default `peer.convex.live:18888`). Choose `local` for the
   [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or
@@ -2188,6 +2201,23 @@ start, for agents that do not set their own `config.recordToolCalls`. It is
 off by default: a call is then recorded only if it outlasts the agent's
 `toolCallTimeoutMs` (see the agent-side bounds under
 [LLM providers](#llm-providers-langchain)).
+
+## Limit on tool calls in a turn
+
+`maxToolIterations` (default 100, minimum 1) is the most rounds of tool calls
+an agent makes in one turn; a reply that asks for several tools is one round. A
+turn that reaches it fails, and the agent carries on with its next work. It
+stops a runaway loop, so set it to what the venue can afford: every round sends
+the conversation to the model again.
+
+```json
+{ "maxToolIterations": 100 }
+```
+
+An agent's own `config.maxToolIterations` takes precedence, higher or lower
+(`agent:create`, `agent:update`). A goal-tree agent counts each goal by
+itself, and does not read the venue's setting: a goal gets 50 rounds unless the
+agent's config says otherwise.
 
 ## Scheduler
 
@@ -4034,6 +4064,11 @@ is configured separately.
 
 Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
 venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+It lists at most 200 nodes, connected ones first, then those that declare a
+relay, then the latest updated, and counts all it knows in `total`. A name or
+version that isn't one line of at most 64 characters, or an address that isn't
+written as a DID or URL of at most 256, is left out, and at most eight
+transports are shown.
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
 peer to dial for the life of the node, unless its job is cancelled before it
 connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
