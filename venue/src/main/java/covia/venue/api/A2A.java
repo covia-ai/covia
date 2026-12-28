@@ -806,15 +806,13 @@ public class A2A extends ACoviaAPI {
 	/**
 	 * The record of the task {@code taskId} when it is one of the asker's own
 	 * tasks of the agent at {@code address}, or null: a job in the asker's
-	 * account it may read and, when an access token or a callable narrows the
-	 * asker, one that token asked ({@link AccessControl#askedIt}), whatever
-	 * else its caps let it read.
+	 * account that the asker may read. An access token reads what it asked
+	 * itself and whatever else its caps let it read
+	 * ({@link AccessControl#canAccessJob}).
 	 */
 	private AMap<AString, ACell> ownTask(Blob taskId, AString address, RequestContext asker) {
-		AString account = asker.getUserDID();
-		AMap<AString, ACell> data = readableJob(taskId, asker, account);
-		if (data == null || !address.equals(data.get(Fields.ADDRESS))) return null;
-		return (asker.isNarrowed() && !AccessControl.askedIt(asker, account, data)) ? null : data;
+		AMap<AString, ACell> data = readableJob(taskId, asker, asker.getUserDID());
+		return (data == null || !address.equals(data.get(Fields.ADDRESS))) ? null : data;
 	}
 
 	/** A job's record when {@code rctx} may read it, else null. */

@@ -158,8 +158,8 @@ door, is `{"task": {...}}`, A2A's `SendMessageResponse`; that of `GetTask` and
 and on a later `GetTask`. The per-agent by-id methods — `GetTask`,
 `CancelTask`, `SubscribeToTask` and a `SendMessage` carrying a `taskId` —
 reach only the asker's own Jobs whose recorded agent address is this agent's,
-and through an access token only those it started, whatever its caps;
-anything else is "not found", in one wording (`A2A.AGENT_TASK_NOT_FOUND`), so
+and through an access token those it started and those its caps let it read
+([JOBS.md](JOBS.md)); anything else is "not found", in one wording (`A2A.AGENT_TASK_NOT_FOUND`), so
 the endpoint discloses nothing about other jobs. This account boundary applies
 to live and retained Jobs alike; an `owner` lookup hint cannot widen it, even
 when the caller could read the other account's Job through the general Job API.

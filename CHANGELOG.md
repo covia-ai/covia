@@ -31,7 +31,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
-- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.
+- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches the tasks it started there and those its caps let it read.
 - An access token may read, follow, continue and cancel what it asked an agent without any `job` ability; the job's record names the token in `askedWith`.
 - What is done through a callable says so and who called it: `calledThrough` on job records, notifications, `auth:whoami` and audit events (`venue/docs/CALLABLES.md`).
 - The `notify` adapter keeps shared notification history with subscriptions, polling, session digests and independent read and archive actions (`venue/docs/AGENT_NOTIFICATIONS.md`).
@@ -66,8 +66,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user acting directly; view at `x/rule`; `venue/docs/RULES.md`).
 - Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
 - `token:create` and `mcp:create-token` take `issuer`, the principal the token acts as: a user names one of their agents, and the token is that agent, bounded by its caps and never the user in person (`venue/docs/ACCESS_TOKENS.md`).
-- A rule that lists an agent lists that agent alone. Only the agent itself, or the owner acting directly, makes, changes, rotates or reads back a token that acts as the agent.
-- **Breaking:** the same is needed to change a callable an agent created (`callable:update`), and to name an agent other than the caller as an agent's `controller` (`agent:create`, `update`, `fork`).
+- A rule that lists an agent lets through whatever acts as it: its access tokens, calls of its callables and agents it controls. The owner says who may make those with rules of their own (`venue/docs/RULES.md`, Listing an agent).
 - **Breaking:** changing a token that acts as a user (`token:update`, `mcp:update-token`) needs the user in person, as receiving its bearer does: an agent or a delegate under `admin/sudo` no longer changes one.
 - Rules bind whatever state the `rule` adapter is in: stopping it, or its failing to start, lifts none.
 - A gate is told `request.inPerson` and `request.direct`: whether the request's authority is a user present in person, and whether that user acts directly.

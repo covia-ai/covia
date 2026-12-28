@@ -387,8 +387,8 @@ class WebSocketAdapterTest {
 	@Test void addressesAndInputAreChecked(TestInfo info) {
 		RequestContext owner = RequestContext.of(did(info));
 		Consumer<AMap<AString, ACell>> bad = input -> refused(InvalidInputException.class, "connect", input, owner);
-		for (String url : new String[] {"ws://feed.example.com/", "https://feed.example.com/", "wss://user:pw@feed.example.com/",
-				"wss://feed.example.com/#f", "wss://10.0.0.1/", "wss:///x", "not a url"}) bad.accept(connect(url));
+		for (String url : new String[] {"https://feed.example.com/", "wss://user:pw@feed.example.com/",
+				"wss://feed.example.com/#f", "wss://10.0.0.1/", "ws://10.0.0.1/", "wss:///x", "not a url"}) bad.accept(connect(url));
 		String ok = "wss://feed.example.com/";
 		bad.accept(Maps.of(Fields.NAME, NAME));
 		bad.accept(connect(ok).assoc(Fields.NAME, Strings.create("g")));
@@ -441,5 +441,6 @@ class WebSocketAdapterTest {
 		assertFalse(covia.lattice.Cap.urlCovers("wss://localhost", "ws://localhost/"));
 		assertEquals("wss://a.example/b?q=%20", HTTPURLs.normalizeSocket("WSS://a.example/x/../b?q=%20").toString());
 		assertEquals("ws://127.0.0.1:81/", HTTPURLs.normalizeSocket("ws://127.0.0.1:81").toString());
+		assertEquals("ws://feed.example.com/v1", HTTPURLs.normalizeSocket("WS://feed.example.com/x/../v1").toString());
 	}
 }

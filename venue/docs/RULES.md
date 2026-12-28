@@ -252,8 +252,7 @@ settings:
   own checks cannot answer differently.
 - **`callers`** lists principals that pass as well, each with whatever acts
   for it ([AUTHORITY.md](AUTHORITY.md#admission)): one of the owner's agents,
-  say. Nothing else in the account makes itself one of them
-  ([Listing an agent](#listing-an-agent)). It is the principal whose authority
+  say ([Listing an agent](#listing-an-agent)). It is the principal whose authority
   applies that is compared, so a listed principal calling as the owner through
   `user:sudo` is not passed as itself: it calls directly instead.
 
@@ -338,22 +337,32 @@ name is an open question.
 
 A rule that lists an agent, as the `owner` gate's `callers` do, lets through
 whatever acts as it: a request through an access token that is the agent, a
-call of a callable it issued, and an agent it controls. **Listing an agent
-lists that agent alone.** Making or changing such a way to act as an agent
-is as much as changing the rules that list it, and needs the same
-(`Engine.standInDenial`): the agent itself may, and otherwise only its owner
-acting directly. So an unrestricted agent or access token of the same
-account does not become a listed agent by making a token with that `issuer`,
-by changing, rotating or reading back a token the agent has, by changing a
-callable it issued, or by naming it as an agent's `controller`.
+call of a callable it issued, and an agent it controls. Making or changing
+such a way to act as an agent needs what the operation always needs and
+nothing more: a request that holds the agent's authority and the ability
+makes a token with that `issuer`, changes, rotates or reads back a token the
+agent has, changes a callable it issued, or names it as an agent's
+`controller`. Whoever may configure a listed agent chooses what it is asked
+to do, and whoever may delete it and create another under its id has an
+agent of the same DID, so one the rule still lists.
 
-Whoever may configure a listed agent still chooses what it is asked to do,
-and whoever may delete it and create another under its id has an agent of
-the same DID, so one the rule still lists. An owner who lists an agent for
-something that matters keeps all three to themselves with a rule on the
-agent, `g/<id>`, that covers `agent/write` (configuring and deleting it) and
-`agent/create`. Whether that should hold without the owner's rule is an
-[open question](#open-questions).
+**Listing an agent trusts whatever the owner lets act as it or configure
+it.** In an account with no other rules that is the owner, their
+unrestricted agents and access tokens, and anything whose caps cover the
+abilities below. An owner who lists an agent for something that matters
+says who else may with rules of their own, each listing the same agent,
+placed before anything they do not trust holds those abilities:
+
+| Rule on | Ability | Binds |
+|---------|---------|-------|
+| `x/token` | `admin/token`, `mcp/token` | Making, changing, rotating and reading back access tokens |
+| `x/callable` | `callable/manage` | Making and changing callables |
+| `g`, or `g/<id>` for one agent | `agent/create`, `agent/fork`, `agent/write` | Creating, copying, configuring and deleting agents |
+
+A rule binds every use of its resource, so these bind tokens, callables and
+agents that have nothing to do with the listed agent too; the owner acting
+directly is bound by none of them. Whether any of this should hold without
+the owner's rules is an [open question](#open-questions).
 
 ## While the rule adapter is stopped
 
@@ -378,7 +387,6 @@ grant lifts one:
 | Answering an approval request | The user in person |
 | Exporting or cloning an account, its sign-in keys, minting its identity token | The user in person |
 | Reading a secret back | The user in person, in a direct run |
-| Making another way to act as an agent | That agent, or its owner acting directly ([Listing an agent](#listing-an-agent)) |
 | Loading a skill or a tool | A grant that names it (`Engine.requireExplicitAuthority`) |
 
 The user in person is as `Engine.inPersonDenial` decides it, which a request
@@ -419,7 +427,6 @@ Until then a gate that needs the owner refuses and says so.
 | The check at the authorisation seam | Built |
 | The `owner` gate, and settings a capability gives its gate (`nb.args`) | Built |
 | An agent's or session's `accepts: "owner"` as a rule | Built |
-| Making a way to act as a listed agent needs that agent or its owner acting directly | Built |
 | Asking the owner | Design |
 
 ## Open questions
@@ -432,7 +439,8 @@ Until then a gate that needs the owner refuses and says so.
 2. Which of an owner's own requests their rules bind, and which may change
    them: their unrestricted access token, work they scheduled, their call
    into a callable of their own (covia#849).
-3. Who may configure or replace an agent that a rule lists
+3. Who may configure or replace an agent that a rule lists, or make another
+   way to act as it, when the owner has set no rule on that
    ([Listing an agent](#listing-an-agent); covia#850).
 4. Whether an `accepts` that names others should also close the agent to
    everyone it leaves out, the owner's agents and a grant's holder included,

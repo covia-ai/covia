@@ -358,10 +358,11 @@ class RuleAdapterTest {
 			.startsWith(refusal(alice, "x/callable/reader", Abilities.CALLABLE_CALL)));
 	}
 
-	/** Listing an agent on a rule lists that agent alone: nothing else in the
-	 * account, of any caps, takes its place by making a token that is it or an
-	 * agent it controls. */
-	@Test void listingAnAgentListsNothingThatCouldMakeAWayToActAsIt(TestInfo info) {
+	/** A rule that lists an agent lets through whatever acts as it, and making
+	 * such a way takes the rights it always did: whoever holds the agent's
+	 * authority may. An owner who wants the list to hold says who may make
+	 * tokens, callables and agents with rules of their own. */
+	@Test void listingAnAgentTrustsWhateverMayActAsItUntilTheOwnersRulesSayWho(TestInfo info) {
 		AString owner = TestEngine.uniqueDID(info);
 		RequestContext inPerson = RequestContext.of(owner);
 		ACell unrestricted = Maps.of(Fields.OPERATION, "v/test/ops/echo", Fields.CAPS, Caps.UNRESTRICTED);
@@ -378,40 +379,54 @@ class RuleAdapterTest {
 		rule(owner, "keep", "w/keep", Capability.CRUD_DELETE, listsTrusted);
 
 		String notDirect = RuleAdapter.NOT_DIRECT.formatted(owner);
-		String notItsOwn = Engine.NOT_ITS_OWN.formatted(trustedDID, trustedDID);
-		AMap<AString, ACell> asTrusted = Maps.of(Fields.NAME, "as-trusted", Fields.ISSUER, trustedDID,
-			"access", Maps.of("mcp", Maps.of("tools", Vectors.of(DELETE, "v/ops/rule/delete"))), Fields.CAPS, Caps.UNRESTRICTED);
-		ACell rotate = Maps.of(Fields.NAME, "as-trusted", Fields.ROTATE, true);
-		complete(run("v/ops/token/create", asTrusted, inPerson));
-		ACell reads = Maps.of(Fields.NAME, "reader", Fields.OPERATION, READ, Fields.CAPS, Caps.UNRESTRICTED);
+		AMap<AString, ACell> asTrusted = Maps.of(Fields.NAME, "borrowed", Fields.ISSUER, trustedDID,
+			"access", Maps.of("mcp", Maps.of("tools", Vectors.of(DELETE))), Fields.CAPS, Caps.UNRESTRICTED);
+		ACell rotate = Maps.of(Fields.NAME, "borrowed", Fields.ROTATE, true);
 		ACell deletes = Maps.of(Fields.NAME, "reader", Fields.OPERATION, DELETE);
-		complete(run("v/ops/callable/create", reads, trusted));
-		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("narrow")).assoc(Fields.CAPS, Vectors.empty()), trusted));
-		ACell widen = Maps.of(Fields.NAME, "narrow", Fields.CAPS, Caps.UNRESTRICTED);
-		int n = 0;
+		complete(run("v/ops/callable/create", Maps.of(Fields.NAME, "reader", Fields.OPERATION, READ, Fields.CAPS, Caps.UNRESTRICTED), trusted));
 		for (RequestContext other : new RequestContext[] {steward, ownToken}) {
-			assertTrue(refused(DELETE, path("w/keep"), other).contains(notDirect));
-			assertEquals(notItsOwn, refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("borrowed")), other));
-			assertEquals(notItsOwn, refused("v/ops/token/update", rotate, other), "nor takes a bearer the agent's token has");
-			assertEquals(notItsOwn, refused("v/ops/token/update", widen, other), "nor widens a token of the agent's that it may hold");
-			assertEquals(notItsOwn, refused("v/ops/callable/update", deletes, other), "nor changes what the agent's callable does");
-			assertEquals(notItsOwn, refused("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy" + (n++),
-				Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), other));
-			assertEquals(notItsOwn, refused("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "steward", Fields.CONTROLLER, trustedDID), other));
+			assertTrue(refused(DELETE, path("w/keep"), other).contains(notDirect), "neither is the agent the rule lists");
 		}
 
-		// The agent makes and rotates what is itself, and what it was listed for is still its to do
-		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("own")), trusted));
-		ACell rotated = complete(run("v/ops/token/update", rotate, trusted));
+		// Each holds the agent's authority, so each may make a way to act as it
+		complete(run("v/ops/token/create", asTrusted, steward));
+		ACell rotated = complete(run("v/ops/token/update", rotate, ownToken));
+		complete(run("v/ops/callable/update", deletes, steward));
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy", Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), ownToken));
+		complete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "proxy", Fields.CONTROLLER, trustedDID), steward));
+
+		// What acts as the listed agent is let through, whoever made it
 		RequestContext through = engine.requestContext(owner, engine.tokens().lookup(RT.getIn(rotated, Fields.TOKEN).toString()));
 		assertEquals(trustedDID, through.getAuthorityDID());
-		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), trusted));
-		complete(run("v/ops/token/update", widen, trusted));
-		complete(run("v/ops/callable/update", Maps.of(Fields.NAME, "reader", Fields.DESCRIPTION, "Reads for me"), trusted));
-
-		// Its owner acting directly may too, and nothing else in the account
-		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("handed")), inPerson));
 		complete(run(DELETE, path("w/keep"), through));
+
+		// The owner's own rules say who may make one, and bind all but those they list
+		rule(owner, "tokens", "x/token", Abilities.ADMIN_TOKEN, listsTrusted);
+		rule(owner, "mcp-tokens", "x/token", Abilities.MCP_TOKEN, listsTrusted);
+		rule(owner, "callables", "x/callable", Abilities.CALLABLE_MANAGE, listsTrusted);
+		rule(owner, "agents-made", "g", Abilities.AGENT_CREATE, listsTrusted);
+		rule(owner, "agents-forked", "g", Abilities.AGENT_FORK, listsTrusted);
+		rule(owner, "agents-changed", "g", Abilities.AGENT_WRITE, listsTrusted);
+		AMap<AString, ACell> mcpAsTrusted = Maps.of(Fields.NAME, "mcp-another", Fields.ISSUER, trustedDID,
+			Fields.TOOLS, Vectors.of(DELETE), Fields.CAPS, Caps.UNRESTRICTED);
+		int n = 0;
+		for (RequestContext other : new RequestContext[] {steward, ownToken}) {
+			assertTrue(refused("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("another" + n)), other).contains(notDirect));
+			assertTrue(refused("v/ops/token/update", rotate, other).contains(notDirect));
+			assertTrue(refused("v/ops/mcp/create-token", mcpAsTrusted, other).contains(notDirect));
+			assertTrue(refused("v/ops/callable/update", deletes, other).contains(notDirect));
+			assertTrue(refused("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy" + (n++),
+				Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), other).contains(notDirect));
+			assertTrue(refused("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "proxy", Fields.CONTROLLER, trustedDID), other).contains(notDirect));
+			assertTrue(refused("v/ops/agent/fork", Maps.of("sourceId", "proxy", Fields.AGENT_ID, "copy", Fields.CONTROLLER, trustedDID), other).contains(notDirect));
+		}
+
+		// The agent they list, and the owner acting directly, still may
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("own")), trusted));
+		complete(run("v/ops/mcp/create-token", mcpAsTrusted, trusted));
+		complete(run("v/ops/callable/update", Maps.of(Fields.NAME, "reader", Fields.DESCRIPTION, "Reads for me"), trusted));
+		complete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG, unrestricted, Fields.CONTROLLER, trustedDID), trusted));
+		complete(run("v/ops/token/create", asTrusted.assoc(Fields.NAME, Strings.create("handed")), inPerson));
 	}
 
 	@Test void onlyItsOwnerPresentInPersonSetsARule(TestInfo info) {
