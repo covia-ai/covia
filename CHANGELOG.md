@@ -88,7 +88,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
 - **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
-- **Breaking:** an agent made from an imported A2A agent answers with its reply's text, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply without text is still given whole.
+- **Breaking:** an agent made from an imported A2A agent answers with its reply's text or data, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply with neither, such as a file, is still given whole.
 - **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
 - Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
@@ -180,6 +180,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
+- A structured `agent:request` to an imported A2A agent sends its `task` as text, with the whole input as data when it has other fields: an agent that reads only text got no instructions.
+- `a2a:import-agent` takes the agent's JSON-RPC interface wherever its card lists it, and refuses an agent that has none. It took the first interface, whatever its protocol.
+- Outbound A2A requests send `A2A-Version: 1.0`, as A2A 1.0 requires.
 - An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
 - A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
