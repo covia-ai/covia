@@ -209,6 +209,32 @@ class BlobIdsTest {
 		assertSame(venue.get(), STEP.apply(venue.get()));
 	}
 
+	/** Venues before 0.12.0 took "" and "0x" as a session, and kept its id as empty text wherever they name one. */
+	@Test void anEmptySessionIdIsTheEmptyId() {
+		VenueState venue = VenueState.create(AKeyPair.generate());
+		venue.cursor().set(Index.<Keyword, ACell>none().assoc(Covia.DID, VENUE));
+		User alice = venue.users().ensure(ALICE);
+		Agent agent = TestAgents.ensure(alice, Strings.create("worker"), Maps.empty(), null);
+		AMap<AString, ACell> named = Maps.of(Fields.SESSION_ID, Strings.EMPTY);
+		agent.cursor().set(agent.getRecord()
+			.assoc(Agent.KEY_TASKS, Index.<Blob, ACell>none().assoc(TASK, named))
+			.assoc(Agent.KEY_IN_CYCLE, named)
+			.assoc(Agent.KEY_PENDING, Index.<Blob, ACell>none().assoc(CALL, named))
+			.assoc(Agent.KEY_RESOLVED, Index.<Blob, ACell>none().assoc(CHAT, named))
+			.assoc(Agent.KEY_TIMELINE, Vectors.of(named)));
+		alice.jobs().put(TASK, Maps.of(Fields.ID, TASK, Fields.ADAPTER, "agent", Fields.SESSION_ID, Strings.EMPTY));
+
+		ACell migrated = STEP.apply(venue.get());
+		AMap<AString, ACell> worker = worker(migrated).getRecord();
+		assertEquals(Blob.EMPTY, RT.getIn(worker, Agent.KEY_TASKS, TASK, Fields.SESSION_ID));
+		assertEquals(Blob.EMPTY, RT.getIn(worker, Agent.KEY_IN_CYCLE, Fields.SESSION_ID));
+		assertEquals(Blob.EMPTY, RT.getIn(worker, Agent.KEY_PENDING, CALL, Fields.SESSION_ID));
+		assertEquals(Blob.EMPTY, RT.getIn(worker, Agent.KEY_RESOLVED, CHAT, Fields.SESSION_ID));
+		assertEquals(Blob.EMPTY, RT.getIn(worker, Agent.KEY_TIMELINE, 0, Fields.SESSION_ID));
+		assertEquals(Blob.EMPTY, job(migrated, TASK).get(Fields.SESSION_ID));
+		assertSame(migrated, STEP.apply(migrated));
+	}
+
 	@Test void anIdThatIsNotOneIsRefused() {
 		VenueState venue = VenueState.create(AKeyPair.generate());
 		venue.cursor().set(Index.<Keyword, ACell>none().assoc(Covia.DID, VENUE));

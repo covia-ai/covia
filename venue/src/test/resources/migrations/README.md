@@ -1,9 +1,12 @@
 # Release-written venue fixtures
 
 Each archive here contains a complete, cleanly closed Etch store and its
-`manifest.json`, one per release line. Each was written and reopened by a
-**published release jar**, not by current code with old-looking records
-inserted afterwards.
+`manifest.json`. Each was written by a **published release jar**, not by
+current code with old-looking records inserted afterwards.
+
+## Finished work
+
+One per release line, reopened by its release before it was archived.
 
 - `covia-0.9.11.zip`, from <https://github.com/covia-ai/covia/releases/tag/0.9.11>
   - Published jar SHA-256: `c5975145ff860c2d6d893ecfa832cdb9a7e532d71929f06a4d9b335d47269530`
@@ -20,7 +23,8 @@ inserted afterwards.
 - Generator: `venue/src/test/java/covia/venue/VenueStoreFixture.java`
 - Tests: `VenueUpgradeIT` opens every archive in process, and
   `VenueStoreMigrationIT` adds HTTP use and restarts. Fixtures are big, so
-  both are failsafe integration tests: `mvn verify` runs them, and so does CI.
+  all tests that open them are failsafe integration tests: `mvn verify` runs
+  them, and so does CI.
 
 The identities, seeds and secrets are public test data. Never use these venues
 for real accounts. The generator and launch config bind to loopback and disable
@@ -37,6 +41,27 @@ the venue user, exercising adapter-state migration; 0.10.0's is in the test
 adapter's own state, at version 1, and 0.11.0's and 0.12.0's at version 3. The
 first two then run the test adapter's later steps; the last two are already at
 the current version.
+
+## Unfinished work
+
+The archives in `unfinished/` hold a venue closed in the middle of its work: a
+running, a paused and a waiting job, a scheduled event, and an agent with
+requests it has not answered, one of which names an `outputPath`. They are not
+reopened by their release, which would carry the work on. `VenueUnfinishedWorkIT`
+opens them, and checks how each piece of work goes on after the upgrade.
+
+- `unfinished/covia-0.9.7.zip`, from <https://github.com/covia-ai/covia/releases/tag/0.9.7>: encrypted, with agent requests naming an empty session id
+  - Published jar SHA-256: `445a82c8a3deed307718a34a2618573de6f1c917cf29665be8fd33f4a567fadb`
+  - Original store SHA-256: `658830b025438dab7e9c493fc3a4ab92f28fb09aaf9ae136efb5621eccb3e0af`
+- `unfinished/covia-0.11.0.zip`, from <https://github.com/covia-ai/covia/releases/tag/0.11.0>: with agent requests naming an empty session id
+  - Published jar SHA-256: `d3ed087ab99391f1698fe6f6fba2dbe363548de4d3b2ad5a01edba8de027937d`
+  - Original store SHA-256: `49060729b59c581264d9d04ed7f00d95790e7c304d8d82f1744e513609ab7a87`
+- `unfinished/covia-0.12.1.zip`, from <https://github.com/covia-ai/covia/releases/tag/0.12.1>: encrypted, with a `remoteagent:request` following a request of the agent's
+  - Published jar SHA-256: `d12a05e2548e0fb9476fb628711bf804cb613d00fb60efa604347b8a315d1576`
+  - Original store SHA-256: `e5f1245cf751a329990d0884544348127ee2a2a8877532005105295196b408df`
+
+An encrypted store has the index encrypted too, under a public test key,
+`VenueStoreFixture.STORE_KEY`.
 
 ## Run
 
@@ -87,8 +112,10 @@ readability through HTTP on the selected jar.
 
 Keep old fixture archives unchanged. Do not make a failing migration pass by
 regenerating the baseline with a newer build. Each release line (0.9, 0.10, …)
-gets one fixture; every other migration step is tested on states built in
-tests ([MIGRATE.md](../../../../docs/MIGRATE.md#testing)).
+gets one fixture of finished work, and one of unfinished work when what a
+release leaves unfinished, or an embedder's stores, differ from those here;
+every other migration step is tested on states built in tests
+([MIGRATE.md](../../../../docs/MIGRATE.md#testing)).
 
 To make a new release line's fixture, or to audit an existing fixture's
 generator, download `covia.jar` and `covia.jar.sha256` from the release, check
@@ -98,10 +125,13 @@ the jar against the checksum, then run:
 java -cp /path/to/<release>/covia.jar venue/src/test/java/covia/venue/VenueStoreFixture.java seed /absolute/path/to/NEW-baseline
 ```
 
+For unfinished work, the command is `seed-unfinished`, or
+`seed-unfinished-encrypted`, and the archive goes in `unfinished/`.
+
 The generator itself checks that the jar is one of the published releases in
 `VenueStoreFixture.RELEASES` (a new line's release is added there first), and
 refuses an existing directory. It uses source-file mode so all venue classes
-come from that release, and verifies both users before and after an
+come from that release, and for finished work verifies both users before and after an
 old-runtime restart. It writes the store, its `manifest.json` and the fixture
 archive, `covia-<release>.zip`; a new line's archive is copied here and listed
 above. Timestamps and

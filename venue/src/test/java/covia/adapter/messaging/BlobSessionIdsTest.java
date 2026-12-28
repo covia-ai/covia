@@ -85,6 +85,14 @@ class BlobSessionIdsTest {
 		assertNull(STEP.apply(null), "no state yet");
 	}
 
+	@Test void anEmptyReceiptIdIsTheEmptyId() {
+		ACell state = Maps.of("config", Maps.of("operator", Maps.of(
+			"inbox", Maps.of("identity", Maps.of("event", receipt(Strings.EMPTY, hex(CHAT)))))));
+		ACell migrated = STEP.apply(state);
+		assertEquals(receipt(Blob.EMPTY, CHAT), RT.getIn(migrated, "config", "operator", "inbox", "identity", "event"));
+		assertSame(migrated, STEP.apply(migrated));
+	}
+
 	@Test void aReceiptIdThatIsNotOneIsRefused() {
 		ACell state = Maps.of("config", Maps.of("operator", Maps.of(
 			"inbox", Maps.of("identity", Maps.of("event", receipt(Strings.create("session-b"), hex(CHAT)))))));
