@@ -277,8 +277,8 @@ public final class CycleRecord {
 		if (tap != null) tap.inferenceFailed(error, content, ms.longValue(), depth());
 	}
 
-	/** From the tool batch that followed the frame's last inference. */
-	void recordCall(ToolCycleEngine.ToolCall call, ToolCycleEngine.ToolOutcome outcome, long ms) {
+	/** From the tool batch that followed the frame's last inference; {@code operation} is what the call ran, or null. */
+	void recordCall(ToolCycleEngine.ToolCall call, AString operation, ToolCycleEngine.ToolOutcome outcome, long ms) {
 		Frame f = frames.peek();
 		long n = f.inferences.count();
 		if (n == 0) return;
@@ -286,6 +286,7 @@ public final class CycleRecord {
 			AbstractLLMAdapter.K_NAME, Strings.create(call.name()),
 			Fields.MS, CVMLong.create(ms));
 		if (call.id() != null) rec = rec.assoc(AbstractLLMAdapter.K_ID, call.id());
+		if (operation != null) rec = rec.assoc(Fields.OPERATION, operation);
 		ACell result = outcome.result();
 		if (result != null) {
 			rec = rec.assoc(Fields.RESULT, result);

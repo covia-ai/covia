@@ -272,7 +272,7 @@ An inference record:
 | `sent?` | Messages first sent in this inference that are not already represented in its standing context or earlier inference records. Runtime guidance is retained in the conversation before the call; unchanged guidance is not repeated here. |
 | `tools?` | The tools offered, only when they differ from the previous inference. |
 | `reply` \| `error` | The model's reply verbatim (`{content?, toolCalls?, tokens?}`), or why the call failed. |
-| `calls?` | The tool batch the reply requested: `[{id, name, ms, result, isError?, frame?}]`. Arguments are in `reply.toolCalls`. |
+| `calls?` | The tool batch the reply requested: `[{id, name, operation?, ms, result, isError?, frame?}]`. `operation` is what the call ran, absent for a tool of the harness and in entries written before 0.13. Arguments are in `reply.toolCalls`. |
 
 A `subgoal` call's `frame` is the child frame's record — `{context, tools,
 inferences}` — in the same shape, to any depth. The child is popped from the
@@ -454,7 +454,7 @@ model call reports, which is only ever the current state of work in flight.
 | `inference:start` | A model call is starting on an assembled prompt | `op`, `model?`, `messages`, `tools` (counts), `bytes`, `budget` |
 | `inference:progress` | The model is still answering: something has arrived from the provider since the last event, a few times a second at most | `content?`: the reply's text so far, each event's in place of the last; absent while only reasoning, tool calls or keep-alives arrive |
 | `inference:end` | The call returned, or failed | `ms`, `content?`, `toolCalls?: [{id, name}]`, `tokens?`, `model?` — or `ms`, `error`, and `content?`, the text that had arrived |
-| `tool:start` | A tool call is being dispatched | `id`, `name`, `activityLabel` (operation metadata → asset name → raw tool name), `detail: {input}` |
+| `tool:start` | A tool call is being dispatched | `id`, `name`, `activityLabel` (operation metadata → asset name → raw tool name), `operation?` (what the call runs, absent for a tool of the harness), `detail: {input}` |
 | `tool:progress` | The operation the call invoked published `progress` on its Job — each change once, before the call's `tool:result` | `id`, `name`, `message?` (the operation's own line for a person), `detail: {progress}` (the whole `{message, data?}` record, JOBS.md) |
 | `tool:result` | The call finished | `id`, `name`, `ms`, `isError?`, `detail: {result}` |
 | `cycle:end` | The merge committed — timeline entry and session turns are persisted | `ms`, `response?` \| `error?`, `tokens?`, `timeline` (index of the entry), `detail: {turns?}`; a stopped cycle (§2.5.1) carries `error` and `cancelled` |

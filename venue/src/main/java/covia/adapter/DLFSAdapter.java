@@ -95,6 +95,10 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	public static final String DRIVE_UNAVAILABLE = "Unable to open or create DLFS drive: ";
 	/** A drive that does not exist or was deleted, named by an operation that does not create one. */
 	public static final String DRIVE_NOT_FOUND = "No such DLFS drive: ";
+	/** The {@code errorCode} of {@link #DRIVE_EXISTS}. */
+	public static final String DRIVE_EXISTS_CODE = "dlfs:drive-exists";
+	/** The {@code errorCode} of {@link #DRIVE_NAME_CONFIGURED}. */
+	public static final String DRIVE_CONFIGURED_CODE = "dlfs:drive-configured";
 	/** A rename to the name of a live drive, the drive's own name included. */
 	public static final String DRIVE_EXISTS = "A DLFS drive already has this name: ";
 	/** A rename of a drive that the venue's configuration names. */
@@ -1017,13 +1021,13 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		if (drives == null || drives.driveStatus(from) != DLFSDrives.DriveStatus.LIVE) {
 			throw new NotFoundException(DRIVE_NOT_FOUND + from, from);
 		}
-		if (isConfiguredDrive(from)) throw new ConflictException(DRIVE_NAME_CONFIGURED + from);
+		if (isConfiguredDrive(from)) throw new ConflictException(DRIVE_NAME_CONFIGURED + from).recording(DRIVE_CONFIGURED_CODE, null);
 		if (from.equals(to) || !drives.renameDrive(from, to)) {
 			// It may have been deleted since the check above
 			if (drives.driveStatus(from) != DLFSDrives.DriveStatus.LIVE) {
 				throw new NotFoundException(DRIVE_NOT_FOUND + from, from);
 			}
-			throw new ConflictException(DRIVE_EXISTS + to);
+			throw new ConflictException(DRIVE_EXISTS + to).recording(DRIVE_EXISTS_CODE, null);
 		}
 		return Maps.of("renamed", CVMBool.TRUE, "name", to);
 	}

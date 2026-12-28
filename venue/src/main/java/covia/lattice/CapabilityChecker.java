@@ -371,7 +371,7 @@ public class CapabilityChecker {
 		if (denials != null) {
 			// The prefix is wording embedders match on; a url caveat is a gate on
 			// the use in the same sense, so it keeps the same prefix.
-			return "Capability denied by gate: " + denials
+			return DENIED_BY_GATE + denials
 				+ ". The grant covering " + (ab.isEmpty() ? "(any ability)" : ab)
 				+ " on " + (canonResource.isEmpty() ? "(any)" : canonResource)
 				+ " is conditional on its gate operation succeeding.";
@@ -406,6 +406,9 @@ public class CapabilityChecker {
 		return (gate == null) ? "gate " + gateOp + " cannot be evaluated in this context"
 			: gate.evaluate(gateOp, cap.args(), use);
 	}
+
+	/** Begins the refusal of a use a grant covers, whose gate or url caveat did not pass. */
+	public static final String DENIED_BY_GATE = "Capability denied by gate: ";
 
 	/** Refusal by a rule: the ability, the resource the rule is on, and why its caveats refuse the use. */
 	public static final String RULE_REFUSES = "Refused by a rule on %2$s for %1$s: %3$s";

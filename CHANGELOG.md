@@ -40,6 +40,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A job refused for want of authority has `errorCode` `capability:denied`, or `capability:refused-by-rule`, and `info` `{resource, ability}`.
 - A request to a person that is declined or expires has `errorCode` `hitl:rejected` or `hitl:expired`.
 - An agent's timeline marks a failed cycle's entry `failed: true`.
+- A recorded tool call, and the live `tool:start` event, name the `operation` they ran, for a tool that runs one.
+- A `convex` call that never reached its peer has `errorCode` `convex:not-sent`.
+- `dlfs:renameDrive` refusals have `errorCode` `dlfs:drive-exists` or `dlfs:drive-configured`.
 - `job:cancel` takes a `reason`, which becomes the job's error, as the REST route does.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.6). Not yet tried with real providers (#860).
@@ -84,6 +87,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- An agent's turn may take 100 rounds of tool calls, not 30, unless the venue's or the agent's `maxToolIterations` says otherwise; a value that is not a whole number from 1 is refused on create and update (`venue/docs/CONFIG.md`) (#694).
+- **Breaking:** `file:copy` refuses a folder that holds anything. It made an empty folder and reported success.
+- An expired connection says to connect again only when the provider refused to renew it; after any other failure it says to try again.
 - Java 25 (25.0.3 or later) is the recommended Java, and the one Covia is tested on. A venue on Java 21 to 24 still runs, logs a warning at startup, and is not maintained: on Java 21 to 23 a busy venue can stall.
 - **Breaking:** `maxTokens` limits the reply with every provider, not Anthropic alone. A call or agent that already sets it for another one, which ignored it, is now held to it, and with most, Mistral included, hidden reasoning counts: a low limit can end a reply (`finishReason` `length`) before it has any text. Leave `maxTokens` out for the provider's own limit, or allow for the reasoning (`venue/docs/MODELS.md` §5.3). Not yet tried with real providers (#862).
 - A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
@@ -148,6 +154,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- An admin operation refused because a capability's gate did not pass says so, with the gate's reason.
 - An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
 - `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).

@@ -70,10 +70,10 @@ public class ConfigTest {
 
 	@Test
 	public void testMaxToolIterationsDefaultAndOverride() {
-		// Unset → 30; operator-configured value wins; malformed known values fail.
-		assertEquals(30, new Config(null).getMaxToolIterations());
-		assertEquals(100, new Config(Maps.of(
-			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(100)))
+		// Unset → the default; operator-configured value wins; malformed known values fail.
+		assertEquals(Config.DEFAULT_MAX_TOOL_ITERATIONS, new Config(null).getMaxToolIterations());
+		assertEquals(17, new Config(Maps.of(
+			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(17)))
 			.getMaxToolIterations());
 		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
 			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(0))));

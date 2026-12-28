@@ -111,6 +111,10 @@ Resource scopes are preserved; possible refinements are listed separately.
 | `user:sudo` as another user | `admin/sudo` on the target `U`, from a request no access token or callable narrows; never the venue's DID or its public principal |
 | A configured Python function (`python` module) | `admin/execute/python` on `V/python/operations/<id>` |
 
+Back up the store, with the venue stopped, before `venue:restart` hands over
+to a newer jar. The new jar may upgrade the store as it starts; if it then
+fails, the old jar that takes over again can't open the upgraded store.
+
 `admin/venue/compact` on `V/store` is reserved for compacting the store, apart
 from `admin/venue/gc`. No operation of the venue checks it; an embedder that
 compacts its store guards that with it. What each of the two covers is not

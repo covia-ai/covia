@@ -143,6 +143,10 @@ the venue's store — including **encrypted Etch v3**:
   Convex's `EtchConfig` unchanged. A v3 store keeps only what its last flush
   wrote, and one that crashes with writes since that flush needs repair before
   it opens ([PERSISTENCE.md](PERSISTENCE.md)).
+- An encrypted store's reads can fail with "Etch mapping changed during
+  encrypted read" at the moment its file grows (Convex 0.8.21, Java 22 or
+  later). Nothing is damaged, and the same read then works.
+  `"mapping": "mapped-byte-buffer"` avoids it.
 - `key` is Covia-side: the 32-byte store encryption key as hex, sourced from
   `{"env": "VAR"}`, `{"file": "path"}` (operator-secured file, such as a
   mounted Kubernetes Secret), or an inline hex string (dev/test only — never
@@ -676,6 +680,10 @@ Job cancels the cycle. Constraints:
 - Needs free disk of about the current file size; about 2× disk is used until
   the superseded file is deleted, and reads cost a little more during the
   cycle. `temp`/`memory` stores are refused.
+- **Not on an encrypted store without a backup.** If the venue crashes during
+  the cycle, an encrypted (Etch v3) store can't be reopened. Take a stopped
+  backup first, or collect at startup instead (`etch.gc.onStart`), which this
+  does not affect.
 - **Venue-owned**: venue authority for `admin/venue/gc` on `<venueDID>/store`,
   checked like `admin/venue/restart`. `restart: true`
   additionally requires `admin/venue/restart` on `<venueDID>/process` and a
@@ -2188,6 +2196,23 @@ start, for agents that do not set their own `config.recordToolCalls`. It is
 off by default: a call is then recorded only if it outlasts the agent's
 `toolCallTimeoutMs` (see the agent-side bounds under
 [LLM providers](#llm-providers-langchain)).
+
+## Limit on tool calls in a turn
+
+`maxToolIterations` (default 100, minimum 1) is the most rounds of tool calls
+an agent makes in one turn; a reply that asks for several tools is one round. A
+turn that reaches it fails, and the agent carries on with its next work. It
+stops a runaway loop, so set it to what the venue can afford: every round sends
+the conversation to the model again.
+
+```json
+{ "maxToolIterations": 100 }
+```
+
+An agent's own `config.maxToolIterations` takes precedence, higher or lower
+(`agent:create`, `agent:update`). A goal-tree agent counts each goal by
+itself, and does not read the venue's setting: a goal gets 50 rounds unless the
+agent's config says otherwise.
 
 ## Scheduler
 

@@ -135,6 +135,9 @@ public class Config {
 	/** Key for the venue default tool-call iteration limit per agent transition. */
 	public static final AString MAX_TOOL_ITERATIONS = Strings.intern("maxToolIterations");
 
+	/** The limit when neither the venue nor the agent sets {@link #MAX_TOOL_ITERATIONS}. */
+	public static final int DEFAULT_MAX_TOOL_ITERATIONS = 100;
+
 	/** The venue's time zone ({@link #getTimeZone}). */
 	public static final AString TIMEZONE = Fields.TIMEZONE;
 
@@ -1272,13 +1275,13 @@ public class Config {
 	/** Venue default tool-call iteration limit per agent transition — the
 	 *  runaway-loop backstop, not a work quota. Overridable per agent via
 	 *  {@code config.maxToolIterations}.
-	 *  @return configured limit ({@code >= 1}), or 30 if unset */
+	 *  @return configured limit ({@code >= 1}), or {@link #DEFAULT_MAX_TOOL_ITERATIONS} if unset */
 	public int getMaxToolIterations() {
 		ACell v = config.get(MAX_TOOL_ITERATIONS);
 		if (v instanceof CVMLong l && l.longValue() >= 1) {
 			return (int) Math.min(l.longValue(), Integer.MAX_VALUE);
 		}
-		return 30;
+		return DEFAULT_MAX_TOOL_ITERATIONS;
 	}
 
 	/**
