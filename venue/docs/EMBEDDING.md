@@ -14,6 +14,8 @@ out-of-process clients and agents, and never required of an embedder.
 **A standalone venue.** `VenueServer.launch(config)` opens the store named in
 the configuration. `VenueServer.launch(config, store)` adopts a store you have
 already opened: the venue closes it when it closes, or if launch fails.
+On Java 21 to 23, call `launch` from a platform thread, or use `launchAsync`,
+which starts one: several venues starting on virtual threads can stall there.
 
 The venue opens a `LatticeHost` over the store and registers its application on
 the system clock, or one you pass (see Time). Once the venue is running, it
@@ -59,6 +61,10 @@ starts, turns these warnings off for the process.
 Whoever opens a host runs its workers and closes it. Use the intervals above or
 your own; without the workers the venue publishes and saves only when it
 flushes or closes. The application fires scheduled events itself (see Time).
+
+A publisher or root watch you attach to a host runs while the host publishes.
+Do not sync, flush, checkpoint or close that host from one: since Convex 0.8.21
+it throws `IllegalStateException`.
 
 `application.unmount(venueKey)` closes the venue's engine, which makes its
 final flush, signs the venue's copy into its record and forgets it; closing

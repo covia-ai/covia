@@ -135,5 +135,5 @@ jobs:
     - name: Verify Java 21 fallback without FFM backend
       run: >-
         mvn clean install -pl covia-python-adapter -am
-        -Dtest=PythonRefTest,PythonRuntimeTest,PythonAdapterTest,EngineTest
-        -Dsurefire.failIfNoSpecifiedTests=false -Dcovia.jdk.check=ERROR
+        -Dtest=PythonRefTest,PythonRuntimeTest,PythonAdapterTest,EngineTest,VirtualThreadLaunchTest
+        -Dcovia.tests.integration=true -Dsurefire.failIfNoSpecifiedTests=false -Dcovia.jdk.check=ERROR
