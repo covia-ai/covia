@@ -241,6 +241,12 @@ caller-owned binding at `w/a2a/agents/<name>`. The normal `agent-card`, `send`,
 input. Raw URL/credential-bearing variants remain under `v/ops/a2a/raw/*` for
 diagnostics and migration, but are not advertised to agents as normal tools.
 
+`v/ops/a2a/raw/agent-card {url, bearerSecret?}` is also the supported way to read
+an agent's card before importing it: it fetches the card from the address
+`import-agent` would, and stores nothing. It needs `outbound/http/get` for that
+address, and `secret/use` for it with a `bearerSecret`. An import fetches the card again, and
+may find that it has changed.
+
 An imported profile may point to either:
 
 - a standard A2A base URL (`url`); or
@@ -253,6 +259,24 @@ endpoint described above. A local shorthand defaults to the venue's configured
 introduce a Covia-specific A2A wire extension. Native Grid calls remain
 preferable for Covia-to-Covia work; the profile form allows the same agent Asset
 to participate when standard A2A interop is specifically required.
+
+An import is reached in one of two ways, under different authority:
+
+- **As an agent.** `agent:create` with the binding as `definition` makes an agent
+  that `agent:chat` and `agent:request` reach like any other. The asker needs
+  `agent/message` or `agent/request` on it, or its admission. Reaching the
+  endpoint is the agent's harness at work, under its controller's authority, so
+  the asker needs no outbound or secret grant.
+- **Directly.** The `a2a` operations act as their caller, who needs `crud/read`
+  on the binding, `secret/use` on the secret when the import has `auth`, and
+  `outbound/http/post` on `outbound`, except for `agent-card`, which reads the
+  stored snapshot and sends nothing. Bind the last two to the endpoint with
+  `nb.url`.
+
+Importing needs `outbound/http/get` on `outbound` for the card's address,
+`asset/store` on `a/` and `crud/write` on the binding. With `auth` it also needs
+`secret/use` for the endpoint, and for the card's address when a direct bearer
+opens the card.
 
 Authentication is also part of the imported profile. Assets retain only a
 caller-owned SecretStore reference (`s/NAME`), never the secret value. The

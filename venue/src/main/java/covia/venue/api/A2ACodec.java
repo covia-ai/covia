@@ -31,6 +31,7 @@ import org.a2aproject.sdk.spec.TextPart;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
@@ -59,6 +60,7 @@ public class A2ACodec {
 	public static final AString CONTEXT_ID = Strings.intern("contextId");
 	/** Internal record field name for an A2A messageId. */
 	public static final AString MESSAGE_ID = Fields.MESSAGE_ID;
+	private static final AString ARTIFACTS = Strings.intern("artifacts");
 	/** Internal record field name for an artifactId. */
 	public static final AString ARTIFACT_ID = Strings.intern("artifactId");
 
@@ -332,6 +334,35 @@ public class A2ACodec {
 		ACell detail = data.isEmpty() ? null : (data.size() == 1) ? data.get(0) : Vectors.create(data);
 		if (text.length() > 0) return covia.grid.Job.progressRecord(text.toString(), detail);
 		return (detail != null) ? Maps.of(Fields.DATA, detail) : null;
+	}
+
+	/**
+	 * The text of a remote agent's reply, a Message or a Task in A2A's JSON: a
+	 * Message's text parts, or those of a Task's artifacts, which carry its
+	 * results, and of its status message when they have none. Parts are joined
+	 * by a line break. Null when the reply has no text.
+	 */
+	public static AString replyText(ACell reply) {
+		StringBuilder text = new StringBuilder();
+		appendText(text, RT.getIn(reply, PARTS));
+		AVector<?> artifacts = RT.ensureVector(RT.getIn(reply, ARTIFACTS));
+		if (artifacts != null) {
+			for (long i = 0; i < artifacts.count(); i++) appendText(text, RT.getIn(artifacts.get(i), PARTS));
+		}
+		if (text.length() == 0) appendText(text, RT.getIn(reply, Fields.STATUS, Fields.MESSAGE, PARTS));
+		return (text.length() == 0) ? null : Strings.create(text.toString());
+	}
+
+	/** Adds the text of each part that has some, whichever A2A version wrote it: all name it {@code text}. */
+	private static void appendText(StringBuilder text, ACell partsCell) {
+		AVector<?> parts = RT.ensureVector(partsCell);
+		if (parts == null) return;
+		for (long i = 0; i < parts.count(); i++) {
+			AString part = RT.ensureString(RT.getIn(parts.get(i), Fields.TEXT));
+			if (part == null || part.toString().isBlank()) continue;
+			if (text.length() > 0) text.append('\n');
+			text.append(part);
+		}
 	}
 
 	/**
