@@ -621,6 +621,9 @@ public class Scheduler {
 	 *     when tracked, {@code lastJob} — re-keyed at its next due slot when
 	 *     {@code advance} (an update), or left at its current time when not
 	 *     (an early {@code trigger} does not disturb the schedule).</li>
+	 * <li>an agent's own wake spends the session wakes that have come, and is
+	 *     followed by the event for the agent's next
+	 *     ({@link VenueState#agentWakeFired}).</li>
 	 * </ul>
 	 * So an event is never consumed without its Job, nor a Job recorded for an
 	 * event left due. The Job's live handle is then published; its adapter
@@ -680,6 +683,9 @@ public class Scheduler {
 					}
 				}
 				draft.schedule().recordFire(entry, now, advance, tracked ? jobId : null);
+				if (Agent.TRIGGER_OP.equals(op)) {
+					draft.agentWakeFired(accountOf(rec), RT.ensureString(RT.getIn(rec, K_INPUT, Fields.AGENT_ID)), key, now);
+				}
 				return failure;
 			});
 		} catch (RuntimeException | Error e) {

@@ -5600,8 +5600,11 @@ public class AgentAdapter extends AAdapter {
 				parked = settleOpenTask(draft, current, pickedTask, leanResponse, requestedWake, startTs, parkedAt, run.after);
 			} else if (pickedTask == null && pickedSession != null && leanError == null
 					&& (requestedWake > 0 || sessionWakeAtPick > 0)
-					&& current.session(pickedSession).wakeTime() == sessionWakeAtPick) {
-				// A session cycle spends the wake it picked. Leave a later edit alone.
+					&& (current.session(pickedSession).wakeTime() == sessionWakeAtPick
+						|| (current.session(pickedSession).wakeTime() == 0
+							&& sessionWakeAtPick <= engine.currentTimestamp().longValue()))) {
+				// A session cycle spends the wake it picked, unless that fired and was
+				// spent while the transition ran. Leave a later edit alone.
 				mergeWake(draft, current, Agent.ThreadKind.SESSION, pickedSession, requestedWake, run.after);
 			}
 			Index<Blob, ACell> results = run.taskResults(current);

@@ -148,11 +148,15 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A tool call whose arguments give a key twice in one object goes back to the model to correct. The last value won and the others were lost.
 - Several thinking blocks in one Claude reply go back to Claude as they came. They were joined into one, which Anthropic refuses (#826).
 - A store from 0.11 or earlier holding an empty session id now upgrades.
-- A venue that fails to start closes its store, so the same process can open it again.
+- A venue that fails to start closes its store, whatever its clean-up meets, so the same process can open it again.
 - `VenueServer.launchAsync`, and `launch` called from a virtual thread, no longer hang on Java 21 to 23 with few processors.
+- A venue whose port is taken refuses to start before it upgrades its store or resumes any work.
+- MCP servers in the config are contacted together at startup, so several that do not answer cost one wait rather than one each.
+- A download or other response that fails after it has started is cut off, so its caller sees that it is not whole; it ended as a normal 200, sometimes with the error's text in it (#963).
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - A rejected `user:create` with a conflicting authentication key leaves no partial account.
 - Deleting a session or settling a parked task preserves the next wake for the agent's remaining work.
+- An agent's parked task comes back when due, even after its wake event is triggered early or a session's wake that a transition asked for has come. It waited until the venue restarted.
 - A restart immediately after an agent cycle preserves the wake requested by its transition.
 - An in-flight user transaction cannot write to a replacement account with the same DID.
 - A store failure during publication leaves a committed multi-venue change visible at every participating venue.

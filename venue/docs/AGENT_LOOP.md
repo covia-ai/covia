@@ -1450,7 +1450,10 @@ The venue keeps one `agent:trigger {force: false}` event per agent in the grid
 scheduler, at the earliest `wakeTime` across its threads
 ([GRID_SCHEDULER.md §8](./GRID_SCHEDULER.md)). When it fires, a parked task
 whose `wakeTime` has come is ready and runs. Readiness applies to tasks only:
-a session's own `wakeTime` firing with nothing pending runs nothing. No
+a session's own `wakeTime` firing with nothing pending runs nothing. No cycle
+need follow it, so the fire itself clears the session wakes that have come and
+schedules the agent's next wake, in the transaction that takes the event. A
+wake whose event is triggered early is scheduled again the same way. No
 production transition returns a `wakeTime`; an LLM agent sets its task's with
 `park_task`, and there is no fixed periodic sleep interval.
 

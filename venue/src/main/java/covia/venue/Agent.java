@@ -942,6 +942,14 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 			: session(threadId).setWakeTime(wakeTime);
 	}
 
+	/** Clears every session wake due by {@code now}. */
+	void spendSessionWakes(long now) {
+		for (var entry : sessions().all().entrySet()) {
+			long wake = Session.wakeTime(RT.ensureMap(entry.getValue()));
+			if (wake > 0 && wake <= now) session(entry.getKey()).setWakeTime(0);
+		}
+	}
+
 	Blob wakeHandle() {
 		ACell handle = RT.getIn(getRecord(), K_WAKE_HANDLE);
 		return handle instanceof Blob b ? b : null;
