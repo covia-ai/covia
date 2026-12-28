@@ -6951,7 +6951,7 @@ public class Engine {
 					case "public" -> publicDID;
 					default -> expandPrincipal(userKey);
 				};
-				user = venueState.users().ensure(targetDID);
+				user = StoreAttempts.run(() -> venueState.users().ensure(targetDID));
 			} catch (Exception e) {
 				log.warn("Could not resolve user '{}' for configured secrets: {}",
 					userKeyStr, e.getMessage());
@@ -6970,7 +6970,7 @@ public class Engine {
 					continue;
 				}
 				try {
-					user.secrets().store(name, value, secretKeys);
+					StoreAttempts.run(() -> user.secrets().store(name, value, secretKeys));
 					provisioned++;
 				} catch (Exception e) {
 					log.warn("Failed to provision secret '{}' for user '{}': {}",

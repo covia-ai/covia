@@ -69,6 +69,7 @@ import covia.venue.Agent;
 import covia.venue.AgentAddress;
 import covia.venue.Session;
 import covia.venue.SettingsChange;
+import covia.venue.StoreAttempts;
 import covia.venue.Task;
 import covia.venue.AgentEvents;
 import covia.venue.Cancellation;
@@ -889,7 +890,7 @@ public class AgentAdapter extends AAdapter {
 					// LLM tool loop). Fire-and-forget: start the loop per `force`
 					// and return a status snapshot immediately — `wait` does not
 					// apply here. Mints no session.
-					return CompletableFuture.completedFuture(doKick(ctx, input));
+					return CompletableFuture.completedFuture(StoreAttempts.run(() -> doKick(ctx, input)));
 				}
 				case "list" -> {
 					// Job-free read (#180): shares the /agents route accessor.
@@ -4426,7 +4427,7 @@ public class AgentAdapter extends AAdapter {
 				try {
 					String error = (failure == null) ? null
 						: "Output handoff failed for '" + w.path() + "': " + describeFailure(failure);
-					List<Runnable> released = engine.getVenueState().transact(draft -> {
+					List<Runnable> released = StoreAttempts.run(() -> engine.getVenueState().transact(draft -> {
 						List<Runnable> work = new ArrayList<>();
 						Agent agent = agentIn(draft, ownerDID, agentId);
 						if (agent != null) agent.removeTask(w.taskId());
@@ -4438,7 +4439,7 @@ public class AgentAdapter extends AAdapter {
 								recorded -> recorded.failIn(draft, error), live -> live.fail(error));
 						}
 						return work;
-					});
+					}));
 					outputContexts.remove(w.taskId());
 					released.forEach(Runnable::run);
 				} catch (RuntimeException unsettled) {
@@ -4682,6 +4683,12 @@ public class AgentAdapter extends AAdapter {
 	 *              the run loop executes as
 	 */
 	public CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId) {
+		// A wake that is lost leaves the agent asleep with its work queued
+		return StoreAttempts.run(() -> launchLoop(ownerDID, agentId));
+	}
+
+	/** Attaches to the agent's live run loop or launches one, as {@link #wakeAgent(AString, AString)} says. */
+	private CompletableFuture<ACell> launchLoop(AString ownerDID, AString agentId) {
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return null;
 		if (externalAgents().isExternal(agent)) return null;
@@ -4942,7 +4949,7 @@ public class AgentAdapter extends AAdapter {
 		JobManager.whenFinished(job, () -> {
 			if (engine.isClosing()) return;
 			try {
-				if (deliverCallOutcome(ownerDID, agentId, job.getID(), job.getData())) {
+				if (StoreAttempts.run(() -> deliverCallOutcome(ownerDID, agentId, job.getID(), job.getData()))) {
 					engine.flush();
 					wakeAgent(ownerDID, agentId);
 				}
@@ -5251,11 +5258,12 @@ public class AgentAdapter extends AAdapter {
 					(pickedTask != null) ? pickedTask.getKey()
 						: filteredInbox.isEmpty() ? null : Session.chatJob(filteredInbox.get(filteredInbox.count() - 1)));
 				activeSteps.put(key, step);
-				Agent.CycleStart started = agent.beginCycle(
+				Blob claimedSession = (pickedSessionRecord != null) ? pickedSession : null;
+				AVector<ACell> presented = filteredInbox;
+				Agent.CycleStart started = StoreAttempts.run(() -> agent.beginCycle(
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					(pickedTask != null) ? pickedTask.getValue() : null,
-					(pickedSessionRecord != null) ? pickedSession : null,
-					claim, inputTurns, filteredInbox);
+					claimedSession, claim, inputTurns, presented));
 				// Stopped, the top of the loop exits. Moved, what was picked changed
 				// since and nothing was taken, so pick again.
 				if (started == Agent.CycleStart.STOPPED || started == Agent.CycleStart.MOVED) {
@@ -5445,11 +5453,12 @@ public class AgentAdapter extends AAdapter {
 			// No re-check during shutdown: wakeAgent refuses new loops, and the
 			// store may already be closed.
 			if (!engine.isClosing()) {
-				Agent agent = engine.getAgent(ownerDID, agentId);
-				if (agent != null && Agent.SLEEPING.equals(agent.getStatus())
-						&& hasWork(agent)) {
-					wakeAgent(ownerDID, agentId);
-				}
+				// Giving up here would leave queued work waiting for another wake
+				boolean wake = StoreAttempts.run(() -> {
+					Agent agent = engine.getAgent(ownerDID, agentId);
+					return agent != null && Agent.SLEEPING.equals(agent.getStatus()) && hasWork(agent);
+				});
+				if (wake) wakeAgent(ownerDID, agentId);
 			}
 		}
 	}
@@ -5600,7 +5609,8 @@ public class AgentAdapter extends AAdapter {
 		long parkedAt = (pickedTask != null && leanError == null) ? engine.jobs().nextSequence() : 0L;
 		var notifications = engine.getAdapter(covia.adapter.notify.NotificationAdapter.ADAPTER)
 			instanceof covia.adapter.notify.NotificationAdapter adapter ? adapter.finishCycle(tap) : null;
-		Merge merge = engine.getVenueState().transact(draft -> {
+		// What the cycle did is lost if it cannot be merged, and must not be done again
+		Merge merge = StoreAttempts.run(() -> engine.getVenueState().transact(draft -> {
 			Handback run = new Handback(callerDID, agentId, writeContexts);
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
 			if (!current.holdsClaim(claim)) {
@@ -5632,7 +5642,7 @@ public class AgentAdapter extends AAdapter {
 			run.settleAll(draft, current);
 			if (leanError == null && notifications != null) notifications.accept(draft);
 			return new Merge(record, run, false, parked);
-		});
+		}));
 		AMap<AString, ACell> merged = merge.record();
 		if (merge.stopped()) {
 			AString detail = Agent.suspensionDetail(merged);
@@ -5755,12 +5765,14 @@ public class AgentAdapter extends AAdapter {
 	 * than that the work it took failed: the transition said so
 	 * ({@link CannotContinueException}), or the failure is the venue's own (a
 	 * fault, or an integrity failure), logged where it happened, which would
-	 * meet every unit of work the same way (AGENT_LOOP.md §3.4). A model that
+	 * meet every unit of work the same way (AGENT_LOOP.md §3.4). A failure of
+	 * the venue's store need not, so it fails only the work. A model that
 	 * cannot be used ({@link ModelUnusableException}) in a session that sets up
 	 * its own ({@code sessionSettings}) meets only that session's work, which
 	 * fails as each unit is taken, so the agent carries on with its others.
 	 */
 	private static boolean agentCannotContinue(Throwable failure, AMap<AString, ACell> sessionSettings) {
+		if (StoreAttempts.isStoreFailure(failure)) return false;
 		if (!isExpectedFailure(failure)) return true;
 		if (ModelUnusableException.find(failure) != null && Models.setsModel(sessionSettings)) return false;
 		return CannotContinueException.find(failure) != null;

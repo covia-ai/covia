@@ -68,7 +68,8 @@ final class AutoUpdate implements AutoCloseable {
 			due = application.nextUpdateTime();
 		} catch (RuntimeException | Error e) {
 			failure.complete(e);
-			return;
+			// Without a wake-up the timer would never run again: look again shortly
+			due = clock.get().longValue() + Scheduler.RETRY_MS;
 		}
 		if (due != Long.MAX_VALUE) dueAt(due);
 	}

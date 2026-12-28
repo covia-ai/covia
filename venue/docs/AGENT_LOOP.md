@@ -723,6 +723,12 @@ What happens next depends on what failed:
   failing its integrity check ([ERRORS.md](ERRORS.md)). The agent is suspended
   with the reason or report as its `error` (#88: an agent whose key is missing
   stops after one cycle).
+- **The venue's store failed.** That may have passed by the next unit of work,
+  so a transition it fails fails only the work the cycle took, as an expected
+  failure does, and the agent carries on. The transition is not run again,
+  since it may have called a model or a tool. The venue's own steps around it,
+  taking the cycle's input and merging its result, are tried again, and suspend
+  the agent as a fault does if they keep failing.
 - **The session's model cannot be used.** In a session that sets up its own
   model ([AGENT_SESSIONS.md](AGENT_SESSIONS.md) §4.4), a model that cannot be
   used (`ModelUnusableException`: the LLM operation or the provider it names
