@@ -11,7 +11,9 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -26,9 +28,12 @@ import com.sun.net.httpserver.HttpServer;
 import convex.auth.jwt.JWT;
 import convex.auth.ucan.UCAN;
 import convex.core.crypto.AKeyPair;
+import convex.core.crypto.util.Multikey;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.AVector;
+import convex.core.data.AccountKey;
 import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
@@ -169,5 +174,32 @@ public class VenueDIDVerifierTest {
 		}
 		assertTrue(verifier.remoteCache.size() <= VenueDIDVerifier.MAX_REMEMBERED);
 		assertEquals(0, verifier.remoteFetches.get());
+	}
+
+	@Test
+	public void aDocumentsKeysAreLimited() {
+		AVector<ACell> methods = Vectors.empty();
+		AVector<ACell> authentication = Vectors.empty();
+		List<AccountKey> keys = new ArrayList<>();
+		for (int i = 0; i <= VenueDIDVerifier.MAX_KEYS; i++) {
+			AccountKey key = AKeyPair.generate().getAccountKey();
+			AString id = Strings.create("did:web:example.com#" + i);
+			keys.add(key);
+			authentication = authentication.conj(id);
+			methods = methods.conj(Maps.of("id", id, "publicKeyMultibase", Multikey.encodePublicKey(key)));
+		}
+		assertEquals(keys.subList(0, VenueDIDVerifier.MAX_KEYS), VenueDIDVerifier.authorisedVerificationKeys(
+			Maps.of("verificationMethod", methods, "authentication", authentication)));
+	}
+
+	@Test
+	public void aDidLongerThanTheLimitIsNeitherResolvedNorRemembered() {
+		VenueDIDVerifier verifier = new VenueDIDVerifier(engine);
+		String did = "did:web:" + BLOCKED + ":u:";
+		String longest = did + "x".repeat(VenueDIDVerifier.MAX_DID - did.length());
+		for (String subject : List.of(longest, longest + "x")) {
+			assertFalse(verifier.verifies(Strings.create(subject), Blob.fromHex("00"), Blob.wrap(new byte[64])));
+		}
+		assertEquals(Set.of(longest), verifier.remoteCache.keySet());
 	}
 }

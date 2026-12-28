@@ -5,7 +5,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -63,7 +62,11 @@ public final class VenueDIDVerifier implements DIDVerifier {
 	private static final long NEGATIVE_CACHE_TTL_MILLIS = 60_000;
 
 	/** Most resolutions remembered at once: whoever sends tokens chooses the DIDs. */
-	static final int MAX_REMEMBERED = 10_000;
+	static final int MAX_REMEMBERED = 1_000;
+	/** Most keys taken from one document, in the order it lists them. */
+	static final int MAX_KEYS = 32;
+	/** Longest {@code did:web} resolved, in characters. */
+	static final int MAX_DID = 2_048;
 
 	/** The whole fetch of a document, its body included. */
 	private static final Duration FETCH_TIMEOUT = Duration.ofSeconds(5);
@@ -146,7 +149,7 @@ public final class VenueDIDVerifier implements DIDVerifier {
 
 	private boolean verifyRemoteWeb(AString did, Blob message, Blob signature) {
 		String value = did.toString();
-		if (!value.startsWith("did:web:")) return false;
+		if (!value.startsWith("did:web:") || value.length() > MAX_DID) return false;
 		long now = System.currentTimeMillis();
 		CachedKeys before = remoteCache.get(value);
 		boolean usedFreshCache = before != null && now < before.expiresAtMillis() && !before.keys().isEmpty();
@@ -253,8 +256,8 @@ public final class VenueDIDVerifier implements DIDVerifier {
 		}
 	}
 
-	/** Extracts only verification methods authorised for a signing purpose. */
-	private static List<AccountKey> authorisedVerificationKeys(ACell doc) {
+	/** Extracts only verification methods authorised for a signing purpose, at most {@link #MAX_KEYS}. */
+	static List<AccountKey> authorisedVerificationKeys(ACell doc) {
 		var methodsById = new java.util.HashMap<String, AccountKey>();
 		ACell methods = RT.getIn(doc, "verificationMethod");
 		if (methods instanceof AVector<?> mv) {
@@ -278,7 +281,7 @@ public final class VenueDIDVerifier implements DIDVerifier {
 				addAuthorisedMethod(refs, methodsById, authorised);
 			}
 		}
-		return new ArrayList<>(authorised);
+		return authorised.stream().limit(MAX_KEYS).toList();
 	}
 
 	/** A verification relationship may reference a method by id or embed it. */
