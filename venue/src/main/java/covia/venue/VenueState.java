@@ -471,6 +471,24 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 		});
 	}
 
+	/**
+	 * On the draft that fires the agent's wake event {@code fired}: spends the
+	 * session wakes due by {@code now}, and makes the event for the next wake. A
+	 * session wake makes no work, so no cycle need follow to spend it, and one
+	 * left in the past would hide every wake after it. A due task's wake stands,
+	 * and its cycle makes the next event. An event triggered early finds the
+	 * wake it was for still to come, and is made again.
+	 */
+	void agentWakeFired(AString owner, AString agentId, Blob fired, long now) {
+		User user = users().user(owner);
+		Agent agent = (user == null || agentId == null) ? null : user.agent(agentId);
+		Blob handle = (agent == null) ? null : agent.wakeHandle();
+		if (handle == null || !handle.equals(fired)) return; // a trigger someone scheduled is not the agent's wake
+		agent.spendSessionWakes(now);
+		long next = agent.earliestWake();
+		if (next == 0 || next > now) reconcileAgentWake(owner, agent);
+	}
+
 	/** Agent intent and event replacement share this private venue draft. */
 	private boolean reconcileAgentWake(AString owner, Agent agent) {
 		Blob handle = schedule().replaceAgentWake(owner, agent.getAgentId(), agent.wakeHandle(), agent.earliestWake());
