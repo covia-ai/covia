@@ -248,7 +248,9 @@ timeout status, by design (see Waiting below).
 `INPUT_REQUIRED` and `AUTH_REQUIRED` mean the caller owes the job more input;
 `STARTED` means the caller is waiting on the job. So when the far end of a
 mirrored interaction asks a question, the job moves to `INPUT_REQUIRED` and
-the caller's reply is delivered to it; the question is never the job's result.
+the caller's reply is delivered to it, and an A2A agent's question is the job's
+progress. The question is not the job's result, except for `agent:chat`, whose
+turn it ends (AGENT_SESSIONS.md §2.2).
 
 What each terminal status means, as the venue actually emits them:
 

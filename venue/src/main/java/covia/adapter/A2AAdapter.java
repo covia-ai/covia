@@ -112,6 +112,10 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	private static final AString K_TASK = Strings.intern("task");
 	private static final AString K_KIND = Strings.intern("kind");
 	private static final AString K_TARGET = Strings.intern("target");
+	private static final AString K_CONTEXT_ID = Strings.intern("contextId");
+	private static final AString K_STATE = Strings.intern("state");
+	private static final AString INPUT_REQUIRED_STATE =
+		Strings.intern(org.a2aproject.sdk.spec.TaskState.TASK_STATE_INPUT_REQUIRED.name());
 	private static final AString K_COVIA_AGENT = Strings.intern("coviaAgent");
 	private static final AString K_VENUE = Strings.intern("venue");
 	private static final AString K_SUPPORTED_INTERFACES = Strings.intern("supportedInterfaces");
@@ -211,8 +215,12 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		if (!"chat".equals(operation) && !"request".equals(operation))
 			return super.agentInvocation(operation, definition, content, session);
 		AMap<AString, ACell> message = Maps.of("parts", turnParts(content));
-		if (session != null) message = message.assoc(Strings.intern("contextId"), session);
-		return new AgentInvocation("send", Maps.of(K_AGENT, Maps.of(K_AGENT, definition), Fields.MESSAGE, message));
+		// The context alone, or with the Task whose question this turn answers
+		ACell task = RT.getIn(session, Fields.TASK_ID);
+		ACell context = (task == null) ? session : RT.getIn(session, K_CONTEXT_ID);
+		if (context != null) message = message.assoc(K_CONTEXT_ID, context);
+		AMap<AString, ACell> send = Maps.of(K_AGENT, Maps.of(K_AGENT, definition), Fields.MESSAGE, message);
+		return new AgentInvocation("send", (task == null) ? send : send.assoc(Fields.TASK_ID, task));
 	}
 
 	/**
@@ -234,12 +242,37 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		return Maps.of(Fields.TYPE, "text", Fields.TEXT, text);
 	}
 
+	/**
+	 * The A2A context, with the Task when the turn ended with its question. A
+	 * turn that fails or is cancelled keeps the context and lets the Task go,
+	 * so one the remote no longer takes answers for fails one turn.
+	 */
 	@Override public ACell agentSession(Job job) {
-		return RT.getIn(job.getData(), Fields.OUTPUT, "contextId");
+		ACell context = RT.getIn(job.getData(), Fields.OUTPUT, K_CONTEXT_ID);
+		if (Status.COMPLETE.equals(job.getStatus()) && asks(job)) return Maps.of(K_CONTEXT_ID, context, Fields.TASK_ID, RT.getIn(job.getData(), Fields.OUTPUT, Fields.ID));
+		return (context != null) ? context : RT.getIn(job.getData(), Fields.INPUT, Fields.MESSAGE, K_CONTEXT_ID);
 	}
 
-	/** The reply's text or data, as a native agent answers; a reply with neither is given whole. */
+	/** An agent that needs authorisation may go on by itself once it has it, so only a question ends a turn. */
+	@Override public boolean asksNextTurn(Job job) {
+		return Status.INPUT_REQUIRED.equals(job.getStatus()) && asks(job);
+	}
+
+	/** Whether the Task a mirror Job shows waits for input. */
+	private static boolean asks(Job job) {
+		AString state = RT.ensureString(RT.getIn(job.getData(), Fields.OUTPUT, Fields.STATUS, K_STATE));
+		return INPUT_REQUIRED_STATE.equals(state);
+	}
+
+	/**
+	 * The reply's text or data, as a native agent answers; a reply with neither
+	 * is given whole. A Task that waits for input answers with its question.
+	 */
 	@Override public ACell agentOutput(Job job) {
+		if (asks(job)) {
+			ACell question = A2ACodec.replyAnswer(RT.getIn(job.getOutput(), Fields.STATUS, Fields.MESSAGE));
+			if (question != null) return question;
+		}
 		ACell answer = A2ACodec.replyAnswer(job.getOutput());
 		return (answer != null) ? answer : job.getOutput();
 	}
@@ -1239,12 +1272,14 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	}
 
 	/**
-	 * A working remote Task's status message is its progress: recorded on the
-	 * mirror as any Job's is, replacing the last, and cleared once it stops working.
+	 * The status message of a remote Task that works, or waits for the caller,
+	 * is its progress, so whoever follows the Job sees what is asked: recorded on
+	 * the mirror as any Job's is, replacing the last, and cleared otherwise.
 	 */
 	private static void showProgress(Job job, Task remote) {
-		boolean working = remote.status().state() == org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING;
-		job.setProgress(working ? A2ACodec.progressOf(remote.status().message()) : null);
+		var state = remote.status().state();
+		boolean says = state == org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING || state.isInterrupted();
+		job.setProgress(says ? A2ACodec.progressOf(remote.status().message()) : null);
 	}
 
 	private AMap<AString, ACell> cancelRemote(RequestContext ctx, String rpcUrl, String remoteTaskId, RequestAuth auth) throws Exception {

@@ -337,6 +337,10 @@ class AgentFacetTest {
         final com.sun.net.httpserver.HttpServer server;
         volatile AMap<AString, ACell> result;
         volatile ACell received;
+        /** The last message it was sent, whatever else has been called since. */
+        volatile ACell sent;
+        /** Answered in place of {@code result} when set. */
+        volatile ACell error;
         /** The {@code A2A-Version} header of the last call. */
         volatile String version;
         A2APeer(AMap<AString, ACell> result) throws java.io.IOException {
@@ -346,9 +350,10 @@ class AgentFacetTest {
             server.createContext("/rpc", exchange -> {
                 ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                 received = body;
+                if (RT.getIn(body, "params", "message") != null) sent = body;
                 version = exchange.getRequestHeaders().getFirst("A2A-Version");
                 byte[] reply = convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
-                    "result", this.result)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    (error == null) ? "result" : "error", (error == null) ? this.result : error)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, reply.length);
                 exchange.getResponseBody().write(reply); exchange.close();
@@ -378,6 +383,116 @@ class AgentFacetTest {
             assertEquals(Strings.create("hello"), RT.getIn(history, "entries", 1, Fields.CONTENT), String.valueOf(history));
             run("chat", target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("second")));
             assertEquals(Strings.create("provider-context"), RT.getIn(peer.received, "params", "message", "contextId"));
+        }
+    }
+
+    private static AMap<AString, ACell> a2aTask(String state, String says) {
+        return Maps.of("task", Maps.of("id", "remote", "contextId", "provider-context", "status", Maps.of("state", state,
+            "message", a2aMessage(Maps.of("text", says)))));
+    }
+
+    /** A question ends the chat it answers, and the session's next turn answers it. */
+    @Test void a2aQuestionEndsTheChatAndTheNextTurnContinuesItsTask() throws Exception {
+        try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            ACell asked = run("chat", target().assoc(Fields.MESSAGE, Strings.create("book a hotel")));
+            assertEquals(Strings.create("which city?"), RT.getIn(asked, Fields.RESPONSE));
+            assertEquals(peer.result.get(Strings.create("task")), RT.getIn(asked, Fields.REPLY));
+            var next = target().assoc(Fields.SESSION_ID, RT.getIn(asked, Fields.SESSION_ID));
+
+            run("chat", next.assoc(Fields.MESSAGE, Strings.create("somewhere warm")));
+            assertEquals(Strings.create("remote"), RT.getIn(peer.received, "params", "message", "taskId"));
+            assertEquals(Strings.create("provider-context"), RT.getIn(peer.received, "params", "message", "contextId"));
+
+            peer.result = a2aTask("TASK_STATE_COMPLETED", "booked");
+            assertEquals(Strings.create("booked"), RT.getIn(run("chat", next.assoc(Fields.MESSAGE, Strings.create("Lisbon"))), Fields.RESPONSE));
+            assertEquals(Strings.create("remote"), RT.getIn(peer.received, "params", "message", "taskId"));
+
+            run("chat", next.assoc(Fields.MESSAGE, Strings.create("thanks")));
+            assertNull(RT.getIn(peer.received, "params", "message", "taskId"), "a finished task is not continued");
+            assertEquals(Strings.create("provider-context"), RT.getIn(peer.received, "params", "message", "contextId"));
+            ACell history = run("history", next);
+            assertEquals(Strings.create("which city?"), RT.getIn(history, "entries", 1, Fields.CONTENT), String.valueOf(history));
+        }
+    }
+
+    /** A task the remote will not continue fails one turn, not every later one. */
+    @Test void a2aRefusedAnswerLetsTheTaskGo() throws Exception {
+        try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            var next = target().assoc(Fields.SESSION_ID,
+                RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("book a hotel"))), Fields.SESSION_ID));
+            peer.error = Maps.of("code", -32001, "message", "Task not found");
+            assertThrows(covia.exception.JobFailedException.class, () -> run("chat", next.assoc(Fields.MESSAGE, Strings.create("Lisbon"))));
+            peer.error = null;
+            peer.result = Maps.of("message", a2aMessage(Maps.of("text", "hello")));
+            assertEquals(Strings.create("hello"), RT.getIn(run("chat", next.assoc(Fields.MESSAGE, Strings.create("again"))), Fields.RESPONSE));
+            assertNull(RT.getIn(peer.received, "params", "message", "taskId"));
+            assertEquals(Strings.create("provider-context"), RT.getIn(peer.received, "params", "message", "contextId"));
+        }
+    }
+
+    /** A request's result is its answer, so a question leaves it open, with the question as its progress. */
+    @Test void a2aQuestionLeavesARequestOpenAndShowsOnIt() throws Exception {
+        try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            Job job = engine.jobs().invokeOperation("v/ops/agent/request", target().assoc(Fields.INPUT, Maps.of("task", "book")), ctx);
+            TestEngine.awaitJob(job, j -> RT.getIn(j.getData(), Fields.PROGRESS, Fields.MESSAGE) != null, 5000, () -> "nothing asked");
+            assertEquals(Status.INPUT_REQUIRED, job.getStatus());
+            assertEquals(Strings.create("which city?"), RT.getIn(job.getData(), Fields.PROGRESS, Fields.MESSAGE));
+            peer.result = a2aTask("TASK_STATE_COMPLETED", "booked");
+            run("message", target().assoc(Fields.TASK_ID, job.getID()).assoc(Fields.MESSAGE, Strings.create("Lisbon")));
+            assertEquals(Strings.create("booked"), RT.getIn(job.awaitResult(5000), Fields.OUTPUT));
+        }
+    }
+
+    /** Cancelling a turn that waits for an answer cancels its task, which later turns leave alone. */
+    @Test void a2aCancelledQuestionIsNotContinued() throws Exception {
+        try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            Job job = engine.jobs().invokeOperation("v/ops/agent/request", target().assoc(Fields.INPUT, Maps.of("task", "book")), ctx);
+            TestEngine.awaitJob(job, j -> Status.INPUT_REQUIRED.equals(j.getStatus()), 5000, () -> "nothing asked");
+            job.cancel();
+            peer.result = Maps.of("message", a2aMessage(Maps.of("text", "hello")));
+            run("chat", target().assoc(Fields.SESSION_ID, job.getData().get(Fields.SESSION_ID)).assoc(Fields.MESSAGE, Strings.create("again")));
+            // The cancellation may reach the peer last
+            ACell sent = peer.sent;
+            assertNull(RT.getIn(sent, "params", "message", "taskId"));
+            assertEquals(Strings.create("provider-context"), RT.getIn(sent, "params", "message", "contextId"));
+        }
+    }
+
+    /** A chat cancelled as the question arrives stays cancelled, and so does its backend job. */
+    @Test void a2aQuestionArrivingAsTheChatIsCancelled() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+                run("create", target().assoc(Fields.AGENT_ID, Strings.create("racer-" + i)).assoc(Agent.KEY_AGENT, peer.facet()));
+                Job job = engine.jobs().invokeOperation("v/ops/agent/chat",
+                    target().assoc(Fields.AGENT_ID, Strings.create("racer-" + i)).assoc(Fields.MESSAGE, Strings.create("go")), ctx);
+                ACell child = RT.getIn(engine.jobs().adapterData(job), ExternalAgents.CHILD);
+                java.util.concurrent.locks.LockSupport.parkNanos(i * 200_000L);
+                job.cancel();
+                TestEngine.awaitJob(job, Job::isFinished, 5000, () -> "chat left open");
+                // None kept for a chat that ended before it could be cancelled
+                Job backend = (child == null) ? null : engine.jobs().getJob(Job.parseID(child));
+                if (backend != null) TestEngine.awaitJob(backend, Job::isFinished, 5000, () -> "backend job left open");
+                // A cancel that overtakes the start of the turn frees the session just after it returns
+                Session session = agent("racer-" + i).session(Ids.stored(job.getData().get(Fields.SESSION_ID)));
+                long deadline = System.currentTimeMillis() + 5000;
+                while (session.externalJob() != null && System.currentTimeMillis() < deadline) Thread.sleep(1);
+                assertNull(session.externalJob(), "the session is free");
+            }
+        }
+    }
+
+    /** A remote that waits for authorisation may go on by itself, so its turn stays open and says what it needs. */
+    @Test void a2aAuthorisationLeavesAChatOpen() throws Exception {
+        try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_AUTH_REQUIRED", "sign in at the desk"))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            Job job = engine.jobs().invokeOperation("v/ops/agent/chat", target().assoc(Fields.MESSAGE, Strings.create("go")), ctx);
+            TestEngine.awaitJob(job, j -> RT.getIn(j.getData(), Fields.PROGRESS, Fields.MESSAGE) != null, 5000, () -> "nothing asked");
+            assertEquals(Status.AUTH_REQUIRED, job.getStatus());
+            job.cancel();
         }
     }
 
