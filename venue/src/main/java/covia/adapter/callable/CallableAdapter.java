@@ -160,6 +160,11 @@ public class CallableAdapter extends AAdapter {
 		return callables(adapterState());
 	}
 
+	/** Retain the account generation across validation and the eventual commit. */
+	Callables callables(AString owner) {
+		return callables(adapterState(owner));
+	}
+
 	/** The callables in {@code state}, a map read as empty while nothing is stored. */
 	private static Callables callables(AdapterState state) {
 		return new Callables(state.withDefault(Maps.empty()).cursor());
@@ -264,6 +269,7 @@ public class CallableAdapter extends AAdapter {
 	 */
 	Callable create(RequestContext ctx, ACell input) {
 		AString owner = owner(ctx);
+		Callables store = callables(owner);
 		AString name = requireName(input);
 		engine.requireAuthority(ctx, resource(name), Abilities.CALLABLE_MANAGE);
 		AString principal = Engine.actingPrincipal(ctx);
@@ -289,8 +295,8 @@ public class CallableAdapter extends AAdapter {
 		if (stored != null) record = record.assoc(Fields.CAPS, stored);
 		if (gate != null) record = record.assoc(Fields.GATE, gate);
 		if (description != null) record = record.assoc(Fields.DESCRIPTION, description);
-		if (!callables().create(owner, name, record)) throw new ConflictException(CALLABLE_EXISTS.formatted(name));
-		return callables().callable(owner, name);
+		if (!store.create(owner, name, record)) throw new ConflictException(CALLABLE_EXISTS.formatted(name));
+		return store.callable(owner, name);
 	}
 
 	/**
@@ -304,9 +310,10 @@ public class CallableAdapter extends AAdapter {
 	 */
 	Callable update(RequestContext ctx, ACell input) {
 		AString owner = owner(ctx);
+		Callables store = callables(owner);
 		AString name = requireName(input);
 		engine.requireAuthority(ctx, resource(name), Abilities.CALLABLE_MANAGE);
-		Callable callable = callables().callable(owner, name);
+		Callable callable = store.callable(owner, name);
 		AString id = callable.id();
 		if (id == null) throw new NotFoundException(CALLABLE_NOT_FOUND.formatted(name), name.toString());
 		if (!engine.actsWithAuthorityOf(ctx, callable.issuer()) || engine.capsDenial(ctx, callable.caps().scope()) != null) {
@@ -325,7 +332,7 @@ public class CallableAdapter extends AAdapter {
 		if (caps != null) requireGivable(ctx, stored);
 		AString description = description(input);
 
-		AMap<AString, ACell> changed = callables().update(owner, name, record -> {
+		AMap<AString, ACell> changed = store.update(owner, name, record -> {
 			// Changed only if it is still the callable the checks above were made on
 			if (!id.equals(record.get(Fields.ID))) return record;
 			AMap<AString, ACell> next = record;
@@ -336,7 +343,7 @@ public class CallableAdapter extends AAdapter {
 			return next;
 		});
 		if (changed == null || !id.equals(changed.get(Fields.ID))) throw new ConflictException(CALLABLE_CHANGED.formatted(name));
-		return callables().callable(owner, name);
+		return store.callable(owner, name);
 	}
 
 	/** Refuses caps beyond what {@code ctx} may do itself ({@link Engine#capsDenial}); null is unrestricted. */
@@ -353,8 +360,9 @@ public class CallableAdapter extends AAdapter {
 	 */
 	AString delete(RequestContext ctx, AString name) {
 		AString owner = owner(ctx);
+		Callables store = callables(owner);
 		engine.requireAuthority(ctx, resource(name), Abilities.CALLABLE_MANAGE);
-		if (callables().delete(owner, name) == null) {
+		if (store.delete(owner, name) == null) {
 			throw new NotFoundException(CALLABLE_NOT_FOUND.formatted(name), name.toString());
 		}
 		return name;

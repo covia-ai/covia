@@ -145,7 +145,7 @@ public class TelegramAdapterTest {
 		// A runner not yet started is STARTING: callers may simply retry shortly.
 		BotRunner idle = new BotRunner(adapter, BotSpec.parse("at", "idle", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
-			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
+			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG, null);
 		assertThrows(covia.exception.StillStartingException.class, () -> idle.call("getMe", java.util.Map.of()));
 
 		// A stopped bot is unavailable, and not about to become available.
@@ -165,7 +165,7 @@ public class TelegramAdapterTest {
 		telegram.push(echoToken, allowedChat, "private", ALLOWED_ID, "alice", "next in the batch");
 		BotRunner midUpdate = new BotRunner(adapter, BotSpec.parse("at", "mid-update", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
-			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
+			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG, null);
 		try {
 			midUpdate.start();
 			assertTrue(arrived.await(10, java.util.concurrent.TimeUnit.SECONDS), "the poll thread is answering the stranger");
@@ -187,7 +187,7 @@ public class TelegramAdapterTest {
 		var release = telegram.holdGetMe(echoToken, arrived);
 		BotRunner connecting = new BotRunner(adapter, BotSpec.parse("at", "connecting", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
-			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
+			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG, null);
 		try {
 			connecting.start();
 			assertTrue(arrived.await(10, java.util.concurrent.TimeUnit.SECONDS), "the bot checks its token with getMe");
@@ -1141,6 +1141,16 @@ public class TelegramAdapterTest {
 		assertNull(adapter.state().read(adapter.userStatePath(other,"bots/legacy")));
 		assertNull(RT.getIn(run(RequestContext.of(other),"v/ops/covia/read",Maps.of(
 			Fields.PATH,TelegramAdapter.LEGACY_REGISTRY_PATH+"/legacy")),Fields.VALUE));
+
+		// Simulate a failed cleanup by restoring the old workspace entry before rearm.
+		run(RequestContext.of(other), "v/ops/covia/write", Maps.of(
+			Fields.PATH, TelegramAdapter.LEGACY_REGISTRY_PATH + "/legacy", Fields.VALUE, settings));
+		adapter.rearmForTest();
+		assertNull(adapter.runner(other, "legacy"));
+		assertNull(adapter.state().read(adapter.userStatePath(other, "bots/legacy")));
+		run(RequestContext.of(other), "v/ops/telegram/create", settings.assoc(Fields.NAME, Strings.create("legacy")));
+		assertNotNull(adapter.runner(other, "legacy"), "explicit creation can reuse the name");
+		run(RequestContext.of(other), "v/ops/telegram/delete", Maps.of("name", "legacy"));
 	}
 
 	private static void assertFails(Job job) {

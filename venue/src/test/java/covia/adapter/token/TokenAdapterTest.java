@@ -24,6 +24,7 @@ import covia.adapter.MCPAdapter;
 import covia.adapter.TestAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Principals;
@@ -81,6 +82,21 @@ public class TokenAdapterTest {
 
 	private Job create(RequestContext ctx, String name, AMap<AString, ACell> access) {
 		return run("v/ops/token/create", Maps.of(Fields.NAME, name, Fields.ACCESS, access), ctx);
+	}
+
+	@Test void accountReplacementDuringTheGateCancelsIssuance(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		engine.admitUser(owner);
+		TokenAdapter adapter = (TokenAdapter) engine.getAdapter("token");
+		AString name = Strings.create("late");
+		TokenAdapter.Gate replace = (ctx, token, before, after) -> {
+			engine.deleteUser(engine.venueContext(), owner);
+			engine.admitUser(owner);
+		};
+		assertThrows(AuthException.class, () ->
+			adapter.create(RequestContext.of(owner), name, MCP, null, null, replace));
+		assertTrue(adapter.tokens().list(owner).isEmpty());
+		complete(create(RequestContext.of(owner), "late", MCP));
 	}
 
 	private Job named(String op, RequestContext ctx, String name) {

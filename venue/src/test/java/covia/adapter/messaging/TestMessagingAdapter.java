@@ -30,11 +30,15 @@ class TestMessagingAdapter extends AMessagingAdapter<TestMessagingAdapter.Spec, 
 		final Spec spec;
 		final Managed managed;
 		final AdapterState state;
-		boolean running;
-		Bot(TestMessagingAdapter adapter, Spec spec, Managed managed) {
+		final ConversationRouter router;
+		volatile boolean running;
+		Bot(TestMessagingAdapter adapter, Spec spec, Managed managed, AString creator) {
 			this.spec = spec; this.managed = managed;
 			state = adapter.state(spec.userDID(adapter.engine));
+			router = new ConversationRouter(adapter.engine, spec, creator,
+				new ConversationSessions(state, "sessions", this, () -> running));
 		}
+		@Override public ConversationRouter router() { return router; }
 		@Override public Spec spec() { return spec; }
 		@Override public Managed managed() { return managed; }
 		@Override public void start() { running = true; }
@@ -56,8 +60,8 @@ class TestMessagingAdapter extends AMessagingAdapter<TestMessagingAdapter.Spec, 
 	@Override protected Spec parseBot(String name, ACell settings, boolean strict) {
 		return new Spec(name, RT.getIn(settings, Strings.create("user")).toString());
 	}
-	@Override protected Bot newBot(Spec spec, Managed managed) {
-		Bot bot = new Bot(this, spec, managed);
+	@Override protected Bot newBot(Spec spec, Managed managed, AString creator) {
+		Bot bot = new Bot(this, spec, managed, creator);
 		creating.run();
 		return bot;
 	}

@@ -75,6 +75,7 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 	public static final String FOREIGN_PRINCIPAL = "a bot's principal must be its user or one of that user's agents, not %s";
 	public static final String SEPARATE_AUTHORITY_CREATOR = "a bot acts as its creator, so a request acting with "
 		+ "another principal's authority cannot create one";
+	public static final String CREATOR_GONE = "The agent creating this bot no longer exists";
 	public static final String TOKEN_CREATOR = "a bot acts as its creator with all of its authority, so a request "
 		+ "through an access token, which holds less, cannot create one";
 	/** Creating or deleting a bot while its adapter's bots are stopped; the provider follows. */
@@ -82,8 +83,6 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 
 	private volatile Map<String, S> specs = Map.of();
 	private final Map<String, R> runners = new LinkedHashMap<>();
-	/** Created bots' principals, by runtime key, where not the bot's user. */
-	private final Map<String, AString> principals = new java.util.concurrent.ConcurrentHashMap<>();
 	private final ScheduledExecutorService retries = Executors.newSingleThreadScheduledExecutor(r -> {
 		Thread t = new Thread(r, getName() + "-retry");
 		t.setDaemon(true);
@@ -110,7 +109,8 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 	public List<MigrationStep> stateSteps() {
 		return STATE_STEPS;
 	}
-	protected abstract R newBot(S spec, Managed managed);
+	/** Pass creator to the runner's router, null when the bot runs as its user. */
+	protected abstract R newBot(S spec, Managed managed, AString creator);
 	/** Whether this runner still uses the current provider-level configuration. */
 	protected abstract boolean configurationMatches(R runner);
 	protected String providerName() {
@@ -187,6 +187,26 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 		if (failure != null) throw failure;
 	}
 
+	@Override
+	public void deleteAgentState(AString agentDID, AdapterState state) {
+		AString owner = Principals.userOf(agentDID);
+		AMap<AString, ACell> bots = RT.ensureMap(state.read(state.userPath(owner, "bots")));
+		if (bots == null) return;
+		for (var entry : bots.entrySet()) {
+			if (agentDID.equals(RT.getIn(entry.getValue(), K_CALLER))) removeBinding(state, owner, entry.getKey().toString());
+		}
+	}
+
+	@Override
+	public synchronized void onAgentDeleted(AString agentDID) {
+		for (var iterator = runners.values().iterator(); iterator.hasNext();) {
+			R runner = iterator.next();
+			if (!agentDID.equals(runner.router().creator())) continue;
+			runner.stop();
+			iterator.remove();
+		}
+	}
+
 	private void reconcile() {
 		List<String> stale = new ArrayList<>();
 		for (var entry : runners.entrySet()) {
@@ -202,7 +222,7 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 			try {
 				if (engine.getVenueState().users().isDeleted(spec.userDID(engine))) continue;
 				AdapterState state = state(spec.userDID(engine));
-				R runner = newBot(spec, Managed.CONFIG);
+				R runner = newBot(spec, Managed.CONFIG, null);
 				state.write("config/" + spec.name() + "/user", spec.userDID(engine));
 				runners.put(spec.name(), runner);
 				runner.start();
@@ -247,9 +267,14 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 				}
 				AMap<AString, ACell> settings = stored.dissoc(K_CALLER);
 				S spec = parseBot(name, settings.assoc(K_USER, owner), true);
+				if (owner.equals(principal)) principal = null;
+				if (principal != null && engine.getAgent(principal) == null) {
+					// This provider may have been unloaded when the agent went away.
+					if (!migrate) state(owner).execute(draft -> removeBinding(draft, owner, name));
+					continue;
+				}
 				if (migrate) state(owner).write(userStatePath(owner, "bots/" + name), stored);
-				if (principal != null) principals.put(key, principal);
-				R runner = newBot(spec, Managed.RUNTIME);
+				R runner = newBot(spec, Managed.RUNTIME, principal);
 				runners.put(key, runner);
 				runner.start();
 			} catch (RuntimeException e) {
@@ -386,6 +411,7 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 		if (!running) throw new UnavailableException(NOT_RUNNING.formatted(providerName()));
 		AString owner = ctx.getUserDID();
 		if (owner == null) throw new AuthException(getName() + ":create" + AUTH_REQUIRED);
+		AdapterState state = state(owner);
 		AMap<AString, ACell> in = RT.castMap(input);
 		if (in == null) throw new InvalidInputException(SETTINGS_REQUIRED);
 		AString nameCell = RT.ensureString(in.get(Fields.NAME));
@@ -409,27 +435,25 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 		if (!ctx.getTokens().isEmpty()) throw new AuthException(TOKEN_CREATOR);
 		AString principal = ctx.getAuthorityDID();
 		if (!owner.equals(Principals.userOf(principal))) throw new AuthException(FOREIGN_PRINCIPAL.formatted(principal));
-		boolean own = owner.equals(principal);
-		if (own) principals.remove(key); else principals.put(key, principal);
-		R runner = newBot(spec, Managed.RUNTIME);
-		state(owner).write(userStatePath(owner, "bots/" + name), own ? settings : settings.assoc(K_CALLER, principal));
+		AString creator = owner.equals(principal) ? null : principal;
+		R runner = newBot(spec, Managed.RUNTIME, creator);
+		String path = state.userPath(owner, "bots/" + name);
+		if (creator == null) {
+			state.write(path, settings);
+		} else {
+			// The creator must still exist at the same commit that adds its bot.
+			AMap<AString, ACell> stored = settings.assoc(K_CALLER, creator);
+			engine.getVenueState().execute(draft -> {
+				AdapterState bots = state.inVenue(draft);
+				var user = draft.users().user(owner);
+				var agent = user == null ? null : user.agent(Principals.agentIdOf(creator));
+				if (agent == null || agent.isTerminated()) throw new AuthException(CREATOR_GONE);
+				bots.write(path, stored);
+			});
+		}
 		runners.put(key, runner);
 		runner.start();
 		return runner.status();
-	}
-
-	/**
-	 * Who a bot's identified senders come from: the principal that created it,
-	 * or null for its user (every operator-declared bot, and a bot its user
-	 * created directly).
-	 */
-	public final AString principalOf(S spec, Managed managed) {
-		return creatorOf(spec, managed);
-	}
-
-	private AString creatorOf(MessagingBotSpec spec, Managed managed) {
-		if (managed != Managed.RUNTIME) return null;
-		return principals.get(runtimeKey(spec.userDID(engine), spec.name()));
 	}
 
 	// Messaging calls here are synchronous; background transport work uses the
@@ -459,14 +483,12 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 
 	/**
 	 * The context a bot acts in on its own account, such as using its
-	 * credentials or running a relay's hooks: its principal ({@link #principalOf})
+	 * credentials or running a relay's hooks: its recorded creator
 	 * as that principal acts now for the bot's user, as its conversations do. A
 	 * bot an agent created is bounded by that agent's authority, never its user's.
 	 */
 	public final RequestContext bindingContext(MessagingBot<?> bot) {
-		AString owner = bot.spec().userDID(engine);
-		AString principal = creatorOf(bot.spec(), bot.managed());
-		return engine.context(owner, (principal == null) ? owner : principal);
+		return bot.router().bindingContext();
 	}
 
 	protected final synchronized ACell handleDelete(RequestContext ctx, ACell input) {
@@ -474,6 +496,7 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 		if (!running) throw new UnavailableException(NOT_RUNNING.formatted(providerName()));
 		AString owner = ctx.getUserDID();
 		if (owner == null) throw new AuthException(getName() + ":delete" + AUTH_REQUIRED);
+		AdapterState state = state(owner);
 		AString nameCell = RT.ensureString(RT.getIn(input, Fields.NAME));
 		if (nameCell == null || nameCell.isEmpty()) throw new InvalidInputException(NAME_REQUIRED);
 		String name = nameCell.toString();
@@ -485,15 +508,16 @@ public abstract class AMessagingAdapter<S extends MessagingBotSpec, R extends Me
 			throw new NotFoundException(MISSING_BOT.formatted(providerName(), name), name);
 		}
 		runner.stop();
-		principals.remove(runtimeKey(owner, name));
-		// The bot's records in the adapter's state go together, or none of them do
-		state(owner).execute(draft -> {
-			draft.delete(userStatePath(owner, "bots/" + name));
-			draft.delete(userStatePath(owner, "sessions/" + name));
-			deleteRuntimeState(draft, owner, name);
-		});
+		state.execute(draft -> removeBinding(draft, owner, name));
 		deleteLegacyState(ctx, name);
 		return Maps.of(Fields.NAME, nameCell, K_DELETED, CVMBool.TRUE);
+	}
+
+	/** The registry, conversations and provider data leave together. */
+	private void removeBinding(AdapterState draft, AString owner, String name) {
+		draft.delete(draft.userPath(owner, "bots/" + name));
+		draft.delete(draft.userPath(owner, "sessions/" + name));
+		deleteRuntimeState(draft, owner, name);
 	}
 
 	/**

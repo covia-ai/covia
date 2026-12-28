@@ -46,6 +46,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.grid.Principals;
 import covia.venue.AdapterState;
 import covia.venue.Audit;
 import covia.venue.SecretStore;
@@ -185,7 +186,7 @@ public class CryptoAdapter extends AAdapter {
 			if (!(input instanceof AMap<?, ?>)) throw new InvalidInputException(INVALID_INPUT);
 			return switch (getSubOperation(meta)) {
 				case "hash" -> hash(input);
-				case "generate-key" -> storeKey(ctx, input, AKeyPair.generate());
+				case "generate-key" -> storeKey(ctx, input, destination(ctx, input), AKeyPair.generate());
 				case "public-key" -> publicKey(keyPair(ctx, input, null));
 				case "sign" -> sign(ctx, input);
 				case "verify" -> verify(input);
@@ -223,9 +224,14 @@ public class CryptoAdapter extends AAdapter {
 		return Maps.of(ACCOUNT_KEY, key.getAccountKey(), DID, UCAN.toDIDKey(key.getAccountKey()));
 	}
 
+	/** Capture the holder's account before generating or importing key material. */
+	private AdapterState destination(RequestContext ctx, ACell input) {
+		return toKeyring(input) ? adapterState(Principals.userOf(ownHolder(ctx))) : null;
+	}
+
 	/** A new key into a secret ({@code name}), or into the caller's keyring ({@code keyring: true}). */
-	private AMap<AString, ACell> storeKey(RequestContext ctx, ACell input, AKeyPair key) {
-		if (toKeyring(input)) return holdKey(ctx, ownHolder(ctx), key, input, Abilities.KEY_ADD);
+	private AMap<AString, ACell> storeKey(RequestContext ctx, ACell input, AdapterState ring, AKeyPair key) {
+		if (ring != null) return holdKey(ctx, ring, ownHolder(ctx), key, input, Abilities.KEY_ADD);
 		return publicKey(key).assoc(SECRET, store(ctx, input, Strings.create(key.getSeed().toHexString())));
 	}
 
@@ -382,8 +388,9 @@ public class CryptoAdapter extends AAdapter {
 		ACell supplied = RT.getIn(input, WORDS);
 		long words = supplied == null ? 12 : supplied instanceof CVMLong n ? n.longValue() : -1;
 		if (!validWordCount(words)) throw new InvalidInputException(INVALID_WORDS);
+		AdapterState ring = destination(ctx, input);
 		String phrase = BIP39.createSecureMnemonic((int) words);
-		if (toKeyring(input)) return holdMnemonic(ctx, phrase, input).assoc(WORDS, CVMLong.create(words));
+		if (ring != null) return holdMnemonic(ctx, ring, phrase, input).assoc(WORDS, CVMLong.create(words));
 		return Maps.of(SECRET, store(ctx, input, Strings.create(phrase)), WORDS, words);
 	}
 
@@ -399,7 +406,8 @@ public class CryptoAdapter extends AAdapter {
 		// A held phrase is never readable, so neither is a key derived from it:
 		// it goes only into the phrase holder's keyring.
 		if (held != null && !toKeyring(input)) throw new InvalidInputException(DERIVED_TO_KEYRING);
-		String phrase = (held != null) ? openMnemonic(ctx, held, Abilities.KEY_DERIVE) : mnemonic(ctx, input);
+		AdapterState ring = (held == null) ? destination(ctx, input) : adapterState(Principals.userOf(held.holder()));
+		String phrase = (held != null) ? openMnemonic(ctx, ring, held, Abilities.KEY_DERIVE) : mnemonic(ctx, input);
 		if (!validMnemonic(phrase)) throw new InvalidInputException(INVALID_MNEMONIC);
 		// BIP39's normalisation/KDF API requires Java strings.
 		String passphrase = RT.getIn(input, PASSPHRASE_SECRET) == null ? "" : secret(ctx, input, PASSPHRASE_SECRET).toString();
@@ -407,15 +415,15 @@ public class CryptoAdapter extends AAdapter {
 		StringBuilder canonical = new StringBuilder("m");
 		for (int index : indexes) canonical.append('/').append(index).append('\'');
 		AMap<AString, ACell> stored = (held != null)
-			? holdKey(ctx, held.holder(), key, input, null) // key/derive covers it
-			: storeKey(ctx, input, key);
+			? holdKey(ctx, ring, held.holder(), key, input, null) // key/derive covers it
+			: storeKey(ctx, input, ring, key);
 		return stored.assoc(PATH, Strings.create(canonical.toString()));
 	}
 
 	private boolean validateMnemonic(RequestContext ctx, ACell input) {
 		Held held = heldMnemonicRef(ctx, RT.getIn(input, MNEMONIC));
 		// A held phrase was valid when added; opening it shows it is still there.
-		if (held != null) return validMnemonic(openMnemonic(ctx, held, Capability.CRUD_READ));
+		if (held != null) return validMnemonic(openMnemonic(ctx, adapterState(Principals.userOf(held.holder())), held, Capability.CRUD_READ));
 		return validMnemonic(mnemonic(ctx, input));
 	}
 
@@ -488,11 +496,12 @@ public class CryptoAdapter extends AAdapter {
 		AMap<?, ?> map = (AMap<?, ?>) input;
 		if (map.containsKey(SEED) == map.containsKey(MNEMONIC)) throw new InvalidInputException(SEED_OR_MNEMONIC);
 		AString field = map.containsKey(SEED) ? SEED : MNEMONIC;
+		AdapterState ring = adapterState(Principals.userOf(ownHolder(ctx)));
 		requireOwnSecret(ctx, input, field, ADD_OWN_SECRETS_ONLY);
-		if (field == SEED) return holdKey(ctx, ownHolder(ctx), seedKeyPair(ctx, input), input, Abilities.KEY_ADD);
+		if (field == SEED) return holdKey(ctx, ring, ownHolder(ctx), seedKeyPair(ctx, input), input, Abilities.KEY_ADD);
 		String phrase = mnemonic(ctx, input);
 		if (!validMnemonic(phrase)) throw new InvalidInputException(INVALID_MNEMONIC);
-		return holdMnemonic(ctx, phrase, input).assoc(WORDS, CVMLong.create(phrase.split(" ").length));
+		return holdMnemonic(ctx, ring, phrase, input).assoc(WORDS, CVMLong.create(phrase.split(" ").length));
 	}
 
 	private ACell removeKey(RequestContext ctx, ACell input) {
@@ -502,8 +511,9 @@ public class CryptoAdapter extends AAdapter {
 		AString segment = key ? KEYS_SEGMENT : MNEMONICS_SEGMENT;
 		Held held = key ? heldRef(ctx, map.get(Fields.KEY), segment, INVALID_HELD_KEY) : heldMnemonicRef(ctx, map.get(MNEMONIC));
 		if (held == null) throw new InvalidInputException(key ? INVALID_HELD_KEY : INVALID_HELD_MNEMONIC);
+		AdapterState ring = adapterState(Principals.userOf(held.holder()));
 		engine.requireLocalAccess(ctx, resource(held, segment), Abilities.KEY_REMOVE);
-		boolean removed = CryptoKeyring.remove(adapterState(), held.holder(),
+		boolean removed = CryptoKeyring.remove(ring, held.holder(),
 			key ? CryptoKeyring.Kind.KEY : CryptoKeyring.Kind.MNEMONIC, held.id());
 		if (removed) audit(Audit.KEYRING_REMOVE, ctx, held, Abilities.KEY_REMOVE);
 		return Maps.of(Fields.REMOVED, CVMBool.create(removed));
@@ -545,28 +555,27 @@ public class CryptoAdapter extends AAdapter {
 	}
 
 	/** Puts a key into {@code holder}'s keyring after checking {@code ability} on it (null: already checked). */
-	private AMap<AString, ACell> holdKey(RequestContext ctx, AString holder, AKeyPair key, ACell input, AString ability) {
+	private AMap<AString, ACell> holdKey(RequestContext ctx, AdapterState state, AString holder, AKeyPair key, ACell input, AString ability) {
 		Held held = new Held(holder, CryptoKeyring.id(key.getAccountKey()));
 		AString secret = Multikey.encodeSecretKeey(key.getSeed());
-		hold(ctx, held, CryptoKeyring.Kind.KEY, KEYS_SEGMENT, secret, input, ability);
+		hold(ctx, state, held, CryptoKeyring.Kind.KEY, KEYS_SEGMENT, secret, input, ability);
 		return publicKey(key);
 	}
 
 	/** Puts a phrase into the caller's keyring; the result names it by its master node's did:key. */
-	private AMap<AString, ACell> holdMnemonic(RequestContext ctx, String phrase, ACell input) {
+	private AMap<AString, ACell> holdMnemonic(RequestContext ctx, AdapterState state, String phrase, ACell input) {
 		Held held = new Held(ownHolder(ctx), CryptoKeyring.mnemonicId(phrase));
-		hold(ctx, held, CryptoKeyring.Kind.MNEMONIC, MNEMONICS_SEGMENT, Strings.create(phrase), input, Abilities.KEY_ADD);
+		hold(ctx, state, held, CryptoKeyring.Kind.MNEMONIC, MNEMONICS_SEGMENT, Strings.create(phrase), input, Abilities.KEY_ADD);
 		return Maps.of(DID, UCAN.toDIDKey(CryptoKeyring.accountKey(held.id())));
 	}
 
-	private void hold(RequestContext ctx, Held held, CryptoKeyring.Kind kind, AString segment, AString secret,
+	private void hold(RequestContext ctx, AdapterState state, Held held, CryptoKeyring.Kind kind, AString segment, AString secret,
 			ACell input, AString ability) {
 		requireKeyring(held.holder());
 		if (ability != null) engine.requireLocalAccess(ctx, resource(held, segment), ability);
 		AString label = label(input);
 		ACell overwrite = RT.getIn(input, OVERWRITE);
 		if (overwrite != null && !(overwrite instanceof CVMBool)) throw new InvalidInputException(INVALID_OVERWRITE);
-		AdapterState state = adapterState();
 		AMap<AString, ACell> record = CryptoKeyring.record(sealing(), held.holder(), kind, held.id(), secret, label,
 			state.getContext().currentTimestamp());
 		if (!CryptoKeyring.put(state, held.holder(), kind, held.id(), record, CVMBool.TRUE.equals(overwrite))) {
@@ -575,9 +584,9 @@ public class CryptoAdapter extends AAdapter {
 		audit(Audit.KEYRING_ADD, ctx, held, Abilities.KEY_ADD);
 	}
 
-	private String openMnemonic(RequestContext ctx, Held held, AString ability) {
+	private String openMnemonic(RequestContext ctx, AdapterState state, Held held, AString ability) {
 		engine.requireLocalAccess(ctx, resource(held, MNEMONICS_SEGMENT), ability);
-		AMap<AString, ACell> record = CryptoKeyring.get(adapterState().get(), held.holder(), CryptoKeyring.Kind.MNEMONIC, held.id());
+		AMap<AString, ACell> record = CryptoKeyring.get(state.get(), held.holder(), CryptoKeyring.Kind.MNEMONIC, held.id());
 		if (record == null) throw new NotFoundException(MNEMONIC_NOT_HELD, held.holder().toString());
 		String phrase = CryptoKeyring.openMnemonic(sealing(), held.holder(), held.id(), record);
 		audit(Audit.KEYRING_USE, ctx, held, ability);

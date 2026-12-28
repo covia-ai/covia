@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -253,6 +252,7 @@ public class TokenAdapter extends AAdapter {
 	 */
 	public Issued create(RequestContext ctx, AString name, ACell issuer, ACell access, ACell caps, ACell expires, Gate gate) {
 		AString owner = owner(ctx);
+		AccessTokens store = tokens(adapterState(owner));
 		AString principal = (issuer == null) ? Engine.actingPrincipal(ctx) : issuerIn(owner, issuer);
 		if (principal == null || engine.isPublicPrincipal(principal) || engine.getDIDString().equals(principal)) {
 			throw new AuthException(ISSUER_MAY_NOT_CREATE.formatted(principal));
@@ -275,8 +275,8 @@ public class TokenAdapter extends AAdapter {
 		if (stored != null) record = record.assoc(Fields.CAPS, stored);
 		if (until != null) record = record.assoc(Fields.EXPIRES, CVMLong.create(until));
 		record = withBearer(record, bearer);
-		if (!tokens().create(owner, name, record)) throw new ConflictException(TOKEN_EXISTS.formatted(name));
-		return new Issued(tokens().token(owner, name), bearer);
+		if (!store.create(owner, name, record)) throw new ConflictException(TOKEN_EXISTS.formatted(name));
+		return new Issued(store.token(owner, name), bearer);
 	}
 
 	/**
@@ -289,7 +289,8 @@ public class TokenAdapter extends AAdapter {
 	 */
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
-		AccessToken token = tokens().token(owner, name);
+		AccessTokens store = tokens(adapterState(owner));
+		AccessToken token = store.token(owner, name);
 		Set<AString> before = token.accessPoints();
 		AMap<AString, ACell> asked = (access == null) ? null : askedAccess(access);
 		gate.check(ctx, name, before, (asked == null) ? before : AccessToken.accessPoints(asked));
@@ -303,19 +304,18 @@ public class TokenAdapter extends AAdapter {
 		Long until = expiry(expires);
 		String bearer = rotate ? AccessTokens.newBearer() : null;
 
-		AtomicBoolean same = new AtomicBoolean();
-		tokens().update(owner, name, record -> {
-			// Changed only if it is still the token the checks above were made on
-			same.set(isStill(record, id, before));
-			if (!same.get()) return record;
+		// Seal once outside the retryable change.
+		AMap<AString, ACell> replacement = rotate ? withBearer(Maps.empty(), bearer) : null;
+		AMap<AString, ACell> changed = store.update(owner, name, record -> {
+			if (!isStill(record, id, before)) throw new ConflictException(TOKEN_CHANGED.formatted(name));
 			AMap<AString, ACell> next = record;
 			if (entries != null) next = next.assoc(Fields.ACCESS, entries);
 			if (caps != null) next = (stored == null) ? next.dissoc(Fields.CAPS) : next.assoc(Fields.CAPS, stored);
 			if (until != null) next = next.assoc(Fields.EXPIRES, CVMLong.create(until));
-			return (bearer == null) ? next : withBearer(next, bearer);
+			return rotate ? next.dissoc(AccessTokens.SEALED).merge(replacement) : next;
 		});
-		if (!same.get()) throw new ConflictException(TOKEN_CHANGED.formatted(name));
-		return new Issued(tokens().token(owner, name), bearer);
+		if (changed == null) throw new ConflictException(TOKEN_CHANGED.formatted(name));
+		return new Issued(store.token(owner, name), bearer);
 	}
 
 	/** The principal {@code issuer} names for a token in {@code owner}'s account: its user, or an agent it has. */
@@ -358,11 +358,12 @@ public class TokenAdapter extends AAdapter {
 	 */
 	public AString delete(RequestContext ctx, AString name, Gate gate) {
 		AString owner = owner(ctx);
-		AccessToken token = tokens().token(owner, name);
+		AccessTokens store = tokens(adapterState(owner));
+		AccessToken token = store.token(owner, name);
 		Set<AString> before = token.accessPoints();
 		gate.check(ctx, name, before, Set.of());
 		AString id = token.id();
-		if (id == null || tokens().delete(owner, name, record -> isStill(record, id, before)) == null) {
+		if (id == null || store.delete(owner, name, record -> isStill(record, id, before)) == null) {
 			throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		}
 		return name;

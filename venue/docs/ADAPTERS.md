@@ -676,6 +676,13 @@ engine.getVenueState().execute(draft -> {
 });
 ```
 
+For a user-owned change, capture `adapterState(ownerDID)` before validation,
+credential preparation or other work that can overlap account deletion.
+Use the same handle through commit, including `state.inVenue(draft)` when
+joining a venue transaction. Binding again after validation could pick up
+a replacement account. Prepare random values and sealed credentials once
+outside the retryable change.
+
 Long-lived user-owned workers must capture `adapterState(ownerDID)` when
 created and use that component for their durable state, including configuration
 records. Reads, cursor updates and transaction commits are fenced to that
@@ -916,9 +923,23 @@ follows once that has committed: stop what runs for the agent there. A module ad
 at the time is not called and keeps what it holds. State kept for an agent
 under its owner's DID goes with the owner.
 
-The messaging base implements both hooks for runtime and configured bots. It
-records configured-bot ownership, removes sessions/inboxes/caches, stops runners,
-and skips deleted owners during rearming. External effects already in flight
+User deletion removes the user's messaging records and stops their bots,
+including configured bots. Agent deletion removes only bots **created by**
+that agent. A bot that merely routes messages to the agent keeps its own
+lifecycle. The registry, sessions and provider records are removed together,
+then the runners stop. A replacement agent with the same name starts without
+the old bots. Recreating a bot requires an explicit create operation.
+
+A provider passes the creator supplied to `newBot` into the runner's
+`ConversationRouter` and returns it from `MessagingBot.router()`. The router
+retains the creator for that runner's lifetime and checks the binding is
+still active before admitting work. A stopped runner cannot acquire its
+replacement's authority. The binding's session guard must close on stop.
+
+Telegram records a retired name under the owner's adapter state in the same
+commit as removal. Legacy workspace cleanup is best effort. Rearming skips
+retired names in the old registry, and a new bot of that name ignores old
+workspace session mappings. External effects already in flight
 are not part of the lattice transaction; provider-specific cleanup remains the
 adapter's responsibility.
 
@@ -1138,7 +1159,8 @@ Job does not recover its execution, and an external send cannot be atomically
 committed with the inbox. This is not an exactly-once guarantee. Claims coordinate
 one Engine, not multiple independently running replicas. Memory/temp venues
 retain their normal ephemeral durability. `pruneCompleted(cutoff)` removes only
-completed receipts; the provider chooses retention beyond its retry window and
+completed receipts older than the cutoff in one transaction and flushes once
+when the batch changed. The provider chooses retention beyond its retry window and
 must clean binding-owned inbox/checkpoint data in `deleteRuntimeState`, which
 runs in the transaction that removes the bot's shared records.
 

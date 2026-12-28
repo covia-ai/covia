@@ -173,16 +173,22 @@ public final class WebhookInbox {
 
 	/** Provider chooses a retention horizon longer than its retry/replay window. */
 	public int pruneCompleted(long beforeMillis) {
-		Integer pruned = flushed(() -> {
-			int removed = 0;
-			for (AMap<AString, ACell> record : records(COMPLETE)) {
-				if (record.get(COMPLETED_AT) instanceof CVMLong time && time.longValue() < beforeMillis
-						&& record.get(Fields.ID) instanceof AString id) {
-					if (workspace.delete(path(id.toString()))) removed++;
+		Integer pruned = flushed(() -> workspace.withDefault(Maps.empty()).transact(draft -> {
+			AMap<AString, ACell> entries = RT.ensureMap(draft.read(root));
+			if (entries == null) return null;
+			AMap<AString, ACell> kept = entries;
+			for (var entry : entries.entrySet()) {
+				AMap<AString, ACell> record = RT.ensureMap(entry.getValue());
+				if (record != null && COMPLETE.equals(record.get(Fields.STATUS))
+						&& record.get(COMPLETED_AT) instanceof CVMLong time && time.longValue() < beforeMillis
+						&& record.get(Fields.ID) instanceof AString) {
+					kept = kept.dissoc(entry.getKey());
 				}
 			}
-			return removed > 0 ? removed : null;
-		});
+			if (kept == entries) return null;
+			draft.write(root, kept);
+			return Math.toIntExact(entries.count() - kept.count());
+		}));
 		return pruned != null ? pruned : 0;
 	}
 

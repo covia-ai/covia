@@ -10,6 +10,8 @@ public interface MessagingBot<S extends MessagingBotSpec> {
 
 	S spec();
 	Managed managed();
+	/** Holds the creator and account captured for this particular binding. */
+	ConversationRouter router();
 	/** Starts the binding's transport; it may return before the transport is connected. */
 	void start();
 	/**

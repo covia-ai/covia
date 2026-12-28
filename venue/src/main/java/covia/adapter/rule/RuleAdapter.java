@@ -179,27 +179,29 @@ public class RuleAdapter extends AAdapter {
 	/** Places a rule on a resource of the caller's own. */
 	private AMap<AString, ACell> create(RequestContext ctx, ACell input) {
 		AString owner = owner(ctx);
+		OwnedRecords store = records(adapterState(owner));
 		AString name = requireName(input);
 		requireManage(ctx, name);
 		AMap<AString, ACell> record = Maps.of(
 			Fields.ID, OwnedRecords.newId(),
 			Fields.CREATED, engine.currentTimestamp());
 		record = checked(ctx, owner, given(record, input));
-		if (!records().create(owner, name, record)) throw new ConflictException(RULE_EXISTS.formatted(name));
+		if (!store.create(owner, name, record)) throw new ConflictException(RULE_EXISTS.formatted(name));
 		return view(name, record);
 	}
 
 	/** Changes a rule's resource, ability, caveats or description; what is left out stays as it is. */
 	private AMap<AString, ACell> update(RequestContext ctx, ACell input) {
 		AString owner = owner(ctx);
+		OwnedRecords store = records(adapterState(owner));
 		AString name = requireName(input);
 		requireManage(ctx, name);
-		AMap<AString, ACell> current = RT.ensureMap(records().list(owner).get(name));
+		AMap<AString, ACell> current = RT.ensureMap(store.list(owner).get(name));
 		if (current == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
 		// Checked before the transaction, since a gate's definition may be fetched from another venue
 		AMap<AString, ACell> next = checked(ctx, owner, given(current, input));
 		// Changed only if it is still the rule the checks above were made on
-		AMap<AString, ACell> changed = records().update(owner, name, record -> record.equals(current) ? next : record);
+		AMap<AString, ACell> changed = store.update(owner, name, record -> record.equals(current) ? next : record);
 		if (changed == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
 		if (!changed.equals(next)) throw new ConflictException(RULE_CHANGED.formatted(name));
 		return view(name, next);
@@ -212,8 +214,9 @@ public class RuleAdapter extends AAdapter {
 	 */
 	private AString delete(RequestContext ctx, AString name) {
 		AString owner = owner(ctx);
+		OwnedRecords store = records(adapterState(owner));
 		requireManage(ctx, name);
-		if (records().delete(owner, name) == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
+		if (store.delete(owner, name) == null) throw new NotFoundException(RULE_NOT_FOUND.formatted(name), name.toString());
 		return name;
 	}
 

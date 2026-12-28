@@ -71,6 +71,30 @@ class WebhookInboxTest {
 		assertEquals(WebhookInbox.NOT_STARTED, assertThrows(IllegalStateException.class, () -> inbox.complete("keep-pending")).getMessage());
 	}
 
+	@Test void pruningPublishesOnceAndLeavesUnfinishedReceiptsAlone(TestInfo info) {
+		var state = venue.adapterState(stateName(info));
+		var inbox = new WebhookInbox(venue, state, "inbox");
+		for (String id : new String[] { "one", "two", "three" }) {
+			inbox.accept(id, Maps.empty());
+			assertTrue(inbox.claim(id));
+			inbox.complete(id);
+		}
+		inbox.accept("pending", Maps.empty());
+		inbox.accept("failed", Maps.empty());
+		inbox.fail("failed", "test", null, 0);
+		AtomicInteger changes = new AtomicInteger();
+		try (var watch = state.watch((before, after) -> changes.incrementAndGet())) {
+			assertEquals(0, inbox.pruneCompleted(0));
+			assertEquals(0, changes.get());
+			assertEquals(3, inbox.pruneCompleted(Long.MAX_VALUE));
+			assertEquals(0, inbox.pruneCompleted(Long.MAX_VALUE));
+			assertEquals(1, changes.get());
+		}
+		assertTrue(inbox.records(WebhookInbox.COMPLETE).isEmpty());
+		assertEquals(1, inbox.records(WebhookInbox.PENDING).size());
+		assertEquals(1, inbox.records(WebhookInbox.FAILED).size());
+	}
+
 	@Test void aClosedGuardWritesNothing(TestInfo info) {
 		var state = venue.adapterState(stateName(info));
 		var inbox = new WebhookInbox(venue, state, "inbox");

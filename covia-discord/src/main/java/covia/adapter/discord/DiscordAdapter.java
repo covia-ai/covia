@@ -73,7 +73,7 @@ public class DiscordAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 		apiUrl=url;configureBots(parsed);
 	}
 	@Override protected BotSpec parseBot(String name,ACell settings,boolean strict){return BotSpec.parse("bot '"+name+"'",name,settings,strict);}
-	@Override protected BotRunner newBot(BotSpec spec,Managed managed){return new BotRunner(this,spec,apiUrl,managed);}
+	@Override protected BotRunner newBot(BotSpec spec,Managed managed,AString creator){return new BotRunner(this,spec,apiUrl,managed,creator);}
 	@Override protected boolean configurationMatches(BotRunner runner){return apiUrl.equals(runner.apiUrl);}
 	@Override protected String apiEndpoint(covia.adapter.messaging.MessagingBot<?> bot){return (bot instanceof BotRunner runner)?runner.apiUrl:apiUrl;}
 	String resolveToken(BotRunner runner){return Credentials.sendable(rawToken(resolveCredential(runner.spec().tokenRef(),runner)),runner.spec().tokenRef());}

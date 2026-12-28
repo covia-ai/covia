@@ -60,7 +60,7 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 	private ScheduledFuture<?> wake, reconnect;
 	private MessagingConnection connection;
 
-	WebhookBot(AWebhookMessagingAdapter<S> adapter, S spec, Managed managed) {
+	WebhookBot(AWebhookMessagingAdapter<S> adapter, S spec, Managed managed, AString creator) {
 		this.adapter = adapter; this.spec = spec; this.managed = managed;
 		AString owner = spec.userDID(adapter.engine);
 		state = adapter.state(owner);
@@ -76,10 +76,11 @@ public final class WebhookBot<S extends WebhookBotSpec> implements MessagingBot<
 			: adapter.userStatePath(owner, "relay/" + spec.name() + "/" + identity);
 		inbox = new WebhookInbox(adapter.engine, state, inboxRoot);
 		receipts = inbox.guardedBy(this, () -> running && adapter.isActive());
-		router = new ConversationRouter(adapter.engine, spec, adapter.principalOf(spec, managed), new ConversationSessions(state, sessionsRoot + "/" + version,
+		router = new ConversationRouter(adapter.engine, spec, creator, new ConversationSessions(state, sessionsRoot + "/" + version,
 			this, () -> running && adapter.isActive()));
 		relay = spec.routesToRelay() ? new RelayBinding<>(this, adapter, relayRoot) : null;
 	}
+	@Override public ConversationRouter router() { return router; }
 	@Override public S spec() { return spec; }
 	@Override public Managed managed() { return managed; }
 	public String binding() { return binding; }

@@ -67,7 +67,10 @@ public final class ConversationSessions {
 		return null;
 	}
 
-	void requireCurrentUser() { workspace.requireCurrentUser(); }
+	void requireCurrentUser() {
+		workspace.requireCurrentUser();
+		if (!writable.getAsBoolean()) throw new UnavailableException(BINDING_STOPPED);
+	}
 
 	public void put(String conversation, Blob session) {
 		synchronized (mutationLock) {

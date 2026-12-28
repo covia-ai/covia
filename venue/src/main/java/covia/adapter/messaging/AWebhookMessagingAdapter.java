@@ -112,7 +112,7 @@ public abstract class AWebhookMessagingAdapter<S extends WebhookBotSpec>
 	public final String apiUrl() { return apiUrl == null ? defaultApiUrl() : apiUrl; }
 	@Override protected final String apiEndpoint(MessagingBot<?> bot) { return apiUrl(); }
 	@Override public final AMap<AString, ACell> publicConfig() { return Maps.empty(); }
-	@Override protected final WebhookBot<S> newBot(S spec, Managed managed) { return new WebhookBot<>(this, spec, managed); }
+	@Override protected final WebhookBot<S> newBot(S spec, Managed managed, AString creator) { return new WebhookBot<>(this, spec, managed, creator); }
 	@Override protected final boolean configurationMatches(WebhookBot<S> runner) { return true; }
 	/**
 	 * Publishes the four operations and the provider skill. A provider that
@@ -136,8 +136,8 @@ public abstract class AWebhookMessagingAdapter<S extends WebhookBotSpec>
 		if (getClass().getResource(template) != null) installAgentTemplate(getName(), template);
 	}
 	@Override protected final void deleteRuntimeState(AdapterState draft, AString owner, String name) {
-		draft.delete(userStatePath(owner, "inbox/" + name));
-		draft.delete(userStatePath(owner, "relay/" + name));
+		draft.delete(draft.userPath(owner, "inbox/" + name));
+		draft.delete(draft.userPath(owner, "relay/" + name));
 	}
 	@Override public final CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
 		String op = getSubOperation(meta);

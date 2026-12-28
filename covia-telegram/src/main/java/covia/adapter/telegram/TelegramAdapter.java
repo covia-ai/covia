@@ -14,6 +14,7 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.messaging.AMessagingAdapter;
@@ -227,8 +228,8 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 	}
 
 	@Override
-	protected BotRunner newBot(BotSpec spec, Managed managed) {
-		return new BotRunner(this, spec, apiUrl, managed);
+	protected BotRunner newBot(BotSpec spec, Managed managed, AString creator) {
+		return new BotRunner(this, spec, apiUrl, managed, creator);
 	}
 
 	@Override
@@ -254,6 +255,11 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 			} catch (RuntimeException e) {
 				log.warn("Telegram: could not read legacy bot registry of {}: {}", owner, e.getMessage());
 				continue;
+			}
+			if (registry == null || registry.isEmpty()) continue;
+			AMap<AString, ACell> retired = RT.ensureMap(state().read(userStatePath(owner, "retired")));
+			if (retired != null) for (var name : registry.keySet()) {
+				if (retired.containsKey(name)) registry = registry.dissoc(name);
 			}
 			startRegistry(owner, registry, true);
 		}
@@ -427,9 +433,11 @@ public class TelegramAdapter extends AMessagingAdapter<BotSpec, BotRunner> {
 
 	@Override
 	protected void deleteRuntimeState(AdapterState draft, AString owner, String name) {
-		draft.delete(userStatePath(owner, "resolved/" + name));
-		draft.delete(userStatePath(owner, "inbox/" + name));
-		draft.delete(userStatePath(owner, "files/" + name));
+		// A failed legacy cleanup must never re-arm a deleted bot or revive its sessions.
+		draft.write(draft.userPath(owner, "retired/" + name), CVMBool.TRUE);
+		draft.delete(draft.userPath(owner, "resolved/" + name));
+		draft.delete(draft.userPath(owner, "inbox/" + name));
+		draft.delete(draft.userPath(owner, "files/" + name));
 	}
 
 	@Override

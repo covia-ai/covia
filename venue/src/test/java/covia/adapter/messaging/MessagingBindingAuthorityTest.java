@@ -17,6 +17,7 @@ import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.InvalidInputException;
+import covia.exception.UnavailableException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -78,6 +79,42 @@ class MessagingBindingAuthorityTest {
 		engine.getVenueState().users().ensure(owner).secrets().store("token", "two\nlines", SecretStore.keys(engine.getKeyPair()));
 		assertEquals(Credentials.NOT_SENDABLE.formatted("'s/token'"), assertThrows(InvalidInputException.class,
 			() -> adapter.resolveCredential("s/token", adapter.runner(owner, "runtime"), "https://example.com/")).getMessage());
+	}
+
+	@Test void aRetiredBindingCannotInheritItsReplacementOrOutliveItsCreator(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		engine.admitUser(owner);
+		TestMessagingAdapter adapter = new TestMessagingAdapter("binding-creator", owner);
+		adapter.configureOwner("configured");
+		engine.registerAdapter(adapter);
+		ACell manage = Capability.create(Strings.create(adapter.getName() + "/"), Strings.create(adapter.getName() + "/manage"));
+		createAgent(owner, "maker", Vectors.of(manage));
+		AString maker = Principals.agentDID(owner, Strings.create("maker"));
+		RequestContext agent = engine.context(owner, maker);
+		adapter.handleCreate(agent, Maps.of(Fields.NAME, "runtime", Fields.TOKEN, "s/token"));
+		var retired = adapter.runner(owner, "runtime");
+		adapter.delete(owner);
+		adapter.create(owner);
+		assertThrows(UnavailableException.class, () -> adapter.bindingContext(retired));
+		assertEquals(owner, adapter.bindingContext(adapter.runner(owner, "runtime")).getAuthorityDID());
+
+		adapter.handleCreate(agent, Maps.of(Fields.NAME, "owned", Fields.TOKEN, "s/token"));
+		var owned = adapter.runner(owner, "owned");
+		String sessions = adapter.userStatePath(owner, "sessions/owned");
+		adapter.state(owner).write(sessions, Maps.empty());
+		Job deletion = engine.jobs().invokeOperation("v/ops/agent/delete",
+			Maps.of(Fields.AGENT_ID, "maker", Fields.REMOVE, true), RequestContext.of(owner));
+		TestEngine.awaitJob(deletion, Job::isFinished, 10000, () -> "agent:delete never finished");
+		assertEquals(Status.COMPLETE, deletion.getStatus(), deletion::getErrorMessage);
+		assertFalse(owned.running);
+		assertNull(adapter.state().read(sessions));
+		assertNull(adapter.state().read(adapter.userStatePath(owner, "bots/owned")));
+		assertTrue(adapter.runner(owner, "runtime").running);
+		assertTrue(adapter.runner("configured").running);
+		createAgent(owner, "maker", Vectors.of(manage));
+		adapter.rearmRuntimeBots();
+		assertNull(adapter.runner(owner, "owned"));
+		assertThrows(UnavailableException.class, () -> adapter.bindingContext(owned));
 	}
 
 	/** A bot runs its operation for whoever its channel lets through, so with

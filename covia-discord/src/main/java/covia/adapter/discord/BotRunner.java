@@ -73,7 +73,8 @@ final class BotRunner implements MessagingBot<BotSpec> {
 
 	private final ConversationRouter conversations;
 
-	BotRunner(DiscordAdapter adapter,BotSpec spec,String apiUrl,Managed managed){this.adapter=adapter;this.spec=spec;this.apiUrl=apiUrl;this.managed=managed;conversations=new ConversationRouter(adapter.engine,spec,adapter.principalOf(spec,managed),new ConversationSessions(adapter.state(spec.userDID(adapter.engine)),sessionsRelativePath(),this,()->!stopped&&adapter.isActive()));}
+	BotRunner(DiscordAdapter adapter,BotSpec spec,String apiUrl,Managed managed,AString creator){this.adapter=adapter;this.spec=spec;this.apiUrl=apiUrl;this.managed=managed;conversations=new ConversationRouter(adapter.engine,spec,creator,new ConversationSessions(adapter.state(spec.userDID(adapter.engine)),sessionsRelativePath(),this,()->!stopped&&adapter.isActive()));}
+	@Override public ConversationRouter router(){return conversations;}
 	@Override public BotSpec spec(){return spec;}
 	@Override public Managed managed(){return managed;}
 	@Override public void start(){AAdapter.VIRTUAL_EXECUTOR.execute(this::tryStart);}

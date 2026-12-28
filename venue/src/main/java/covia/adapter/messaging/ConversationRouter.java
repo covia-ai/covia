@@ -208,8 +208,15 @@ public final class ConversationRouter {
 	 * ({@link Engine#context(AString, AString)}): who its listed senders, and its
 	 * own work, come from. */
 	public RequestContext context() {
+		return carried(bindingContext());
+	}
+
+	/** The recorded creator, null for the binding's user. */
+	AString creator() { return principal; }
+
+	RequestContext bindingContext() {
 		sessions.requireCurrentUser();
-		return carried(engine.context(spec.userDID(engine), principal()));
+		return engine.context(spec.userDID(engine), principal());
 	}
 
 	/** {@code ctx} started at this binding: its route's first record is the binding's, vouching for {@code ctx}'s principal. */

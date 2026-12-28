@@ -142,6 +142,10 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- Deleting an account prevents pending writes from restoring its callables, rules, access tokens or keyring entries.
+- Deleting an agent removes bots it created. Stopped bots cannot act as a replacement or as their owner.
+- Deleted Telegram bots and their conversations stay deleted when cleanup of an old workspace fails.
+- Webhook receipt pruning publishes one change per batch.
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.

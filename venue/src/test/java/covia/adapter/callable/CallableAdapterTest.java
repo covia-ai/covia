@@ -24,6 +24,7 @@ import convex.core.lang.RT;
 import covia.adapter.token.AccessToken;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.exception.NotFoundException;
 import covia.grid.Job;
 import covia.grid.Operation;
@@ -142,6 +143,21 @@ public class CallableAdapterTest {
 	private AMap<AString, ACell> reference(AString owner, String name) {
 		return engine.resolveCallable(Callable.reference(owner, Strings.create(name),
 			callables().callable(owner, Strings.create(name)).id())).reference();
+	}
+
+	@Test void pendingCreateCannotFollowAnAccountAcrossDeletion(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		engine.admitUser(owner);
+		CallableAdapter adapter = (CallableAdapter) engine.getAdapter(CallableAdapter.NAME);
+		Callables pending = adapter.callables(owner);
+		AString name = Strings.create("pending");
+		AMap<AString, ACell> record = Maps.of(Fields.ISSUER, owner);
+		engine.deleteUser(engine.venueContext(), owner);
+		assertThrows(AuthException.class, () -> pending.create(owner, name, record));
+		engine.admitUser(owner);
+		assertThrows(AuthException.class, () -> pending.create(owner, name, record));
+		assertTrue(callables().list(owner).isEmpty());
+		assertTrue(adapter.callables(owner).create(owner, name, record));
 	}
 
 	private Callables callables() {

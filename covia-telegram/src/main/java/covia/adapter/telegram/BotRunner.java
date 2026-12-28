@@ -177,7 +177,7 @@ final class BotRunner implements MessagingBot<BotSpec> {
 	private final ConcurrentHashMap<String, Long> resolved = new ConcurrentHashMap<>();
 	private volatile boolean resolvedLoaded;
 
-	BotRunner(TelegramAdapter adapter, BotSpec spec, String apiUrl, Managed managed) {
+	BotRunner(TelegramAdapter adapter, BotSpec spec, String apiUrl, Managed managed, AString creator) {
 		this.adapter = adapter;
 		this.spec = spec;
 		this.apiUrl = apiUrl;
@@ -187,12 +187,13 @@ final class BotRunner implements MessagingBot<BotSpec> {
 			this::legacySession, chat -> {
 				if (managed == Managed.RUNTIME) adapter.deleteLegacyPath(context(), legacySessionsPath(spec.name()) + "/" + chat);
 			}, this, () -> !stopped && adapter.isActive());
-		conversations = new ConversationRouter(adapter.engine, spec, adapter.principalOf(spec, managed), sessionStore, this::lists);
+		conversations = new ConversationRouter(adapter.engine, spec, creator, sessionStore, this::lists);
 		inbox = new WebhookInbox(adapter.engine, storage, statePath("inbox") + "/unbound");
 	}
 
 	// ---------------------------------------------------------------- lifecycle
 
+	@Override public ConversationRouter router() { return conversations; }
 	@Override public BotSpec spec() { return spec; }
 	@Override public Managed managed() { return managed; }
 
@@ -1002,6 +1003,7 @@ final class BotRunner implements MessagingBot<BotSpec> {
 	/** A session the owner's workspace kept before adapter state, in hex. */
 	private Blob legacySession(String chatId) {
 		if (managed != Managed.RUNTIME) return null;
+		if (storage.read(storage.userPath(spec.userDID(adapter.engine), "retired/" + spec.name())) != null) return null;
 		try {
 			AString value = RT.ensureString(adapter.engine.resolvePath(
 				Strings.create(legacySessionsPath(spec.name()) + "/" + chatId), context()));
