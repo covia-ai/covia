@@ -870,6 +870,60 @@ profile cannot be resolved. Strong operator-entry diagnostics and pagination
 can be added when catalog sizes justify them; the built-in catalog remains a
 small boot-time snapshot.
 
+### 6.1 The provider's own list
+
+The catalog holds the models the venue knows. With `live: true` and one
+`provider`, `llm:models` also asks that provider which models it lists now for
+the caller's key, and adds them to the provider's entry:
+
+```json
+{ "provider": "openai", "live": true }
+```
+
+```json
+"availableModels": [
+  { "id": "gpt-6.1-terra", "name": "gpt-6.1-terra" },
+  { "id": "gpt-7-preview", "name": "gpt-7-preview" }
+]
+```
+
+| Field | Meaning |
+|-------|---------|
+| `id` | The provider's id, as a call's `model` takes it. It need not be in the catalog: a call to the provider's `op` with this `model` runs it, with its family's options where it has one (§5.3, §5.5) |
+| `name` | The provider's name for the model (`display_name`, `displayName` or `name`, the first it gives), or the `id` when it gives none |
+
+The list is the provider's, in its order. Covia leaves out models that take no
+chat, as far as it can tell from the listing, and what it leaves out can change.
+Most providers list an id and little else, so a model that takes no chat may
+still be there, and fails when called. Being listed is the provider's word:
+OpenRouter gives every key the same list, whatever the account allows. The list
+says nothing of a model's budget or tools. The rest of the answer is the
+catalog's, as without `live`.
+
+- **It is never stale.** Nothing is kept between calls. The operation fails
+  when `live` has no `provider`, the provider is not in the catalog, the caller
+  has no key, a grant is missing, or the provider can't be reached, answers
+  with anything but HTTP 200 (a redirect included), or gives a list that can't
+  be read whole. A failure names the provider and the HTTP status, never the
+  provider's text.
+- **The caller's own authority.** The key is the caller's secret of the
+  provider's conventional name (`keySecret`), and the caller needs `secret/use`
+  on it for the provider's endpoint and `outbound/http/get` on that endpoint.
+  `ready` asks whether an agent's harness can make its model calls; `live`
+  sends a key, so an agent that calls it as a tool needs these grants in its
+  own caps and gets nothing from its controller's.
+- **The provider's own endpoint only.** The request goes to the built-in
+  provider's fixed address and takes no `url` or `apiKey`. A serving profile
+  with an address of its own, such as an Azure deployment, has no live list.
+- **Without `live` nothing changes**: no request is made for a hosted provider.
+
+| Provider | Asked | Notes |
+|---|---|---|
+| `openai`, `xai`, `mistral`, `deepseek`, `openrouter` | `GET <endpoint>/models`, the key as a bearer token | One page. `name` is the one Mistral, DeepSeek and OpenRouter give |
+| `gemini` | The same, at Google's endpoint for OpenAI's format | Ids lose the list's `models/` prefix, as the catalog's have none |
+| `anthropic` | `GET /v1/models`, the key in `x-api-key` | Paged, 1000 to a page, and every page is read; more than 20 pages fails. `name` is the `display_name` |
+| `ollama` | Nothing more: the `installedModels` of the venue's Ollama | Fails when Ollama can't be reached |
+
 The plain catalog reads work too: `covia:list v/models` is the serving
 profiles, `covia:list v/models/anthropic` the models, and `covia:read
 v/models/anthropic/claude-sonnet-5-6` the asset. Namespaced providers require
