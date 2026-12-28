@@ -144,6 +144,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- Cancelling a queued Convex peer start or stop prevents the change. Start works again after an unexpected peer shutdown.
 - Concurrent `convex:transact` calls with the same peer, signer, address and timeout share sequence allocation.
 - Cancelling a Convex job while it connects prevents submission. Transactions already sent may still take effect.
 - Pending secret writes cannot follow a deleted account into its replacement.

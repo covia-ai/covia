@@ -2,6 +2,7 @@ package covia.adapter;
 
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
 import convex.api.Convex;
@@ -58,8 +59,8 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	static final String OFF = "The operator must enable adapters.convex-peer.testNetwork first";
 	static final String STOP_FIRST = "Stop the temporary Convex network before changing its settings";
 	static final String DISCARD_REQUIRED = "Ledger preserved. Check status and obtain approval for that exact networkId before passing it as discardNetwork. Never substitute a changed ID";
-	static final String NOT_RUNNING = "The embedded Convex peer is not running. Check convex-peer/status with the operator. Starting a stopped peer creates a new ledger";
-	static final String START_FAILED = "Could not start the embedded Convex peer. Check the configured loopback port";
+	static final String NOT_RUNNING = "The embedded Convex peer is unavailable. Check convex-peer/status with the operator. Starting a stopped peer creates a fresh ledger";
+	static final String START_FAILED = "Could not start the embedded Convex peer. Ask the operator to check the venue logs and whether the configured loopback port is in use";
 	static final String INTERRUPTED = "Interrupted starting the embedded Convex peer";
 	static final String UNKNOWN_OPERATION = "Unknown convex-peer operation: ";
 
@@ -110,13 +111,14 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	@Override public synchronized void configure(AMap<AString, ACell> config, boolean strict) {
 		Settings next = parse(config, strict);
 		if (settings.equals(next)) return;
+		releaseStoppedServer();
 		if (server != null) throw new ConfigurationException(STOP_FIRST);
 		if (started && next.testNetwork()) server = launch(next);
 		settings = next;
 	}
 
 	@Override public synchronized void start() {
-		if (settings.testNetwork() && server == null) server = launch(settings);
+		if (settings.testNetwork()) ensureRunning();
 		started = true;
 	}
 
@@ -159,6 +161,17 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 		}
 	}
 
+	/** A server can shut down independently. Loss of liveness alone must never discard a ledger. */
+	private void releaseStoppedServer() {
+		if (server != null && !server.isRunning()) halt();
+	}
+
+	private void ensureRunning() {
+		releaseStoppedServer();
+		if (server == null) server = launch(settings);
+		if (!server.isLive()) throw new UnavailableException(NOT_RUNNING);
+	}
+
 	private void halt() {
 		Server previous = server;
 		server = null;
@@ -178,7 +191,8 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
-		return CompletableFuture.supplyAsync(() -> {
+		CompletableFuture<ACell> pending = new CompletableFuture<>();
+		return pending.completeAsync(() -> {
 			String op = getSubOperation(meta);
 			switch (op) {
 				case "status":
@@ -186,21 +200,26 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 					return status();
 				case "start", "stop":
 					engine.requireVenueAuthority(ctx, NAME, Abilities.CONVEX_PEER_MANAGE);
-					return manage(op, input);
+					return manage(ctx, pending, op, input);
 				default:
 					throw new UnsupportedException(UNKNOWN_OPERATION + op);
 			}
 		}, VIRTUAL_EXECUTOR);
 	}
 
-	private synchronized ACell manage(String op, ACell input) {
+	private synchronized ACell manage(RequestContext ctx, CompletableFuture<?> pending, String op, ACell input) {
+		// Cancelling a future does not interrupt a worker waiting for this monitor.
+		// Once admitted, finish the transition even if the caller stops waiting.
+		if (pending.isCancelled() || (ctx.getJob() != null && ctx.getJob().isFinished())
+				|| (ctx.getCancellation() != null && ctx.getCancellation().isCancelled())) {
+			throw new CancellationException();
+		}
 		if (!started) throw new UnavailableException(NOT_RUNNING);
 		if (!settings.testNetwork()) throw new UnsupportedException(OFF);
 		if ("start".equals(op)) {
-			if (server == null) server = launch(settings);
-			if (!server.isLive()) throw new UnavailableException(NOT_RUNNING);
+			ensureRunning();
 		} else if (server != null) {
-			if (!networkId(server.getPeer()).equals(RT.getIn(input, DISCARD_NETWORK))) {
+			if (server.isRunning() && !networkId(server.getPeer()).equals(RT.getIn(input, DISCARD_NETWORK))) {
 				throw new InvalidInputException(DISCARD_REQUIRED);
 			}
 			halt();
@@ -213,8 +232,8 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	private synchronized ACell status() {
-		AMap<AString, ACell> result = Maps.of(CONFIGURED, settings.testNetwork(), RUNNING, server != null && server.isLive());
-		if (server == null) return result;
+		if (server == null || !server.isRunning()) return Maps.of(CONFIGURED, settings.testNetwork(), RUNNING, false);
+		AMap<AString, ACell> result = Maps.of(CONFIGURED, settings.testNetwork(), RUNNING, server.isLive());
 		Peer peer = server.getPeer();
 		result = result.assoc(NETWORK_ID, networkId(peer))
 			.assoc(PEER_KEY, Strings.create(peer.getPeerKey().toHexString()))

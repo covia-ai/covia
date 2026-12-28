@@ -3907,8 +3907,11 @@ Listener-free launch and explicit loopback binding need Convex 0.8.21.
   Convex protocol directly, outside venue access checks.
 - Optional `genesisKey` is the 64-digit hexadecimal **public** account key
   for the funded genesis account (`#11`). Use a dedicated test key.
-  Keep its seed in the signer's secret store. With no setting, the new
-  peer key controls genesis and the client has no access to that key.
+  For example, before launch generate a dedicated held key with
+  `v/ops/crypto/generate-key` and `{"keyring":true}`. Set `genesisKey` to the
+  returned public `accountKey` without its `0x` prefix. Never put the seed
+  in peer configuration. With no setting, the peer controls genesis and
+  the client has no access to that key.
 
 Starting the peer leaves the client's configured target unchanged.
 With `convex.peer: "local"`, call `v/ops/convex/query` with
@@ -3917,6 +3920,12 @@ through `v/ops/convex/transact` still require the caller's signer. A
 stopped or disabled local peer fails the call without trying another
 network. To test TCP against the same ledger, configure the client with
 `127.0.0.1:<port>` using the actual port reported by status.
+
+For a signed test, query with
+`{"peer":"local","address":"#11","source":"[*key* *balance*]"}`.
+Check the public key and positive balance before transacting. Use the
+held key's returned `did` as `key`, with `key/sign/convex` on that key.
+Specify `"peer":"local"` on test calls to refuse any other target.
 
 ### Agent controls
 
@@ -3935,6 +3944,16 @@ network before deciding whether to discard it. Management alone does
 not grant status access. Neither operation can choose keys, ports or a
 remote source. Stop before changing peer settings. Reapplying identical
 settings leaves the current lifecycle state alone.
+
+Cancellation while waiting to start or stop prevents the change. Once
+the operation begins changing the peer it can finish after cancellation.
+Read status again and compare `networkId` before taking another action.
+
+If the server shuts down independently, status reports `running: false`
+and omits the former network ID, port and ledger details. A local query
+cannot restart it. An explicit start can create a fresh ledger immediately.
+If status still shows a network ID while the peer is unavailable, start
+preserves that network. Check the venue logs with the operator.
 
 Venue shutdown, adapter disable, removal and administrative restart also
 discard the temporary ledger. A subsequent launch creates a new network

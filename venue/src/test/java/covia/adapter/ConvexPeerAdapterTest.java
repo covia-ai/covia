@@ -21,6 +21,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.AccountKey;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -35,11 +36,13 @@ import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
+import covia.exception.JobFailedException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.test.IntegrationTest;
+import covia.venue.Cancellation;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -102,6 +105,21 @@ class ConvexPeerAdapterTest {
 		assertThrows(ConfigurationException.class, () -> peer.configure(Maps.of(TEST_NETWORK, true, GENESIS_KEY, "abc"), false));
 	}
 
+	/** Cancel the turn while the lifecycle lock is held. Only the worker can settle the
+	 * Job, so once it finishes we know it has crossed the lock and checked cancellation. */
+	private static void cancelQueuedChange(Engine engine, String operation, ACell input) {
+		var turn = new Cancellation();
+		var manager = agent(engine, Abilities.CONVEX_PEER_MANAGE).withCancellation(turn);
+		Job job;
+		synchronized (engine.findAdapter(ConvexPeerAdapter.class)) {
+			job = engine.jobs().invokeOperation("v/ops/" + operation, input, manager);
+			assertEquals(Status.STARTED, job.getStatus());
+			turn.cancel("withdraw peer change");
+		}
+		assertThrows(JobFailedException.class, () -> job.awaitResult(10000));
+		assertEquals(Status.CANCELLED, job.getStatus());
+	}
+
 	@IntegrationTest @Test void venueAgentManagesOnlyTheSelectedNetwork() throws Exception {
 		AMap<AString, ACell> settings = Maps.of(TEST_NETWORK, true);
 		Engine engine = Engine.createTemp(Maps.of(Config.ADAPTERS, Maps.of(NAME, settings, "convex", LOCAL)));
@@ -138,8 +156,13 @@ class ConvexPeerAdapterTest {
 			engine.configureAdapter(NAME, settings);
 			run(engine, START, Maps.empty(), manager);
 			assertEquals(network, RT.getIn(status(engine), NETWORK_ID));
+			cancelQueuedChange(engine, STOP, confirm);
+			assertTrue(original.isLive());
+			assertEquals(network, RT.getIn(status(engine), NETWORK_ID));
 			assertEquals(Maps.of(RUNNING, false), engine.jobs().invokeOperation("v/ops/" + STOP, confirm, manager).awaitResult(15000));
 			assertFalse(original.isRunning());
+			cancelQueuedChange(engine, START, Maps.empty());
+			assertEquals(Maps.of(CONFIGURED, true, RUNNING, false), status(engine));
 			assertInstanceOf(UnavailableException.class, refused(engine, QUERY, SUM, owner));
 			assertEquals(Maps.of(RUNNING, true), engine.jobs().invokeOperation("v/ops/" + START, Maps.empty(), manager).awaitResult(15000));
 			assertNotEquals(network, RT.getIn(status(engine), NETWORK_ID));
@@ -332,25 +355,32 @@ class ConvexPeerAdapterTest {
 	}
 
 	@IntegrationTest @Test void ordinaryClientUsesTheSameLedgerInProcessAndOverLoopback() throws Exception {
-		AKeyPair signer = AKeyPair.generate();
-		ACell settings = Maps.of(TEST_NETWORK, true, Fields.PORT, 0L, GENESIS_KEY, signer.getAccountKey().toHexString());
-		Engine engine = Engine.createTemp(Maps.of(Config.ADAPTERS, Maps.of(NAME, settings, "convex", LOCAL)));
+		Engine engine = Engine.createTemp(Maps.of(Config.ADAPTERS, Maps.of("convex", LOCAL)));
 		convex.peer.Server listening;
 		try {
 			Engine.addDemoAssets(engine);
 			RequestContext ctx = engine.venueContext();
+			ACell signer = run(engine, "crypto/generate-key", Maps.of(Fields.KEYRING, true), ctx);
+			AccountKey publicKey = assertInstanceOf(AccountKey.class, RT.getIn(signer, "accountKey"));
+			ACell key = RT.getIn(signer, Fields.DID);
+			engine.configureAdapter(NAME, Maps.of(TEST_NETWORK, true, Fields.PORT, 0L, GENESIS_KEY, publicKey.toHexString()));
 			ACell initial = status(engine);
 			long port = RT.ensureLong(RT.getIn(initial, Fields.PORT)).longValue();
 			assertTrue(port > 0);
 			try (var client = engine.findAdapter(ConvexPeerAdapter.class).connect()) {
 				listening = client.getLocalServer();
 				assertEquals("127.0.0.1", listening.getHostAddress().getAddress().getHostAddress());
-				assertNotEquals(signer.getAccountKey(), listening.getPeerKey());
+				assertNotEquals(publicKey, listening.getPeerKey());
 			}
 			String address = Init.GENESIS_ADDRESS.toString();
+			ACell account = run(engine, QUERY, Maps.of(Fields.PEER, "local", Fields.ADDRESS, address,
+				Fields.SOURCE, "[*key* *balance*]"), ctx);
+			var values = RT.ensureVector(RT.getIn(account, Fields.VALUE));
+			assertEquals(publicKey.toString(), values.get(0).toString());
+			assertTrue(RT.ensureLong(values.get(1)).longValue() > 0);
 			ACell lookup = Maps.of(Fields.SOURCE, "answer", Fields.ADDRESS, address);
 			ACell write = Maps.of(Fields.ADDRESS, address, Fields.SOURCE, "(do (def answer 42) answer)",
-				Fields.SEED, signer.getSeed().toHexString());
+				Fields.KEY, key, Fields.PEER, "local");
 			ACell result = run(engine, TRANSACT, write, ctx);
 			assertEquals("42", RT.getIn(result, Fields.RESULT).toString(), result::toString);
 			assertEquals("42", RT.getIn(run(engine, QUERY, lookup, ctx), Fields.RESULT).toString());
@@ -359,7 +389,7 @@ class ConvexPeerAdapterTest {
 			assertInstanceOf(InvalidInputException.class, refused(engine, QUERY,
 				Maps.of(Fields.PEER, "local", Fields.SOURCE, "42"), ctx));
 			run(engine, TRANSACT, Maps.of(Fields.ADDRESS, address, Fields.SOURCE, "(def answer 43)",
-				Fields.SEED, signer.getSeed().toHexString()), ctx);
+				Fields.KEY, key), ctx);
 			engine.configureAdapter("convex", LOCAL);
 			assertEquals("43", RT.getIn(run(engine, QUERY, lookup, ctx), Fields.RESULT).toString());
 			ACell after = status(engine);
@@ -367,6 +397,23 @@ class ConvexPeerAdapterTest {
 			assertTrue(RT.ensureLong(RT.getIn(after, STATE_POSITION)).longValue() > 0);
 			assertNotNull(RT.getIn(after, FINALITY_POINT));
 			assertNotNull(RT.getIn(after, STATE_TIME));
+
+			// Simulate the Convex server shutting down without a management stop.
+			listening.close();
+			assertEquals(Maps.of(CONFIGURED, true, RUNNING, false), status(engine));
+			assertInstanceOf(UnavailableException.class, refused(engine, QUERY, SUM, ctx));
+			run(engine, START, Maps.empty(), ctx);
+			ACell fresh = status(engine);
+			assertEquals(CVMBool.TRUE, RT.getIn(fresh, RUNNING));
+			assertNotEquals(RT.getIn(initial, NETWORK_ID), RT.getIn(fresh, NETWORK_ID));
+			assertNotEquals(RT.getIn(initial, PEER_KEY), RT.getIn(fresh, PEER_KEY));
+			assertEquals("UNDECLARED", RT.getIn(run(engine, QUERY, lookup, ctx), Fields.ERROR_CODE).toString());
+			assertInstanceOf(InvalidInputException.class, refused(engine, STOP,
+				Maps.of(DISCARD_NETWORK, RT.getIn(initial, NETWORK_ID)), ctx));
+			try (var client = engine.findAdapter(ConvexPeerAdapter.class).connect()) {
+				listening = client.getLocalServer();
+				assertTrue(listening.isLive());
+			}
 		} finally {
 			engine.close();
 		}

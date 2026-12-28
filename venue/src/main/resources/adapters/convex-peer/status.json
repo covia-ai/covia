@@ -15,21 +15,26 @@
       "type": "object",
       "properties": {
         "configured": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "The operator has enabled a temporary test network. Check running separately."
         },
         "running": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "The embedded peer is live. A stopped peer needs an explicit start to create a fresh ledger."
         },
         "networkId": {
           "type": "string",
+          "description": "Identity of this ledger. Absent after shutdown. Use this exact value to confirm a requested discard.",
           "pattern": "^[0-9a-f]{64}$"
         },
         "peerKey": {
           "type": "string",
+          "description": "Public peer identity. Query the ledger for the funded account's signing key.",
           "pattern": "^[0-9a-f]{64}$"
         },
         "statePosition": {
           "type": "integer",
+          "description": "Executed state transitions. Compare on the same network after a transaction.",
           "minimum": 0
         },
         "finalityPoint": {
