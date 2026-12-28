@@ -145,7 +145,7 @@
 				{"id": "deepseek/deepseek-v4-flash", "tags": ["economical"]},
 				{"id": "deepseek/deepseek-v4.1-flash"},
 				{"id": "mistralai/mistral-large-4-0"},
-				{"id": "mistralai/mistral-medium-latest", "tags": ["balanced"]}
+				{"id": "mistralai/mistral-medium-3-5", "tags": ["previous"]}
 			]
 		},
 		{

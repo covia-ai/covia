@@ -5592,6 +5592,8 @@ public class AgentAdapter extends AAdapter {
 		record Merge(AMap<AString, ACell> record, Handback handback, boolean stopped, boolean parked) {}
 		Map<Blob, WriteContext> writeContexts = new java.util.HashMap<>();
 		AMap<AString, ACell> cycleEntry = timelineEntry;
+		// A stopped cycle did not fail, whatever its transition returned as it ended
+		AMap<AString, ACell> stoppedEntry = timelineEntry.dissoc(Fields.FAILED).dissoc(Fields.ERROR_CODE).dissoc(Fields.INFO);
 		AVector<ACell> cycleTurns = turnsToAppend;
 		// Where a task that parks goes in the queue: to the back, as it is now
 		long parkedAt = (pickedTask != null && leanError == null) ? engine.jobs().nextSequence() : 0L;
@@ -5602,7 +5604,7 @@ public class AgentAdapter extends AAdapter {
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
 			if (!current.holdsClaim(claim)) {
 				AMap<AString, ACell> record = (current.getRecord() == null) ? null : current.recordStoppedCycle(
-					cycleEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
+					stoppedEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
 					pickedSession, tap.unfinishedReply());
 				return new Merge(record, run, true, false);
 			}

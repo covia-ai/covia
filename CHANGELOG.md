@@ -59,6 +59,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-opus-5-6`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`, and OpenRouter's `anthropic/claude-opus-5.6`, `anthropic/claude-sonnet-5.6`, `openai/gpt-6.3-astra` and `openai/gpt-6.2-sol`.
 - Bundled model catalogue adds `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, `deepseek-flash`, `grok-4.7`, `mistral-5-flash` and `mistral-5-nano`, and OpenRouter's `google/gemini-helium`, `deepseek/deepseek-v4.1-flash` and `mistralai/mistral-large-4-0`.
+- The model catalogue's `mistralai/mistral-medium-latest`, which OpenRouter doesn't list, is now `mistralai/mistral-medium-3-5`.
 - Bundled model catalogue drops `grok-build-0.1`, which xAI no longer serves, and recommends `grok-4.7` for coding in its place. Mistral's coding and reasoning recommendations are `mistral-large-latest`: Mistral is retiring Codestral and Magistral.
 - OpenRouter's `anthropic/claude-sonnet-5.5` has the 400,000-byte context budget of the other Claude models there. It had 128,000.
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
