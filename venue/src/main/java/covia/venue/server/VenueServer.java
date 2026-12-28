@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -695,7 +696,7 @@ public class VenueServer {
 		return launchInternal(config, store, extraRoutes, beforeStart, null, Objects.requireNonNull(clock, "clock"), mcp);
 	}
 
-	/** Launches on a virtual thread; completes when the venue is serving requests. */
+	/** Launches on a thread of its own; completes when the venue is serving requests. */
 	public static CompletableFuture<VenueServer> launchAsync(AMap<AString,ACell> config) {
 		return launchAsync(config, List.of(), null);
 	}
@@ -745,7 +746,9 @@ public class VenueServer {
 			Function<Engine, ? extends MCP> mcp) {
 		CompletableFuture<VenueServer> ready = new CompletableFuture<>();
 		CompletableFuture<Void> cancelled = new CompletableFuture<>();
-		Thread startup = Thread.ofVirtual().name("venue-startup").unstarted(() -> {
+		// A platform thread: start-up logs inside the engine's monitors, where on Java
+		// 21 to 23 virtual threads waiting on the log keep their carriers.
+		Thread startup = Thread.ofPlatform().daemon().name("venue-startup").unstarted(() -> {
 			try {
 				VenueServer server = launchInternal(config, adoptedStore, extraRoutes, beforeStart, cancelled, clock, mcp);
 				// Cancellation can race the final listener start. Never orphan a server.
@@ -847,18 +850,30 @@ public class VenueServer {
 	}
 
 	/**
+	 * Held while the HTTP server starts. Not {@code synchronized}: Jetty waits for
+	 * selectors that run on virtual threads, and on Java 21 to 23 a virtual thread
+	 * waiting inside a monitor keeps its carrier, which may leave none for them.
+	 */
+	private final ReentrantLock startLock = new ReentrantLock();
+
+	/**
 	 * Start app with default port
 	 */
 	public void start() {
 		int port = config.getPort();
-		start(port);
+		startLock.lock();
+		try {
+			start(port);
+		} finally {
+			startLock.unlock();
+		}
 	}
 
 	
 	/**
-	 * Start app with specific port
+	 * Start app with specific port. The caller holds {@link #startLock}.
 	 */
-	private synchronized void start(Integer port) {
+	private void start(Integer port) {
 		if (javalin!=null) {
 			javalin.stop();
 			javalin=null;

@@ -447,7 +447,7 @@ public class Engine {
 	}
 
 	/**
-	 * Performs {@link #launch(Function)} on a virtual thread. The future completes
+	 * Performs {@link #launch(Function)} on a thread of its own. The future completes
 	 * only after recovery and activation; continuations run after readiness and
 	 * cannot supply prerequisites for recovered work. Lifecycle validation occurs
 	 * on the calling thread, before startup is scheduled.
@@ -470,7 +470,8 @@ public class Engine {
 		ready.whenComplete((engine, failure) -> {
 			if (ready.isCancelled()) launchCancelled.completeExceptionally(new CancellationException());
 		});
-		Thread.ofVirtual().name("engine-startup").start(() -> {
+		// A platform thread, as in VenueServer.launchAsync.
+		Thread.ofPlatform().daemon().name("engine-startup").start(() -> {
 			try {
 				Engine engine = launchInternal(beforeStart);
 				if (!ready.complete(engine)) engine.close();
