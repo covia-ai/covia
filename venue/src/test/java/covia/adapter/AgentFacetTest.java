@@ -341,21 +341,26 @@ class AgentFacetTest {
         volatile ACell sent;
         /** Answered in place of {@code result} when set. */
         volatile ACell error;
+        /** How it answers: with an HTTP status, by hanging up, or with a body that is not JSON. */
+        static final int DROPPED = -1, GARBLED = -2;
+        volatile int status = 200;
         /** The {@code A2A-Version} header of the last call. */
         volatile String version;
-        A2APeer(AMap<AString, ACell> result) throws java.io.IOException {
+        A2APeer(AMap<AString, ACell> result) throws java.io.IOException { this(result, 0); }
+        A2APeer(AMap<AString, ACell> result, int port) throws java.io.IOException {
             this.result = result;
             ((HTTPAdapter) engine.getAdapter("http")).addAllowedHost("127.0.0.1");
-            server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", port), 0);
             server.createContext("/rpc", exchange -> {
                 ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                 received = body;
                 if (RT.getIn(body, "params", "message") != null) sent = body;
                 version = exchange.getRequestHeaders().getFirst("A2A-Version");
-                byte[] reply = convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
+                if (status == DROPPED) { exchange.close(); return; }
+                byte[] reply = (status == GARBLED) ? new byte[] {'<'} : convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
                     (error == null) ? "result" : "error", (error == null) ? this.result : error)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, reply.length);
+                exchange.sendResponseHeaders((status == GARBLED) ? 200 : status, reply.length);
                 exchange.getResponseBody().write(reply); exchange.close();
             });
             server.start();
@@ -430,6 +435,60 @@ class AgentFacetTest {
             assertNull(RT.getIn(peer.received, "params", "message", "taskId"));
             assertEquals(Strings.create("provider-context"), RT.getIn(peer.received, "params", "message", "contextId"));
         }
+    }
+
+    /** An agent that may have the message fails the turn and says so, and the session takes the next one. */
+    @Test void a2aTurnFailsWhenTheAgentDoesNotConfirmIt() throws Exception {
+        try (A2APeer peer = new A2APeer(Maps.of("message", a2aMessage(Maps.of("text", "hello"))))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            ACell sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("hi"))), Fields.SESSION_ID);
+            String origin = AAdapter.origin(peer.endpoint());
+            for (int status : new int[] {500, 503, A2APeer.DROPPED, A2APeer.GARBLED}) {
+                peer.status = status;
+                for (boolean chat : new boolean[] {true, false}) {
+                    Job job = invoke(chat ? "chat" : "request", target().assoc(Fields.SESSION_ID, sid).assoc(chat ? Fields.MESSAGE : Fields.INPUT,
+                        chat ? Strings.create("again") : Maps.of("task", "again")));
+                    TestEngine.awaitJob(job, Job::isFinished, 5000, () -> "the turn stayed open after " + status);
+                    assertEquals(ExternalAgents.NO_RESPONSE.formatted(origin), job.getErrorMessage());
+                    assertEquals("a2a" + ExternalAgents.NO_RESPONSE_CODE, job.getErrorCode());
+                }
+            }
+            peer.status = 200;
+            assertEquals(Strings.create("hello"),
+                RT.getIn(run("chat", target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("back?"))), Fields.RESPONSE));
+        }
+    }
+
+    /** An agent that is down received nothing: the turn says so, and a question it had asked still stands. */
+    @Test void a2aTurnFailsAsNotSentWhenTheAgentIsDown() throws Exception {
+        A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"));
+        String origin = AAdapter.origin(peer.endpoint());
+        int port = peer.server.getAddress().getPort();
+        ACell sid;
+        try (peer) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            sid = RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("book a hotel"))), Fields.SESSION_ID);
+        }
+        var answer = target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("Lisbon"));
+        Job job = invoke("chat", answer);
+        TestEngine.awaitJob(job, Job::isFinished, 5000, () -> "the turn stayed open");
+        assertEquals(A2AAdapter.NOT_SENT.formatted(origin), job.getErrorMessage());
+        assertEquals(A2AAdapter.NOT_SENT_CODE, job.getErrorCode());
+        try (A2APeer back = new A2APeer(a2aTask("TASK_STATE_COMPLETED", "booked"), port)) {
+            assertEquals(Strings.create("booked"), RT.getIn(run("chat", answer), Fields.RESPONSE));
+            assertEquals(Strings.create("remote"), RT.getIn(back.sent, "params", "message", "taskId"));
+        }
+    }
+
+    /** A native agent's job drops nothing it says it took: it takes no messages. */
+    @Test void messageToANativeAgentsJobIsRefused() throws Exception {
+        run("create", Maps.of(Fields.AGENT_ID, "native", Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/never", "acceptTasks", true)));
+        Job job = invoke("request", Maps.of(Fields.AGENT_ID, "native", Fields.INPUT, Maps.of("task", "wait")));
+        assertFalse(job.isFinished(), () -> String.valueOf(job.getData()));
+        var e = assertThrows(covia.exception.UnsupportedException.class,
+            () -> engine.jobs().deliverMessage(job.getID(), Maps.of(Fields.CONTENT, "more"), ctx));
+        assertEquals(JobManager.JOB_NO_MESSAGES + job.getID(), e.getMessage());
+        job.cancel();
     }
 
     /** A request's result is its answer, so a question leaves it open, with the question as its progress. */

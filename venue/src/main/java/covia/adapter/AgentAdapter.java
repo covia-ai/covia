@@ -4480,7 +4480,8 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	@Override public void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
-		if (!externalAgents().owns(job)) { super.handleMessage(job, messageRecord); return; }
+		// A native agent takes messages in its sessions and tasks (agent:message), not through its jobs
+		if (!externalAgents().owns(job)) throw new UnsupportedException(JobManager.JOB_NO_MESSAGES + job.getID());
 		Job child = externalAgents().child(job);
 		if (child == null) throw new InvalidStateException(ExternalAgents.MISSING_CHILD);
 		AString owner = externalAgents().owner(job);
