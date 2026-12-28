@@ -466,7 +466,7 @@ public class JobManager {
 				return job;
 			}
 			try {
-				job.requireAccount();
+				StoreAttempts.run(() -> job.requireAccount());
 				// Only a generic reference invocation needs invoke. A bound tool
 				// calls its operation directly and retains every resource gate.
 				if (lookup) engine.requireInvoke(jobCtx, jobCtx.getOp());

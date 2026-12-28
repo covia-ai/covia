@@ -46,6 +46,7 @@ import covia.grid.Status;
 import covia.grid.hitl.Hitl;
 import covia.venue.RequestContext;
 import covia.venue.HitlRequest;
+import covia.venue.StoreAttempts;
 import covia.venue.UcanJwtValidator;
 import covia.venue.User;
 import covia.venue.VenueJob;
@@ -941,7 +942,8 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 		if (target == null || given == null) throw new InvalidInputException("user and id are required");
 		Blob id = HexId.parse(given);
 		if (id == null) throw new InvalidInputException("id is not a HITL request id: " + given);
-		expireRequest(target, id);
+		// Its event has left the schedule, so nothing would expire the request later
+		StoreAttempts.run(() -> expireRequest(target, id));
 		User user = engine.getVenueState().users().user(target);
 		AMap<AString, ACell> record = (user == null) ? null : user.inbox().get(id);
 		AMap<AString, ACell> result = Maps.of(Hitl.ID, id);

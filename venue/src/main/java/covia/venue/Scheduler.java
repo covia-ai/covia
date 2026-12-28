@@ -26,6 +26,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.core.util.Utils;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -118,6 +119,10 @@ public class Scheduler {
 	public static final String AGENT_GONE = "%s no longer exists, so its scheduled event was dropped";
 	/** Why an event did not fire: it was cancelled or changed while its fire was being prepared. */
 	public static final String EVENT_CHANGED = "The scheduled event was cancelled or changed before it could fire";
+	/** Logged when looking for more due events failed after one had started: they stay scheduled. */
+	public static final String DRAIN_FAILED = "Starting the scheduled events that are due failed; trying again shortly";
+	/** How long after a failure the scheduler asks for another update, so what is due is not left waiting for a new event. */
+	static final long RETRY_MS = 1000;
 	/** Refusal for work reaching a scheduler the venue has shut down. */
 	public static final String SHUT_DOWN = "Scheduler is shut down";
 
@@ -129,6 +134,11 @@ public class Scheduler {
 	private boolean started = false;
 	/** Events claimed whose operation's invocation has not yet returned. */
 	private int starting = 0;
+	/** After a failure, when to look for due events again; else {@link Long#MIN_VALUE}. */
+	private long retryAt = Long.MIN_VALUE;
+	/** The event the store failed while it was being claimed, and how often in a row. */
+	private Blob failing;
+	private int failures = 0;
 	/** The times of those events, counted, so an update knows what it still waits for. */
 	private final TreeMap<Long, Integer> inFlight = new TreeMap<>();
 	/** Updates waiting for every event due by their time to start. Concurrent so shutdown needs no lock. */
@@ -410,7 +420,8 @@ public class Scheduler {
 	 * When the venue next needs an update: the first event's time, which may
 	 * already have passed, or {@link Long#MAX_VALUE} when nothing is
 	 * scheduled, every place is taken (the event that frees one reports the
-	 * next time), the scheduler is not started or the venue is closing.
+	 * next time), the scheduler is not started or the venue is closing. After
+	 * a failure to start what is due, no earlier than the next attempt.
 	 */
 	long nextUpdateTime() {
 		lock.lock();
@@ -434,10 +445,18 @@ public class Scheduler {
 	/**
 	 * Tells the application when the venue next needs an update. For a caller
 	 * whose own venue transaction changed the schedule ({@link VenueState#schedule}),
-	 * once it has committed.
+	 * once it has committed. Does not fail that caller when the time cannot be
+	 * worked out: the application looks again shortly.
 	 */
 	public void scheduleChanged() {
-		reportDue(nextUpdateTime());
+		long due;
+		lock.lock();
+		try {
+			due = dueAfterChange();
+		} finally {
+			lock.unlock();
+		}
+		reportDue(due);
 	}
 
 	/** Whether this scheduler starts events: from its start until the venue begins closing. */
@@ -448,7 +467,23 @@ public class Scheduler {
 	private long nextUpdateTimeLocked() {
 		if (starting >= engine.config().getSchedulerMaxConcurrency()) return Long.MAX_VALUE;
 		CVMLong due = nextDueLocked();
-		return due == null ? Long.MAX_VALUE : due.longValue();
+		if (due == null) return Long.MAX_VALUE;
+		// Never further off than a retry is, should the clock have stepped back
+		return Math.max(due.longValue(), Math.min(retryAt, now() + RETRY_MS));
+	}
+
+	/**
+	 * When the venue next needs an update, for a change already committed. Not
+	 * being able to tell does not fail the change, whose caller would take it as
+	 * not made: the application looks again {@link #RETRY_MS} from now, and
+	 * reports the failure if it is still there.
+	 */
+	private long dueAfterChange() {
+		try {
+			return nextUpdateTimeLocked();
+		} catch (RuntimeException e) {
+			return now() + RETRY_MS;
+		}
 	}
 
 	private CVMLong nextDueLocked() {
@@ -465,13 +500,17 @@ public class Scheduler {
 	/**
 	 * Claims due events in index order while places are free and dispatches
 	 * each to start off the lock; completes the updates whose events have all
-	 * started, and reports the next due time.
+	 * started, and reports the next due time. A failure on the way stops the
+	 * claiming, not the events: those claimed before it still start, since they
+	 * have left the schedule; the rest stay in it, and the application is asked
+	 * for another update {@link #RETRY_MS} from now before the failure is thrown.
 	 */
 	private void drain() {
 		List<Long> times = new ArrayList<>();
 		List<Claimed> batch = new ArrayList<>();
 		List<Waiter> completed = new ArrayList<>();
 		long due;
+		Throwable failure = null;
 		lock.lock();
 		try {
 			int max = engine.config().getSchedulerMaxConcurrency();
@@ -499,7 +538,11 @@ public class Scheduler {
 				starting++;
 			}
 			settleWaiters(completed);
+			retryAt = Long.MIN_VALUE;
 			due = nextUpdateTimeLocked();
+		} catch (RuntimeException | Error e) {
+			failure = e;
+			due = retryAt = now() + RETRY_MS;
 		} finally {
 			lock.unlock();
 		}
@@ -510,6 +553,8 @@ public class Scheduler {
 			Thread.ofVirtual().name("venue-scheduler-fire").start(() -> startClaimed(c, time));
 		}
 		reportDue(due);
+		if (failure instanceof Error error) throw error;
+		if (failure instanceof RuntimeException exception) throw exception;
 	}
 
 	/**
@@ -531,7 +576,11 @@ public class Scheduler {
 			} finally {
 				lock.unlock();
 			}
-			drain();
+			try {
+				drain();
+			} catch (RuntimeException | Error e) {
+				log.error(DRAIN_FAILED, e);
+			}
 		}
 	}
 
@@ -635,7 +684,10 @@ public class Scheduler {
 	 * removed, recurring or not, and fails the same way: nothing fires as a
 	 * deleted agent. An event cancelled or changed since {@code rec} was read,
 	 * by a venue transaction outside this scheduler, is left as that
-	 * transaction made it and does not fire.
+	 * transaction made it and does not fire. When the store fails, the event
+	 * stays in the schedule as it was, to be claimed again, and the failure
+	 * propagates; an event it fails {@link StoreAttempts#LIMIT} times in a row
+	 * cannot run, so the events behind it are not held up.
 	 */
 	private Claimed claim(Blob key, AMap<AString, ACell> rec, long now, boolean advance) {
 		AString gone = goneAgent(rec);
@@ -651,6 +703,7 @@ public class Scheduler {
 		try {
 			engine.getVenueState().users().requireNotDeleted(accountOf(rec));
 		} catch (RuntimeException e) {
+			if (claimsLater(key, e)) throw e;
 			error = e;
 		}
 		if (error == null) try {
@@ -660,6 +713,7 @@ public class Scheduler {
 			prepared = tracked ? engine.jobs().prepareTracked(op, rec.get(K_INPUT), fire, id)
 				: engine.jobs().prepareUntracked(op, rec.get(K_INPUT), fire, id);
 		} catch (RuntimeException e) {
+			if (claimsLater(key, e)) throw e;
 			error = e;
 			if (tracked && !(e instanceof ShuttingDownException)) {
 				prepared = engine.jobs().prepareRefused(op, listedInput(rec), accountOf(rec),
@@ -678,6 +732,7 @@ public class Scheduler {
 					try {
 						jobId = job.record(draft);
 					} catch (RuntimeException e) {
+						if (claimsLater(key, e)) throw e;
 						// A deleted account is refused before the Job is written: the claim commits without it
 						failure = e;
 					}
@@ -698,11 +753,19 @@ public class Scheduler {
 			return new Claimed(rec, null, refused);
 		}
 		try {
-			job.accept();
+			StoreAttempts.run(job::accept);
 		} catch (RuntimeException e) {
 			return new Claimed(rec, null, e);
 		}
 		return new Claimed(rec, job, null);
+	}
+
+	/** Whether an event being claimed met a failure of the store that leaves it in the schedule to be claimed again. */
+	private boolean claimsLater(Blob key, RuntimeException failure) {
+		if (!StoreAttempts.isStoreFailure(failure)) return false;
+		failures = Utils.equals(key, failing) ? failures + 1 : 1;
+		failing = key;
+		return failures < StoreAttempts.LIMIT;
 	}
 
 	// ------------------------------------------------------------------ firing
@@ -809,7 +872,7 @@ public class Scheduler {
 		lock.lock();
 		try {
 			result = body.get();
-			due = nextUpdateTimeLocked();
+			due = dueAfterChange();
 		} finally {
 			lock.unlock();
 		}

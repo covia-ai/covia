@@ -223,6 +223,16 @@ launch has finished recovery, and from the moment close begins, it starts
 nothing, so events falling due then stay in the schedule for its next start.
 Its close fails any update still waiting on it with `ShuttingDownException`.
 
+**Failures.** A failure of the venue's store while due events are being claimed
+stops the claiming, not the events. Those already claimed have left the
+schedule, so they still start; the rest stay in it, none is started twice, and
+the scheduler asks its clock for another update a second later, or tries again
+at whichever update comes first. The update it met fails with it. An event the
+store fails three times in a row is claimed as one that cannot start, so that
+it does not hold up the events behind it. A change to the schedule that has been
+made (an event scheduled, cancelled or triggered) is answered as made, even when
+working out what is due next fails: the scheduler looks again a second later.
+
 An event that comes due but cannot start, because its operation no longer
 resolves or its caller is refused, is still claimed and the schedule advances.
 A tracked fire leaves a Job, FAILED with the reason, which `lastJob` names. Its
