@@ -199,7 +199,9 @@ of the venue-4 job.
 otherwise starts the new replica first, and the venue's Etch store, locked by
 the running replica on the shared Azure Files volume, would never open
 (`File lock failed on /data/venue.etch`). Each update or restart therefore
-takes about a minute of downtime. To restart by hand (for example after
+takes about a minute of downtime. An update can also start the old revision
+again beside the new one, so the script stops it again, and reports success only
+once the new revision's own replica is ready. To restart by hand (for example after
 changing a Key Vault secret, which a revision reads when it starts):
 
 ```bash
