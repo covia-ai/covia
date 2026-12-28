@@ -53,7 +53,7 @@ public class P2PAdapterTest {
 
 	private static final AString PEERS = Strings.create("v/ops/p2p/peers");
 	private static final AString CONNECT = Strings.create("v/ops/p2p/connect");
-	private static final long WAIT_MS = 10_000;
+	private static final long WAIT_MS = TestSignal.TIMEOUT_MS;
 
 	/** A venue that joins on loopback and polls fast, so changes show promptly; it listens only if asked. */
 	private static Engine joined(String name, boolean listens) {
