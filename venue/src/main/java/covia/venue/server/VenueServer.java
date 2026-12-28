@@ -9,7 +9,9 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.channels.ServerSocketChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -81,6 +83,7 @@ import covia.venue.relay.RelaySettings;
 import covia.venue.api.UserAPI;
 import covia.venue.auth.LoginProviders;
 import covia.venue.auth.VenueAuthenticator;
+import io.javalin.util.JavalinBindException;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import io.javalin.config.RoutesConfig;
@@ -210,6 +213,7 @@ public class VenueServer {
 			// The adopted store is this venue's from here, to close if anything fails
 			this.store = adoptedStore;
 			this.config = new Config(config);
+			requirePortFree(this.config);
 			boolean storePreexisted;
 			if (adoptedStore != null) {
 				// An open store may not be file-backed or correspond to Config.STORE.
@@ -816,6 +820,30 @@ public class VenueServer {
 
 	private static void checkCancellation(CompletableFuture<?> cancelled) {
 		if (cancelled != null && cancelled.isDone()) throw new CancellationException();
+	}
+
+	/** A venue whose port cannot be listened on: the address, then why. */
+	public static final String PORT_UNAVAILABLE = "Cannot listen on %s: %s";
+
+	/**
+	 * Refuses a port the HTTP server could not listen on. Checked before the
+	 * store is opened, so before its upgrade and before jobs, agents and adapters
+	 * resume work that a launch failing at the listener would cut short. The port
+	 * is let go again: the server takes it once the venue is ready to answer.
+	 */
+	private static void requirePortFree(Config config) {
+		int port = config.getPort();
+		if (port == 0) return;
+		String bindAddress = config.getBindAddress();
+		try (ServerSocketChannel probe = ServerSocketChannel.open()) {
+			probe.socket().setReuseAddress(true); // as Jetty's connector does
+			probe.bind((bindAddress != null) ? new InetSocketAddress(bindAddress, port) : new InetSocketAddress(port));
+		} catch (IOException | RuntimeException e) {
+			// Unchecked for an address that does not resolve or is of a kind this machine lacks
+			String address = (bindAddress != null) ? bindAddress + " port " + port : "port " + port;
+			String reason = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
+			throw new JavalinBindException(PORT_UNAVAILABLE.formatted(address, reason), e);
+		}
 	}
 
 	/** Complete durable/runtime bootstrap before the server becomes reachable. */
@@ -1619,9 +1647,9 @@ public class VenueServer {
 	/**
 	 * Releases server resources in reverse ownership order, then withdraws the
 	 * JVM shutdown hook: only once the store is closed, so a shutdown beginning
-	 * mid-close still waits for it. During failed launch, cleanup failures are
-	 * suppressed onto the initiating failure; during normal close they are logged
-	 * and cleanup continues.
+	 * mid-close still waits for it. Whatever one release throws, an Error
+	 * included, the rest still happen. During failed launch, cleanup failures are
+	 * suppressed onto the initiating failure; during normal close they are logged.
 	 */
 	private void closeResources(Throwable launchFailure) {
 		if (!closed.compareAndSet(false, true)) return; // idempotent — already closed
@@ -1637,7 +1665,7 @@ public class VenueServer {
 		if (ownedMcp != null) {
 			try {
 				ownedMcp.close(); // end SSE streams: their handlers unwind against a live engine
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "MCP close failed", e);
 			}
 		}
@@ -1646,12 +1674,12 @@ public class VenueServer {
 		if (app != null) {
 			try {
 				webSockets.close(); // their handlers see the close against a live engine
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "WebSocket close failed", e);
 			}
 			try {
 				app.stop();
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "HTTP server close failed", e);
 			}
 		}
@@ -1659,7 +1687,7 @@ public class VenueServer {
 		if (ownedApplication != null) {
 			try {
 				ownedApplication.close(); // unmounts the venue: its engine's final synchronous flush
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "Engine close failed", e);
 			}
 		}
@@ -1667,7 +1695,7 @@ public class VenueServer {
 		if (ownedNode != null) {
 			try {
 				ownedNode.close(); // stops the node; it saves nothing
-			} catch (IOException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "NodeServer close failed", e);
 			}
 		}
@@ -1676,7 +1704,7 @@ public class VenueServer {
 		if (ownedHost != null) {
 			try {
 				ownedHost.close(); // final checkpoint: retains the root, then flushes
-			} catch (IOException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "Lattice host close failed", e);
 			}
 		}
@@ -1685,7 +1713,7 @@ public class VenueServer {
 		if (ownedStore != null) {
 			try {
 				ownedStore.close(); // after an online GC: deletes the superseded file, or defers while pinned
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "Store close failed", e);
 			}
 		}
@@ -1694,7 +1722,7 @@ public class VenueServer {
 		if (ownedCollected != null) {
 			try {
 				ownedCollected.close(); // clean-close the successor: a dirty v3 file is refused on open
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(launchFailure, "Collected store close failed", e);
 			}
 		}
@@ -1835,6 +1863,8 @@ public class VenueServer {
 		if (launchFailure != null) {
 			// One error can come from both, and none can suppress itself
 			if (failure != launchFailure) launchFailure.addSuppressed(failure);
+		} else if (failure instanceof Error) {
+			log.error(message, failure);
 		} else {
 			log.warn(message, failure);
 		}

@@ -1013,7 +1013,10 @@ public class Engine {
 		application.unmounted(this);
 	}
 
-	/** Releases resources in the reverse of {@link #start()} acquisition order. */
+	/**
+	 * Releases resources in the reverse of {@link #start()} acquisition order.
+	 * Whatever one release throws, the rest still happen.
+	 */
 	private void closeStartedResources(boolean flush, Throwable startupFailure) {
 		jobManager.closeAdmission();
 		// Already closed outside the monitor by close(); this covers a failed start
@@ -1024,7 +1027,7 @@ public class Engine {
 			if (!(adapter instanceof AutoCloseable closeable)) continue;
 			try {
 				closeable.close();
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure,
 					"Failed to close adapter " + adapter.getName(), e);
 			}
@@ -1034,7 +1037,7 @@ public class Engine {
 			if (!(adapter instanceof AutoCloseable closeable)) continue;
 			try {
 				closeable.close();
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure,
 					"Failed to close disabled adapter " + adapter.getName(), e);
 			}
@@ -1045,7 +1048,7 @@ public class Engine {
 		for (int i = loaded.size() - 1; i >= 0; i--) {
 			try {
 				loaded.get(i).loader().close();
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure, "Failed to close module classloader", e);
 			}
 		}
@@ -1055,7 +1058,7 @@ public class Engine {
 			for (Modules.Discovered module : launchModules) {
 				try {
 					module.loader().close();
-				} catch (Exception e) {
+				} catch (Throwable e) {
 					recordCloseFailure(startupFailure, "Failed to close module classloader", e);
 				}
 			}
@@ -1067,14 +1070,14 @@ public class Engine {
 		// lattice writes can race with that barrier.
 		try {
 			gridScheduler.shutdown();
-		} catch (RuntimeException e) {
+		} catch (Throwable e) {
 			recordCloseFailure(startupFailure, "Failed to stop scheduler", e);
 		}
 
 		if (flush && venueState != null) {
 			try {
 				flushNow();
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure, "Final persistence flush failed during close", e);
 			}
 		}
@@ -1084,7 +1087,7 @@ public class Engine {
 		if (storage != null) {
 			try {
 				storage.close();
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure, "Failed to close content storage", e);
 			}
 		}
@@ -1092,7 +1095,10 @@ public class Engine {
 
 	private static void recordCloseFailure(Throwable startupFailure, String message, Throwable failure) {
 		if (startupFailure != null) {
-			startupFailure.addSuppressed(failure);
+			// One error can come from both, and none can suppress itself
+			if (failure != startupFailure) startupFailure.addSuppressed(failure);
+		} else if (failure instanceof Error) {
+			log.error(message, failure);
 		} else {
 			log.warn(message, failure);
 		}
@@ -1408,9 +1414,12 @@ public class Engine {
 		if (!(serversCell instanceof AMap)) return;
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> servers = (AMap<AString, ACell>) serversCell;
+		// All at once, so that servers which do not answer cost one wait between them
+		java.util.Map<AString, CompletableFuture<ACell>> bridged = new java.util.LinkedHashMap<>();
 		for (var entry : servers.entrySet()) {
 			AString name = entry.getKey();
 			ACell spec = entry.getValue();
+			CompletableFuture<ACell> added;
 			try {
 				AMap<AString, ACell> input = Maps.of(
 					Fields.NAME, name,
@@ -1418,15 +1427,23 @@ public class Engine {
 					Strings.intern("scope"), Strings.intern("venue"));
 				ACell auth = RT.getIn(spec, "auth");
 				if (auth != null) input = input.assoc(Strings.intern("auth"), auth);
-				jobManager.invokeInternal(Strings.create("v/ops/mcp/add-server"),
-					input, venueContext()).join();
+				added = jobManager.invokeInternal(Strings.create("v/ops/mcp/add-server"),
+					input, venueContext());
+			} catch (Exception e) {
+				added = CompletableFuture.failedFuture(e);
+			}
+			bridged.put(name, added);
+		}
+		bridged.forEach((name, added) -> {
+			try {
+				added.join();
 				log.info("Bridged config-declared MCP server '{}'", name);
 			} catch (Exception e) {
 				log.warn("Could not bridge config-declared MCP server '{}' at boot: {} — "
 					+ "the last-known catalog (if any) remains; run v/ops/mcp/refresh "
 					+ "when the server is reachable", name, e.getMessage());
 			}
-		}
+		});
 	}
 
 	/**
