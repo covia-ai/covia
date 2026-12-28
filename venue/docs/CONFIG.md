@@ -2333,8 +2333,10 @@ and cancelling the job ends the wait.
   with `notifications/cancelled`. Whether the tool then stops is the server's
   to decide.
 - A call that ends without an answer says whether the tool may have run.
-  `errorCode` `mcp:not-sent`: no connection was made, so the server received
-  nothing and calling again is safe. `mcp:no-response`: the call was sent, and
+  `errorCode` `mcp:not-sent`: no MCP session was opened, so the call and its
+  input were never sent and calling again is safe. A server that was reached
+  but did not complete the MCP handshake has received that handshake, with the
+  venue's credential for it. `mcp:no-response`: the call was sent, and
   the connection broke, the limit passed, or what came back was an HTTP error
   or not MCP, as from a gateway that gave up waiting (502, 504), so the tool
   may have run or still be running. `info` holds the `server`, as its origin.
