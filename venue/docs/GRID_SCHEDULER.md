@@ -436,7 +436,8 @@ and how the run loop treats a fire, are in [AGENT_LOOP.md §4.6](./AGENT_LOOP.md
   loop runs iff there is work (a session message, a ready task, which includes a
   parked task whose `wakeTime` has come, or the agent's own wake from a trigger:
   AGENT_LOOP.md §4.6); it processes what's
-  due. The cycle merge commits any change to the picked thread's wake and
+  due. The claim of the event clears the session wakes that have come, which
+  make no work, and schedules the next. The cycle merge commits any change to the picked thread's wake and
   schedules the next earliest or clears `wakeHandle` if none remain. The
   scheduler reports the next due time after that transaction commits.
 - On boot, `Engine.rebuildSchedulerFromLattice` calls `Scheduler.rescheduleAgentWake` per agent,

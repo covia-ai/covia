@@ -155,6 +155,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - A rejected `user:create` with a conflicting authentication key leaves no partial account.
 - Deleting a session or settling a parked task preserves the next wake for the agent's remaining work.
+- An agent's parked task comes back when due, even after its wake event is triggered early or a session's wake that a transition asked for has come. It waited until the venue restarted.
 - A restart immediately after an agent cycle preserves the wake requested by its transition.
 - An in-flight user transaction cannot write to a replacement account with the same DID.
 - A store failure during publication leaves a committed multi-venue change visible at every participating venue.
