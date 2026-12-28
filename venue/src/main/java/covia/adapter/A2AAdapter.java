@@ -37,7 +37,6 @@ import convex.core.data.Vectors;
 import convex.core.exceptions.ParseException;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
-import covia.adapter.agent.GoalTreeContext;
 import covia.adapter.remote.ARemoteAgentAdapter;
 import covia.adapter.remote.RemoteInteraction;
 import covia.adapter.token.TokenAccessPoint;
@@ -109,6 +108,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	private static final AString K_ENDPOINT = Strings.intern("endpoint");
 	private static final AString K_SECRET = Strings.intern("secret");
 	private static final AString K_SCHEME = Strings.intern("scheme");
+	/** The instructions in an {@code agent:request}'s input. */
+	private static final AString K_TASK = Strings.intern("task");
 	private static final AString K_KIND = Strings.intern("kind");
 	private static final AString K_TARGET = Strings.intern("target");
 	private static final AString K_COVIA_AGENT = Strings.intern("coviaAgent");
@@ -217,13 +218,20 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	/**
 	 * A turn as message parts: its words as text, which every agent reads, then
 	 * the whole of a structured turn as data when it holds more than its words.
+	 * An object's words are its {@code task}, the instructions of a request, and
+	 * its {@code text}, each a part of its own.
 	 */
 	private static AVector<ACell> turnParts(ACell content) {
-		AString words = GoalTreeContext.turnText(content);
-		AVector<ACell> parts = (words == null) ? Vectors.empty()
-			: Vectors.of(Maps.of(Fields.TYPE, "text", Fields.TEXT, words));
-		boolean wordsAlone = (words != null) && (!(content instanceof AMap<?, ?> map) || map.count() == 1);
+		if (content instanceof AString words) return Vectors.of(textPart(words));
+		AVector<ACell> parts = Vectors.empty();
+		if (RT.getIn(content, K_TASK) instanceof AString task) parts = parts.conj(textPart(task));
+		if (RT.getIn(content, Fields.TEXT) instanceof AString text) parts = parts.conj(textPart(text));
+		boolean wordsAlone = !parts.isEmpty() && RT.ensureMap(content).count() == 1;
 		return wordsAlone ? parts : parts.conj(Maps.of(Fields.TYPE, "data", "data", content));
+	}
+
+	private static AMap<AString, ACell> textPart(AString text) {
+		return Maps.of(Fields.TYPE, "text", Fields.TEXT, text);
 	}
 
 	@Override public ACell agentSession(Job job) {

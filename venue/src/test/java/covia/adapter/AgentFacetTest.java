@@ -407,6 +407,10 @@ class AgentFacetTest {
             assertEquals("1.0", peer.version, "A2A 1.0 has a client name its version on every call");
             ACell both = Maps.of("task", "summarise it", "format", "list");
             assertEquals(Vectors.of(Maps.of("text", "summarise it"), Maps.of("data", both)), sent(peer, both));
+            ACell document = Maps.of("task", "summarise it", "text", "the document");
+            assertEquals(Vectors.of(Maps.of("text", "summarise it"), Maps.of("text", "the document"), Maps.of("data", document)),
+                sent(peer, document), "the instructions come first");
+            assertEquals(Vectors.of(Maps.of("text", "hello")), sent(peer, Maps.of("text", "hello")));
             for (ACell other : new ACell[] {Maps.of("format", "list"), Maps.of("task", Maps.of("n", 1))}) {
                 assertEquals(Vectors.of(Maps.of("data", other)), sent(peer, other));
             }

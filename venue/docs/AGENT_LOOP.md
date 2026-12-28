@@ -183,8 +183,9 @@ Task's reply is in its artifacts, or in its status message when they give no
 answer. A reply with neither, such as a file, is given whole, as the A2A Message
 or Task. Either way `reply` holds the Message or Task as the remote sent it, with
 every part; the session keeps only the answer. What the agent is sent is the
-turn's text: a string, or the `task` or `text` of an object. An object with
-other fields, or without either, follows as a data part.
+turn's text: a string, or an object's `task` and then its `text`, each as a text
+part. An object with more than one field, or with neither of those, follows
+whole as a data part.
 The common dispatcher checks normal agent admission. Asking the backend is the
 agent's harness at work, as calling the model is a native agent's: it acts in
 its controller's frame as it stands, which the agent's `config.caps` do not
