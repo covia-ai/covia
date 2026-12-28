@@ -429,6 +429,12 @@ class AgentFacetTest {
                 assertEquals(Status.FAILED, denied.getStatus());
                 assertNull(peer.received, "refused before anything is sent");
             }
+            ACell card = Maps.of("agent", "w/a2a/agents/partner");
+            assertEquals(Maps.empty(), engine.jobs().callOperation("v/ops/a2a/agent-card", card,
+                ctx.withCaps(Vectors.of(grants[0], grants[1]))).awaitResult(5000), "the stored card takes no outbound grant");
+            Job noSecret = engine.jobs().callOperation("v/ops/a2a/agent-card", card, ctx.withCaps(Vectors.of(grants[0], grants[2])));
+            assertThrows(Exception.class, () -> noSecret.awaitResult(5000));
+            assertNull(peer.received);
             engine.jobs().callOperation("v/ops/a2a/send", send, ctx.withCaps(Vectors.create(grants))).awaitResult(5000);
             assertNotNull(peer.received);
         }

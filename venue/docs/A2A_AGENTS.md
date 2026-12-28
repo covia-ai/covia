@@ -243,7 +243,8 @@ diagnostics and migration, but are not advertised to agents as normal tools.
 
 `v/ops/a2a/raw/agent-card {url, bearerSecret?}` is also the supported way to read
 an agent's card before importing it: it fetches the card from the address
-`import-agent` would, and stores nothing. An import fetches the card again, and
+`import-agent` would, and stores nothing. It needs `outbound/http/get` for that
+address, and `secret/use` for it with a `bearerSecret`. An import fetches the card again, and
 may find that it has changed.
 
 An imported profile may point to either:
@@ -267,10 +268,15 @@ An import is reached in one of two ways, under different authority:
   endpoint is the agent's harness at work, under its controller's authority, so
   the asker needs no outbound or secret grant.
 - **Directly.** The `a2a` operations act as their caller, who needs `crud/read`
-  on the binding, `outbound/http/post` on `outbound`, and `secret/use` on the
-  secret when the import has `auth`. Bind the last two to the endpoint with
-  `nb.url`. The `agent-card` operation reads the stored snapshot and sends
-  nothing.
+  on the binding, `secret/use` on the secret when the import has `auth`, and
+  `outbound/http/post` on `outbound`, except for `agent-card`, which reads the
+  stored snapshot and sends nothing. Bind the last two to the endpoint with
+  `nb.url`.
+
+Importing needs `outbound/http/get` on `outbound` for the card's address,
+`asset/store` on `a/` and `crud/write` on the binding. With `auth` it also needs
+`secret/use` for the endpoint, and for the card's address when a direct bearer
+opens the card.
 
 Authentication is also part of the imported profile. Assets retain only a
 caller-owned SecretStore reference (`s/NAME`), never the secret value. The
