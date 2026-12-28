@@ -3419,8 +3419,8 @@ can use only one):
 - `resources {cluster?, filter?, refresh?}` — the kinds a cluster serves,
   custom resources included, from its API discovery (cached for five
   minutes; a kind it does not know is looked for again in a fresh discovery
-  once the cached one is more than 30 seconds old; `refresh: true` forces
-  one).
+  once the cached one is more than 30 seconds old, or once `apply` has
+  defined a custom resource; `refresh: true` forces one).
 - `get {kind, name, namespace?, apiVersion?}` — one object.
 - `list {kind, namespace?, allNamespaces?, labelSelector?, fieldSelector?,
   limit?, continue?, full?}` — the server's table, the columns `kubectl get`
@@ -3508,6 +3508,7 @@ can use only one):
   or Pod, a Pod that has run to completion. An object deleted while awaited is
   `NotFoundException`. Each watch lasts at most 50 seconds, within the
   client's read timeout, and a longer wait watches again from where it was.
+  Cancelling the job ends the watch.
 - `overview {namespace?, allNamespaces?}` — what a cluster looks like, from
   one survey of what the caller may read. Without a `namespace` that is the
   whole cluster for a caller who may read all of it (on a cluster without an
@@ -3548,7 +3549,9 @@ can use only one):
     waits for a reason that does not clear by itself (`CrashLoopBackOff`,
     `ImagePullBackOff`, `ErrImagePull`, `ErrImageNeverPull`,
     `InvalidImageName`, `CreateContainerConfigError`,
-    `CreateContainerError`, `RunContainerError`);
+    `CreateContainerError`, `RunContainerError`), or that has ended after an
+    earlier restart and waits for the next, as a crash loop shows for part of
+    each back-off;
   - a pod stuck terminating more than 10 minutes past its grace period;
   - a failed Job, named with its CronJob, until that CronJob succeeds again,
     or a running one whose pods cannot run;
@@ -3605,6 +3608,61 @@ server `UnavailableException`. The module ships a family of agent skills at
 general agents see it, which opens `kubernetes-deploy`,
 `kubernetes-troubleshoot`, `kubernetes-monitoring`, `kubernetes-operations`,
 `kubernetes-secrets`, `kubernetes-networking` and `kubernetes-venue`.
+
+**Alerts from Alertmanager.** Alertmanager can hand its alerts to an agent as
+tasks, through the agent's own A2A endpoint ([A2A protocol](#a2a-protocol)).
+It needs Alertmanager 0.32 or later, whose webhook receiver takes a `payload`,
+an `a2a` block in the venue's config, and `acceptTasks: true` in the agent's.
+
+1. As the agent's owner, create an access token that can ask this agent and do
+   nothing else, and put the `token` it returns in a file Alertmanager can
+   read. Use `POST /api/v1/run`: a job's record hides the token.
+
+   ```json
+   {
+     "operation": "v/ops/token/create",
+     "input": {
+       "name": "alertmanager",
+       "access": { "a2a": {} },
+       "caps": [{ "with": "<ownerDID>/g/<agentId>", "can": "agent/request" }]
+     }
+   }
+   ```
+
+2. Add a receiver, and name it in a route:
+
+   ```yaml
+   receivers:
+   - name: covia
+     webhook_configs:
+     - url: https://venue.example.com/a2a/<ownerDID>/g/<agentId>
+       max_alerts: 20
+       http_config:
+         authorization:
+           credentials_file: /etc/alertmanager/covia-token
+       payload:
+         jsonrpc: '"2.0"'
+         id: alertmanager
+         method: SendMessage
+         params:
+           configuration: { returnImmediately: true }
+           message:
+             role: ROLE_USER
+             messageId: alertmanager
+             parts:
+             - text: '"Alertmanager notification, {{ .Status }}. Find the cause and report it."'
+             - data: '{{ .Alerts | toJson }}'
+   ```
+
+Alertmanager reads each value of `payload` as YAML once it is filled in, so
+text keeps its double quotes inside the single ones. Each notification, firing
+or resolved, starts a session of its own; a `contextId` beside `messageId`,
+the id of a session the owner has with the agent, without `0x`, keeps them in
+that one. Alertmanager groups and repeats alerts, and tries again when the
+venue does not answer or refuses the token, which its log shows. A malformed
+message is answered as JSON-RPC answers it, with HTTP 200 and an `error`, which
+Alertmanager takes as delivered: send a test alert and see that the task reaches
+the agent.
 
 ## Agent-visible effective configuration
 

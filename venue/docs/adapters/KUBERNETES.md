@@ -146,9 +146,13 @@ not the whole Kubernetes API: most other changes are a manifest given to
   it (`kubectl auth can-i`) have no operations. An agent re-applies an
   earlier manifest to roll back; the other two need requests that `apply`
   cannot make.
-- **Review is a call.** Nothing watches a cluster or receives its alerts
-  between calls, so an agent learns of a fault at its next review, which the
-  monitoring skill teaches it to schedule for itself. `health` judges built-in
+- **Review is a call.** Nothing in the adapter watches a cluster between
+  calls, so an agent learns of a fault at its next review, which the
+  monitoring skill teaches it to schedule for itself, or from an Alertmanager
+  that sends its alerts to the agent's A2A endpoint
+  ([CONFIG.md](../CONFIG.md#kubernetes-covia-kubernetes)). The adapter has no
+  alert receiver of its own: that endpoint already authenticates the sender
+  and hands an agent a task. `health` judges built-in
   kinds only, since each custom kind would cost another list; `overview` shows
   which are installed, and `list` and `wait` read them. Nor does it judge
   load: `list` reads the CPU and memory in use now as `NodeMetrics` and
