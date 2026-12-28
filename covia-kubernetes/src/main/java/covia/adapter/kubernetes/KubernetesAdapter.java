@@ -93,6 +93,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	/** Refusals of a call. */
 	public static final String NO_CLUSTERS = "This venue has no Kubernetes clusters configured (adapters.kubernetes.clusters)";
 	public static final String CLUSTER_REQUIRED = "cluster is required: you may use several clusters here (%s)";
+	public static final String NO_CLUSTER_KNOWN = "You may use none of this venue's Kubernetes clusters as a whole. If you may use a namespace of one, name it in namespace";
 	public static final String UNKNOWN_CLUSTER = "This venue has no Kubernetes cluster named '%s' that you may use (%s)";
 	public static final String NAMESPACE_OUT_OF_REACH = "Cluster '%s' is limited to namespaces %s, so namespace \"%s\" is out of reach";
 	public static final String CLUSTER_SCOPE_OUT_OF_REACH = "Cluster '%s' is limited to namespaces %s, so cluster-wide objects such as %s are out of reach";
@@ -259,6 +260,11 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	@Override
 	public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
 		String op = getSubOperation(meta);
+		if ("wait".equals(op)) {
+			// Cancelling the job cancels this future, which ends the watch
+			CompletableFuture<ACell> waiting = new CompletableFuture<>();
+			return waiting.completeAsync(() -> waitUntil(ctx, input, waiting), VIRTUAL_EXECUTOR);
+		}
 		Function<ACell, ACell> work = switch (op == null ? "" : op) {
 			case "clusters" -> in -> clusters(ctx, in);
 			case "resources" -> in -> resources(ctx, in);
@@ -270,7 +276,6 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			case "secret" -> in -> secret(ctx, in);
 			case "scale" -> in -> scale(ctx, in);
 			case "restart" -> in -> restart(ctx, in);
-			case "wait" -> in -> waitUntil(ctx, in);
 			case "overview" -> in -> overview(ctx, in);
 			case "health" -> in -> health(ctx, in);
 			default -> throw new UnsupportedException("Unsupported Kubernetes operation: " + op);
@@ -331,13 +336,19 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		if (all.isEmpty()) throw new UnsupportedException(NO_CLUSTERS);
 		KubeClient meant = name != null ? all.get(name) : all.size() == 1 ? all.values().iterator().next() : null;
 		if (meant != null) {
-			if (!mayUse(ctx, meant, namespaces)) require(ctx, meant, null, ABILITY_READ);
+			if (!mayUse(ctx, meant, namespaces)) {
+				// The refusal names the namespace asked for: a grant there is the least that would do
+				String asked = namespaces.isEmpty() ? null : namespaces.get(0);
+				if (asked != null) checkNamespace(asked);
+				require(ctx, meant, asked, ABILITY_READ);
+			}
 			return meant;
 		}
 		List<String> usable = new ArrayList<>();
 		for (KubeClient c : all.values()) if (mayUse(ctx, c, namespaces)) usable.add(c.spec.name());
 		String choices = usable.isEmpty() ? "none you may use" : String.join(", ", usable);
 		if (name != null) throw new InvalidInputException(UNKNOWN_CLUSTER.formatted(name, choices));
+		if (usable.isEmpty()) throw new ForbiddenException(NO_CLUSTER_KNOWN);
 		if (usable.size() == 1) return all.get(usable.get(0));
 		throw new InvalidInputException(CLUSTER_REQUIRED.formatted(choices));
 	}
@@ -712,6 +723,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 			String outcome = answer.status() == 201 ? "created" : "configured";
 			applied = applied.conj(s.entry().assoc(KubeFields.RESULT, Strings.create(dryRun ? outcome + " (dry run)" : outcome)));
 			done.add(s.described());
+			// The kinds a definition adds are served from now on, so an object of one can be applied next
+			if (!dryRun && s.type().kind().equals("CustomResourceDefinition")) c.forgetCatalog();
 		}
 		AMap<AString, ACell> result = Maps.of(
 			KubeFields.CLUSTER, Strings.create(c.spec.name()),
@@ -817,8 +830,10 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	 * object stands and, for a workload, which of its pods are not ready and
 	 * why. A state that will not change by itself, such as a rollout past its
 	 * progress deadline or a failed Job, fails at once.
+	 *
+	 * @param ended Completed, or cancelled, when nobody waits any longer: the watch then stops
 	 */
-	ACell waitUntil(RequestContext ctx, ACell input) {
+	ACell waitUntil(RequestContext ctx, ACell input, CompletableFuture<?> ended) {
 		KubeInput in = KubeInput.read("kubernetes:wait", input, WAIT_FIELDS);
 		Subject s = subject(ctx, in, "wait for", ABILITY_READ);
 		KubeClient c = s.cluster();
@@ -854,7 +869,7 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 				"allowWatchBookmarks", "true",
 				"timeoutSeconds", Long.toString(round));
 			w.expired = false;
-			c.watch(ctx, s.type().collectionPath(s.namespace()), query, action, event -> {
+			c.watch(ctx, s.type().collectionPath(s.namespace()), query, action, ended, event -> {
 				String kind = str(event, "type");
 				ACell object = RT.getIn(event, KubeFields.OBJECT);
 				switch (kind == null ? "" : kind) {

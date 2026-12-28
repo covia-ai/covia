@@ -265,8 +265,9 @@ Denials stay `FAILED` because
 nested jobs make a status-level distinction impossible — a child sub-job's
 denial surfaces as a `FAILED` parent, so a partial denial status would be wrong
 at exactly that boundary. The error message names the withheld resource and
-ability for the caller; denials have no error code by default. `REJECTED` is
-reserved for the A2A protocol mapping.
+ability for the caller, and the job carries them as a code and `info`
+([below](#optional-adapter-specific-error-codes)). `REJECTED` is reserved for
+the A2A protocol mapping.
 
 Agent task/chat job records additionally carry `tokens: {input, output,
 total}` when the cycle's LLM calls reported usage (#217) — provider-measured
@@ -300,7 +301,12 @@ or `model:provider-error` when the call failed
 so do the agent task, chat, query or summary that made the call. An MCP
 operation, bridged ones included, supplies `mcp:credential-refused`, with
 `info: {server, httpStatus}`, when the remote server refused the credential it
-was sent; `server` is the server's origin. Other agent
+was sent; `server` is the server's origin. A job refused for want of authority
+fails with `capability:denied`, or with `capability:refused-by-rule` when a rule
+on the resource refused a use its authority covers ([RULES.md](./RULES.md)),
+which no wider grant lifts; `info` is `{resource, ability}`, what a grant would
+have to cover. A request to a person fails with `hitl:rejected` when they
+declined it and `hitl:expired` when nobody answered in time. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that
 basis.
 

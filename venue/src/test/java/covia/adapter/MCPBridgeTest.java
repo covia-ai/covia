@@ -469,6 +469,9 @@ public class MCPBridgeTest {
 		AString server = Strings.create("https://mcp.example/sse");
 
 		assertEquals("literal", adapter.resolveAuthRef(RequestContext.of(bobDID), Strings.create("literal"), server));
+		assertThrows(covia.exception.UnsupportedException.class,
+			() -> adapter.resolveAuthRef(RequestContext.of(bobDID), Strings.create("oauth/github"), server),
+			"a connected account's name is never sent as a token");
 		assertThrows(covia.exception.AuthException.class,
 			() -> adapter.resolveAuthRef(RequestContext.of(bobDID), ref, server));
 

@@ -29,6 +29,10 @@
 				"owner": {
 					"type": "string",
 					"description": "Job owner DID. Supply it for another owner, including retained Jobs. This selects a lookup namespace and grants no authority. With a remote venue, omission selects the authenticated principal, or the remote public principal in anonymous mode."
+				},
+				"reason": {
+					"type": "string",
+					"description": "Why the Job is cancelled, which it records as its error. Recorded for a local Job only: a remote venue is not told."
 				}
 			},
 			"required": [

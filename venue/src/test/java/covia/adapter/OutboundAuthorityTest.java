@@ -261,4 +261,16 @@ class OutboundAuthorityTest {
 			server.stop(0);
 		}
 	}
+
+	@Test void anOperatorsPrivateAddressPassesHoweverItsPortIsWritten() {
+		Engine guarded = TestEngine.ENGINE;
+		RequestContext user = guarded.venueContext().withCaps(Vectors.of(Capability.create(Abilities.OUTBOUND, Abilities.OUTBOUND)));
+		// A Kubernetes pod is told its cluster's address with the port; an HTTP client sends it without
+		guarded.requireOutboundHttp(user, "GET", "https://10.43.0.1/version", "https://10.43.0.1:443");
+		guarded.requireOutboundHttp(user, "GET", "https://10.43.0.1:443/version", "https://10.43.0.1");
+		for (String other : new String[] { "https://10.43.0.1:6443/version", "http://10.43.0.1/version", "https://10.43.0.2/version" }) {
+			assertThrows(covia.exception.InvalidInputException.class,
+				() -> guarded.requireOutboundHttp(user, "GET", other, "https://10.43.0.1:443"), other);
+		}
+	}
 }

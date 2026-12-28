@@ -319,6 +319,20 @@ class RuleAdapterTest {
 		assertTrue(engine.authorityCovers(ctx, Strings.create("s/OTHER"), Abilities.SECRET_USE));
 	}
 
+	/** A refusal reworded to hide what the url holds still says that a rule refused. */
+	@Test void aRefusalOfARequestWithASecretInItsUrlIsStillTheRules(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		for (String name : new String[] {"KEY", "TOKEN"}) {
+			complete(run("v/ops/secret/set", Maps.of(Fields.NAME, name, Fields.VALUE, "value-of-" + name), RequestContext.of(owner)));
+		}
+		rule(owner, "key", "s/KEY", Abilities.SECRET_USE, Maps.of(Cap.URL, "https://api.example.com/v1/"));
+		Job job = run("v/ops/http/get", Maps.of("url", "http://203.0.113.1/{s/TOKEN}", "secretHeaders", Maps.of("X-Key", "KEY")),
+			RequestContext.ofAgent(owner, Strings.create("helper")));
+		assertThrows(RuntimeException.class, () -> job.awaitResult(10_000));
+		assertEquals(RuleRefusedException.CODE, job.getErrorCode(), job::getErrorMessage);
+		assertFalse(job.getErrorMessage().contains("value-of-TOKEN"), job.getErrorMessage());
+	}
+
 	@Test void aQuestionAskedBeforeTheInputCountsARulesGateAsPassing(TestInfo info) {
 		AString owner = TestEngine.uniqueDID(info);
 		rule(owner, "keep", "w/keep", Capability.CRUD_DELETE, gate(DENY));

@@ -426,6 +426,8 @@ public class HITLAdapterTest {
 				assertEquals(Strings.create(String.format(HITLAdapter.REQUEST_REJECTED, BOB_DID) + HITLAdapter.THEIR_COMMENT + "No"),
 					second.jobs().getJob(rejected, BOB).getData().get(Fields.ERROR));
 				assertEquals(Strings.create(HITLAdapter.REQUEST_EXPIRED), second.jobs().getJob(expired, BOB).getData().get(Fields.ERROR));
+				assertEquals(HITLAdapter.REJECTED_CODE, second.jobs().getJob(rejected, BOB).getErrorCode());
+				assertEquals(HITLAdapter.EXPIRED_CODE, second.jobs().getJob(expired, BOB).getErrorCode());
 			} finally { second.close(); }
 		}
 	}
@@ -543,6 +545,7 @@ public class HITLAdapterTest {
 		respond(ALICE, Hitl.reject(id, "Wrong PO"));
 
 		assertEquals(Status.FAILED, job.getStatus());
+		assertEquals(HITLAdapter.REJECTED_CODE, job.getErrorCode());
 		assertEquals(String.format(HITLAdapter.REQUEST_REJECTED, ALICE_DID) + HITLAdapter.THEIR_COMMENT + "Wrong PO",
 			job.getErrorMessage());
 		assertTrue(job.getErrorMessage().contains("Wrong PO"),

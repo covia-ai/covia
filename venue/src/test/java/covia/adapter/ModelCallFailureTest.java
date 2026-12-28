@@ -25,6 +25,7 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
 import covia.exception.UnavailableException;
@@ -141,6 +142,26 @@ public class ModelCallFailureTest {
 		}
 	}
 
+	/** The refusals a caller can act on say which they are, whatever the provider's own words for them. */
+	@Test
+	public void aRefusalTheCallerCanActOnGivesItsReason() throws Exception {
+		record Refusal(int status, String body, ACell reason) { }
+		String plain = "{\"error\":{\"message\":\"no\"}}";
+		for (Refusal refusal : new Refusal[] {
+				new Refusal(401, plain, LangChainAdapter.REASON_KEY_REFUSED),
+				new Refusal(403, plain, null),
+				new Refusal(404, plain, LangChainAdapter.REASON_NO_MODEL),
+				new Refusal(429, plain, LangChainAdapter.REASON_RATE_LIMITED),
+				new Refusal(400, "{\"error\":{\"message\":\"prompt is too long\"}}", LangChainAdapter.REASON_CONTEXT),
+				new Refusal(400, plain, null)}) {
+			try (Provider stub = new Provider(refusal.status(), null, refusal.body())) {
+				Job job = fail("openai", stub.url());
+				assertEquals(LangChainAdapter.PROVIDER_ERROR, job.getErrorCode());
+				assertEquals(refusal.reason(), RT.getIn(job.getInfo(), Fields.REASON), refusal.toString());
+			}
+		}
+	}
+
 	@Test
 	public void aConnectionDroppedAfterTheRequestIsSentOnceAndSaysItMayHaveRun() throws Exception {
 		for (String provider : new String[] {"openai", "anthropic", "ollama"}) {
@@ -211,7 +232,8 @@ public class ModelCallFailureTest {
 			try (Provider stub = new Provider(429, "30",
 					"{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"slow down\"}}")) {
 				assertFailure(LangChainAdapter.PROVIDER_ERROR, Maps.of(Fields.HTTP_STATUS, 429,
-					Fields.PROVIDER_CODE, "rate_limit_error", Fields.RETRY_AFTER, 30), provider, fail(provider, stub.url()));
+					Fields.PROVIDER_CODE, "rate_limit_error", Fields.RETRY_AFTER, 30,
+					Fields.REASON, LangChainAdapter.REASON_RATE_LIMITED), provider, fail(provider, stub.url()));
 			}
 		}
 	}
