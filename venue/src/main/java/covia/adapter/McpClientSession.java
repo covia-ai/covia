@@ -92,6 +92,14 @@ public class McpClientSession implements AutoCloseable {
 	public static final String CONNECTION_LOST = "The connection to MCP server %s failed during %s. The tool may"
 		+ " have run or still be running: do not repeat the call unless that is safe";
 	/**
+	 * A tool call that was sent and answered with an HTTP error, or with what
+	 * is not MCP, as a gateway in front of the server answers once it has
+	 * given up waiting.
+	 */
+	public static final String NOT_AN_ANSWER = "MCP server %s, or a gateway in front of it, answered %s with an"
+		+ " HTTP error or a response that is not MCP. The tool may have run or still be running: do not repeat"
+		+ " the call unless that is safe";
+	/**
 	 * The {@code errorCode} of a tool call no connection was made for: the
 	 * server received nothing, and sending it again is safe. {@code info} has
 	 * the {@code server}.
@@ -99,7 +107,8 @@ public class McpClientSession implements AutoCloseable {
 	public static final String NOT_SENT_CODE = "mcp:not-sent";
 	/**
 	 * The {@code errorCode} of a tool call that was sent and got no answer: the
-	 * connection broke, or the call's limit passed. The tool may have run.
+	 * connection broke, the call's limit passed, or what came back was an HTTP
+	 * error or not MCP. The tool may have run.
 	 * {@code info} has the {@code server}.
 	 */
 	public static final String NO_RESPONSE_CODE = "mcp:no-response";
@@ -115,6 +124,9 @@ public class McpClientSession implements AutoCloseable {
 	public static final String BAD_ANSWER = "MCP server %s answered %s with an HTTP error or a malformed"
 		+ " response; check the url names the exact MCP endpoint (end it with / for a root endpoint)"
 		+ " and that the server speaks a supported protocol version";
+
+	/** What ends a wait for the server whose thread was interrupted, as cancelling a tool call's job does. */
+	static final String INTERRUPTED = "The wait for an MCP server was interrupted";
 
 	/** How long connecting waits for the server, and any request but a tool call for its answer. */
 	static final Duration REQUEST_LIMIT = Duration.ofSeconds(10);
@@ -391,7 +403,7 @@ public class McpClientSession implements AutoCloseable {
 		} catch (InterruptedException e) {
 			pending.cancel(true);
 			Thread.currentThread().interrupt();
-			throw new CancellationException("The wait for an MCP server was interrupted");
+			throw new CancellationException(INTERRUPTED);
 		} catch (ExecutionException e) {
 			if (e.getCause() instanceof RuntimeException failure) throw failure;
 			if (e.getCause() instanceof Error error) throw error;
@@ -426,9 +438,19 @@ public class McpClientSession implements AutoCloseable {
 			.subscribe(gone -> { }, e -> log.debug("Could not cancel a tool call at MCP server {}", AAdapter.origin(serverUrl), e));
 	}
 
-	/** The connection, taken for a request: the one in use, or a new one. */
+	/**
+	 * The connection, taken for a request: the one in use, or a new one. A
+	 * request waits here while another connects, and interrupting its thread
+	 * ends that wait with a {@link CancellationException}, so a request that
+	 * was cancelled before it had a connection is never sent.
+	 */
 	private Connection connected(RequestContext ctx, String what, Duration callLimit) {
-		lock.lock();
+		try {
+			lock.lockInterruptibly();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new CancellationException(INTERRUPTED);
+		}
 		try {
 			Connection current = connection;
 			if (current != null && current.acquire()) return current;
@@ -463,7 +485,8 @@ public class McpClientSession implements AutoCloseable {
 	 * As {@link #failure(String, String, RuntimeException)}, for a tool call as
 	 * well, whose failure says whether the tool may have run: one the server
 	 * never received is {@link #NOT_SENT_CODE}, and one it was sent and did
-	 * not answer is {@link #NO_RESPONSE_CODE}.
+	 * not answer is {@link #NO_RESPONSE_CODE}, an HTTP error or a malformed
+	 * answer to it included.
 	 *
 	 * @param callLimit a tool call's limit, or null for a request that changes nothing at the server
 	 * @param sent whether a tool call was handed to the connection
@@ -491,7 +514,12 @@ public class McpClientSession implements AutoCloseable {
 				|| find(e, McpTransportSessionClosedException.class) != null) {
 			failure = new UnavailableException(SESSION_LOST.formatted(at, what));
 		} else if (find(e, McpTransportException.class) != null) {
-			failure = new ResponseException(BAD_ANSWER.formatted(at, what));
+			// The session opened at this url, so an answer like this to a call
+			// that was sent says nothing of whether the tool ran.
+			failure = (callLimit != null && sent)
+				? new UnavailableException(NOT_AN_ANSWER.formatted(at, what))
+					.recording(NO_RESPONSE_CODE, Maps.of(Fields.SERVER, Strings.create(at)))
+				: new ResponseException(BAD_ANSWER.formatted(at, what));
 		} else if (find(e, java.io.IOException.class) != null
 				|| find(e, TimeoutException.class) != null
 				|| find(e, java.nio.channels.UnresolvedAddressException.class) != null) {

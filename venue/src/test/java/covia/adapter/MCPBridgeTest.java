@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -47,6 +48,7 @@ import covia.lattice.CapabilityChecker;
 import covia.test.IntegrationTest;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
+import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.TestEngine;
@@ -622,6 +624,14 @@ public class MCPBridgeTest {
 		final CompletableFuture<ACell> answer = new CompletableFuture<>();
 		/** Whether the server has lost its sessions, as one that restarted has. */
 		volatile boolean forgetful = false;
+		/** The HTTP status a gateway in front of the server answers a call with once the server has it, or 0. */
+		volatile int gateway = 0;
+		/** Completes when a client starts to connect. */
+		final CompletableFuture<Void> connecting = new CompletableFuture<>();
+		/** Completes to let a client connect. */
+		volatile CompletableFuture<Void> admit = CompletableFuture.completedFuture(null);
+		/** How many tool calls have arrived. */
+		final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
 
 		HeldServer() throws IOException {
 			server = HttpServer.create(new InetSocketAddress(0), 0);
@@ -637,15 +647,24 @@ public class MCPBridgeTest {
 						return;
 					}
 					ACell result = switch (method) {
-						case "initialize" -> Maps.of("protocolVersion", "2025-06-18",
-							"capabilities", Maps.of("tools", Maps.empty()),
-							"serverInfo", Maps.of("name", "held", "version", "1"));
+						case "initialize" -> {
+							connecting.complete(null);
+							admit.join();
+							yield Maps.of("protocolVersion", "2025-06-18",
+								"capabilities", Maps.of("tools", Maps.empty()),
+								"serverInfo", Maps.of("name", "held", "version", "1"));
+						}
 						case "tools/call" -> {
 							if (forgetful) {
 								exchange.sendResponseHeaders(404, -1);
 								yield null;
 							}
+							calls.incrementAndGet();
 							called.complete(id);
+							if (gateway != 0) {
+								exchange.sendResponseHeaders(gateway, -1);
+								yield null;
+							}
 							yield answer.join();
 						}
 						default -> Maps.empty();
@@ -672,6 +691,7 @@ public class MCPBridgeTest {
 
 		@Override
 		public void close() {
+			admit.complete(null);
 			answer.complete(null);
 			server.stop(0);
 		}
@@ -693,6 +713,67 @@ public class MCPBridgeTest {
 			ACell told = await(server.cancelled);
 			assertEquals(id, RT.getIn(told, "requestId"), "the cancellation names the call");
 			assertEquals(Strings.create(McpClientSession.REASON_CANCELLED), RT.getIn(told, "reason"));
+		}
+	}
+
+	/** A venue that closes cancels a tool call in flight as it does any job, and cancels it at the server. */
+	@Test
+	public void testAVenueClosingCancelsAToolCallAtTheServer(TestInfo info) throws Exception {
+		TestEngine.Restartable venue = TestEngine.restartable(Maps.of(
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.SHUTDOWN, Maps.of(Config.GRACE_MS, 0)));
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));
+		try (HeldServer server = new HeldServer()) {
+			Engine first = venue.start();
+			Engine.addDemoAssets(first);
+			((HTTPAdapter) first.getAdapter("http")).addAllowedHost("localhost");
+			Job job = server.call(first, ctx);
+			ACell id = await(server.called);
+			first.close();
+			assertEquals(Status.CANCELLED, job.getStatus());
+			assertEquals(Strings.create(AAdapter.VENUE_SHUT_DOWN), job.getData().get(Fields.ERROR));
+			assertEquals(id, RT.getIn(await(server.cancelled), "requestId"), "the cancellation names the call");
+
+			Engine second = venue.start();
+			try {
+				assertEquals(job.getData().get(Fields.ERROR), RT.getIn(second.jobs().getJobData(job.getID(), ctx), Fields.ERROR),
+					"the venue that starts again reports the call as it ended");
+			} finally {
+				second.close();
+			}
+		}
+	}
+
+	/** A tool call cancelled while it waits for the session to connect is never sent. */
+	@Test
+	public void testAToolCallCancelledBeforeTheSessionConnectsIsNotSent() throws Exception {
+		CallToolRequest call = CallToolRequest.builder(HeldServer.TOOL).arguments(Map.of()).build();
+		try (HeldServer server = new HeldServer();
+				McpClientSession session = new McpClientSession(server.url, null, null, McpClientSession.TOOL_CALL_LIMIT)) {
+			server.admit = new CompletableFuture<>();
+			CompletableFuture<CallToolResult> first = CompletableFuture.supplyAsync(
+				() -> session.callTool(null, call), AAdapter.VIRTUAL_EXECUTOR);
+			await(server.connecting);
+
+			// The second call waits for the connection the first is making
+			CompletableFuture<Object> second = new CompletableFuture<>();
+			Thread waiting = Thread.ofVirtual().start(() -> {
+				try {
+					second.complete(session.callTool(null, call));
+				} catch (Throwable e) {
+					second.complete(e);
+				}
+			});
+			waiting.interrupt();
+			// It ends now, while the session is still connecting
+			CancellationException ended = assertInstanceOf(CancellationException.class, await(second));
+			assertEquals(McpClientSession.INTERRUPTED, ended.getMessage());
+
+			server.admit.complete(null);
+			await(server.called);
+			server.answer.complete(Maps.of("content", Vectors.empty()));
+			await(first);
+			assertEquals(1, server.calls.get(), "only the call that was not cancelled reached the server");
 		}
 	}
 
@@ -727,6 +808,16 @@ public class MCPBridgeTest {
 			server.answer.complete(null);
 			assertThrows(Exception.class, () -> job.awaitResult(15000));
 			assertEquals(McpClientSession.CONNECTION_LOST.formatted(server.origin, what), job.getErrorMessage());
+			assertEquals(McpClientSession.NO_RESPONSE_CODE, job.getErrorCode());
+			assertEquals(Maps.of(Fields.SERVER, server.origin), job.getData().get(Fields.INFO));
+		}
+
+		// A gateway in front of the server gives up on a long call: the server has it
+		try (HeldServer server = new HeldServer()) {
+			server.gateway = 504;
+			Job job = server.call(engine, ctx);
+			assertThrows(Exception.class, () -> job.awaitResult(15000));
+			assertEquals(McpClientSession.NOT_AN_ANSWER.formatted(server.origin, what), job.getErrorMessage());
 			assertEquals(McpClientSession.NO_RESPONSE_CODE, job.getErrorCode());
 			assertEquals(Maps.of(Fields.SERVER, server.origin), job.getData().get(Fields.INFO));
 		}

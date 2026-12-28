@@ -300,7 +300,7 @@ so do the agent task, chat, query or summary that made the call. An MCP
 operation, bridged ones included, supplies `mcp:credential-refused`, with
 `info: {server, httpStatus}`, when the remote server refused the credential it
 was sent; `server` is the server's origin. A tool call that ends without the
-server's answer supplies `mcp:not-sent` or `mcp:no-response`, with
+server's answer, or with a gateway's HTTP error in its place, supplies `mcp:not-sent` or `mcp:no-response`, with
 `info: {server}`, which say whether the tool may have run
 ([CONFIG.md](./CONFIG.md#mcp-tool-bridging)). A job refused for want of authority
 fails with `capability:denied`, or with `capability:refused-by-rule` when a rule

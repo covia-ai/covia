@@ -168,6 +168,12 @@ public class McpClientSessionTest {
 			McpClientSession.failure(URL, what, limit, true, timeout));
 		assertUnanswered(McpClientSession.CONNECTION_LOST.formatted(ORIGIN, what), McpClientSession.NO_RESPONSE_CODE,
 			McpClientSession.failure(URL, what, limit, true, broken));
+		// A gateway's 504, or what is not MCP: the session had opened, so the url is not at fault
+		RuntimeException gateway = new McpTransportException(SERVER_TEXT);
+		assertUnanswered(McpClientSession.NOT_AN_ANSWER.formatted(ORIGIN, what), McpClientSession.NO_RESPONSE_CODE,
+			McpClientSession.failure(URL, what, limit, true, gateway));
+		assertEquals(McpClientSession.BAD_ANSWER.formatted(ORIGIN, what),
+			assertInstanceOf(ResponseException.class, McpClientSession.failure(URL, what, limit, false, gateway)).getMessage());
 		// No connection was made, or the session never opened: the call did not leave
 		assertUnanswered(McpClientSession.NOT_SENT.formatted(ORIGIN, what), McpClientSession.NOT_SENT_CODE,
 			McpClientSession.failure(URL, what, limit, true, refused));

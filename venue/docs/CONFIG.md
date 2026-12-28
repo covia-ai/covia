@@ -2333,8 +2333,10 @@ and cancelling the job ends the wait.
 - A call that ends without an answer says whether the tool may have run.
   `errorCode` `mcp:not-sent`: no connection was made, so the server received
   nothing and calling again is safe. `mcp:no-response`: the call was sent, and
-  the connection broke or the limit passed before the answer, so the tool may
-  have run or still be running. `info` holds the `server`, as its origin.
+  the connection broke, the limit passed, or what came back was an HTTP error
+  or not MCP, as from a gateway that gave up waiting (502, 504), so the tool
+  may have run or still be running. `info` holds the `server`, as its origin.
+  A refused credential (401, 403) stays `mcp:credential-refused`.
 - A server that has restarted no longer holds the venue's session. It refuses
   the next call unrun, which fails saying so and can be made again; a call it
   had accepted before fails with `mcp:no-response`.
