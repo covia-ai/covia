@@ -13,6 +13,7 @@ import convex.core.lang.RT;
 import convex.lattice.ALatticeComponent;
 import convex.lattice.TransactionalComponent;
 import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.Cursors;
 import covia.api.Fields;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
@@ -48,6 +49,17 @@ public final class AccessToken extends ALatticeComponent<AMap<AString, ACell>>
 	@Override
 	public AccessToken rebind(AForkableCursor<AMap<AString, ACell>> cursor) {
 		return new AccessToken(cursor, owner, name);
+	}
+
+	/** One record for all the checks of a single use, even if the name is reused meanwhile. */
+	@Override
+	public AccessToken snapshot() {
+		return rebind(cursor().snapshot());
+	}
+
+	/** The exact record a transaction committed or a listing read. */
+	static AccessToken at(AString owner, AString name, AMap<AString, ACell> record) {
+		return new AccessToken(Cursors.immutable(record), owner, name);
 	}
 
 	/** The namespace it belongs to. */

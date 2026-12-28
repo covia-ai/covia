@@ -325,7 +325,8 @@ public final class NotificationAdapter extends AAdapter {
 	public AVector<ACell> outstanding(AString principal) {
 		AMap<AString, ACell> target = Maps.of(PRINCIPAL, principal);
 		RequestContext ctx = reader(target);
-		NotificationStore store = new NotificationStore(adapterState().get());
+		engine.requireAuthority(ctx, INBOX, Abilities.NOTIFY_READ);
+		NotificationStore store = new NotificationStore(adapterState(ctx.getUserDID()).get());
 		Index<Blob, ACell> rows = store.active(target);
 		AVector<ACell> items = Vectors.empty();
 		for (long i = 0; i < rows.count(); i++) {

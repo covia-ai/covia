@@ -25,7 +25,9 @@ import covia.adapter.TestAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConflictException;
 import covia.exception.ConfigurationException;
+import covia.exception.NotFoundException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
@@ -97,6 +99,67 @@ public class TokenAdapterTest {
 			adapter.create(RequestContext.of(owner), name, MCP, null, null, replace));
 		assertTrue(adapter.tokens().list(owner).isEmpty());
 		complete(create(RequestContext.of(owner), "late", MCP));
+	}
+
+	@Test void resolvingAndNotingAUseStayWithTheTokenThatWasPresented(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext ctx = RequestContext.of(owner);
+		TokenAdapter adapter = (TokenAdapter) engine.getAdapter("token");
+		AString name = Strings.create("reader");
+		complete(create(ctx, name.toString(), MCP));
+		AccessTokens store = adapter.tokens();
+		AccessToken live = store.token(owner, name);
+		var reference = live.reference();
+		AccessToken checked = engine.resolveToken(reference);
+		assertNotNull(checked);
+		adapter.delete(ctx, name, adapter.administration());
+		complete(create(ctx, name.toString(), BOTH));
+
+		assertNull(engine.resolveToken(reference));
+		assertNotEquals(reference, live.reference());
+		store.used(checked, engine.currentTimestamp().longValue());
+		assertNull(live.lastUsed(), "a delayed note of use belongs to the old token");
+		assertEquals(reference, checked.reference());
+		assertFalse(checked.accepts(TEST));
+	}
+
+	@Test void aGateCannotChangeOrDeleteAReplacementUnderTheSameName(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		RequestContext ctx = RequestContext.of(owner);
+		TokenAdapter adapter = (TokenAdapter) engine.getAdapter("token");
+		AString name = Strings.create("reader");
+		complete(create(ctx, name.toString(), MCP));
+		TokenAdapter.Gate replace = (request, token, before, after) -> {
+			adapter.delete(ctx, name, adapter.administration());
+			adapter.create(ctx, name, MCP, null, null, adapter.administration());
+		};
+		assertThrows(ConflictException.class, () -> adapter.update(ctx, name, BOTH, null, null, false, replace));
+		assertFalse(adapter.tokens().token(owner, name).accepts(TEST));
+		assertThrows(NotFoundException.class, () -> adapter.delete(ctx, name, replace));
+		assertNotNull(adapter.tokens().token(owner, name).record());
+	}
+
+	@Test void rotationKeepsConcurrentUseButRefusesChangedPermissions(TestInfo info) {
+		AString owner = TestEngine.uniqueDID(info);
+		engine.admitUser(owner);
+		RequestContext ctx = RequestContext.of(owner);
+		TokenAdapter adapter = (TokenAdapter) engine.getAdapter("token");
+		AString name = Strings.create("reader");
+		var first = adapter.create(ctx, name, MCP, null, null, adapter.administration());
+		long now = engine.currentTimestamp().longValue();
+		var rotated = adapter.update(ctx, name, null, null, null, true,
+			(request, token, before, after) -> adapter.tokens().used(first.token(), now));
+		assertEquals(now, rotated.token().lastUsed().longValue());
+		assertEquals(first.token().reference(), rotated.token().reference());
+		assertEquals(AccessTokens.hashOf(first.bearer()), first.token().hash());
+		assertEquals(AccessTokens.hashOf(rotated.bearer()), rotated.token().hash());
+
+		var caps = Vectors.of(cap("w/doc", Capability.CRUD_READ));
+		TokenAdapter.Gate change = (request, token, before, after) ->
+			adapter.update(ctx, name, null, caps, null, false, adapter.administration());
+		assertThrows(ConflictException.class, () -> adapter.update(ctx, name, null, null, null, true, change));
+		assertEquals(rotated.token().reference(), adapter.tokens().lookup(rotated.bearer()));
+		assertEquals(caps, adapter.tokens().token(owner, name).caps().scope());
 	}
 
 	private Job named(String op, RequestContext ctx, String name) {

@@ -110,6 +110,8 @@ never use the bearer as an address. Rotating the bearer preserves the
 reference. Revoking and reissuing a token with the same name creates a
 different reference. The new token can be granted access to the existing
 envoy inbox, but cannot inherit the old token-specific inbox by name.
+Rotation preserves subscriptions, read state and archives. A replacement
+cannot retrieve the old token's deliveries even with their event ids.
 
 If the remote client should **act as** the envoy across Covia, a token
 issued by the envoy under its own authority would do that. It changes
@@ -337,8 +339,10 @@ that belongs to one account gives that account's DID as its `instance`.
 
 Code in the venue's own process that shows a person their notifications,
 as [Tau](https://github.com/covia-ai/tau) does, reads them with
-`NotificationAdapter.outstanding(principal)`: the active deliveries with
-their data, under the same access checks as `poll` and without a job.
+`NotificationAdapter.outstanding(principal)`. Like `poll`, it requires
+`notify/read` on the principal's inbox and includes only sources the
+principal can still read. It returns active deliveries with their data
+without creating a job.
 
 For agent context, subscribe from the intended private session with
 `digest: true`. In that session use the existing [volatile load](AGENT_CONTEXT.md)
@@ -363,7 +367,6 @@ after verifying it against the job.
 
 ## Open questions
 
-1. Should a remote client's independent progress survive token replacement?
-2. Who should be allowed to inspect the full recipient list in history?
-3. Should retention ever override an active entry, or should even one
+1. Who should be allowed to inspect the full recipient list in history?
+2. Should retention ever override an active entry, or should even one
    outstanding recipient protect the event indefinitely?

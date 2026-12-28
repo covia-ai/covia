@@ -27,6 +27,7 @@ import convex.core.lang.RT;
 import covia.adapter.AAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
+import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
 import covia.exception.JobFailedException;
 import covia.grid.Principals;
@@ -144,7 +145,7 @@ class NotificationAdapterTest {
 
 	private RequestContext client(ACell caps) {
 		ACell issued = run(alice, "mcp/create-token", "name", "reader", "tools", Vectors.of("v/ops/notify/poll",
-			"v/ops/notify/subscribe", "v/ops/notify/archive"), "caps", caps);
+			"v/ops/notify/subscribe", "v/ops/notify/archive", "v/ops/notify/get", "v/ops/notify/mark-read"), "caps", caps);
 		return engine.tokenContext(engine.tokens().lookup(RT.getIn(issued, "token").toString()));
 	}
 
@@ -170,9 +171,36 @@ class NotificationAdapterTest {
 		run(token, "notify/archive", "target", "token", "ids", Vectors.of(id));
 		assertTrue(items(run(token, "notify/poll", "target", "token")).isEmpty());
 		assertEquals(1, items(call("poll")).count());
-		post("old");
+		ACell old = post("old");
+		run(token, "notify/mark-read", "target", "token", "ids", Vectors.of(old));
+		ACell rotated = run(alice, "mcp/update-token", "name", "reader", "rotate", true);
+		RequestContext same = engine.tokenContext(engine.tokens().lookup(RT.getIn(rotated, "token").toString()));
+		assertEquals(old, RT.getIn(run(same, "notify/poll", "target", "token"), "items", 0, "id"));
+		assertTrue(items(run(same, "notify/poll", "target", "token", "view", "unread")).isEmpty());
+		assertEquals(CVMBool.FALSE, RT.getIn(run(same, "notify/get", "target", "token", "id", id), "delivery", "active"));
 		run(alice, "mcp/delete-token", "name", "reader");
-		assertTrue(items(run(client(Config.UNRESTRICTED), "notify/poll", "target", "token")).isEmpty());
+		RequestContext fresh = client(Config.UNRESTRICTED);
+		assertTrue(items(run(fresh, "notify/poll", "target", "token")).isEmpty());
+		for (RequestContext reader : new RequestContext[] { same, fresh }) {
+			refused(() -> run(reader, "notify/get", "target", "token", "id", old));
+			refused(() -> run(reader, "notify/get", "target", "token", "id", id));
+		}
+	}
+
+	@Test void embeddedReadNeedsInboxAccessEvenWhenTheFeedStaysReadable() {
+		run(alice, "agent/create", "agentId", AGENT, "config", TestEngine.unrestricted(Maps.of(
+			"operation", "v/test/ops/echo")));
+		AString did = Principals.agentDID(owner, AGENT);
+		RequestContext reader = engine.context(owner, did);
+		run(reader, "notify/subscribe", "source", feed);
+		post("active");
+		NotificationAdapter notify = (NotificationAdapter) engine.getAdapter("notify");
+		assertEquals(1, notify.outstanding(did).count());
+		run(alice, "agent/update", "agentId", AGENT, "config", Maps.of("caps", Vectors.of(
+			Capability.create(Strings.create("v/ops/notify/"), Abilities.INVOKE),
+			Capability.create(Strings.create("x/notify/feed"), Abilities.NOTIFY_READ))));
+		refused(() -> run(reader, "notify/poll"));
+		assertThrows(AuthException.class, () -> notify.outstanding(did));
 	}
 
 	@Test void clockRollbackAndBoundedPruning() {

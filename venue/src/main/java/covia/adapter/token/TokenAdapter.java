@@ -169,7 +169,7 @@ public class TokenAdapter extends AAdapter {
 		if (owner == null) return null;
 		AMap<AString, ACell> shown = Maps.empty();
 		for (var entry : tokens().list(owner).entrySet()) {
-			AccessToken token = tokens().token(owner, entry.getKey());
+			AccessToken token = AccessToken.at(owner, entry.getKey(), RT.ensureMap(entry.getValue()));
 			if (token.record() != null) shown = shown.assoc(entry.getKey(), summary(token).dissoc(Fields.NAME));
 		}
 		return Cursors.create((ACell) shown);
@@ -276,7 +276,7 @@ public class TokenAdapter extends AAdapter {
 		if (until != null) record = record.assoc(Fields.EXPIRES, CVMLong.create(until));
 		record = withBearer(record, bearer);
 		if (!store.create(owner, name, record)) throw new ConflictException(TOKEN_EXISTS.formatted(name));
-		return new Issued(store.token(owner, name), bearer);
+		return new Issued(AccessToken.at(owner, name, record), bearer);
 	}
 
 	/**
@@ -290,12 +290,11 @@ public class TokenAdapter extends AAdapter {
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
 		AccessTokens store = tokens(adapterState(owner));
-		AccessToken token = store.token(owner, name);
+		AccessToken token = store.token(owner, name).snapshot();
 		Set<AString> before = token.accessPoints();
 		AMap<AString, ACell> asked = (access == null) ? null : askedAccess(access);
 		gate.check(ctx, name, before, (asked == null) ? before : AccessToken.accessPoints(asked));
-		AString id = token.id();
-		if (id == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
+		if (token.id() == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
 		requireActsAs(ctx, owner, token.issuer());
 		AMap<AString, ACell> entries = (asked == null) ? null : entries(ctx, asked);
@@ -306,8 +305,12 @@ public class TokenAdapter extends AAdapter {
 
 		// Seal once outside the retryable change.
 		AMap<AString, ACell> replacement = rotate ? withBearer(Maps.empty(), bearer) : null;
+		// A note of use does not change what was authorised. Keep the latest one.
+		AMap<AString, ACell> checked = token.record().dissoc(AccessTokens.LAST_USED);
 		AMap<AString, ACell> changed = store.update(owner, name, record -> {
-			if (!isStill(record, id, before)) throw new ConflictException(TOKEN_CHANGED.formatted(name));
+			if (!record.dissoc(AccessTokens.LAST_USED).equals(checked)) {
+				throw new ConflictException(TOKEN_CHANGED.formatted(name));
+			}
 			AMap<AString, ACell> next = record;
 			if (entries != null) next = next.assoc(Fields.ACCESS, entries);
 			if (caps != null) next = (stored == null) ? next.dissoc(Fields.CAPS) : next.assoc(Fields.CAPS, stored);
@@ -315,7 +318,7 @@ public class TokenAdapter extends AAdapter {
 			return rotate ? next.dissoc(AccessTokens.SEALED).merge(replacement) : next;
 		});
 		if (changed == null) throw new ConflictException(TOKEN_CHANGED.formatted(name));
-		return new Issued(store.token(owner, name), bearer);
+		return new Issued(AccessToken.at(owner, name, changed), bearer);
 	}
 
 	/** The principal {@code issuer} names for a token in {@code owner}'s account: its user, or an agent it has. */
@@ -359,7 +362,7 @@ public class TokenAdapter extends AAdapter {
 	public AString delete(RequestContext ctx, AString name, Gate gate) {
 		AString owner = owner(ctx);
 		AccessTokens store = tokens(adapterState(owner));
-		AccessToken token = store.token(owner, name);
+		AccessToken token = store.token(owner, name).snapshot();
 		Set<AString> before = token.accessPoints();
 		gate.check(ctx, name, before, Set.of());
 		AString id = token.id();
@@ -375,7 +378,7 @@ public class TokenAdapter extends AAdapter {
 		engine.requireAuthority(ctx, TOKENS_RESOURCE, Capability.CRUD_READ);
 		List<AccessToken> listed = new ArrayList<>();
 		for (var entry : tokens().list(owner).entrySet()) {
-			AccessToken token = tokens().token(owner, entry.getKey());
+			AccessToken token = AccessToken.at(owner, entry.getKey(), RT.ensureMap(entry.getValue()));
 			if (which.test(token)) listed.add(token);
 		}
 		return listed;
@@ -384,7 +387,7 @@ public class TokenAdapter extends AAdapter {
 	/** A token's bearer again, where the venue keeps it, to whoever {@code gate} admits and covers the token ({@link #requireCovers}). */
 	public AString bearer(RequestContext ctx, AString name, Gate gate) {
 		AString owner = owner(ctx);
-		AccessToken token = tokens().token(owner, name);
+		AccessToken token = tokens().token(owner, name).snapshot();
 		Set<AString> points = token.accessPoints();
 		gate.check(ctx, name, points, points);
 		if (!keepRawTokens()) throw new UnsupportedException(RAW_NOT_KEPT);

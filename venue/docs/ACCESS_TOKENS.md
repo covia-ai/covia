@@ -67,6 +67,12 @@ there, so it serves only to exercise the rules with a second access point.
   stands narrows that work to nothing. A new token of the same name is another
   token.
 
+Each check uses the issuer, access points, caps and expiry of one version
+of the token. Later checks read it afresh. If a token is deleted and its
+name reused during a request, the replacement inherits neither the request
+nor its `lastUsed` time. A pending update or deletion cannot affect the
+replacement.
+
 ### Acting with a principal's whole authority
 
 Some checks ask whether a request acts with all of a principal's authority
@@ -195,9 +201,11 @@ record: id, issuer, caps?, expires?, created, lastUsed?, hash, sealed?,
   `{owner, name, id}`, and resolves only while that record stands, so a name
   reused after deletion never revives old references.
 - `caps` missing means unrestricted and `[]` none (`covia.lattice.Caps`).
-- A record and its `bearers` entry change in one transaction. A change made
-  for an access point's operations applies only while the record still
-  carries the access points it was checked against.
+- A record and its `bearers` entry change in one transaction. An update,
+  including rotation, reports a conflict if the token changed after the
+  check. A concurrent change to `lastUsed` alone is preserved and does
+  not prevent the update. Deletion requires the same token and access
+  points that were checked.
 - `sealed` is the bearer, sealed under the venue's secret store keys
   (`SecretStore.seal`), kept only while `adapters.token.keepRawTokens` is
   on ([CONFIG.md](CONFIG.md#access-tokens-adapterstoken)). The kept bearers

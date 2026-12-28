@@ -142,6 +142,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- Reusing a token name no longer lets an in-flight request update, revoke or record use of the replacement.
+- Embedded notification reads now require inbox read permission as well as access to the source.
 - Deleting an account prevents pending writes from restoring its callables, rules, access tokens or keyring entries.
 - Deleting an agent removes bots it created. Stopped bots cannot act as a replacement or as their owner.
 - Deleted Telegram bots and their conversations stay deleted when cleanup of an old workspace fails.

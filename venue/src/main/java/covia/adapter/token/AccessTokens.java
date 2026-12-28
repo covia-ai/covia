@@ -93,7 +93,7 @@ public final class AccessTokens extends ALatticeComponent<ACell>
 		return (map == null) ? Maps.empty() : map;
 	}
 
-	/** The token {@code name} in {@code owner}'s namespace, which need not exist. */
+	/** Live view of a name, which need not exist. Use {@link #resolve} to check a particular token. */
 	public AccessToken token(AString owner, AString name) {
 		return new AccessToken(cursor().path(TOKENS, owner, name), owner, name);
 	}
@@ -249,8 +249,8 @@ public final class AccessTokens extends ALatticeComponent<ACell>
 	}
 
 	/**
-	 * The token a reference names, while it stands: a record of that name and
-	 * id that has not expired at {@code now}; otherwise null.
+	 * A snapshot of the record that matches the reference and has not expired
+	 * at {@code now}, or null. Resolve again for each subsequent action.
 	 */
 	public AccessToken resolve(AMap<AString, ACell> reference, long now) {
 		if (reference == null) return null;
@@ -258,7 +258,7 @@ public final class AccessTokens extends ALatticeComponent<ACell>
 		AString name = RT.ensureString(reference.get(Fields.NAME));
 		AString id = RT.ensureString(reference.get(Fields.ID));
 		if (owner == null || name == null || id == null) return null;
-		AccessToken token = token(owner, name);
+		AccessToken token = token(owner, name).snapshot();
 		if (!id.equals(token.id()) || token.expired(now)) return null;
 		return token;
 	}
