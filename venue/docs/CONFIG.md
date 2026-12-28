@@ -340,12 +340,12 @@ operational events** is the operator's choice, per venue, and off by default.
 {
   "operations": { "log-format": "json" },
   "venues": [
-    { "hostname": "venue.example.com", "logging": { "audit": true, "access": true } }
+    { "hostname": "venue.example.com", "logging": { "audit": true, "access": true, "jobs": true } }
   ]
 }
 ```
 
-Per venue (`logging`, both default `false`):
+Per venue (`logging`, all default `false`):
 
 - `audit` — the security audit trail, on the logger `AUDIT`: sign-ins and
   refused credentials (`auth.success`, `auth.failure`, `auth.throttled`),
@@ -364,11 +364,23 @@ Per venue (`logging`, both default `false`):
 - `access` — one line per HTTP request on the logger `ACCESS`: method, path
   (never the query string), status, duration, caller DID, client address and
   a truncated user agent. Never headers, credentials or bodies.
+- `jobs` — the job lifecycle, on the logger `JOBS`: one line when a recorded
+  job is created (`job.created`), one each time it moves to another status
+  (`job.status`: `STARTED`, `PAUSED`, `INPUT_REQUIRED`, `AUTH_REQUIRED`, back
+  to `STARTED`) and one when it ends (`job.finished`: `COMPLETE`, `FAILED`,
+  `CANCELLED`, `REJECTED`). Progress updates log nothing. Fields: `job`,
+  `operation`, `name`, `adapter`, `parent` (absent for a top-level job),
+  `caller`, `owner`, `status`, `from` (the previous status), and on
+  `job.finished` also `durationMs` and `errorCode`. Never input, output or
+  error text; the job's record stays the source of truth. An agent's model
+  and tool calls are jobs of their own, so an agent venue logs several job
+  lines per request; `parent` tells them apart.
 
 Each line is tagged with the venue's hostname, so a process hosting several
 venues can be attributed. Every request gets an id either way: it is
 returned in `X-Request-Id` and carried by the audit and access lines of that
-request, and by the ERROR line for a failure the venue did not expect. An inbound `X-Request-Id` is kept only from a trusted proxy
+request, and by the ERROR line for a failure the venue did not expect; a
+job line carries the id of the request it happened in, if any. An inbound `X-Request-Id` is kept only from a trusted proxy
 (*Trusted proxies*) and only if it is a short plain token.
 
 Per process, in the server document's `operations` block — logging is one
@@ -377,7 +389,8 @@ setup for the whole JVM, whichever venues it hosts:
 - `log-format`: `"text"` (default) or `"json"`. Text goes to the console and
   a rotating `~/.covia/logs/main.log` (50 MB files, 7 days, 1 GB cap), with
   `AUDIT` and `ACCESS` lines also written to `audit.log` (30 days) and
-  `access.log`. JSON writes one object per line to stdout, with the logger
+  `access.log`; `JOBS` lines go to the console and `main.log` only. JSON
+  writes one object per line to stdout, with the logger
   name, key-value pairs and request id as fields — the form a log shipper
   routes on, for example to keep `AUDIT` for its own retention period.
 - `log-config-file`: a Logback XML file that replaces the shipped profile
@@ -2296,10 +2309,14 @@ text-only tool results are preserved (structured content wins when present).
 `temperature` and `topP`
 pass through to every provider (#218 — accepts integer or double, so
 `temperature: 0` works for deterministic extraction on models which support
-it; leave temperature unset for Claude 5 adaptive thinking); `maxTokens` is
-honoured by the anthropic provider. Anthropic requires the field on the wire,
-so its operation metadata supplies an overridable default of 8192; a model
-preset may override that default, and explicit caller input wins over both.
+it; leave temperature unset for Claude 5 adaptive thinking), and so does
+`maxTokens`, the most tokens a reply may take, under each provider's own name
+for it (#862). Anthropic requires a limit, so its operation metadata supplies an
+overridable default of 8192; a model preset may override that default, and
+explicit caller input wins over both. Elsewhere the provider's own limit stands
+when none is given. A setting the provider cannot take fails the call before
+anything is sent, and `agent:create`, `agent:update` and `agent:updateSession`
+warn about it ([MODELS.md §5.3](MODELS.md#settings-every-provider-shares)).
 Agent config forwards `maxTokens`, `temperature`, `topP`, `cache`, and
 `providerOptions` and `modelOptions` to each level-3 call. `providerOptions` is an opaque map of
 provider-native request fields for hosted providers; for example Claude 5 can

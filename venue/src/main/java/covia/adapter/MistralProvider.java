@@ -1,6 +1,7 @@
 package covia.adapter;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -35,6 +36,8 @@ final class MistralProvider extends ContinuingProvider {
 	MistralProvider() {
 		super("mistral", "https://api.mistral.ai/v1");
 	}
+
+	@Override boolean takesPdf() { return true; }
 
 	@Override
 	void read(ObjectNode response) {
@@ -109,8 +112,24 @@ final class MistralProvider extends ContinuingProvider {
 		if (textOf(kept.path(CONTENT)).equals(textOf(message.path(CONTENT)))) message.set(CONTENT, kept.get(CONTENT));
 	}
 
+	/** The only tool-call ids some of Mistral's models take. */
+	private static final Pattern CALL_ID = Pattern.compile("[A-Za-z0-9]{9}");
+
+	/** Gives {@code member} an id Mistral takes. The same id always becomes the same one, so a call and its result still pair. */
+	private static void fitId(ObjectNode of, String member) {
+		String id = of.path(member).asText("");
+		if (id.isEmpty() || CALL_ID.matcher(id).matches()) return;
+		of.put(member, Strings.create(id).getHash().toHexString().substring(0, 9));
+	}
+
 	@Override
 	void complete(ObjectNode request) {
 		request.remove("stream_options");
+		replaceFiles(request, data -> request.objectNode().put("type", "document_url").put("document_url", data));
+		// Calls the venue wrote itself, or another model made, have ids of other forms
+		for (JsonNode message : request.path("messages")) {
+			if (message instanceof ObjectNode result) fitId(result, "tool_call_id");
+			for (JsonNode call : message.path("tool_calls")) if (call instanceof ObjectNode made) fitId(made, "id");
+		}
 	}
 }

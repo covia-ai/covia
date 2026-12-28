@@ -18,10 +18,13 @@ calls an embedder makes in [EMBEDDING.md](EMBEDDING.md).
   refreshed instead (#670, not built).
 - A build refuses stored state newer than it supports, Covia's or an
   adapter's, and writes nothing.
-- A failed migration leaves the store as it was.
+- A failed migration leaves the store as it was. Start-up saves Covia's
+  migration before an embedder's launch hook runs, so a launch that fails in
+  the hook, or in the steps of an adapter registered there, leaves a store that
+  is already upgraded.
 - Migrating state that is already current writes nothing.
 - Migration only goes forward. An older build cannot read upgraded state, so
-  going back needs the state from before the upgrade (#354).
+  going back needs a copy of the store, with its keys, from before the upgrade.
 - Migration can run at any time: at start-up, on a store before launch, or on
   a running venue. The stored versions can be read without writing.
 - One call converts every older shape, and a read-only check reports any that
@@ -59,7 +62,8 @@ Each part of the schema has one owner, which defines its migrations.
   last step while no store has run it; once a snapshot store may have, the
   change starts a new step, so a release can move a schema more than one
   version. A part leaves a record already in its new shape as it is. A
-  released step never changes. `VenueState` only runs them.
+  released step never changes, except to accept a shape a release wrote that it
+  refused: no store has run the step on it. `VenueState` only runs them.
 - **A full scan is a versioned step.** Converting every stored record of a
   kind visits the whole store, so it happens once, in a venue or adapter step,
   never on a routine start-up. Readers keep no fallback for a shape a step has
@@ -108,7 +112,7 @@ A step's parts apply in the order listed.
 | 1 → 2 | Records of calls name `caller` and `owner` (COG-8): a job's `actor` becomes its `caller` and its old `caller` its `owner`; a scheduled event's `actor` (else `owner`) becomes its `caller` and `by` goes; a HITL request's `from` and `requesterUser` become `caller` and `owner`; an agent output snapshot's `user` becomes `owner` and its `caps` copy goes. A HITL request or snapshot naming only its caller takes its owner's namespace when the caller is an existing agent of this venue, else its own | `CallerAndOwner` |
 | 1 → 2 | Each unfinished job of a live account gets an entry in `:jobs` naming its owner. Proofs its record kept move to the entry's caller context. A remote job's connection, kept encrypted in the venue's `remote-job-<id>` secret that `delegation.authRef` named, moves to the entry's adapter data without any sign-in credential (only the mode of a caller-signed hop), and its pinned definition gives the entry's output rules; `authRef` and every `remote-job-*` secret go. An external agent's job moves `agentOwner`, `agentInteraction` and `agentBackendJob` to the entry's adapter data. A pending agent `outputPath` write's context moves from the worker's task (`outputContext`) to the request job's entry, and the task keeps neither `outputContext` nor `outputPath`. Any other job's entry has no output rules: a step cannot resolve an operation. Built with the venue's secret keys | `JobEntries` |
 | 1 → 2 | A remote job's record keeps only what its caller can follow: every record's `delegation` keeps its `remoteId` and `remoteStatus`, and goes when it holds neither. An unfinished job's `protocol`, `target` and `ownsRemote` are copied into its entry's adapter data; anything else, observation health among it, is left behind | `DelegationEntries` |
-| 2 → 3 | Job, task and session ids an agent's records hold as hex text become Blobs: a task's, a cycle claim's, an outbound wait's and a resolved task's session; an outbound wait's task; in the timeline, each entry's session, the jobs of its tasks, pending jobs and messages, and its `taskResults`, which become an index by task; in each session, the jobs its queued envelopes, turns and compacted segments name. A message envelope drops the session and task it repeated. In each job record, a mirror's `mirrorOf` and the `sessionId` of a job the agent adapter ran; a finished job's `output` is what its caller was given and stays as it was. A HITL inbox's requests become an index keyed by job id, from a map keyed by its hex, each request naming its `id` and `sessionId` as Blobs; so do the `sessionId` a request keeps in its job's entry in `:jobs` and the `id` a scheduled expiry (`v/ops/hitl/expire`) is given. What the model was shown, and an id another system gave (another adapter's `sessionId`), are left as written. A text id that is not hex is refused | `BlobIds` |
+| 2 → 3 | Job, task and session ids an agent's records hold as hex text become Blobs: a task's, a cycle claim's, an outbound wait's and a resolved task's session; an outbound wait's task; in the timeline, each entry's session, the jobs of its tasks, pending jobs and messages, and its `taskResults`, which become an index by task; in each session, the jobs its queued envelopes, turns and compacted segments name. A message envelope drops the session and task it repeated. In each job record, a mirror's `mirrorOf` and the `sessionId` of a job the agent adapter ran; a finished job's `output` is what its caller was given and stays as it was. A HITL inbox's requests become an index keyed by job id, from a map keyed by its hex, each request naming its `id` and `sessionId` as Blobs; so do the `sessionId` a request keeps in its job's entry in `:jobs` and the `id` a scheduled expiry (`v/ops/hitl/expire`) is given. What the model was shown, and an id another system gave (another adapter's `sessionId`), are left as written. An empty text id, a session id venues before 0.12.0 accepted, becomes the empty Blob; one that is not hex is refused | `BlobIds` |
 | 3 → 4 | A record of a call names one `caller` and no `owner`: a job, mirror and HITL request leave out a caller that is the account keeping it, and a scheduled event, kept venue-wide, names its caller alone. A record that named an `owner` beside a caller that is not one of the owner's agents is work an `admin/sudo` delegate left before `admin/sudo` acted as the user: an unfinished job fails with `OneCaller.DELEGATE_WORK_ENDED`, its `:jobs` entry and any agent's task row for it go, an open HITL request is cancelled in the inbox that keeps it, and a scheduled event goes with its `byActor` entry; finished records keep naming the delegate. An imported export converts as the account it lands in | `OneCaller` |
 | 3 → 4 | Work the venue carries on keeps one state, its frame whole and the grants presented ([JOBS.md](JOBS.md#a-jobs-state)). An unfinished job's `:jobs` context becomes its state, whose frame's authority is the job's caller, with the proofs and execution scopes the context kept; a job whose adapter kept no context keeps none, so it is not carried on as its caller. A scheduled event's `proofs` and `authority` become its `context`, whose frame's authority is its caller. An access token or callable the older `authority` names stays on the state as `token` or `callable`, a callable's frame naming its caller. A controller kept there as an agent's work's authority is not carried, nor a token on it: the work acts as its recorded caller. Runs after `OneCaller` | `JobStates` |
 | 4 → 5 | A job's record holds what its caller is told. What was kept there only to recover the job, and the scratch its work wrote through `t/`, are in its entry ([JOBS.md](JOBS.md#the-venues-job-entries)). Every job record loses `mirrorOf`, `remoteAgent` and `temp`, and a Claude Code job's record its `project` and `kind`; so do the copies of its children's records that an orchestration's record shows as `steps`. An unfinished job's entry takes them: a mirror's entry names its call as `mirrorOf`, the entry's adapter data takes `remoteAgent` and, for a Claude Code session, its `kind` and `project`, and the entry keeps `temp` as its `scratch`. A finished job has no entry, so its scratch is not kept: scratch ends with its job ([JOBS.md](JOBS.md#scratch)). The `session` a Claude Code job continues stays on its record | `RecoveryData` |
@@ -120,7 +124,7 @@ A step's parts apply in the order listed.
 | `test` | 0 → 1 | None: version 1 has version 0's shape | `TestAdapter.STATE_STEPS` |
 | `test` | 1 → 2, 2 → 3 | Synthetic, for tests: each appends the version it reaches to `migrations` | `TestAdapter.LogStep` |
 | `telegram`, `discord`, `whatsapp`, `slack` | 0 → 1 | A bot one of its user's agents created names that agent `caller`, not `principal` | `BotCaller` |
-| `telegram`, `discord`, `whatsapp`, `slack` | 1 → 2 | Session and job ids held as hex text become Blobs: the session each conversation continues, under `sessions` at any depth, and a delivery receipt's `sessionId` and `jobId`, under `inbox`. A session mapping that is not an id names no session and goes, so the conversation starts a new one: a Telegram bot's were copied from its owner's `w/telegram/sessions`, which held whatever the owner wrote. A receipt's id that is not hex is refused | `BlobSessionIds` |
+| `telegram`, `discord`, `whatsapp`, `slack` | 1 → 2 | Session and job ids held as hex text become Blobs: the session each conversation continues, under `sessions` at any depth, and a delivery receipt's `sessionId` and `jobId`, under `inbox`. A session mapping that is not an id names no session and goes, so the conversation starts a new one: a Telegram bot's were copied from its owner's `w/telegram/sessions`, which held whatever the owner wrote. A receipt's empty id becomes the empty Blob; one that is not hex is refused | `BlobSessionIds` |
 
 ### Shapes converted on use
 
@@ -157,9 +161,12 @@ A step's parts apply in the order listed.
   written by a published jar of that line and never regenerated
   ([README](../src/test/resources/migrations/README.md)). The failsafe
   integration tests `VenueUpgradeIT` and `VenueStoreMigrationIT` open them.
+- **Unfinished work.** Stores some releases closed in the middle of their work,
+  most of them encrypted, are beside those. `VenueUnfinishedWorkIT` opens them
+  and follows each piece of work to its end.
 
 ## Out of scope
 
 - The Etch store format, which does not change.
 - DLFS node shapes, which are Convex's schema; Convex 0.8.18 reads both forms.
-- Backups (#354).
+- Backups: whoever runs the venue makes them.

@@ -92,6 +92,18 @@ public class MCPBridgeTest {
 		assertNotNull(out);
 	}
 
+	/** A tool may have a {@code token} of its own, such as a token's id: one that isn't text is its argument, no credential. */
+	@Test
+	public void testABridgedToolKeepsItsOwnTokenArgument() {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		addServer("selftoken", TestServer.BASE_URL, null, ctx).awaitResult(15000);
+		ACell id = convex.core.data.prim.CVMLong.create(128);
+		for (AString field : new AString[] {Fields.TOKEN, Fields.BEARER_SECRET}) {
+			ACell out = engine.jobs().invokeOperation("o/mcp/selftoken/test_echo", Maps.of(field, id), ctx).awaitResult(15000);
+			assertEquals(id, RT.getIn(out, field), String.valueOf(out));
+		}
+	}
+
 	@Test
 	public void testBridgedOpMetadataShape() {
 		RequestContext ctx = RequestContext.of(ALICE_DID);

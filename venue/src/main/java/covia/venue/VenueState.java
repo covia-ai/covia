@@ -720,7 +720,7 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	/**
 	 * Apply ordered venue migrations and their version changes in one transaction.
 	 * Current venues are a no-op. Callbacks are pure and may retry; failures leave
-	 * the entire original value intact. Bulk record migrations remain lazy.
+	 * the entire original value intact.
 	 * Adapters' state is not migrated: use {@link #migrate(SecretStore.Keys, List)}.
 	 *
 	 * @param keys The venue's secret store keys ({@link SecretStore#keys}), which

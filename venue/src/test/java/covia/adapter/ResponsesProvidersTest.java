@@ -89,6 +89,7 @@ class ResponsesProvidersTest {
 	private volatile String askedPath;
 	private volatile String askedKey;
 	private volatile ACell asked;
+	private volatile String askedText;
 
 	@BeforeEach
 	void start() throws Exception {
@@ -96,7 +97,8 @@ class ResponsesProvidersTest {
 		server.createContext("/", exchange -> {
 			askedPath = exchange.getRequestURI().getPath();
 			askedKey = exchange.getRequestHeaders().getFirst("Authorization");
-			asked = JSON.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			askedText = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			asked = JSON.parse(askedText);
 			byte[] body = answer.getBytes(StandardCharsets.UTF_8);
 			exchange.getResponseHeaders().set("content-type", type);
 			CountDownLatch held = seen;
@@ -310,6 +312,34 @@ class ResponsesProvidersTest {
 		}
 	}
 
+	@Test
+	void aPictureHasItsDetailOnChatCompletions() {
+		type = "application/json";
+		answer = "{\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}";
+		run("v/ops/langchain/openai", MODEL, Maps.of("messages", JSON.parse("""
+			[{"role":"user","content":[
+				{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo=","detail":"high"}},
+				{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo="}}]}]""")));
+		assertEquals("/v1/chat/completions", askedPath);
+		assertEquals("high", member(asked, "messages", 0L, "content", 0L, "image_url", "detail"));
+		assertEquals("low", member(asked, "messages", 0L, "content", 1L, "image_url", "detail"));
+	}
+
+	/** Mistral refuses a system message after a tool's result, which is where a loaded skill's body goes. */
+	@Test
+	void mistralGetsNoLateSystemMessage() {
+		type = "application/json";
+		answer = "{\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}";
+		output(run("v/ops/langchain/mistral", MODEL, Maps.of("messages", JSON.parse("""
+			[{"role":"system","content":"Be brief"},{"role":"user","content":"question"},
+			 {"role":"assistant","toolCalls":[{"id":"D681PevKs","name":"skill_load","arguments":{}}]},
+			 {"role":"tool","id":"D681PevKs","name":"skill_load","content":"loaded"},
+			 {"role":"system","content":"The skill's body"}]"""))));
+		assertEquals("system user assistant tool user",
+			RT.ensureVector(RT.getIn(asked, "messages")).stream().map(message -> member(message, "role")).collect(Collectors.joining(" ")));
+		assertTrue(member(asked, "messages", 4L, "content").contains("The skill's body"));
+	}
+
 	// ========== A reply ==========
 
 	@Test
@@ -320,7 +350,7 @@ class ResponsesProvidersTest {
 				{"temperature":0.5,
 				 "responseFormat":{"name":"Answer","schema":{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}}}""",
 				Maps.of("role", "user", "content", JSON.parse("""
-					[{"type":"text","text":"What is it?"},{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo="}}]""")));
+					[{"type":"text","text":"What is it?"},{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo=","detail":"high"}}]""")));
 			assertEquals("Hello", member(reply, "content"), provider.name());
 			assertEquals(CVMLong.create(15), RT.getIn(reply, "tokens", "total"), provider.name());
 			assertEquals(ProviderStop.STOP, RT.getIn(reply, Fields.FINISH_REASON), provider.name());
@@ -330,6 +360,7 @@ class ResponsesProvidersTest {
 			assertEquals("Answer", member(asked, "text", "format", "name"), provider.name());
 			assertEquals("input_image", member(asked, "input", 0L, "content", 1L, "type"), provider.name());
 			assertEquals("data:image/png;base64,iVBORw0KGgo=", member(asked, "input", 0L, "content", 1L, "image_url"), provider.name());
+			assertEquals("high", member(asked, "input", 0L, "content", 1L, "detail"), provider.name());
 		}
 	}
 
@@ -422,6 +453,36 @@ class ResponsesProvidersTest {
 			assertEquals(CVMLong.create(429), RT.getIn(limited.getInfo(), Fields.HTTP_STATUS), provider.name());
 			assertEquals("slow_down", member(limited.getInfo(), Fields.PROVIDER_CODE), provider.name());
 			status = 200;
+		}
+	}
+
+	/** A model writes its answer in the order of the schema as sent, on either API. */
+	@Test
+	void aSchemaGoesOutInTheOrderOfItsRequiredList() {
+		List<String> order = List.of("reasoning", "evidence", "score", "verdict", "notes", "confidence");
+		String properties = order.stream().sorted().map(name -> "\"" + name + "\":{\"type\":\"string\"}").collect(Collectors.joining(","));
+		String input = """
+			{"responseFormat":{"name":"Answer","schema":{"type":"object","properties":{%s},"required":%s}}}"""
+			.formatted(properties, JSON.print(Vectors.of(order.stream().map(Strings::create).toArray(ACell[]::new))));
+		for (Provider provider : ALL) {
+			answer = streamed(provider, text("{}"));
+			run(provider, input, QUESTION);
+			assertInOrder(order, provider.name());
+			// Its other API: this answer is not in that one's form, and what was asked is all that counts
+			AMap<AString, ACell> own = RT.ensureMap(JSON.parse(input));
+			run("v/ops/langchain/" + provider.name(), MODEL, own.assoc(Strings.create("messages"), Vectors.of(QUESTION)));
+			assertNotEquals(provider.path(), askedPath, provider.name());
+			assertInOrder(order, provider.name());
+		}
+	}
+
+	private void assertInOrder(List<String> names, String provider) {
+		int last = -1;
+		for (String name : names) {
+			int at = askedText.indexOf("\"" + name + "\":{\"type\"");
+			if (at < 0) at = askedText.indexOf("\"" + name + "\" : {");
+			assertTrue(at > last, provider + " " + name + " " + askedText);
+			last = at;
 		}
 	}
 

@@ -57,7 +57,8 @@ import covia.venue.Task;
  * both. What the model was shown (turn content, a timeline entry's
  * inferences) is left as it was written, and so is an id another system gave
  * (an external agent's own session id). An id that is neither a Blob nor hex
- * text is refused.</p>
+ * text is refused. Empty text is the empty id: venues before 0.12.0 accepted
+ * it as a caller's session.</p>
  *
  * <p>{@link #userState} converts one user's state, so {@code user:import}
  * brings an older export to the same shape.</p>
@@ -188,9 +189,10 @@ public final class BlobIds implements MigrationStep {
 		return (cell instanceof ABlob) ? cell : blob(cell);
 	}
 
+	/** An id read from its hex; empty text is the empty id. */
 	private static Blob blob(ACell cell) {
 		Blob id = (cell instanceof AString text) ? Blob.parse(text) : null;
-		if (id == null || id.count() == 0) throw new IllegalStateException(NOT_AN_ID + cell);
+		if (id == null) throw new IllegalStateException(NOT_AN_ID + cell);
 		return id;
 	}
 

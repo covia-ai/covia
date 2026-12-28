@@ -2,6 +2,10 @@ package covia.adapter;
 
 import java.util.function.UnaryOperator;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -55,7 +59,31 @@ final class OpenAiResponsesBody implements ModelHttpClientBuilder.BodyEditor {
 	@Override
 	public String request(String body) {
 		AMap<AString, ACell> request = OpenAiResponsesItems.inOrder(RT.ensureMap(JSON.parse(body)));
-		return JSON.print(provider.apply(Models.layer(request, fields))).toString();
+		String complete = JSON.print(provider.apply(Models.layer(request, fields))).toString();
+		JsonNode ordered = inOrderOf(ContinuingProvider.parse(body), ContinuingProvider.parse(complete));
+		return (ordered == null) ? complete : ordered.toString();
+	}
+
+	/**
+	 * {@code now} with the members it shares with {@code was} in the order they
+	 * had there, which a map doesn't keep: a model writes its answer in the
+	 * order of the schema it is sent.
+	 */
+	private static JsonNode inOrderOf(JsonNode was, JsonNode now) {
+		if (was instanceof ObjectNode before && now instanceof ObjectNode after) {
+			ObjectNode ordered = after.objectNode();
+			before.fieldNames().forEachRemaining(name -> {
+				if (after.has(name)) ordered.set(name, inOrderOf(before.get(name), after.get(name)));
+			});
+			after.properties().forEach(field -> {
+				if (!before.has(field.getKey())) ordered.set(field.getKey(), field.getValue());
+			});
+			return ordered;
+		}
+		if (was instanceof ArrayNode before && now instanceof ArrayNode after) {
+			for (int i = 0; i < Math.min(before.size(), after.size()); i++) after.set(i, inOrderOf(before.get(i), after.get(i)));
+		}
+		return now;
 	}
 
 	/**

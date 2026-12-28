@@ -190,6 +190,24 @@ public final class Models {
 			RT.ensureMap(config != null ? config.get(K_MODEL_PROFILE) : null));
 	}
 
+	/**
+	 * Facet key: inputs the provider refuses for some values, each with the
+	 * reason. A call sends them all the same, and whoever configures one is told.
+	 */
+	public static final AString K_MAY_REFUSE = Strings.intern("mayRefuse");
+
+	/** The inputs {@code input} gives that the profile lists under {@link #K_MAY_REFUSE}, each with its reason. */
+	public static Map<AString, AString> mayRefuse(AMap<AString, ACell> profile, ACell input) {
+		Map<AString, AString> found = new java.util.TreeMap<>();
+		AMap<AString, ACell> declared = RT.ensureMap(profile.get(K_MAY_REFUSE));
+		if (declared == null) return found;
+		for (Map.Entry<AString, ACell> e : declared.entrySet()) {
+			// A reason of null takes back what a wider profile declared
+			if (e.getValue() instanceof AString reason && RT.getIn(input, e.getKey()) != null) found.put(e.getKey(), reason);
+		}
+		return found;
+	}
+
 	/** Whether a resolved profile allows tool calling: {@code options.toolCalling}, true unless declared false. */
 	public static boolean toolCalling(AMap<AString, ACell> profile) {
 		return !CVMBool.FALSE.equals(RT.getIn(profile, K_OPTIONS, OPT_TOOL_CALLING));

@@ -203,14 +203,14 @@ public class VenueServer {
 	 * it after a successful launch.</p>
 	 */
 	private VenueServer(AMap<AString,ACell> config, AStore adoptedStore, VenueClock clock) {
-		this.config=new Config(config);
-
 		// Create NodeServer with Covia lattice (local-only, no network port)
 		// Launch immediately so restore happens before Engine reads the cursor.
 		try {
+			// The adopted store is this venue's from here, to close if anything fails
+			this.store = adoptedStore;
+			this.config = new Config(config);
 			boolean storePreexisted;
 			if (adoptedStore != null) {
-				this.store = adoptedStore;
 				// An open store may not be file-backed or correspond to Config.STORE.
 				// Persisted root data is the reliable signal that this is a relaunch.
 				storePreexisted = this.store.getRootData() != null;
@@ -231,14 +231,33 @@ public class VenueServer {
 			engine.setStoreControl(new StoreMaintenance());
 			// Collects the start-up adapters, so their state migrates with the venue's.
 			engine.prepareLaunch();
-		} catch (Exception e) {
+
+			LocalVenue localVenue=new LocalVenue(engine);
+			webApp=new CoviaWebApp(engine);
+			api=new CoviaAPI(localVenue);
+			userApi=new UserAPI(localVenue);
+			loginProviders=engine.getAuth().getLoginProviders();
+			oauthProvider=covia.venue.auth.OAuthProvider.from(engine);
+			authenticator=new VenueAuthenticator(engine);
+
+			AMap<AString,ACell> mcpConfig=this.config.getMCPConfig();
+			if (mcpConfig!=null) {
+				mcp=new MCP(localVenue,mcpConfig);
+			}
+
+			AMap<AString,ACell> a2aConfig=this.config.getA2AConfig();
+			if (a2aConfig!=null) {
+				a2a=new A2A(localVenue,a2aConfig);
+			}
+		} catch (Throwable e) {
+			// An Error too: the caller may still want to open the store.
 			// Engine construction is inert; start() owns and rolls back its active
 			// resources. close() remains safe here for NEW or failed engines.
 			if (engine != null) {
 				try {
 					engine.close();
-				} catch (Exception closeFailure) {
-					e.addSuppressed(closeFailure);
+				} catch (Throwable closeFailure) {
+					recordCloseFailure(e, "Engine close failed", closeFailure);
 				}
 				engine = null;
 			}
@@ -246,41 +265,24 @@ public class VenueServer {
 			if (nodeServer != null) {
 				try {
 					nodeServer.close();
-				} catch (Exception closeFailure) {
-					e.addSuppressed(closeFailure);
+				} catch (Throwable closeFailure) {
+					recordCloseFailure(e, "NodeServer close failed", closeFailure);
 				}
 				nodeServer = null;
 			}
 			if (store != null) {
 				try {
 					store.close();
-				} catch (Exception closeFailure) {
-					e.addSuppressed(closeFailure);
+				} catch (Throwable closeFailure) {
+					recordCloseFailure(e, "Store close failed", closeFailure);
 				}
 				store = null;
 			}
 			// A typed failure already says what is wrong; only a checked one needs wrapping
 			if (e instanceof RuntimeException failure) throw failure;
+			if (e instanceof Error error) throw error;
 			if (e instanceof IOException io) throw new UncheckedIOException("Failed to create venue engine", io);
 			throw new IllegalStateException("Failed to create venue engine", e);
-		}
-
-		LocalVenue localVenue=new LocalVenue(engine);
-		webApp=new CoviaWebApp(engine);
-		api=new CoviaAPI(localVenue);
-		userApi=new UserAPI(localVenue);
-		loginProviders=engine.getAuth().getLoginProviders();
-		oauthProvider=covia.venue.auth.OAuthProvider.from(engine);
-		authenticator=new VenueAuthenticator(engine);
-
-		AMap<AString,ACell> mcpConfig=this.config.getMCPConfig();
-		if (mcpConfig!=null) {
-			mcp=new MCP(localVenue,mcpConfig);
-		}
-
-		AMap<AString,ACell> a2aConfig=this.config.getA2AConfig();
-		if (a2aConfig!=null) {
-			a2a=new A2A(localVenue,a2aConfig);
 		}
 
 		// Last, once nothing here can fail: from now on close() releases the store.
@@ -1816,7 +1818,8 @@ public class VenueServer {
 
 	private static void recordCloseFailure(Throwable launchFailure, String message, Throwable failure) {
 		if (launchFailure != null) {
-			launchFailure.addSuppressed(failure);
+			// One error can come from both, and none can suppress itself
+			if (failure != launchFailure) launchFailure.addSuppressed(failure);
 		} else {
 			log.warn(message, failure);
 		}

@@ -701,11 +701,11 @@ public class LangChainAdapterTest {
 
 		var messages = Vectors.of(
 			Maps.of("role", "user", "content", Vectors.of(
-				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", id)),
+				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", id, "detail", "high")),
 				Maps.of("type", "text", "text", "what is this?"))));
 
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		var resolved = adapter.resolveImageRefs(messages, ctx);
+		var resolved = adapter.resolveContentRefs(messages, ctx);
 		var block = convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("base64"),
 			convex.core.lang.RT.getIn(((convex.core.data.AVector<?>) block).get(0), "source", "type"));
@@ -720,6 +720,7 @@ public class LangChainAdapterTest {
 		List<ChatMessage> chat = LangChainAdapter.toChatMessages(resolved);
 		UserMessage um = assertInstanceOf(UserMessage.class, chat.get(0));
 		assertEquals(2, um.contents().size());
+		assertEquals(ImageContent.DetailLevel.HIGH, ((ImageContent) um.contents().get(0)).detailLevel());
 	}
 
 	@Test
@@ -741,7 +742,7 @@ public class LangChainAdapterTest {
 			Maps.of("role", "user", "content", Vectors.of(
 				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "w/pics/one")))));
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		var resolved = adapter.resolveImageRefs(messages, ctx);
+		var resolved = adapter.resolveContentRefs(messages, ctx);
 		var blocks = (convex.core.data.AVector<?>) convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("image/jpeg"),
 			convex.core.lang.RT.getIn(blocks.get(0), "source", "mediaType"));
@@ -767,7 +768,7 @@ public class LangChainAdapterTest {
 			Maps.of("role", "user", "content", Vectors.of(
 				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "dlfs/vault/scan.png")))));
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
-		var resolved = adapter.resolveImageRefs(messages, ctx);
+		var resolved = adapter.resolveContentRefs(messages, ctx);
 		var blocks = (convex.core.data.AVector<?>) convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("image/png"),
 			convex.core.lang.RT.getIn(blocks.get(0), "source", "mediaType"), "sniffed from filename/bytes");
@@ -800,7 +801,7 @@ public class LangChainAdapterTest {
 
 		// Without a proof: denied.
 		var bobNoProof = covia.venue.RequestContext.of(bobDID);
-		assertThrows(Exception.class, () -> adapter.resolveImageRefs(messages, bobNoProof));
+		assertThrows(Exception.class, () -> adapter.resolveContentRefs(messages, bobNoProof));
 
 		// Alice signs Bob a self-sovereign read grant over the drive.
 		long exp = (System.currentTimeMillis() / 1000) + 3600;
@@ -812,7 +813,7 @@ public class LangChainAdapterTest {
 			Vectors.empty());
 		var bob = covia.venue.RequestContext.of(bobDID)
 			.withProofs(Vectors.of(grant.toMap()));
-		var resolved = adapter.resolveImageRefs(messages, bob);
+		var resolved = adapter.resolveContentRefs(messages, bob);
 		var blocks = (convex.core.data.AVector<?>) convex.core.lang.RT.getIn(resolved.get(0), "content");
 		assertEquals(convex.core.data.Strings.create("image/jpeg"),
 			convex.core.lang.RT.getIn(blocks.get(0), "source", "mediaType"));
@@ -827,7 +828,7 @@ public class LangChainAdapterTest {
 				Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "w/nothing/here")))));
 		var adapter = (LangChainAdapter) engine.getAdapter("langchain");
 		Exception e = assertThrows(NotFoundException.class,
-			() -> adapter.resolveImageRefs(messages, ctx));
+			() -> adapter.resolveContentRefs(messages, ctx));
 		assertTrue(e.getMessage().contains("w/nothing/here"), e.getMessage());
 	}
 
@@ -860,8 +861,8 @@ public class LangChainAdapterTest {
 				Maps.of("role", "user", "content", Vectors.of(
 					Maps.of("type", "image", "source", Maps.of("type", "asset", "ref", "down/photo.png")))));
 			InvalidInputException e = assertThrows(InvalidInputException.class,
-				() -> adapter.resolveImageRefs(messages, RequestContext.of(Strings.create("did:key:zImgDown"))));
-			assertEquals(LangChainAdapter.IMAGE_UNREADABLE.formatted("down/photo.png", DownStore.STORE_DOWN),
+				() -> adapter.resolveContentRefs(messages, RequestContext.of(Strings.create("did:key:zImgDown"))));
+			assertEquals(LangChainAdapter.CONTENT_UNREADABLE.formatted("image", "down/photo.png", DownStore.STORE_DOWN),
 				e.getMessage());
 			assertInstanceOf(UnavailableException.class, e.getCause());
 		} finally {
@@ -890,6 +891,32 @@ public class LangChainAdapterTest {
 		assertEquals("image/jpeg", img.image().mimeType());
 		TextContent txt = assertInstanceOf(TextContent.class, um.contents().get(1));
 		assertEquals("Extract structured health information", txt.text());
+	}
+
+	private static AMap<AString, ACell> image(ACell detail) {
+		AMap<AString, ACell> source = Maps.of("type", "base64", "mediaType", "image/png", "data", "aGVsbG8=");
+		if (detail != null) source = source.assoc(LangChainAdapter.K_DETAIL, detail);
+		return Maps.of("type", "image", "source", source);
+	}
+
+	@Test
+	public void testEachImageHasItsOwnDetail() {
+		List<ChatMessage> result = LangChainAdapter.toChatMessages(Vectors.of(
+			Maps.of("role", "user", "content", Vectors.of(
+				image(null), image(Strings.create("low")), image(Strings.create("auto")), image(Strings.create("high"))))));
+		var levels = assertInstanceOf(UserMessage.class, result.get(0)).contents().stream()
+			.map(c -> ((ImageContent) c).detailLevel()).toList();
+		assertEquals(List.of(ImageContent.from("aGVsbG8=", "image/png").detailLevel(),
+			ImageContent.DetailLevel.LOW, ImageContent.DetailLevel.AUTO, ImageContent.DetailLevel.HIGH), levels);
+	}
+
+	@Test
+	public void testAnUnknownImageDetailIsRefused() {
+		for (ACell detail : List.<ACell>of(Strings.create("HIGH"), Strings.create("original"), Strings.EMPTY, CVMLong.ONE)) {
+			Exception e = assertThrows(InvalidInputException.class, () -> LangChainAdapter.toChatMessages(Vectors.of(
+				Maps.of("role", "user", "content", Vectors.of(image(null), image(detail))))));
+			assertEquals("content[1]: " + LangChainAdapter.IMAGE_DETAIL_INVALID, e.getMessage());
+		}
 	}
 
 	@Test
@@ -3025,6 +3052,26 @@ public class LangChainAdapterTest {
 			engine.close();
 			proxy.stop(0);
 		}
+	}
+
+	/** A model answers in the order of the schema it is sent, which {@code required} gives. */
+	@Test
+	public void schemaPropertiesFollowTheRequiredList() {
+		List<String> order = List.of("reasoning", "evidence", "score", "verdict", "notes", "confidence");
+		AMap<AString, ACell> properties = Maps.empty();
+		AVector<ACell> required = Vectors.empty();
+		for (String name : order) {
+			properties = properties.assoc(Strings.create(name), Maps.of("type", "string"));
+			required = required.conj(Strings.create(name));
+		}
+		properties = properties.assoc(Strings.create("extra"), Maps.of("type", "string"));
+		AMap<AString, ACell> inner = Maps.of("type", "object", "properties", properties, "required", required);
+		var schema = LangChainAdapter.toJsonObjectSchema(Maps.of("type", "object", "properties", Maps.of("answer", inner)));
+		var answer = (dev.langchain4j.model.chat.request.json.JsonObjectSchema) schema.properties().get("answer");
+		List<String> sent = List.copyOf(answer.properties().keySet());
+		assertEquals(order, sent.subList(0, order.size()));
+		assertEquals("extra", sent.get(order.size()), "one not required comes after them");
+		assertEquals(order, answer.required());
 	}
 
 	/** The DEBUG log follows a call without holding what was said in it (#863). */

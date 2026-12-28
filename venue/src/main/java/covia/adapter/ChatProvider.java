@@ -1,6 +1,8 @@
 package covia.adapter;
 
+import java.net.URI;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
 
 import convex.core.data.ACell;
@@ -50,8 +52,36 @@ abstract class ChatProvider {
 	 */
 	abstract StreamedChatModel model(Call call);
 
+	// ========== The provider's own list of models (MODELS.md §6.1) ==========
+
+	/**
+	 * Where the provider lists its models, at its own endpoint and never a
+	 * caller's: {@code after} is the place a page left off, or null for the first.
+	 * Only a provider that pages reads it.
+	 */
+	URI modelListUrl(String after) {
+		return URI.create(baseUrl + (baseUrl.endsWith("/") ? "" : "/") + "models");
+	}
+
+	/** The headers that carry the key on a request for the list. */
+	Map<String, String> modelListHeaders(String apiKey) {
+		return Map.of("Authorization", "Bearer " + apiKey);
+	}
+
+	/** A listed id as a call's {@code model} takes it. */
+	String listedModelId(String id) { return id; }
+
+	/** Whether a user message may hold a PDF ({@link LangChainAdapter#toUserContents}). */
+	boolean takesPdf() { return false; }
+
 	/** Whether the provider also has OpenAI's Responses API, which a model definition's {@code responsesApi} option asks for. */
 	boolean hasResponsesApi() { return false; }
+
+	/** Why the provider can't make a call with these settings, or null when it can. A call asks, and so does whoever configures an agent. */
+	String unsupported(ModelTuning tuning) {
+		return (Boolean.TRUE.equals(tuning.options().responsesApi()) && !hasResponsesApi())
+			? LangChainAdapter.NO_RESPONSES_API.formatted(name) : null;
+	}
 
 	/** Whether the response format is fixed on the model rather than set on each request. */
 	boolean responseFormatOnModel() { return false; }
