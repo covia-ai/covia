@@ -1624,6 +1624,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   operation's metadata, is refused. On, the venue relays, and the peer's host
   passes the outbound guard (see `http.allowedHosts`). Only the operator
   can select `local`. A caller may repeat that selection.
+  A call refused its peer, or that can't connect to it, has `errorCode`
+  `convex:not-sent`: nothing was submitted.
 - `convex.timeoutMillis` — how long `convex:query` and `convex:transact` wait
   for the peer's result, in milliseconds (default `20000`, the Convex client's
   own default). A call with no result by then completes with Convex's

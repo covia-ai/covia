@@ -42,6 +42,7 @@ import convex.core.cvm.Address;
 import convex.net.Transports;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.exception.CoviaException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
@@ -105,7 +106,7 @@ public class ConvexAdapter extends AAdapter {
 	/** Why a call fails when no connection to its peer opens; the peer follows. */
 	public static final String PEER_UNREACHABLE = "Could not connect to the Convex peer ";
 
-	/** The {@code errorCode} of a call that never reached its peer, so nothing was submitted. */
+	/** The {@code errorCode} of a call refused its peer, or that never reached it, so nothing was submitted. */
 	public static final String NOT_SENT = "convex:not-sent";
 
 	/** Why a call ends when its thread is interrupted while it waits on its peer; the peer follows. */
@@ -458,7 +459,12 @@ public class ConvexAdapter extends AAdapter {
 		return CompletableFuture.supplyAsync(() -> {
 			Settings s = settings;
 			// Outside the connect wrapper: a refusal is the venue's answer, not a connection failure
-			URI endpoint = permittedPeer(s, ctx, meta, input);
+			URI endpoint;
+			try {
+				endpoint = permittedPeer(s, ctx, meta, input);
+			} catch (CoviaException refused) {
+				throw (refused.failureCode() == null) ? refused.recording(NOT_SENT, null) : refused;
+			}
 			Convex convex = null;
 			try {
 				convex = connect(endpoint);

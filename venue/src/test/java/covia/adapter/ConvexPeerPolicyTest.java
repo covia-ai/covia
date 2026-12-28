@@ -119,6 +119,7 @@ class ConvexPeerPolicyTest {
 		assertThrows(Exception.class, () -> job.awaitResult(5000));
 		String message = job.getErrorMessage();
 		assertFalse(message.startsWith(ConvexAdapter.PEER_UNREACHABLE), "refused before any dial: " + message);
+		assertEquals(ConvexAdapter.NOT_SENT, job.getErrorCode(), message);
 		return message;
 	}
 
