@@ -241,6 +241,11 @@ caller-owned binding at `w/a2a/agents/<name>`. The normal `agent-card`, `send`,
 input. Raw URL/credential-bearing variants remain under `v/ops/a2a/raw/*` for
 diagnostics and migration, but are not advertised to agents as normal tools.
 
+`v/ops/a2a/raw/agent-card {url, bearerSecret?}` is also the supported way to read
+an agent's card before importing it: it fetches the card from the address
+`import-agent` would, and stores nothing. An import fetches the card again, and
+may find that it has changed.
+
 An imported profile may point to either:
 
 - a standard A2A base URL (`url`); or
