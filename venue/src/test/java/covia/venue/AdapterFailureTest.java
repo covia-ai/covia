@@ -16,6 +16,7 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Blob;
+import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
@@ -45,14 +46,22 @@ public class AdapterFailureTest {
 	private static final Blob RECOVERED_JOB = Blob.fromHex("0a11");
 	private static final String START_FAILURE = "flaky backend unreachable";
 	private static final String INSTALL_FAILURE = "flaky cannot load its catalog";
+	private static final String PUBLISH_FAILURE = "flaky cannot describe itself";
 	private static final String REFUSED = "flaky refuses this setting";
 	private static final String DELETION_FAILURE = "flaky cannot reach its store of user data";
 	private static final AString K_COLOUR = Strings.intern("colour");
+	/** The metadata of the flaky adapter's first asset, whose hash is its id. */
+	private static final AMap<AString, ACell> ECHO_META = Maps.of(Fields.NAME, "Flaky echo",
+		Fields.OPERATION, Maps.of(Fields.ADAPTER, "flaky:echo"));
 
 	/** Fails to start while {@code failStart}; records its lifecycle calls. */
 	private static final class FlakyAdapter extends AAdapter implements AutoCloseable {
 		volatile boolean failStart;
 		volatile boolean failInstall;
+		/** Fails to install after installing its first asset. */
+		volatile boolean failInstallLate;
+		/** Its description, which its published information carries, fails. */
+		volatile boolean failPublish;
 		volatile boolean refuseConfig;
 		/** A colour it refuses while it accepts others. */
 		volatile String refuseColour;
@@ -64,11 +73,14 @@ public class AdapterFailureTest {
 		final List<String> events = new CopyOnWriteArrayList<>();
 
 		@Override public String getName() { return NAME; }
-		@Override public String getDescription() { return "Fails to start on demand"; }
+		@Override public String getDescription() {
+			if (failPublish) throw new UnavailableException(PUBLISH_FAILURE);
+			return "Fails to start on demand";
+		}
 		@Override protected void installAssets() {
 			if (failInstall) throw new UnavailableException(INSTALL_FAILURE);
-			installAsset("flaky/echo", Maps.of(Fields.NAME, "Flaky echo",
-				Fields.OPERATION, Maps.of(Fields.ADAPTER, "flaky:echo")));
+			installAsset("flaky/echo", ECHO_META);
+			if (failInstallLate) throw new UnavailableException(INSTALL_FAILURE);
 			installAsset("flaky/hold", Maps.of(Fields.NAME, "Flaky hold",
 				Fields.OPERATION, Maps.of(Fields.ADAPTER, "flaky:hold")));
 		}
@@ -315,6 +327,61 @@ public class AdapterFailureTest {
 			assertEquals(List.of("configure", "start"), flaky.events);
 			assertSame(flaky, engine.getAdapter(NAME));
 			assertNull(engine.adapterFailure(NAME));
+		} finally {
+			engine.close();
+		}
+	}
+
+	@Test
+	public void adapterWhoseWritesFailAtLaunchLeavesNothingAndTheRestCommit() throws Exception {
+		Engine engine = TestEngine.application().mount(AKeyPair.generate(), Maps.empty());
+		FlakyAdapter flaky = new FlakyAdapter();
+		flaky.failPublish = true;
+		try {
+			engine.prepareLaunch();
+			leaveStarted(engine);
+			// Registered as the venue starts, it is written with every other adapter
+			engine.registerAdapter(flaky);
+			engine.launch();
+			assertTrue(engine.isStarted(), "the venue runs without the adapter");
+			assertEquals(PUBLISH_FAILURE, engine.adapterFailure(NAME));
+			assertNull(engine.getAdapter(NAME));
+			assertEquals(List.of("configure", "recover"), flaky.events, "installed, it recovers its jobs, and is never started");
+			assertEquals(Status.FAILED, engine.getVenueState().users().user(engine.getDIDString())
+				.jobs().getRecord(RECOVERED_JOB).get(Fields.STATUS));
+			assertFalse(flaky.getInstalledAssets().isEmpty());
+			for (Hash id : flaky.getInstalledAssets().keySet()) {
+				assertNull(engine.getAssets().get(id), "a failed adapter leaves none of its assets");
+			}
+			assertNull(venueRead(engine, OP));
+			assertNull(venueRead(engine, "v/info/adapters/" + NAME));
+			// The other adapters' writes and the venue's information committed
+			assertNotNull(venueRead(engine, "v/test/ops/echo"));
+			assertNotNull(venueRead(engine, "v/info/adapters/test"));
+			assertEquals(engine.getDIDString(), venueRead(engine, "v/info/did"));
+
+			// Restarted once the cause is fixed, it is written and started
+			flaky.failPublish = false;
+			engine.restartAdapter(NAME);
+			assertSame(flaky, engine.getAdapter(NAME));
+			for (Hash id : flaky.getInstalledAssets().keySet()) assertNotNull(engine.getAssets().get(id));
+			assertNotNull(venueRead(engine, OP));
+		} finally {
+			engine.close();
+		}
+	}
+
+	@Test
+	public void adapterThatFailsPartWayThroughInstallingLeavesNoAssets() throws Exception {
+		Engine engine = TestEngine.application().mount(AKeyPair.generate(), Maps.empty());
+		FlakyAdapter flaky = new FlakyAdapter();
+		flaky.failInstallLate = true;
+		try {
+			engine.prepareLaunch();
+			engine.registerAdapter(flaky);
+			engine.launch();
+			assertEquals(INSTALL_FAILURE, engine.adapterFailure(NAME));
+			assertNull(engine.getAssets().get(ECHO_META.getHash()), "what it installed before failing is not stored");
 		} finally {
 			engine.close();
 		}

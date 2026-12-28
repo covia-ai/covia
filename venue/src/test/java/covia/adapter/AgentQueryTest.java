@@ -206,7 +206,7 @@ public class AgentQueryTest {
 		agent.cursor().set(agent.getRecord().assoc(Agent.KEY_SESSIONS,
 			agent.getSessions().assoc(sid, session)));
 		agent.appendSessionPending(sid, owner.getAuthorityDID(), null,
-			Maps.of(Fields.MESSAGE, "queued live message"), false);
+			Maps.of(Fields.MESSAGE, "queued live message"), false, null);
 		assertTrue(agent.session(sid).beginCycle(Blob.fromHex("1234"), null, 0));
 		ACell before = agent.getRecord();
 		ACell result = engine.jobs().invokeOperation("v/ops/agent/query",
@@ -293,10 +293,12 @@ public class AgentQueryTest {
 	public void providerFailureDoesNotSuspendAgent() {
 		Agent agent = create("llmagent", Maps.empty());
 		ACell before = agent.getRecord();
-		model.reply = input -> CompletableFuture.failedFuture(new UnavailableException(FAILURE));
+		model.reply = input -> CompletableFuture.failedFuture(
+			new UnavailableException(FAILURE).recording(LangChainAdapter.NOT_SENT, null));
 		Job job = query("question");
 		assertThrows(JobFailedException.class, () -> job.awaitResult(5000));
 		assertTrue(job.getErrorMessage().contains(FAILURE));
+		assertEquals(LangChainAdapter.NOT_SENT, job.getErrorCode());
 		assertEquals(before, agent.getRecord());
 	}
 
@@ -358,7 +360,7 @@ public class AgentQueryTest {
 				Fields.SESSION_ID, sid.toHexString()), owner);
 		assertTrue(model.entered.await(5, TimeUnit.SECONDS));
 		agent.appendSessionPending(sid, owner.getAuthorityDID(), null,
-			Maps.of(Fields.MESSAGE, "arrived during query"), false);
+			Maps.of(Fields.MESSAGE, "arrived during query"), false, null);
 		ACell afterConcurrentWrite = agent.getRecord();
 		held.complete(Maps.of("role", "assistant", "content", "answer"));
 		assertEquals(Strings.create("answer"), job.awaitResult(5000));
@@ -375,8 +377,9 @@ public class AgentQueryTest {
 		Job job = query("question");
 		assertTrue(model.entered.await(5, TimeUnit.SECONDS));
 		job.cancel();
-		assertTrue(model.seenContext.getCancellation().get());
-		held.complete(Maps.of("role", "assistant", "content", "late answer"));
+		assertTrue(model.seenContext.getCancellation().isCancelled());
+		assertThrows(java.util.concurrent.CancellationException.class, () -> held.get(5, TimeUnit.SECONDS),
+			"the model call is ended with the query");
 		assertEquals(Status.CANCELLED, job.getStatus());
 		assertEquals(before, agent.getRecord());
 	}
@@ -573,7 +576,7 @@ public class AgentQueryTest {
 		Job job = summarise(false);
 		started.get(5, TimeUnit.SECONDS);
 		agent.appendSessionPending(SUMMARY_SESSION, owner.getAuthorityDID(), null,
-			Maps.of(Fields.MESSAGE, "arrived during summarisation"), false);
+			Maps.of(Fields.MESSAGE, "arrived during summarisation"), false, null);
 		addSummaryTurn(agent, "new conversation during summarisation");
 		ACell afterConcurrentWrite = agent.session(SUMMARY_SESSION).getRecord().dissoc(Agent.KEY_SUMMARIES);
 		held.complete(Maps.of("role", "assistant", "content", "summary through the second turn"));

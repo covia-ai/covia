@@ -65,6 +65,9 @@
 				"errorCode": {
 					"description": "Optional operation-defined error code, a string or null; status alone does not identify the cause."
 				},
+				"info": {
+					"description": "Optional structured facts beside the outcome, an object or absent; what matters is also in error."
+				},
 				"created": {
 					"type": "integer",
 					"description": "Creation time in milliseconds since the Unix epoch."

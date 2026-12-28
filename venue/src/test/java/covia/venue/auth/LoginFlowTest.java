@@ -66,7 +66,13 @@ class LoginFlowTest {
 		return Engine.createTemp(Maps.of(Config.HOSTNAME, "login.example", Config.BASE_URL, "https://login.example"));
 	}
 
-	@BeforeAll static void startVenue() { venue = loginVenue(); }
+	/** The provider's signing key: generating an RSA key is slow, and every fixture's provider can sign with the same one. */
+	private static RSAKey providerKey;
+
+	@BeforeAll static void startVenue() throws Exception {
+		venue = loginVenue();
+		providerKey = new RSAKeyGenerator(2048).keyID("test").generate();
+	}
 
 	@AfterAll static void closeVenue() { venue.close(); }
 
@@ -90,7 +96,7 @@ class LoginFlowTest {
 		private Fixture(Engine engine, boolean ownVenue, boolean oidc) throws Exception {
 			this.engine = engine;
 			this.ownVenue = ownVenue;
-			key = new RSAKeyGenerator(2048).keyID("test").generate();
+			key = providerKey;
 			provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 			String base = "http://127.0.0.1:" + provider.getAddress().getPort();
 			config = new OAuthConfig("test", "client", "secret", base + "/authorize", base + "/token",

@@ -256,6 +256,21 @@ public class AgentToolboxTest {
 						"arguments", Maps.of("name", "test_capturectx", "input", Maps.empty())))), null);
 			exercisedHarness.add(HarnessTools.MORE_TOOLS);
 			exercisedHarness.add(HarnessTools.INVOKE_TOOL);
+			// Wrapped once too often, it runs as the call it holds, and is kept so
+			ACell request = Maps.of("name", "test_echo", "input", Maps.of("wrapped", "twice"));
+			AMap<AString, ACell> wrapped = step(agent, "wrap a call twice",
+				assistantCall("call_wrapped", HarnessTools.INVOKE_TOOL, Maps.of("input", request)), null);
+			assertEquals(Maps.of("wrapped", "twice"),
+				RT.getIn(call(wrapped, "call_wrapped"), Fields.RESULT), where);
+			AVector<ACell> kept = messages(wrapped);
+			boolean found = false;
+			for (long i = 0; i < kept.count(); i++) {
+				ACell sent = RT.getIn(kept.get(i), "toolCalls", 0L);
+				if (!Strings.create("call_wrapped").equals(RT.getIn(sent, "id"))) continue;
+				assertEquals(request, RT.getIn(sent, "arguments"), where);
+				found = true;
+			}
+			assertTrue(found, where + " wrapped call missing from the next prompt: " + wrapped);
 			assertTrue(hasToolAddition(more, "test_capturectx"),
 				where + " more_tools addition missing from appended state: " + more);
 			assertFalse(hasTool(more, "test_capturectx"), where);

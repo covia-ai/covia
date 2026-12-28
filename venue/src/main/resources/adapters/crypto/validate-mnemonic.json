@@ -3,6 +3,7 @@
   "description": "Check an English BIP39 phrase in the secret store: standard word count, word list and checksum. Returns only validity; never echoes a word.",
   "operation": {
     "adapter": "crypto:validate-mnemonic",
+    "secretRefs": ["mnemonic"],
     "readOnly": true,
     "activityLabel": "Validate BIP39 mnemonic",
     "input": {

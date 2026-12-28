@@ -2,6 +2,7 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -15,9 +16,7 @@ import org.junit.jupiter.api.TestInfo;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
-import convex.core.data.AVector;
 import convex.core.data.Blob;
-import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -126,7 +125,7 @@ public class AgentConcurrencyTest {
 		Blob secondTask = Blob.fromHex("1002");
 		java.util.function.BiFunction<Blob, String, Agent.SessionIntake> intake = (task, marker) ->
 			agent.addTaskInSession(sid, ALICE_DID,
-				Maps.of("load", marker), task, Maps.of("marker", marker));
+				new Agent.Mint(Maps.of("load", marker), null, null), task, Maps.of("marker", marker), true, null);
 		List<Agent.SessionIntake> raced = Rendezvous.all(
 			() -> intake.apply(firstTask, "first"),
 			() -> intake.apply(secondTask, "second"));
@@ -134,8 +133,8 @@ public class AgentConcurrencyTest {
 		Agent.SessionIntake b = raced.get(1);
 		assertEquals(1, (a == Agent.SessionIntake.APPLIED ? 1 : 0)
 			+ (b == Agent.SessionIntake.APPLIED ? 1 : 0));
-		assertEquals(1, (a == Agent.SessionIntake.LOADS_ON_EXISTING ? 1 : 0)
-			+ (b == Agent.SessionIntake.LOADS_ON_EXISTING ? 1 : 0));
+		assertEquals(1, (a == Agent.SessionIntake.MINT_ON_EXISTING ? 1 : 0)
+			+ (b == Agent.SessionIntake.MINT_ON_EXISTING ? 1 : 0));
 		assertEquals(1, agent.getTasks().count());
 		assertNotNull(agent.session(sid).getRecord());
 	}
@@ -148,26 +147,26 @@ public class AgentConcurrencyTest {
 		ACell firstEnvelope = Maps.of("content", "first");
 
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.appendSessionPending(sid, ALICE_DID, null, firstEnvelope, false));
+			agent.appendSessionPending(sid, ALICE_DID, null, firstEnvelope, false, null));
 		assertNull(agent.session(sid).getRecord(),
 			"a supplied/strict session path must not mint a missing session");
 
 		AMap<AString, ACell> loads = Maps.of("seed", Strings.create("initial"));
 		assertEquals(Agent.SessionIntake.APPLIED,
-			agent.appendSessionPending(sid, ALICE_DID, loads, firstEnvelope, true));
+			agent.appendSessionPending(sid, ALICE_DID, new Agent.Mint(loads, null, null), firstEnvelope, true, null));
 		assertEquals(Strings.create("initial"), RT.getIn(agent.session(sid).getRecord(),
 			Agent.KEY_FRAMES, CVMLong.ZERO, Fields.LOADS, "seed"));
 		assertEquals(1, agent.session(sid).pending().count());
 
-		assertEquals(Agent.SessionIntake.LOADS_ON_EXISTING,
-			agent.appendSessionPending(sid, ALICE_DID, Maps.empty(),
-				Maps.of("content", "rejected"), true));
+		assertEquals(Agent.SessionIntake.MINT_ON_EXISTING,
+			agent.appendSessionPending(sid, ALICE_DID, new Agent.Mint(Maps.empty(), null, null),
+				Maps.of("content", "rejected"), true, null));
 		assertEquals(1, agent.session(sid).pending().count(),
 			"loads against an existing session reject the whole append");
 
 		assertEquals(Agent.SessionIntake.APPLIED,
 			agent.appendSessionPending(sid, ALICE_DID, null,
-				Maps.of("content", "second"), false));
+				Maps.of("content", "second"), false, null));
 		assertEquals(2, agent.session(sid).pending().count());
 	}
 
@@ -179,17 +178,17 @@ public class AgentConcurrencyTest {
 		Blob task = Blob.fromHex("1003");
 		List<Object> raced = Rendezvous.all(
 			() -> agent.terminate(),
-			() -> agent.addTaskInSession(sid, ALICE_DID, null, task, Maps.of("input", "work")));
+			() -> agent.addTaskInSession(sid, ALICE_DID, null, task, Maps.of("input", "work"), true, null));
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> before = (AMap<AString, ACell>) raced.get(0);
 		boolean givenBack = RT.getIn(before, Agent.KEY_TASKS, task) != null;
 		boolean refused = raced.get(1) == Agent.SessionIntake.MISSING;
 		assertTrue(givenBack != refused, "the task is in the record termination gives back, or intake refused it");
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.addTaskInSession(sid, ALICE_DID, null, Blob.fromHex("1004"), Maps.of("input", "late")),
+			agent.addTaskInSession(sid, ALICE_DID, null, Blob.fromHex("1004"), Maps.of("input", "late"), true, null),
 			"a terminated agent takes no task");
 		assertEquals(Agent.SessionIntake.MISSING,
-			agent.appendSessionPending(sid, ALICE_DID, null, Maps.of("content", "late"), true),
+			agent.appendSessionPending(sid, ALICE_DID, null, Maps.of("content", "late"), true, null),
 			"nor a message");
 	}
 
@@ -692,6 +691,36 @@ public class AgentConcurrencyTest {
 		assertEquals(Agent.SLEEPING, agent.getStatus());
 		assertEquals(0, agent.getTasks().count(), "All tasks should be processed");
 		assertTrue(agent.getTimeline().count() >= 1, "At least one run loop should have executed");
+	}
+
+	/**
+	 * A request's record says which agent and session it asked however soon it
+	 * is answered: a loop already running may take the task, and finish the
+	 * job, the moment the task is queued.
+	 */
+	@Test
+	public void testARequestAnsweredAtOnceStillNamesItsSession() {
+		engine.jobs().invokeOperation("v/ops/agent/create",
+			Maps.of(Fields.AGENT_ID, "at-once",
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/taskcomplete", "acceptTasks", true)),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+		List<CompletableFuture<List<Job>>> callers = new ArrayList<>();
+		for (int c = 0; c < 4; c++) {
+			callers.add(CompletableFuture.supplyAsync(() -> {
+				List<Job> asked = new ArrayList<>();
+				for (int i = 0; i < 100; i++) {
+					Job job = engine.jobs().invokeOperation("v/ops/agent/request",
+						Maps.of(Fields.AGENT_ID, "at-once", Fields.INPUT, Maps.of("task", i)), RequestContext.of(ALICE_DID));
+					job.awaitResult(10000);
+					asked.add(job);
+				}
+				return asked;
+			}));
+		}
+		for (var caller : callers) for (Job job : caller.join()) {
+			assertNotNull(job.getData().get(Fields.SESSION_ID), () -> "no session in " + job.getData());
+			assertEquals(Strings.create("at-once"), job.getData().get(Fields.AGENT_ID));
+		}
 	}
 
 	// ========== Integration: resume auto-wake ==========

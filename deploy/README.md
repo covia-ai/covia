@@ -66,6 +66,15 @@ the current data separately: restoring the backup loses changes since it was
 taken. Prefer fixing forward when possible. See
 [agent context migration](../venue/docs/AGENT_CONTEXT.md#13-append-only-history-and-active-context-597).
 
+### Store upgrades
+
+A new version may upgrade the store on its first start, and an older version then
+refuses to open it: 0.13 does this to a store from 0.12. Before upgrading, stop
+the venue and back up its data directory with its identity and encryption keys.
+To roll back, stop the venue, restore that backup and start the old version;
+what was written since the upgrade is lost. See
+[Venue Migration](../venue/docs/MIGRATE.md).
+
 ### Host prerequisites
 
 Have a VM instance with a supported Linux distribution, such as Ubuntu 24.04 LTS, from any
@@ -86,8 +95,16 @@ venue logs a warning at startup on one). For example:
 
 ```
 sudo apt-get install -y openjdk-25-jdk
-java -version   # must report 25.0.3 or later; otherwise install openjdk-21-jdk
+java -version   # must report 25.0.5.1 or later, or 21.0.13.1 or later for openjdk-21-jdk
 ```
+
+On x64, use 21.0.13.1, 25.0.5.1 or 27.0.1.1, or a later update of one of them.
+Older updates, and Java 22 to 24 and 26, have
+[CVE-2026-114938](https://adoptium.net/news/2026/11/temurin-november-2026-cspu-java4shell)
+("java4shell"): on a processor with AVX-512 VBMI, Base64 input, which any
+caller can send, can run code in the venue. Until you can update, start Java
+with `-XX:-UseBASE64Intrinsics`. The venue logs a warning at startup when it
+runs without the fix or that option.
 
 ## Install Caddy
 

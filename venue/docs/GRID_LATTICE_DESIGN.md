@@ -128,14 +128,14 @@ section.
 | `h/` | HITL inbox | Human-in-the-loop requests | The `hitl` operations |
 | `n/` | Agent workspace | `g/<agent>/n` for the running agent | `covia:write` within the agent |
 | `c/` | Session scratch | `g/<agent>/sessions/<session>/c` | `covia:write` within the session |
-| `t/` | Job scratch | `j/<job>/temp` for the current job | `covia:write` within the job |
+| `t/` | Job scratch | The current job's scratch, which the venue keeps while the job is unfinished ([JOBS.md](JOBS.md#scratch)) | `covia:write` within the job |
 | `v/` | Venue definitions | `<venue>/w/global`: `v/ops`, `v/skills`, `v/adapters`, `v/models` | Nothing: the venue changes its `w/global` |
 | `x/<adapter>/` | Adapter view | That adapter's view for the addressed user | As the adapter allows; read-only by default |
 | `dlfs/<drive>/` | DLFS drives | The owner's drive in the separate `:dlfs` region | The `dlfs` and `file` operations |
 
 A user's record also holds the venue's bookkeeping, its activity times
-(Appendix A, *User meta record*) and its account lifecycle. No path names
-them.
+(Appendix A, *User meta record*) and its account lifecycle, and the user's
+settings (*User config record*). No path names them.
 
 `n/`, `c/`, `t/` and `v/` are context-rooted (§4.5). An `x/` route is the
 adapter's own view, which it presents per principal under its own rules, and
@@ -294,7 +294,7 @@ context also supplies the root, so each is a short form of a full address:
 |--------|-------------|----------------------|
 | `n/x` | `g/<agent>/n/x` — the running agent's workspace | the agent |
 | `c/x` | `g/<agent>/sessions/<session>/c/x` — the session's scratch | the agent and session |
-| `t/x` | `j/<job>/temp/x` — the job's scratch | the job |
+| `t/x` | `x` in the job's scratch, kept with the venue's entry for the job | the job |
 | `v/x` | `<venue>/w/global/x` — the venue's shared definitions, read-only | nothing |
 
 `v/` is the venue's public read-only view. Every principal on the venue reads
@@ -304,17 +304,18 @@ it shows in its own `w/global`, which needs the venue's authority.
 `n/`, `c/` and `t/` are user-level scratch for operation code and agent tool
 calls. They never reach fields the framework manages (status, `wakeTime`, task
 input and result, timeline), which have their own operations, so the framework
-can restructure its records without breaking user code. They write inside an
-existing agent, session or job record and never create that record.
+can restructure its records without breaking user code. They write for an
+existing agent or session, or an unfinished job, and never create one.
 
 - **`n/`** persists across sessions and tasks: long-term memory, learned
   patterns, persona.
 - **`c/`** is working memory for one conversation, meaningful while the
   session is active (AGENT_SESSIONS.md).
-- **`t/`** holds intermediate results for one job. Any operation under a job
-  can use it, and an agent task is a job, so tasks use it too. It is stored on
-  the job record, so it survives restarts and sits beside the job's input and
-  output.
+- **`t/`** holds intermediate results for one job, for as long as the job is
+  unfinished. Any operation under a job can use it, and an agent task is a
+  job, so tasks use it too. The venue keeps it with its own entry for the
+  job, not in the job's record: it survives a restart with the job, and goes
+  when the job finishes ([JOBS.md](JOBS.md#scratch)).
 
 #### Scoping Rules
 
@@ -335,7 +336,7 @@ For isolation between steps, use `grid:run`, which creates a job with its own
 
 | Scope | Use for | Lifetime |
 |---|---|---|
-| `t/` | Intermediate results passed between steps or subgoals | One job |
+| `t/` | Intermediate results passed between steps or subgoals | Until its job finishes |
 | `c/` | Conversational context, dialogue notes, topic state | One session |
 | `n/` | Persona, learned patterns, long-term memory | The agent's life |
 | `w/` | Outputs and anything other agents or users should see | Permanent |
@@ -442,7 +443,7 @@ operations that name it, not by its place in a larger value.
 | `Users` | a user's DID to their `User` (`Users.at`) |
 | `User` | its namespaces: `g/<id>` to `Agent`, `j` to `Jobs`, `s` to `SecretStore`, `h` to `Inbox`, `a` to `AssetStore`, and `w`, `o` to a `Workspace` |
 | `Jobs` | a job id, in hex, to its `JobRecord` |
-| `JobRecord` | `temp` to the job's `Workspace`; the rest of the job is read-only |
+| `JobRecord` | the job's fields, read-only. The job's scratch is not below it: the venue keeps that with its entry for the job (`JobIndex.scratch`), and a request reaches it as `t/` |
 | `SecretStore` | a secret's name to its `SecretStore.Record`, which its store deletes |
 | `Agent` | `n` to the agent's `Workspace`; `sessions` to `Sessions`, and `sessions/<id>` to the session's `Session`; `tasks` to `Tasks` |
 | `Tasks` | a task's id, in hex, to its `Task`; the agent's access rule covers both |
@@ -500,8 +501,12 @@ resolved against; otherwise it is refused and nothing is written. Only
 `createLevels` creates missing levels, and an absent workspace root counts as
 an empty map. The workspace's own operations, for its owner's code, take a
 path and act through the entry it resolves to; only `createPath` among them
-creates a level. A workspace inside a record (`n`, `c`, `temp`) refuses a
-change while the record does not exist. `Entry.of` gives the entry to change
+creates a level. `Workspace.component(path, factory)` puts an application's own
+component on a path cursor at the same keys: its cursor stays the workspace's
+own, and the component's transactions cover its path alone
+([EMBEDDING.md](EMBEDDING.md)). A workspace inside a record (`n`, `c`, and a job's scratch
+in the venue's entry for the job) refuses a change while the record does not
+exist. `Entry.of` gives the entry to change
 where a path ends (a workspace's root for the workspace itself); anything else
 is read-only, except that `SecretStore` accepts removal of a whole secret. Refusals are typed and carry a reason from a
 constant on the refusing component.
@@ -527,7 +532,7 @@ however the path was written or where resolution started:
 | `User` | `w`, `o`, `s`, `h`, `a`, `g` and `j` where nothing below claims them | authority over `<did>/<path>`: the user within its own scope, or a grantee |
 | `Agent` | the agent's record and `n` | authority over `<owner>/g/<agent>/<path>` |
 | `Session` | the session, and `c` | the agent serving the session reaches `c` of right; otherwise authority over `<owner>/g/<agent>/sessions/<id>/<path>` |
-| `Jobs`, `JobRecord` | job records, and `temp` | work running in the job reaches `temp` of right; otherwise authority over `<owner>/j/<id>/<path>` |
+| `Jobs`, `JobRecord` | job records, and a job's scratch | work running in the job reaches its scratch of right; otherwise authority over `<owner>/j/<id>/<path>`, in which a grant names the scratch `temp` |
 | the venue's view | `v/` | any principal reads of right; nothing changes through it |
 | `AdapterView` | `x/` | authority over `<did>/x/<path>`, and the adapter's own write policy |
 
@@ -764,7 +769,7 @@ its single writer; distinct authorities must not write the same venue entry.
 Each user record carries a framework-owned `meta` slot beside its namespaces:
 
 ```
-:user-data → <DID> → { meta: {created, updated},
+:user-data → <DID> → { meta: {created, updated}, config: {timezone},
                        j, g, s, a, w, o, h }
 ```
 
@@ -783,8 +788,28 @@ so store GC can reclaim its cells.
 
 `meta` is the venue's bookkeeping, not the user's data, so no path names it
 and no change by path reaches it (§4.6): users cannot forge their activity.
-Operators see it in `user:info` and `user:list`; it is not part of a user's export. New per-identity
-fields belong in `meta`, not as further top-level keys.
+Operators see it in `user:info` and `user:list`; it is not part of a user's export. New
+venue bookkeeping about an identity belongs in `meta`, and a new setting the user chooses in
+`config`, not as further top-level keys.
+
+### User config record
+
+`config` holds the settings a user chooses, which the venue reads. Like
+`meta`, no path names it, so no change by path reaches it; unlike `meta`, the
+user changes it, through `user:update-config` (some settings) and
+`user:set-config` (all of them). Each needs `user/config` on `<did>/config`,
+or on `<did>/config/<setting>` for one setting: a user holds it for their own,
+and may grant it, to an agent for example. `admin/user/config` on
+`<venueDID>/users` covers any account ([UCAN.md](UCAN.md)). `user:info` shows it.
+
+An absent `config` is an empty one, and a setting it does not hold takes the
+venue's default, so a record from before it existed needs no migration. A
+later change to the meaning or format of a setting that is already stored
+needs one ([MIGRATE.md](MIGRATE.md)).
+
+| Setting | Meaning |
+|---------|---------|
+| `timezone` | The zone the user's agents are told dates in ([AGENT_CONTEXT.md](AGENT_CONTEXT.md) §5.11), stored as given: anything Java's `ZoneId` reads, a region such as `Europe/London`, which keeps its clock changes, or an offset such as `+01:00` or `UTC`. Without it, the venue's `timezone` ([CONFIG.md](CONFIG.md)) applies. |
 
 ### A.3 Update Logic
 
@@ -813,10 +838,11 @@ cursor, composes `:grid` from standard components: a `Regions` holding
 `:venues` (an `OwnedMap` of signed venue records) and `:meta` (a
 `LatticeComponent` over `CASLattice`), and `:dlfs` from a `DLFSRegion`. Incoming
 state goes to those components, and other regions are left alone. `VenueState` works on an unsigned
-draft of the venue's signed entry (`OwnedMap.draft`), holding the venue value as
-a Convex `Timestamped` record: local edits stamp it, and incoming merges keep
-the newest without re-stamping. `Users` gives lifecycle-guarded user views, and DLFS uses
-upstream `DLFSRegion` and `DLFSDrives`.
+fork of the venue's authoring cursor. Local edits pass through `StampedCursor`,
+keeping a later existing timestamp when the clock moves backwards. Incoming
+merges keep the newest record without stamping it again. `Users` gives
+lifecycle-guarded user views. [DLFS](DLFS_ADAPTER.md#drive-storage-and-editing)
+uses `DLFSRegion`, `DLFSDrives` and mounted `DLFSDrive` components.
 
 `VenueState.fork().sync()` selects a snapshot; it is not a way to commit
 concurrent work, because cross-component invariants and external outputs have
@@ -939,7 +965,7 @@ accepts complete snapshots signed by the venue's key and keeps the newer
 | `IndexComponent<K,V>`, `MapComponent<K,V>` | Atomic operations on a keyed collection, an `Index` or a hash map, that the first write creates: `get`, `put`, `remove`, `size`, and `path(key)` to bind a child component to one entry (§4.6) |
 | `VenueContext` (Covia) | Policy shared by every Covia component and passed down unchanged: the write clock and the venue's signer |
 | `CoviaValue` (Covia) | Convex's `ValueComponent` resolving segments by Covia's rules (`ValuePath.keys`); read-only where a path ends below any component but a workspace, which hands it the rest of the path with `CoviaValue.within` (§4.6) |
-| `Workspace` (Covia) | A flexible data area reached by path (`w`, `o`, `n`, `c`, a job's `temp`, `x/` views); its changes create no missing level except `createPath` (§4.6) |
+| `Workspace` (Covia) | A flexible data area reached by path (`w`, `o`, `n`, `c`, a job's scratch, `x/` views); its changes create no missing level except `createPath` (§4.6) |
 | `Entry` (Covia) | A value in a workspace, at keys fixed when its path was resolved; a path cursor under the workspace's cursor, changed at its key in the level above; no missing level is created except by `createLevels` (§4.6) |
 | `Inbox` (Covia) | A user's HITL requests at `h`, an `IndexComponent` keyed by request id, its job's; only the venue writes them |
 | `Jobs` (Covia) | A user's jobs at `j`, an `IndexComponent` keyed by job id, each bound as its `JobRecord`; only the venue admits a job |
@@ -955,10 +981,10 @@ container it holds on the first change, so the stored shapes are plain data:
 |-------|----------------------------|---------|
 | Root | `CoviaApplication`: `Regions` over a keyword `Index` | `:grid`, a `Regions` of `:venues` and `:meta`, and `:dlfs` |
 | `:grid → :venues` | `OwnedMap` → `SignedLattice` → `Covia.VENUE` | Per-AccountKey signed venue state (one authoritative signing key) |
-| Venue `:value` | `VenueState`: `Timestamped` keyword `Index`, ordered by `Covia.VENUE` | The whole per-venue value as one **whole-value-LWW** node with a stamp-on-write boundary; holds `:version`, `:assets`, `:storage`, `:did`, `:users`, `:schedule`, `:adapters`, `:adapter-versions`, `:user-deletions`, `:jobs`, `:user-data` |
+| Venue `:value` | `VenueState`: timestamped keyword `Index`, ordered by `Covia.VENUE` | The whole per-venue value as one **whole-value-LWW** node with a stamp-on-write boundary; holds `:version`, `:assets`, `:storage`, `:did`, `:users`, `:schedule`, `:adapters`, `:adapter-versions`, `:user-deletions`, `:jobs`, `:user-data` |
 | `:schedule` | `Schedule`: `StampedCursor` over a string-keyed map | Extensible `{updated, events, ...}` record; writes under `events` refresh `updated` and preserve sibling metadata |
 | `:user-data → <DID>` | `Users`, `User`: string-keyed map of `StampedCursor` records | Per-user record; every deep write refreshes `meta.updated` |
-| `j` / each Job | `Jobs` (an `Index` by job id), `JobRecord` (`StampedCursor`) | Existing Job map shape; deep writes such as `t/` refresh `updated` |
+| `j` / each Job | `Jobs` (an `Index` by job id), `JobRecord` (`StampedCursor`) | Existing Job map shape; each update of the record refreshes `updated` |
 | `g` / each agent | string-keyed map, `Agent` (`StampedCursor`) | Existing agent map shape; deep writes such as `n/` and `c/` refresh `ts` |
 | `s` / `a` | `SecretStore`, `AssetStore` | Plain maps |
 | `w` / `o` / `h` | `Workspace`, `Inbox` over an `{updated, data}` map | `User` presents its `data` through a `StampedCursor` on the container |

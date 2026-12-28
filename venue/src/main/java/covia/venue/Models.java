@@ -27,9 +27,38 @@ public final class Models {
 	public static final AString K_MODEL = Strings.intern("model");
 	/** Agent config: the facet's shape again, layered over the operation's for this agent. */
 	public static final AString K_MODEL_PROFILE = Strings.intern("modelProfile");
+	/** Agent config: the endpoint to call, overriding the operation's. */
+	public static final AString K_URL = Strings.intern("url");
+	/** Agent config: the provider key, or an {@code s/} reference to one. */
+	public static final AString K_API_KEY = Strings.intern("apiKey");
+	/** Agent config: inference options for each model call, over the model's own ({@code model.options}). */
+	public static final AString K_MODEL_OPTIONS = Strings.intern("modelOptions");
+	/** Agent config: provider-native request options, passed through as they are. */
+	public static final AString K_PROVIDER_OPTIONS = Strings.intern("providerOptions");
 
-	/** The LLM operation of an agent whose config names none. */
-	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-5");
+	/**
+	 * Agent config keys that qualify the LLM operation they were written for:
+	 * the model id, endpoint and key it calls, its provider's native options,
+	 * and the profile of the model it serves. Keys that describe the agent's
+	 * use of a model ({@code maxTokens}, {@code temperature}, {@code cache},
+	 * {@code modelOptions}) are not among them.
+	 */
+	private static final AString[] OPERATION_QUALIFIERS = {
+		K_MODEL, K_URL, K_API_KEY, K_PROVIDER_OPTIONS, K_MODEL_PROFILE };
+
+	/** Agent config keys that set up the model a cycle runs on: its operation, and what qualifies it or its use. */
+	public static final java.util.List<AString> MODEL_KEYS = java.util.List.of(
+		K_LLM_OPERATION, K_MODEL, K_URL, K_API_KEY, K_MODEL_OPTIONS, K_MODEL_PROFILE, K_PROVIDER_OPTIONS);
+
+	/** Whether {@code config} sets any of the {@link #MODEL_KEYS}. */
+	public static boolean setsModel(AMap<AString, ACell> config) {
+		if (config == null) return false;
+		for (AString key : MODEL_KEYS) if (config.containsKey(key)) return true;
+		return false;
+	}
+
+	/** A venue's default LLM operation when its config sets none ({@link Config#getDefaultLlmOperation()}). */
+	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-6");
 
 	/** The {@code model} facet key on an LLM operation asset. */
 	public static final AString K_MODEL_FACET = Strings.intern("model");
@@ -43,13 +72,66 @@ public final class Models {
 	public static final AString K_OPTIONS = Strings.intern("options");
 	/** Per-model overrides inside the {@code model} facet, keyed by model id. */
 	public static final AString K_BY_MODEL = Strings.intern("byModel");
+	/** The same for every model whose id starts with the key, under its {@link #K_BY_MODEL} entry. No key starts another. */
+	public static final AString K_BY_FAMILY = Strings.intern("byFamily");
 	/** Model option: {@code false} declares a model that cannot call tools. */
 	public static final AString OPT_TOOL_CALLING = Strings.intern("toolCalling");
 
-	/** The LLM operation {@code config} names, or {@link #DEFAULT_LLM_OPERATION}. */
+	/** @deprecated misses the venue's default: use {@link #llmOperation(AMap, AString)} */
+	@Deprecated(forRemoval = true)
 	public static AString llmOperation(AMap<AString, ACell> config) {
+		return llmOperation(config, DEFAULT_LLM_OPERATION);
+	}
+
+	/** The LLM operation {@code config} names, or the venue's default. */
+	public static AString llmOperation(AMap<AString, ACell> config, AString venueDefault) {
 		AString op = (config == null) ? null : RT.ensureString(config.get(K_LLM_OPERATION));
-		return (op != null) ? op : DEFAULT_LLM_OPERATION;
+		return (op != null) ? op : venueDefault;
+	}
+
+	/**
+	 * What of {@code config} still applies under {@code overrides}, a layer
+	 * merged over it such as a session's own settings. A layer that names a
+	 * different LLM operation replaces the model the config set up, so the
+	 * config's {@link #OPERATION_QUALIFIERS} do not carry over to it: a model
+	 * id, endpoint or key written for one provider would be wrong for another,
+	 * and a layer that can only add to the config could not clear them. A layer
+	 * that names the same operation, or only a {@code model}, keeps them all.
+	 * Returns {@code config} itself when nothing is dropped.
+	 *
+	 * @param venueDefault the operation a config that names none runs on
+	 */
+	public static AMap<AString, ACell> inheritedBy(AMap<AString, ACell> config, AMap<AString, ACell> overrides,
+			AString venueDefault) {
+		if (config == null || overrides == null) return config;
+		AString op = RT.ensureString(overrides.get(K_LLM_OPERATION));
+		if (op == null || op.equals(llmOperation(config, venueDefault))) return config;
+		for (AString key : OPERATION_QUALIFIERS) config = config.dissoc(key);
+		return config;
+	}
+
+	/** Whether {@code config} says itself where its model calls go: the operation, its endpoint or its key. */
+	public static boolean namesRoute(AMap<AString, ACell> config) {
+		return config != null
+			&& (config.get(K_LLM_OPERATION) != null || config.get(K_URL) != null || config.get(K_API_KEY) != null);
+	}
+
+	/**
+	 * The model settings an agent with {@code config} passes on to the agents
+	 * it controls that name no route of their own ({@link #namesRoute}): all of
+	 * {@link #MODEL_KEYS}, or none when it names no operation or its key is
+	 * written out rather than a reference, which stays in its own config.
+	 */
+	public static AMap<AString, ACell> passedOn(AMap<AString, ACell> config) {
+		AMap<AString, ACell> out = Maps.empty();
+		if (config == null || config.get(K_LLM_OPERATION) == null) return out;
+		ACell key = config.get(K_API_KEY);
+		if (key != null && !Engine.isSecretRef(key.toString())) return out;
+		for (AString k : MODEL_KEYS) {
+			ACell v = config.get(k);
+			if (v != null) out = out.assoc(k, v);
+		}
+		return out;
 	}
 
 	/**
@@ -77,18 +159,21 @@ public final class Models {
 
 	/**
 	 * The facet resolved for one model: the provider level with that model's
-	 * {@code byModel} entry layered over it, one key deep — {@code options}
-	 * and {@code budget} merge key-wise, so an override states only what it
-	 * changes. {@code byModel} itself is dropped from the result. A null or
-	 * unknown model id yields the provider level.
+	 * {@code byFamily} and then {@code byModel} entry layered over it, one key
+	 * deep — {@code options} and {@code budget} merge key-wise, so an override
+	 * states only what it changes. Both maps are dropped from the result. A null
+	 * or unknown model id yields the provider level.
 	 */
 	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> modelProfile(AMap<AString, ACell> meta, AString modelId) {
 		AMap<AString, ACell> facet = modelFacet(meta);
-		ACell byModel = facet.get(K_BY_MODEL);
-		AMap<AString, ACell> profile = facet.dissoc(K_BY_MODEL);
-		if (modelId == null || !(byModel instanceof AMap)) return profile;
-		return layer(profile, RT.ensureMap(((AMap<AString, ACell>) byModel).get(modelId)));
+		AMap<AString, ACell> profile = facet.dissoc(K_BY_MODEL).dissoc(K_BY_FAMILY);
+		if (modelId == null) return profile;
+		AMap<AString, ACell> families = RT.ensureMap(facet.get(K_BY_FAMILY));
+		if (families != null) for (var family : families.entrySet()) {
+			if (modelId.toString().startsWith(family.getKey().toString())) profile = layer(profile, RT.ensureMap(family.getValue()));
+		}
+		return layer(profile, RT.ensureMap(RT.getIn(facet, K_BY_MODEL, modelId)));
 	}
 
 	/**
@@ -176,7 +261,7 @@ public final class Models {
 
 	/** {@code override} over {@code base}, one key deep: maps merge key-wise, anything else replaces. */
 	@SuppressWarnings("unchecked")
-	private static AMap<AString, ACell> layer(AMap<AString, ACell> base, AMap<AString, ACell> override) {
+	public static AMap<AString, ACell> layer(AMap<AString, ACell> base, AMap<AString, ACell> override) {
 		if (override == null) return base;
 		AMap<AString, ACell> profile = base;
 		for (Map.Entry<AString, ACell> e : override.entrySet()) {

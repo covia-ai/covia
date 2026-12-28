@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
@@ -200,6 +201,8 @@ public class InvokeWaitTest {
 			HttpResponse<String> resp = invoke("?wait=100",
 				"{\"operation\":\"v/test/ops/hold\",\"input\":{\"gate\":\"invoke-wait-short\"}}");
 			assertEquals(201, resp.statusCode(), "timeout inside the window degrades to poll");
+			// On a busy machine the job may not have started yet: without its gate it would log an ERROR
+			assertTrue(gate.awaitEntered(30, TimeUnit.SECONDS), "the job reaches its gate");
 		}
 	}
 

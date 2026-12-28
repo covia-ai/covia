@@ -12,12 +12,13 @@ Set up a Covia venue for development, testing, or production.
 
 | Requirement | Version | Purpose |
 |-------------|---------|---------|
-| Java JDK | 21+, not 25 before 25.0.3 | Building and running (JDK-8370887 there makes timeouts fire late) |
+| Java JDK | 21.0.13.1+, 25.0.5.1+ or 27.0.1.1+ | Building and running (older updates have CVE-2026-114938 on x64, and 25 before 25.0.3 fires timeouts late, JDK-8370887) |
 | Maven | 3.7+ | Build tool |
 | Git | Any | Source control |
 
-Covia pins the released Convex dependency from Maven Central, so a separate
-Convex checkout or local Maven install is not required.
+Convex comes from Maven Central when `convex.version` in the root `pom.xml` is a
+release. While it is a `-SNAPSHOT`, run `.github/scripts/install-convex.sh` before
+building: it builds the pinned commit, so no Convex checkout is needed.
 
 ## Commands
 
@@ -94,7 +95,7 @@ For a persistent test or staging venue on a Linux VM.
 ```bash
 sudo apt update
 sudo apt-get install -y openjdk-25-jdk caddy screen
-java -version   # must be 25.0.3 or later (JDK-8370887); otherwise install openjdk-21-jdk instead
+java -version   # must be 25.0.5.1 or later (CVE-2026-114938), or 21.0.13.1 or later for openjdk-21-jdk
 ```
 
 **Upload the JAR** (from build machine):

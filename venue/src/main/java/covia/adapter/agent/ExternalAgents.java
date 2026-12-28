@@ -101,27 +101,34 @@ public final class ExternalAgents {
 			Agent agent, String operation, ACell input, Blob sid, boolean supplied) {
 		AMap<AString, ACell> definition = stored(agent);
 		ARemoteAgentAdapter<?> adapter = backend(definition);
-		for (String option : new String[]{"loads", "outputPath", "responseSchema", "strict"}) {
+		for (String option : new String[]{"loads", "sessionConfig", "outputPath", "responseSchema", "strict"}) {
 			if (RT.getIn(input, option) != null) throw new UnsupportedException(UNSUPPORTED + option);
 		}
-		if (supplied && agent.session(sid).getRecord() == null) throw new NotFoundException(UNKNOWN_SESSION, sid.toHexString());
+		// A caller adds only to a session it may: one of its parties, or the agent's own
+		// people, unless the venue chose the session (a binding's conversation, security#52).
+		// Told only that the session is unknown, as for one that does not exist.
+		if (supplied && (agent.session(sid).getRecord() == null
+				|| (!caller.isVenueSession() && !agent.mayAddTo(sid, engine.sessionCaller(caller)))))
+			throw new NotFoundException(UNKNOWN_SESSION, sid.toHexString());
 		ACell content = RT.getIn(input, "chat".equals(operation) ? Fields.MESSAGE : Fields.INPUT);
 		engine.jobs().updateAdapterData(job, d -> d.assoc(OWNER, owner).assoc(KIND, Strings.create(operation)));
-		job.update(d -> d.assoc(Fields.AGENT_ID, id).assoc(Fields.ADDRESS, address)
-			.assoc(Fields.SESSION_ID, sid));
+		job.update(d -> AccessControl.recordAsk(d, caller, id, address, sid));
 		if (job.isFinished()) return;
 		if (!agent.claimExternalTurn(sid, job.getID(), caller.getAuthorityDID(), caller.getRoute(), content, !supplied))
 			throw new ConflictException(SESSION_BUSY);
 		if (job.isFinished()) { agent.session(sid).finishExternalTurn(job.getID(), null, null); return; }
 		try {
-			ACell remoteSession = agent.session(sid).remoteSession();
-			var invocation = adapter.agentInvocation(operation, definition, content, remoteSession);
-			AString backendOp = Strings.create(adapter.getName() + ":" + invocation.operation());
-			AMap<AString, ACell> meta = Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, backendOp));
+			Session session = agent.session(sid);
+			ACell remoteSession = session.remoteSession();
 			// Asking the backend is the agent's harness at work, as calling the model is a native
 			// agent's: it acts with the agent's controller's authority, never the asking caller's
 			// grants, and the backend job keeps it for work it carries on after a restart.
-			RequestContext execution = engine.harnessContext(owner, id).withJob(job)
+			RequestContext harness = engine.harnessContext(owner, id);
+			String from = from(harness, GoalTreeContext.activeConversation(session.rootFrame()), remoteSession == null);
+			var invocation = adapter.agentInvocation(operation, definition, content, from, remoteSession);
+			AString backendOp = Strings.create(adapter.getName() + ":" + invocation.operation());
+			AMap<AString, ACell> meta = Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, backendOp));
+			RequestContext execution = harness.withJob(job)
 				.withOp(Strings.create("v/ops/" + adapter.getName() + "/" + invocation.operation()));
 			var prepared = engine.jobs().prepareAgentInteraction(meta, invocation.input(), execution);
 			// The child and the parent's record of it commit together
@@ -146,6 +153,32 @@ public final class ExternalAgents {
 		}
 	}
 
+	/**
+	 * The line naming who sent the last turn of {@code turns}, the one just
+	 * claimed, for the backend to show its model: the {@code From} element a
+	 * native agent sees before it (AGENT_CONTEXT.md §1.2), rendered from the
+	 * stored turn for the agent {@code harness} drives, or null where a native
+	 * agent would see none ({@link TurnProvenance#continues}). Continuity is
+	 * measured against what the backend has seen: a backend conversation not
+	 * yet begun ({@code fresh}) starts from {@link TurnProvenance#START}, and
+	 * the previous turn counts only when the backend answered it, so a turn it
+	 * may never have received leaves the line in.
+	 */
+	private String from(RequestContext harness, AVector<ACell> turns, boolean fresh) {
+		long n = (turns == null) ? 0 : turns.count();
+		AMap<AString, ACell> turn = (n == 0) ? null : RT.ensureMap(turns.get(n - 1));
+		TurnProvenance.Key key = (turn == null) ? null : TurnProvenance.key(turn);
+		if (key == null) return null;
+		TurnProvenance.Key last = null;
+		if (fresh) last = TurnProvenance.START;
+		else if (n >= 3 && Agent.ROLE_ASSISTANT.equals(RT.getIn(turns.get(n - 2), Agent.K_ROLE))) {
+			AMap<AString, ACell> previous = RT.ensureMap(turns.get(n - 3));
+			if (previous != null && Agent.ROLE_USER.equals(previous.get(Agent.K_ROLE))) last = TurnProvenance.key(previous);
+		}
+		if (TurnProvenance.continues(engine, harness, last, key)) return null;
+		return TurnProvenance.element(Labels.BRACKET, engine, harness, turn);
+	}
+
 	private void attach(Job parent, Job child, Agent agent, Blob sid, ARemoteAgentAdapter<?> adapter) {
 		AtomicBoolean settled = new AtomicBoolean();
 		Consumer<Job> listener = j -> {
@@ -166,7 +199,7 @@ public final class ExternalAgents {
 						}
 						parent.completeWith(result);
 					} else if (Status.CANCELLED.equals(j.getStatus())) parent.cancel();
-					else parent.fail(j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage());
+					else parent.fail(j.getErrorCode(), j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage(), j.getInfo());
 				} else {
 					// The parent records the child's status when it changes, and
 					// its progress in place of the parent's own.

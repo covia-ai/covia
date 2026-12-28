@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.A2AMethods;
@@ -28,10 +29,12 @@ import convex.core.data.AVector;
 import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.exceptions.ParseException;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import covia.adapter.remote.ARemoteAgentAdapter;
 import covia.adapter.remote.RemoteInteraction;
+import covia.adapter.token.TokenAccessPoint;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -44,7 +47,9 @@ import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.grid.client.HttpClients;
 import covia.lattice.Namespace;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.RemoteJobs;
@@ -69,9 +74,25 @@ import covia.venue.api.A2ACodec;
  * the card-driven transport configuration here, and going direct keeps
  * error handling explicit.</p>
  */
-public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
+public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implements TokenAccessPoint {
 
 	public static final Logger log = LoggerFactory.getLogger(A2AAdapter.class);
+
+	/** This access point's name, the key of what an access token keeps for the venue's A2A endpoints. */
+	public static final AString ACCESS_POINT = Strings.intern("a2a");
+
+	public static final String ACCESS_ENTRY_INVALID = "access.a2a must be an empty object";
+
+	/**
+	 * A token's {@code access.a2a} entry: an empty object. What the token may
+	 * ask and reach over A2A is bounded by its core {@code caps}.
+	 */
+	@Override
+	public AMap<AString, ACell> tokenEntry(RequestContext ctx, ACell requested) {
+		AMap<AString, ACell> entry = RT.ensureMap(requested);
+		if (entry == null || !entry.isEmpty()) throw new InvalidInputException(ACCESS_ENTRY_INVALID);
+		return Maps.empty();
+	}
 
 	private static final String AGENT_CARD_PATH = "/.well-known/agent-card.json";
 	private static final String A2A_RPC_PATH = "/a2a";
@@ -105,7 +126,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 	public static Hash SEND_OPERATION;
 
 	/** Shared by every venue in the process: each client holds a selector thread for its lifetime. */
-	private static final HttpClient httpClient = HttpClient.newBuilder()
+	private static final HttpClient httpClient = HttpClients.newBuilder()
 			.connectTimeout(Duration.ofSeconds(10))
 			.build();
 	public static final String INVALID_CANCELLATION_RESPONSE = "Invalid remote cancellation response";
@@ -519,8 +540,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 	private String resolveSecretRef(String ref, RequestContext ctx, String destination) {
 		String value = ref != null ? engine.resolveSecret(ref, ctx, destination) : null;
 		if (value == null) throw new NotFoundException(
-			"Cannot resolve A2A auth secret '" + ref + "' from the caller's SecretStore", String.valueOf(ref));
-		return value;
+			"Cannot resolve A2A auth secret " + Credentials.shown(ref) + " from the caller's SecretStore", String.valueOf(ref));
+		return Credentials.sendable(value, ref);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -572,18 +593,55 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		applyAuth(builder, auth);
 		HttpRequest req = builder.build();
 		engine.requireOutboundHttp(ctx, req.method(), req.uri().toString());
-		return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+		String at = remoteName(url);
+		return reached(httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString()), CARD_UNREACHABLE.formatted(at))
 				.thenApply(resp -> {
 					int sc = resp.statusCode();
 					if (sc < 200 || sc >= 300) {
-						throw new ResponseException("Agent card fetch failed: HTTP " + sc, resp);
+						throw new ResponseException(CARD_REFUSED.formatted(at, sc), resp);
 					}
-					// Round-trip through the SDK mapper so the response is parsed
-					// (and any drift in upstream card format is flagged loudly).
-					// The returned value is a plain JSON map on the Covia side.
-					String body = resp.body();
-					return JSON.parse(body);
+					return parsed(resp, CARD_NOT_JSON.formatted(at));
 				});
+	}
+
+	// ==================== What a failed exchange says (ERRORS.md) ====================
+	// A remote is named by its origin only, and never quoted. Each takes that origin.
+
+	/** The remote did not answer the request for its Agent Card. */
+	public static final String CARD_UNREACHABLE = "Could not reach %s for its Agent Card, or it did not answer in time;"
+		+ " check the url and that the agent is running";
+	/** Takes the HTTP status too. */
+	public static final String CARD_REFUSED = "No Agent Card from %s: it answered HTTP %d; check the url names an A2A agent";
+	public static final String CARD_NOT_JSON = "The Agent Card from %s is not valid JSON; check the url names an A2A agent";
+	/** The remote did not answer a call. */
+	public static final String RPC_UNREACHABLE = "Could not reach the A2A agent at %s, or it did not answer in time;"
+		+ " check that it is running and retry";
+	public static final String RPC_NOT_JSON = "The A2A agent at %s answered with something that is not valid JSON";
+
+	private static String remoteName(String url) {
+		String origin = origin(url);
+		return (origin != null) ? origin : "(no host)";
+	}
+
+	/** {@code exchange}, failing with {@code unreachable} when no answer came back. */
+	private static CompletableFuture<HttpResponse<String>> reached(
+			CompletableFuture<HttpResponse<String>> exchange, String unreachable) {
+		return exchange.exceptionallyCompose(e -> {
+			Throwable cause = (e instanceof CompletionException && e.getCause() != null) ? e.getCause() : e;
+			return CompletableFuture.failedFuture((cause instanceof IOException)
+				? new UnavailableException(unreachable, cause) : cause);
+		});
+	}
+
+	/** An answer's body as JSON, failing with {@code malformed} when it is not. */
+	private static ACell parsed(HttpResponse<String> resp, String malformed) {
+		try {
+			return JSON.parse(resp.body());
+		} catch (ParseException e) {
+			ResponseException failure = new ResponseException(malformed, resp);
+			failure.initCause(e);
+			throw failure;
+		}
 	}
 
 
@@ -646,7 +704,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		HttpRequest req = postEnvelope(target.rpcUrl(), envelope, target.auth());
 
 		engine.requireOutboundHttp(ctx, req.method(), req.uri().toString());
-		return httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString())
+		String at = remoteName(target.rpcUrl());
+		return reached(httpClient.sendAsync(req, HttpResponse.BodyHandlers.ofString()), RPC_UNREACHABLE.formatted(at))
 				.thenApply(resp -> {
 					int sc = resp.statusCode();
 					// Per spec §9, JSON-RPC errors still arrive with HTTP 200;
@@ -654,7 +713,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 					if (sc < 200 || sc >= 300) {
 						throw new ResponseException("A2A RPC failed: HTTP " + sc, resp);
 					}
-					ACell parsed = JSON.parse(resp.body());
+					ACell parsed = parsed(resp, RPC_NOT_JSON.formatted(at));
 					if (!(parsed instanceof AMap)) {
 						throw new ResponseException("A2A response is not a JSON object", resp);
 					}
@@ -790,9 +849,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		}
 
 		// SendMessageResponse is a union {task: Task} | {message: Message}
-		// (spec §3.2.3). gson's StreamingEventKindTypeAdapter wraps it with
-		// the discriminator key on the wire. We unwrap to get a flat Task map
-		// for the Covia Job output.
+		// (spec §3.2.3); venues before 0.13 answer with the Task itself. Either
+		// way the Covia Job output is the flat Task map.
 		Task remoteTask;
 		ACell taskCell;
 		try {
@@ -811,8 +869,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		ACell rawResultCell = taskCell; // renamed, same semantics below
 
 		String remoteTaskId = remoteTask.id();
-		engine.remoteJobs().accepted(job, remoteTaskId);
-		bind(job, ctx, rpcUrl, remoteTaskId, auth);
+		engine.remoteJobs().accepted(job, remoteTaskId, () -> bind(job, ctx, rpcUrl, remoteTaskId, auth));
 
 		if (remoteTask.status().state().isFinal()) {
 			finishJobWithRemoteTask(job, remoteTask, rawResultCell);
@@ -1011,9 +1068,8 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 	/**
 	 * Unwrap a StreamingEventKind discriminator ({@code {"task": {...}}} or
 	 * {@code {"message": {...}}}) to the inner map. Returns the cell unchanged
-	 * if it's not wrapped. Needed because gson's type-hierarchy adapter always
-	 * wraps when serialising any StreamingEventKind — including non-streaming
-	 * responses like SendMessage's single result.
+	 * if it's not wrapped: {@code GetTask} and {@code CancelTask} answer with the
+	 * Task itself, as venues before 0.13 do to {@code SendMessage} too.
 	 */
 	@SuppressWarnings("unchecked")
 	private static ACell unwrapKind(ACell cell, String kind) {
@@ -1049,16 +1105,22 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		return new PollResult(task, raw);
 	}
 
+	/** A remote task that ended without completing, by its state; the remote's own reason follows when it gives one. */
+	public static final String REMOTE_TASK = "Remote task %s";
+
 	private void finishJobWithRemoteTask(Job job, Task remote, ACell rawTaskCell) {
 		AString coviaStatus = A2ACodec.fromTaskState(remote.status().state());
 		if (remote.status().state() == org.a2aproject.sdk.spec.TaskState.TASK_STATE_COMPLETED) {
 			job.completeWith(rawTaskCell, data -> RemoteJobs.observed(data, coviaStatus));
 		} else {
 			// Failed / cancelled / rejected — terminal non-success. Surface the
-			// remote state on the local Job with the task as output.
+			// remote state on the local Job with the task as output, and the
+			// reason the remote gives, if it gives one.
+			String reason = Job.progressMessage(A2ACodec.progressOf(remote.status().message()));
+			String error = REMOTE_TASK.formatted(coviaStatus) + ((reason == null) ? "" : ": " + reason);
 			job.update(current -> RemoteJobs.observed(current, coviaStatus)
 					.assoc(Fields.STATUS, coviaStatus)
-					.assoc(Fields.ERROR, Strings.create("Remote task " + coviaStatus))
+					.assoc(Fields.ERROR, Strings.create(error))
 					.assoc(Fields.OUTPUT, rawTaskCell));
 		}
 	}
@@ -1159,17 +1221,17 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> {
 		if (literal != null) {
 			String token = literal.toString();
 			if (token.isBlank()) throw new InvalidInputException("'bearerToken' must not be empty");
-			return token;
+			return Credentials.sendable(token, null);
 		}
 		if (secret == null) return null;
 		String ref = secret.toString();
 		if (ref.isBlank()) throw new InvalidInputException("'bearerSecret' must not be empty");
 		String token = engine.resolveSecret(ref, ctx, destination);
 		if (token == null) {
-			throw new NotFoundException("Cannot resolve bearerSecret '" + ref
-				+ "'; store it with secret:set or pass an existing s/<name> reference", ref);
+			throw new NotFoundException("Cannot resolve bearerSecret " + Credentials.shown(ref)
+				+ "; store it with secret:set or pass an existing s/<name> reference", ref);
 		}
-		return token;
+		return Credentials.sendable(token, ref);
 	}
 
 	/** {@link #resolveBearer} as a request's authentication, keeping the reference a secret was read from. */

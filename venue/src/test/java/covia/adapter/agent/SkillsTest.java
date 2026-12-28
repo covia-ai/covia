@@ -445,6 +445,47 @@ public class SkillsTest {
 	}
 
 	@Test
+	public void testSharedNamesListsDifferentSkillsInOrder() {
+		write("w/sn1/dup", Maps.of(Fields.DESCRIPTION, Strings.create("First")));
+		write("w/sn1/copy", Maps.of(Fields.DESCRIPTION, Strings.create("The same skill twice")));
+		write("w/sn2/dup", Maps.of(Fields.DESCRIPTION, Strings.create("Second")));
+		write("w/sn2/copy", Maps.of(Fields.DESCRIPTION, Strings.create("The same skill twice")));
+		write("w/sn3/dup", Maps.of(Fields.DESCRIPTION, Strings.create("Third")));
+
+		assertEquals(List.of(new Skills.SharedName("dup", List.of(
+				Strings.create("w/sn3/dup"), Strings.create("w/sn1/dup"), Strings.create("w/sn2/dup")))),
+			Skills.sharedNames(engine, ctx, new Skills.SkillSources(
+				Vectors.of(Strings.create("w/sn3/dup")),
+				Vectors.of(Strings.create("w/sn1"), Strings.create("w/sn2")))));
+	}
+
+	/** In a skillset the key is the name, for the index and shared names as for the lookup. */
+	@Test
+	public void testSkillsetMembersAreNamedByKey() {
+		write("w/kn1/report", Maps.of(Fields.NAME, Strings.create("Alpha"), Fields.DESCRIPTION, Strings.create("First")));
+		write("w/kn2/report", Maps.of(Fields.NAME, Strings.create("Beta"), Fields.DESCRIPTION, Strings.create("Second")));
+		Skills.SkillSources sameKey = Skills.SkillSources.ofSkillsets(
+			Vectors.of(Strings.create("w/kn1"), Strings.create("w/kn2")));
+		assertEquals(List.of(new Skills.SharedName("report", List.of(
+				Strings.create("w/kn1/report"), Strings.create("w/kn2/report")))),
+			Skills.sharedNames(engine, ctx, sameKey));
+		assertEquals("w/kn1/report", Skills.resolveByName(engine, ctx, sameKey, "report").path().toString());
+
+		write("w/kn3/x", Maps.of(Fields.NAME, Strings.create("same"), Fields.DESCRIPTION, Strings.create("Third")));
+		write("w/kn4/same", Maps.of(Fields.NAME, Strings.create("same"), Fields.DESCRIPTION, Strings.create("Fourth")));
+		Skills.SkillSources sameInnerName = Skills.SkillSources.ofSkillsets(
+			Vectors.of(Strings.create("w/kn3"), Strings.create("w/kn4")));
+		assertEquals(List.of(), Skills.sharedNames(engine, ctx, sameInnerName));
+
+		// Every name the index offers loads the skill it is shown for.
+		for (Skills.SkillSources sources : List.of(sameKey, sameInnerName)) {
+			for (Skills.SkillIndexEntry entry : Skills.listSkills(engine, ctx, sources)) {
+				assertEquals(entry.path(), Skills.resolveByName(engine, ctx, sources, entry.name()).path());
+			}
+		}
+	}
+
+	@Test
 	public void testAbsentSourceSkippedQuietly() {
 		Skills.SkillSources missing =
 			Skills.SkillSources.ofSkillsets(Vectors.of(Strings.create("w/no-such-dir")));

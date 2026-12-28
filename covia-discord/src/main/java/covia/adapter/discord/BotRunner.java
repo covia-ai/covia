@@ -39,7 +39,6 @@ import covia.exception.ResponseException;
 import covia.exception.StillStartingException;
 import covia.exception.UnavailableException;
 import covia.venue.Engine;
-import covia.venue.RequestContext;
 
 /** Live Gateway/REST side of one Discord bot. */
 final class BotRunner implements MessagingBot<BotSpec> {

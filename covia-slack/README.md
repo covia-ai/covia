@@ -115,7 +115,7 @@ the last binding to leave closes it. Each connection uses a fresh single-use
 URL from `apps.connections.open`.
 Slack's periodic `disconnect` refresh reconnects at once. A failed or silent
 connection is replaced after the retry interval; the module pings every 30
-seconds and treats two silent intervals as lost. `bots` reports `connection` as
+seconds and treats one silent through two pings as lost. `bots` reports `connection` as
 `CONNECTED`, `CONNECTING` or `RETRYING`. Events pass the same app, workspace,
 sender and channel checks as callbacks. Each envelope is acknowledged only
 after every matching binding has durably accepted it. Slack redelivers
@@ -165,7 +165,7 @@ the agent:
 ```json
 {"agentId": "SlackAssistant",
  "config": ["v/agents/templates/slack",
-            {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-5"}]}
+            {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-6"}]}
 ```
 
 Slack supplies user IDs, not names, so record who is who in the agent's

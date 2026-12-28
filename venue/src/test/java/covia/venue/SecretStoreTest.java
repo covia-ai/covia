@@ -257,9 +257,9 @@ public class SecretStoreTest {
 	public void testMalformedRecordsAreNotReportedAsMissing() {
 		AKeyPair kp = AKeyPair.generate();
 		User user = VenueState.create(kp).users().ensure("did:key:zAlice");
-		var records = user.secrets().cursor();
+		var records = user.secrets();
 		for (ACell malformed : new ACell[] { null, Strings.create("invalid"), Maps.empty(), Maps.of(ENCRYPTED, "invalid") }) {
-			records.set(Maps.of(SECRET_NAME, malformed));
+			records.put(Strings.create(SECRET_NAME), malformed);
 			String failed = SecretStore.INTEGRITY_FAILED.formatted(SECRET_NAME, SecretStore.INVALID_RECORD);
 			assertEquals(failed, assertThrows(IntegrityException.class,
 				() -> user.secrets().decrypt(SECRET_NAME, SecretStore.keys(kp))).getMessage());
@@ -445,7 +445,7 @@ public class SecretStoreTest {
 	static void storeVersion1(User user, String name, String plaintext, AKeyPair kp) {
 		byte[] v1 = Hashing.sha256(kp.getSeed().getBytes()).getBytes();
 		Blob encrypted = Blob.wrap(AESGCM.encrypt(v1, plaintext.getBytes(StandardCharsets.UTF_8)));
-		user.secrets().path(Strings.create(name)).set(Maps.of(
+		user.secrets().put(Strings.create(name), Maps.of(
 			ENCRYPTED, encrypted,
 			Fields.UPDATED, CVMLong.create(1000L)));
 	}

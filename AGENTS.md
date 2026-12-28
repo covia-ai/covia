@@ -10,8 +10,8 @@ normative specs are the COGs in covia-docs (`docs/protocol/cogs/`);
 | Path | Contents |
 |------|----------|
 | `covia-core/` | Grid client library and shared types (`Asset`, `Job`, `Operation`, `Venue`, `Status`), constants in `covia.api` (`Fields`, `Abilities`), auth strategies, `VenueHTTP` |
-| `venue/` | The venue runtime, built as `venue/target/covia.jar` (main class `covia.venue.MainVenue`); guide in `venue/CLAUDE.md`, design docs in `venue/docs/` |
-| `covia-sql`, `covia-telegram`, `covia-discord`, `covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents`, `covia-speech`, `covia-claude-code`, `covia-python-adapter` | Optional venue modules: shaded `-module.jar`s loaded through config, not in `covia.jar` |
+| `venue/` | The venue runtime, built as `venue/target/covia.jar` (main class `covia.venue.MainVenue`); guide in `venue/AGENTS.md`, design docs in `venue/docs/` |
+| `covia-sql`, `covia-telegram`, `covia-discord`, `covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents`, `covia-speech`, `covia-claude-code`, `covia-kubernetes`, `covia-python-adapter` | Optional venue modules: shaded `-module.jar`s loaded through config, not in `covia.jar` |
 | `covia-python/` | Java FFM bridge to embedded CPython |
 | `workbench/` | Shared Swing components (`covia.gui.markdown`, `covia.gui.components`) and a REPL demo |
 | `skills/` | Claude Code and Codex skills (see Skills) |
@@ -29,6 +29,8 @@ Dependency versions are in the root `pom.xml`.
 - `mvn clean install` builds everything and runs the default tests
   (`-DskipTests` skips them); `mvn test -pl venue` tests one module.
   `covia.jar` is assembled in `install`, not `package`.
+- While `convex.version` is a `-SNAPSHOT`, run `.github/scripts/install-convex.sh`
+  first: it installs the Convex commit pinned by `convex.commit`.
 - Heavy tests are opt-in: `-Dcovia.tests.durability=true` (forks JVMs) and
   `-Dcovia.tests.integration=true` (components working together, external
   services included); see `BUILD.md`.
@@ -97,7 +99,7 @@ See [BUILD.md](BUILD.md#development-and-qa) for promotion, acceptance and deploy
   human-readable reason when it does not (`CapabilityChecker.allows`,
   `UcanJwtValidator.Validation`, `VenueAuthenticator.Verdict`), so the reason
   reaches the caller unchanged.
-- **Tests:** JUnit 6; fixtures and rules are in `venue/CLAUDE.md` (Testing).
+- **Tests:** JUnit 6; fixtures and rules are in `venue/AGENTS.md` (Testing).
   A passing build prints nothing but Maven's `[INFO]`, `[WARNING]` and
   `[ERROR]` lines: a test that provokes an ERROR log wraps it in
   `TestLogs.quiet` in an `@Isolated` class.
@@ -107,22 +109,22 @@ See [BUILD.md](BUILD.md#development-and-qa) for promotion, acceptance and deploy
 - **CHANGELOG:** one short headline per change, optionally with `(#issue)`.
   List what operators and API users see (operations, abilities, config keys,
   REST, MCP and A2A behaviour, modules), never Java API changes.
-- **Naming embedders:** tracked files name only a public embedder, one that
-  has announced it uses Covia (GetMine) or is open source (Brightside), and
-  only as an example or as a user of a feature. A requirement is stated as
-  Covia's own, never as an embedder's need, and nothing says what an
-  embedder's project should do.
+- **Naming embedders:** [Tau](https://github.com/covia-ai/tau), our open-source
+  personal agent, is the exemplar of building on Covia: name and link it
+  wherever an example helps. Any other embedder is named only if it is public,
+  as GetMine is. A requirement is stated as Covia's own, never as an embedder's
+  need, and nothing says what an embedder's project should do.
 
 ### Adding a New Adapter
 
 `venue/docs/ADAPTERS.md` is the canonical contract: `AAdapter`, configuration,
 catalog publication, `AdapterState`, capabilities, lifecycle, module packaging
 and required tests. Operation metadata is covered there and in
-`venue/docs/OPERATIONS.md`; the adapter tables are in `venue/CLAUDE.md`.
+`venue/docs/OPERATIONS.md`; the adapter tables are in `venue/docs/REFERENCE.md`.
 
 ## Where things are documented
 
-- `venue/CLAUDE.md`: venue architecture, adapter and API tables, testing.
+- `venue/AGENTS.md`: venue architecture, guidelines, and testing; adapter and API tables in `venue/docs/REFERENCE.md`.
 - `venue/docs/`: one design doc per subsystem, among them `ADAPTERS.md`,
   `JOBS.md`, `UCAN.md`, `AUTH.md`, `PERSISTENCE.md`, `SKILLS.md`,
   `AGENT_LOOP.md`, `EMBEDDING.md`, `GRID_LATTICE_DESIGN.md` (lattice layout,
@@ -135,8 +137,9 @@ and required tests. Operation metadata is covered there and in
 ## Skills
 
 Skills live in `skills/` (tracked). Each `SKILL.md` describes itself, so no
-list is kept here. Claude Code reads them through `.claude/skills` and Codex
-through `.agents/skills`, gitignored junctions made once per checkout:
+list is kept here. Claude Code reads them through `.claude/skills`, and Codex
+and Antigravity through `.agents/skills`, gitignored junctions made once per
+checkout:
 
 ```bash
 # Windows (from the covia root)

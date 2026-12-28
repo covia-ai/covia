@@ -14,9 +14,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import convex.core.data.ABlob;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -59,8 +56,6 @@ import covia.venue.RequestContext;
  * </ul>
  */
 public class ArchiveAdapter extends AAdapter {
-
-	private static final Logger log = LoggerFactory.getLogger(ArchiveAdapter.class);
 
 	private static final String ASSETS_PATH = "/adapters/archive/";
 	private static final String ZIP_MEDIA_TYPE = "application/zip";

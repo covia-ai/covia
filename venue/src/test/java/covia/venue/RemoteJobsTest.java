@@ -35,7 +35,7 @@ class RemoteJobsTest {
 				if (Strings.create("unknown").equals(convex.core.lang.RT.getIn(j.getData(), Fields.CANCELLATION, RemoteJobs.OUTCOME))) recorded.countDown();
 			});
 			job.cancel();
-			assertTrue(recorded.await(5, TimeUnit.SECONDS));
+			assertTrue(recorded.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertEquals(Strings.create("IOException"), convex.core.lang.RT.getIn(job.getData(), Fields.CANCELLATION, RemoteJobs.CANCELLATION_ERROR_TYPE));
 			assertFalse(job.getData().toString().contains("private-token"));
 			assertEquals(Status.CANCELLED, job.getStatus());
@@ -73,7 +73,7 @@ class RemoteJobsTest {
 				if (polls.incrementAndGet() <= 100) return CompletableFuture.failedFuture(new java.net.http.HttpTimeoutException("timeout"));
 				return CompletableFuture.completedFuture(Maps.of(Fields.OUTPUT, "done"));
 			}, data -> job.completeWith(data.get(Fields.OUTPUT)));
-			assertEquals(Strings.create("done"), job.future().get(5, TimeUnit.SECONDS));
+			assertEquals(Strings.create("done"), job.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			assertEquals(101, polls.get());
 			assertTrue(updates.get() < 5, "unchanged failures must not grow the durable history");
 		}
@@ -87,7 +87,7 @@ class RemoteJobsTest {
 			CompletableFuture<AMap<AString, ACell>> stale = new CompletableFuture<>();
 			CountDownLatch started = new CountDownLatch(1);
 			observer.observe(job, () -> { started.countDown(); return stale; }, data -> job.completeWith(Strings.create("stale")));
-			assertTrue(started.await(5, TimeUnit.SECONDS));
+			assertTrue(started.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 			observer.suspend(job);
 			stale.complete(Maps.empty());
 			assertEquals(Status.STARTED, job.getStatus());
@@ -96,7 +96,7 @@ class RemoteJobsTest {
 			observer.received(job, () -> late.set(true));
 			assertFalse(late.get(), "a late callback is fenced");
 			observer.observe(job, () -> CompletableFuture.completedFuture(Maps.empty()), data -> job.completeWith(Strings.create("fresh")));
-			assertEquals(Strings.create("fresh"), job.future().get(5, TimeUnit.SECONDS));
+			assertEquals(Strings.create("fresh"), job.future().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 		}
 	}
 
@@ -118,7 +118,7 @@ class RemoteJobsTest {
 			sentAfterClose.set(closeReturned.get());
 			return CompletableFuture.completedFuture(Maps.empty());
 		}, data -> {});
-		assertTrue(polling.await(5, TimeUnit.SECONDS));
+		assertTrue(polling.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 		Thread closer = Thread.ofPlatform().start(() -> { observer.close(WINDOW_OPEN); closeReturned.set(true); });
 		awaitParked(closer);
 		assertTrue(closer.isAlive(), "close returned while a poll was in flight");
@@ -138,7 +138,7 @@ class RemoteJobsTest {
 			return RemoteJobs.cancellationResult(Status.CANCELLED);
 		}));
 		job.cancel();
-		assertTrue(sending.await(5, TimeUnit.SECONDS));
+		assertTrue(sending.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 		Thread closer = Thread.ofPlatform().start(() -> observer.close(WINDOW_OPEN));
 		awaitParked(closer);
 		assertTrue(closer.isAlive(), "close returned while a cancellation was in flight");
@@ -158,11 +158,11 @@ class RemoteJobsTest {
 			return RemoteJobs.cancellationResult(Status.CANCELLED);
 		})));
 		job.cancel();
-		assertTrue(sending.await(5, TimeUnit.SECONDS));
+		assertTrue(sending.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
 		// The window has already ended, so close returns with the request still running
 		observer.close(System.nanoTime());
 		release.countDown();
-		attempt.get().get(5, TimeUnit.SECONDS);
+		attempt.get().get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
 		// Its answer is ignored: the attempt began and nothing established its outcome
 		assertEquals(RemoteJobs.OUTCOME_REQUESTED, RT.getIn(job.getData(), Fields.CANCELLATION, RemoteJobs.OUTCOME));
 		// Once closed, a cancellation sends nothing and records why
@@ -183,7 +183,7 @@ class RemoteJobsTest {
 
 	/** Returns once {@code thread} has parked, as close does to wait for a request, or ended. */
 	private static void awaitParked(Thread thread) {
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TestSignal.TIMEOUT_MS);
 		while (thread.isAlive() && thread.getState() != Thread.State.WAITING
 				&& thread.getState() != Thread.State.TIMED_WAITING) {
 			assertTrue(System.nanoTime() < deadline, "close neither parked nor returned");

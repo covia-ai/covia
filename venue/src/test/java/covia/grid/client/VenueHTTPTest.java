@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -32,7 +33,6 @@ import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
-import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.TestAdapter;
 import covia.api.Fields;
@@ -148,7 +148,7 @@ public class VenueHTTPTest {
 
 		// Without a reason, the error names the job as before.
 		Job plain = client.startJob(OP_NEVER, Maps.empty());
-		AMap<AString, ACell> plainCancelled = client.cancelJob(plain.getID().toHexString()).join();
+		client.cancelJob(plain.getID().toHexString()).join();
 		assertTrue(RT.getIn(client.getJobData(plain.getID()).join(), Fields.ERROR).toString().startsWith(Job.CANCELLED + ": "));
 	}
 
@@ -182,25 +182,28 @@ public class VenueHTTPTest {
 
 	@Test
 	public void clientPollingTimeoutIsBoundedAndRemoteJobSurvives() throws Exception {
-		// v/test/ops/never never completes — submit it, then poll with a short
-		// client-side timeout. The poll must give up promptly; the remote job
-		// must remain queryable (client timeout is client-side only).
-		Job job = client.startJob(OP_NEVER, Maps.empty());
+		// v/test/ops/never never completes — submit it, then poll with a
+		// client-side timeout on a clock that only the client's sleeps move.
+		// The poll gives up once its timeout has passed; the remote job must
+		// remain queryable (client timeout is client-side only).
+		VenueHTTP polling = VenueHTTP.create(URI.create(TestServer.BASE_URL));
+		AtomicLong now = new AtomicLong();
+		polling.setClock(now::get);
+		polling.setSleeper(now::addAndGet);
+		Job job = polling.startJob(OP_NEVER, Maps.empty());
 		assertNotNull(job.getID());
 
-		long t0 = System.currentTimeMillis();
-		assertThrows(ResponseException.class, () -> client.waitForFinish(job, 300),
+		assertThrows(ResponseException.class, () -> polling.waitForFinish(job, 300),
 			"polling past the deadline must throw ResponseException");
-		long elapsed = System.currentTimeMillis() - t0;
-		assertTrue(elapsed < 5000, "client-side poll timeout must be bounded; took " + elapsed + "ms");
+		assertTrue(now.get() > 300, "the client gives up only once its timeout has passed, at " + now.get() + "ms");
 
-		AMap<AString, ACell> remote = client.getJobData(job.getID()).join();
+		AMap<AString, ACell> remote = polling.getJobData(job.getID()).join();
 		assertNotNull(remote, "remote job must remain queryable by id after a client timeout");
 		assertFalse(Job.isFinished(remote),
 			"the remote never-op job keeps running — the client timeout did not cancel it");
 
 		// Best-effort cleanup so the never-op vthread does not linger.
-		try { client.cancelJob(job.getID().toHexString()).join(); } catch (Exception ignored) {}
+		try { polling.cancelJob(job.getID().toHexString()).join(); } catch (Exception ignored) {}
 	}
 
 	@Test

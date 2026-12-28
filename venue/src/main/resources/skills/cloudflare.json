@@ -1,0 +1,20 @@
+{
+	"name": "cloudflare",
+	"description": "Read Cloudflare accounts, zones, DNS records and Workers using a user API token. Load for Cloudflare, DNS, domains, zones, Workers or caching.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Cloudflare\nCalls go through `v/ops/http/get` / `v/ops/http/post` against `https://api.cloudflare.com/client/v4` with `bearerSecret: \"s/CLOUDFLARE_API_TOKEN\"`. Create a custom user API token at dash.cloudflare.com -> My Profile -> API Tokens, with read permissions only (such as Zone Read, DNS Read and Workers Scripts Read) unless changes are needed. Only the secret reference goes in the request.\n\nCommon calls:\n- Check the token: `GET /user/tokens/verify`\n- Accounts: `GET /accounts`\n- Zones: `GET /zones?name=<domain>`\n- DNS records: `GET /zones/{zone_id}/dns_records`\n- Workers: `GET /accounts/{account_id}/workers/scripts`\n- Create a DNS record: `POST /zones/{zone_id}/dns_records` body `{type, name, content, ttl}`\n- Purge the cache: `POST /zones/{zone_id}/purge_cache` body `{files: [...]}` or `{purge_everything: true}`\n\nRules:\n- Check `status`; replies are `{success, errors, messages, result}`. 401/403 = bad token or a missing permission.\n- Page with `page` and `per_page`; `result_info` carries the totals.\n- DNS, caching and Workers affect live sites: confirm each change, and show the record before creating it.\n"
+	},
+	"connection": {
+		"baseUrl": "https://api.cloudflare.com/client/v4",
+		"auth": { "kind": "bearer-secret", "alternatives": ["s/CLOUDFLARE_API_TOKEN"] }
+	},
+	"skill": {
+		"tools": [
+			"v/ops/connections/status",
+			"v/ops/http/get",
+			"v/ops/http/post",
+			"v/ops/jvm/url-encode"
+		]
+	}
+}

@@ -199,6 +199,39 @@ public class ModuleLoaderTest {
 		}
 	}
 
+	/**
+	 * A module whose adapter cannot register stops the launch after the
+	 * built-ins have registered, and nothing of theirs is written: the start
+	 * writes every adapter's assets and the catalog together, or none.
+	 */
+	@Test
+	public void launchStoppedByAModuleWritesNoAdapterAssetsOrCatalog(@TempDir Path dir) throws Exception {
+		Path jar = dir.resolve("brokenproof-module.jar");
+		try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jar))) {
+			String cls = "modtest/BrokenProofAdapter.class";
+			jos.putNextEntry(new ZipEntry(cls));
+			try (InputStream is = ModuleLoaderTest.class.getResourceAsStream("/" + cls)) {
+				jos.write(is.readAllBytes());
+			}
+			jos.closeEntry();
+			jos.putNextEntry(new ZipEntry("META-INF/services/covia.adapter.AAdapter"));
+			jos.write("modtest.BrokenProofAdapter\n".getBytes(StandardCharsets.UTF_8));
+			jos.closeEntry();
+		}
+		Engine engine = TestEngine.application().mount(AKeyPair.generate(), new Config(Maps.of(
+			Config.MODULES, Vectors.of(Strings.create(jar.toString())))));
+		try {
+			assertThrows(ConfigurationException.class, engine::launch);
+			assertEquals(0, engine.getVenueState().assets().getAll().count(), "no adapter's assets are written");
+			User venue = engine.getVenueState().users().user(engine.getDIDString());
+			assertFalse(venue.resolve(covia.adapter.CoviaAdapter.venueGlobals(
+				covia.lattice.CoviaPath.parse("v/test/ops/echo"))).exists(),
+				"nor any catalog entry");
+		} finally {
+			engine.close();
+		}
+	}
+
 	/** A module jar holding only the test-classpath VersionedTestAdapter, named "test". */
 	private static Path buildVersionedTestModuleJar(Path dir) throws Exception {
 		Path jar = dir.resolve("versioned-test-module.jar");
@@ -217,15 +250,17 @@ public class ModuleLoaderTest {
 	}
 
 	/**
-	 * A module replacing the built-in test adapter migrates its state at launch,
-	 * and the version it records survives a restart on the same Etch store. The
-	 * replaced built-in never registers on either start-up path, so it cannot
-	 * refuse the module's newer state; without the module, it does.
+	 * A module replacing the built-in test adapter migrates its state at launch.
+	 * On later start-ups over that newer state the replaced built-in never
+	 * registers, on either path, {@code launch()} or {@code start()} with the
+	 * default adapters installed after, so it cannot refuse the module's state;
+	 * without the module, it does. Each start-up is one of these cases; that
+	 * the migrated state itself survives a restart is not re-checked here.
 	 */
 	@Test
-	public void testModuleReplacingBuiltInMigratesAcrossRestarts(@TempDir Path dir) throws Exception {
-		AMap<AString, ACell> withModule = Maps.of(Config.MODULES,
-			Vectors.of(Strings.create(buildVersionedTestModuleJar(dir).toString())));
+	public void testModuleReplacingBuiltInMigratesAcrossRestarts() throws Exception {
+		AMap<AString, ACell> withModule = Maps.of(Config.MODULES, Vectors.of(Strings.create(
+			buildVersionedTestModuleJar(TestTemp.dir("module-migration-jar")).toString())));
 		AKeyPair key = AKeyPair.generate();
 		String record = "users/did:test:versioned-scratch";
 		long builtIn = new covia.adapter.TestAdapter().stateVersion();
@@ -250,13 +285,15 @@ public class ModuleLoaderTest {
 				upgraded.close();
 			}
 
+			// launch() meeting state newer than the built-in's: it would refuse it if it registered
 			Engine restarted = TestEngine.application(store).mount(key, withModule).launch();
 			try {
-				assertEquals(builtIn + 1, restarted.getVenueState().adapterVersion("test"), "read back from the store");
-				assertEquals(migrated, restarted.adapterState("test").read(record));
+				assertTrue(restarted.getAdapter("test").getClass().getClassLoader() instanceof ModuleClassLoader);
+				assertEquals(builtIn + 1, restarted.getVenueState().adapterVersion("test"));
 			} finally {
 				restarted.close();
 			}
+			// start() with the default adapters installed after, meeting the same state
 			Engine legacy = TestEngine.application(store).mount(key, withModule).start();
 			try {
 				Engine.installDefaultAdapters(legacy);

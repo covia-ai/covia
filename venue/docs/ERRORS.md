@@ -96,6 +96,15 @@ The whole answer also stays as the cause of the exception the adapter raises:
 langchain4j's `HttpException`, with the status and the response, is in its cause
 chain, in process only, for an adapter that wants more than the message.
 
+The job also records what the provider said as fields, its status and its own
+code among them, with an `errorCode` that says whether the provider got the
+request at all ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)).
+
+A provider that declined to answer is the exception: its own explanation never
+reaches the message. The failure is a `ModelDeclinedException`, which a job
+records as `errorCode: "model:declined"` with the provider, model and category
+in `info` ([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)).
+
 A database's error text may quote stored values, so the `sql` adapter never
 passes it on. The caller gets what failed, the SQLState and vendor code, and,
 from convex-db's Calcite parser and validator, the message for a statement it
@@ -162,7 +171,9 @@ that escapes instead is a fault of the scope it escapes.
 `configure` refuses a setting with `ConfigurationException`, whoever supplied
 it: the operator's venue config at start-up, enable or module load, or the
 caller of `venue:adapter/configure`, who gets it unchanged. A malformed
-setting and one that cannot work on this venue are the same failure. Work
+setting and one that cannot work on this venue are the same failure. The
+message gives the setting's path and the rule it breaks, never what was given
+([ADAPTERS.md](ADAPTERS.md)). Work
 that fails as valid settings are applied, such as a listener on a port in use,
 is `UnavailableException`, since retrying later may succeed
 ([ADAPTERS.md](ADAPTERS.md)). Only a request whose `config` is not an object is
@@ -224,9 +235,9 @@ a report.
 
 | Surface | Expected failure | Fault | Contract |
 |---|---|---|---|
-| REST | The status the route lists for the situation, with the reason as the error body's `detail` (RFC 9457 problem details, written by `ApiErrors`); a refusal the route does not list is a 400 | 500 with the report as `detail`; one the venue reports for the request names its id (`X-Request-Id`) | COG-21; [READ_API.md](READ_API.md) for `/values` |
-| Jobs | `FAILED` with the reason as `error`, and an `errorCode` where the adapter defines one | `FAILED` with the report as `error` | COG-8; [JOBS.md](JOBS.md) |
+| REST | The status the route lists for the situation, with the reason as the error body's `detail` (RFC 9457 problem details, written by `ApiErrors`); a refusal the route does not list is a 400. A failed `/run` adds its job's `errorCode` and `info`, when it has them | 500 with the report as `detail`; one the venue reports for the request names its id (`X-Request-Id`) | COG-21; [READ_API.md](READ_API.md) for `/values` |
+| Jobs | `FAILED` with the reason as `error`, and an `errorCode` and `info` where the adapter or the failure's type defines them | `FAILED` with the report as `error` | COG-8; [JOBS.md](JOBS.md) |
 | Agent tool loop | An `Error:` result carrying the reason | An `Error:` result carrying the report | [AGENT_LOOP.md](AGENT_LOOP.md) |
 | MCP | A tool result marked `isError` carrying the reason | A tool result marked `isError` carrying the report | [OPERATIONS.md](OPERATIONS.md#mcp-exposure) |
-| A2A | The JSON-RPC error the situation maps to | `INTERNAL` with the report | [A2A_AGENTS.md](A2A_AGENTS.md#errors) |
+| A2A | The JSON-RPC error the situation maps to; a task that did not complete says why in its status message | `INTERNAL` with the report | [A2A_AGENTS.md](A2A_AGENTS.md#errors) |
 | Other HTTP routes (sign-in, OAuth, WebDAV, embedder routes) | The route's own answer; a refusal it does not answer itself is a 400 with the reason | 500 with the report, which names the request id; HTML for a browser, Javalin's JSON otherwise | [CONFIG.md](CONFIG.md) for request ids |

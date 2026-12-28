@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -47,7 +46,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -60,16 +59,18 @@ import covia.venue.RequestContext;
  * encrypted secret store.
  *
  * <p><b>Peers.</b> Queries and transactions go to the operator's peer
- * ({@code adapters.convex.peer}, default {@value #DEFAULT_PEER}). A call that
+ * ({@code adapters.convex.peer}, default {@value #DEFAULT_PEER}). The operator
+ * can select {@code local} to use the venue's embedded peer. A call that
  * names another peer, in its input or its operation's metadata, asks the venue
  * to relay: refused unless the operator sets {@code adapters.convex.anyPeer},
  * and then the peer's host passes the venue's outbound address guard
  * ({@link Engine#requireSafeHost}).</p>
  *
- * <p><b>Timeout.</b> A query or transaction waits for its peer's result
+ * <p><b>Timeout.</b> A remote query or a transaction waits for its peer's result
  * through the Convex client's own timeout ({@code adapters.convex.timeoutMillis},
  * default the client's {@value #DEFAULT_TIMEOUT_MILLIS} ms); no result in time
- * is Convex's {@code TIMEOUT} result. The client bounds connecting itself.</p>
+ * is Convex's {@code TIMEOUT} result. The client bounds connecting itself.
+ * An in-process query runs synchronously under the CVM juice limit.</p>
  */
 public class ConvexAdapter extends AAdapter {
 
@@ -80,24 +81,26 @@ public class ConvexAdapter extends AAdapter {
 	static final AString K_ANY_PEER = Strings.intern("anyPeer");
 	static final AString K_TIMEOUT_MILLIS = Strings.intern("timeoutMillis");
 	private static final Set<AString> SETTINGS = Set.of(Config.ENABLED, K_PEER, K_ANY_PEER, K_TIMEOUT_MILLIS);
-	/** {@link #SETTINGS} in name order, for {@link NearestNames}. */
-	private static final List<String> SETTING_NAMES = SETTINGS.stream().map(AString::toString).sorted().toList();
 
 	/** The peer a venue talks to when its operator names none. */
 	public static final String DEFAULT_PEER = "peer.convex.live:18888";
 
+	private static final AString LOCAL = Strings.intern("local");
+	private static final URI EMBEDDED = URI.create("local:embedded");
+	static final String LOCAL_NOT_SELECTED = "Only the operator can select the embedded Convex peer with adapters.convex.peer";
+
 	/** How long a call waits for its peer's result when the operator sets no timeoutMillis: the Convex client's default. */
 	public static final long DEFAULT_TIMEOUT_MILLIS = convex.peer.Config.DEFAULT_CLIENT_TIMEOUT;
 
-	/** Why a timeoutMillis setting that is not a positive whole number is refused; the value follows. */
-	public static final String TIMEOUT_NOT_POSITIVE = "adapters.convex.timeoutMillis must be a positive whole number of milliseconds, got: ";
+	/** Why a timeoutMillis setting that is not a positive whole number is refused. */
+	public static final String TIMEOUT_NOT_POSITIVE = "adapters.convex.timeoutMillis must be a positive whole number of milliseconds";
 
 	/** Why a call naming another peer is refused while relaying is off. */
 	public static final String OTHER_PEER =
 		"is not this venue's Convex peer, and the operator has not enabled relaying to other peers (adapters.convex.anyPeer)";
 
 	/** Why a peer value is refused before any policy applies. */
-	public static final String NOT_A_PEER = "must be a Convex peer endpoint: host:port, tcp://host:port or tls://host:port";
+	public static final String NOT_A_PEER = "must be local or a Convex peer endpoint: host:port, tcp://host:port or tls://host:port";
 
 	/** Why a call fails when no connection to its peer opens; the peer follows. */
 	public static final String PEER_UNREACHABLE = "Could not connect to the Convex peer ";
@@ -105,11 +108,8 @@ public class ConvexAdapter extends AAdapter {
 	/** Why a call ends when its thread is interrupted while it waits on its peer; the peer follows. */
 	public static final String INTERRUPTED = "Interrupted waiting for the Convex peer ";
 
-	/** Why a setting adapters.convex does not have is refused: the setting, then {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "adapters.convex: unknown setting '%s'%s";
-
-	/** Why an anyPeer setting that is not a boolean is refused; the value follows. */
-	public static final String ANY_PEER_NOT_BOOLEAN = "adapters.convex.anyPeer must be a boolean, got: ";
+	/** Why an anyPeer setting that is not a boolean is refused. */
+	public static final String ANY_PEER_NOT_BOOLEAN = "adapters.convex.anyPeer must be a boolean";
 
 	/** Why an operation this adapter does not have is refused; its name follows. */
 	public static final String UNSUPPORTED_OPERATION = "Unsupported Convex operation: ";
@@ -146,12 +146,8 @@ public class ConvexAdapter extends AAdapter {
 	public void configure(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				AString key = config.entryAt(i).getKey();
-				if (!SETTINGS.contains(key)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key, NearestNames.hint(key.toString(), SETTING_NAMES)));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.convex", config, SETTINGS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		ACell rawPeer = config.get(K_PEER);
 		URI peer;
@@ -162,14 +158,14 @@ public class ConvexAdapter extends AAdapter {
 		}
 		ACell rawAny = config.get(K_ANY_PEER);
 		if (rawAny != null && !(rawAny instanceof CVMBool)) {
-			throw new ConfigurationException(ANY_PEER_NOT_BOOLEAN + rawAny);
+			throw new ConfigurationException(ANY_PEER_NOT_BOOLEAN);
 		}
 		ACell rawTimeout = config.get(K_TIMEOUT_MILLIS);
 		long timeout = DEFAULT_TIMEOUT_MILLIS;
 		if (rawTimeout != null) {
 			CVMLong millis = RT.ensureLong(rawTimeout);
 			if (millis == null || millis.longValue() < 1) {
-				throw new ConfigurationException(TIMEOUT_NOT_POSITIVE + rawTimeout);
+				throw new ConfigurationException(TIMEOUT_NOT_POSITIVE);
 			}
 			timeout = millis.longValue();
 		}
@@ -475,7 +471,11 @@ public class ConvexAdapter extends AAdapter {
 	}
 
 	/** A client connected to {@code endpoint}; the Convex client bounds the attempt itself. */
-	private static Convex connect(URI endpoint) throws InterruptedException {
+	private Convex connect(URI endpoint) throws InterruptedException {
+		if (EMBEDDED.equals(endpoint)) {
+			if (engine.getAdapter(ConvexPeerAdapter.NAME) instanceof ConvexPeerAdapter peer) return peer.connect();
+			throw new UnavailableException(ConvexPeerAdapter.NOT_RUNNING);
+		}
 		try {
 			return Convex.connect(endpoint);
 		} catch (IOException | TimeoutException e) {
@@ -497,41 +497,43 @@ public class ConvexAdapter extends AAdapter {
 		if (named == null) return p.peer();
 		URI target = peerEndpoint(named, "peer");
 		if (target.equals(p.peer())) return target;
+		if (EMBEDDED.equals(target)) throw new InvalidInputException(LOCAL_NOT_SELECTED);
 		if (!p.anyPeer()) throw new InvalidInputException("Peer " + target + " " + OTHER_PEER);
 		engine.requireSafeHost(ctx, target.getHost());
 		return target;
 	}
 
 	/**
-	 * A peer endpoint in one form, so two spellings of one peer compare equal:
+	 * The embedded peer selector, or a peer endpoint in one form, so two spellings of one peer compare equal:
 	 * scheme {@code tcp} or {@code tls} and an explicit port ({@link URI#equals}
 	 * ignores the case of scheme and host). Parsed by Convex's own
 	 * {@link Transports#endpoint}, without DNS.
 	 */
 	static URI peerEndpoint(ACell value, String field) {
+		if (LOCAL.equals(value)) return EMBEDDED;
 		AString text = RT.ensureString(value);
-		if (text == null) throw notAPeer(field, value);
+		if (text == null) throw notAPeer(field);
 		URI uri;
 		try {
 			uri = Transports.endpoint(text.toString());
 		} catch (IllegalArgumentException e) {
-			throw notAPeer(field, value);
+			throw notAPeer(field);
 		}
 		String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
-		if (!scheme.equals("tcp") && !scheme.equals("tls")) throw notAPeer(field, value);
+		if (!scheme.equals("tcp") && !scheme.equals("tls")) throw notAPeer(field);
 		if ((uri.getRawPath() != null && !uri.getRawPath().isEmpty()) || uri.getRawQuery() != null) {
-			throw notAPeer(field, value);
+			throw notAPeer(field);
 		}
 		int port = (uri.getPort() < 0) ? Constants.DEFAULT_PEER_PORT : uri.getPort();
 		try {
 			return new URI(scheme, null, uri.getHost(), port, null, null, null);
 		} catch (URISyntaxException e) {
-			throw notAPeer(field, value);
+			throw notAPeer(field);
 		}
 	}
 
-	private static InvalidInputException notAPeer(String field, ACell value) {
-		return new InvalidInputException(field + " " + NOT_A_PEER + ", got: " + value);
+	private static InvalidInputException notAPeer(String field) {
+		return new InvalidInputException(field + " " + NOT_A_PEER);
 	}
 
 	private void closeQuietly(AutoCloseable closeable) {

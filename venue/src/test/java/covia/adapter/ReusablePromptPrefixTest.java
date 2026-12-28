@@ -46,7 +46,7 @@ public class ReusablePromptPrefixTest {
 		provider.start();
 		try {
 			var tuning = LangChainAdapter.extractTuning(Maps.of("maxTokens", 256));
-			var model = LangChainAdapter.buildAnthropicModel("scripted", "http://127.0.0.1:"
+			var model = ProviderModels.anthropic("scripted", "http://127.0.0.1:"
 				+ provider.getAddress().getPort() + "/v1/", "test", Duration.ofSeconds(5), tuning);
 			AString firstOwner = TestEngine.uniqueDID("prefix-owner-a");
 			AString otherOwner = TestEngine.uniqueDID("prefix-owner-b");

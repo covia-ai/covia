@@ -6,6 +6,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -24,6 +25,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.lattice.fs.DLPath;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.exception.InvalidDefinitionException;
@@ -32,17 +34,24 @@ import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.utils.MimeUtils;
+import covia.utils.SettingPaths;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
 /**
- * Filesystem adapter — exposes the venue host's local filesystem to operations.
+ * Filesystem operations on configured roots and canonical DLFS references.
  *
- * <p>Access is restricted to a set of named roots configured by the venue
- * operator. Each root maps a name to a host path, temp directory, or DLFS view;
- * agents reference files by {@code root} + relative {@code path}. Without
- * configured roots the adapter creates an ephemeral temp root. A DLFS root may
+ * <p>The adapter is trusted venue code. Authorise each endpoint with the
+ * original request before giving its path to NIO or {@link FileOperations}.
+ * A resolved path carries no Covia grants. A copy reads its source and
+ * creates its destination. A move also deletes its source. Apply each root's
+ * write restrictions wherever that operation mutates it.</p>
+ *
+ * <p>Each configured root maps a name to a host path, temp directory, or DLFS view;
+ * agents reference files by {@code root} + relative {@code path}. A temp
+ * root's directory exists from its configuration until the root is removed or
+ * the adapter closes; without configured roots there are none. A DLFS root may
  * select a relative {@code subpath}; this becomes the root's logical boundary,
  * so callers never include the physical subtree in operation paths. Access is
  * still authorised against the canonical DID-scoped DLFS resource.
@@ -72,8 +81,8 @@ import covia.venue.RequestContext;
  *   <li>{@code file:create} — create a new file from a content descriptor</li>
  *   <li>{@code file:write}  — write a file (text/value/bytes)</li>
  *   <li>{@code file:append} — append text to a file</li>
- *   <li>{@code file:move}   — rename or relocate within one root</li>
- *   <li>{@code file:copy}   — copy within one root</li>
+ *   <li>{@code file:move}   — rename or relocate between authorised paths</li>
+ *   <li>{@code file:copy}   — copy between authorised paths</li>
  *   <li>{@code file:delete} — delete a file or empty directory</li>
  *   <li>{@code file:mkdir}  — create a directory</li>
  *   <li>{@code file:stat}   — an entry's type, size, times and, in DLFS, metadata</li>
@@ -86,7 +95,7 @@ import covia.venue.RequestContext;
  * root are rejected when the target exists; for missing targets (e.g. write,
  * mkdir) the parent's real path is checked.
  */
-public class FileAdapter extends AAdapter implements covia.venue.storage.ContentProvider {
+public class FileAdapter extends AAdapter implements covia.venue.storage.ContentProvider, AutoCloseable {
 
 	private static final Logger log = LoggerFactory.getLogger(FileAdapter.class);
 
@@ -98,7 +107,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	private static final AString FIELD_FROM = Strings.intern("from");
 	private static final AString FIELD_TO = Strings.intern("to");
 	private static final AString FIELD_MODE = Strings.intern("mode");
-	private static final AString FIELD_READ_ONLY = Strings.intern("readOnly");
 	private static final AString FIELD_TEMP = Strings.intern("temp");
 	private static final AString FIELD_PREFIX = Strings.intern("prefix");
 	private static final AString FIELD_DLFS = Strings.intern("dlfs");
@@ -130,14 +138,15 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	private static final class HostRoot extends Root {
 		final Path canonical;
-		final boolean temp;
-		HostRoot(ACell spec, Path canonical, boolean readOnly, boolean temp, AString description) {
+		/** For a temp root, the hook that deletes its directory if the JVM exits first; null for a host root. */
+		final Thread exitCleanup;
+		HostRoot(ACell spec, Path canonical, boolean readOnly, Thread exitCleanup, AString description) {
 			super(spec, readOnly, description);
 			this.canonical = canonical;
-			this.temp = temp;
+			this.exitCleanup = exitCleanup;
 		}
 		@Override String displayPath() { return canonical.toString(); }
-		@Override String kind() { return temp ? "temp" : "host"; }
+		@Override String kind() { return exitCleanup != null ? "temp" : "host"; }
 	}
 
 	private static final class DLFSRoot extends Root {
@@ -155,9 +164,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	public static final String ROOTS_NOT_A_MAP = "adapters.file.roots must be an object of root names to roots";
-
-	/** The root given when no configured root is usable. */
-	private static final AMap<AString, ACell> DEFAULT_ROOT = Maps.of(FIELD_TEMP, CVMBool.TRUE);
+	/** Logged for a root that cannot be used: where it is, then why. */
+	private static final String ROOT_SKIPPED = "FileAdapter: {} skipped: {}";
 
 	/**
 	 * Resolved roots, replaced whole on install and on each reconfiguration, so
@@ -177,9 +185,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	public String getDescription() {
 		return "Filesystem access for agents over a uniform tool surface. Reads, writes, lists, and manages "
 			+ "files within operator-configured named roots. Each root can be backed by a host directory, "
-			+ "an ephemeral temp dir (auto-cleaned on JVM exit), or a DLFS drive (lattice-backed, per-user). "
+			+ "an ephemeral temp dir (deleted when the adapter closes), or a DLFS drive (lattice-backed, per-user). "
 			+ "Agents address files by root name + relative path regardless of backend. With no roots "
-			+ "configured the venue defaults to a single ephemeral 'tmp' root.";
+			+ "configured there are none.";
 	}
 
 	/**
@@ -225,7 +233,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	private void loadRoots() {
 		AMap<AString, ACell> rootsCfg = adapterRoots;
+		String path = "adapters.file.roots";
 		if (rootsCfg == null) {
+			path = "file.roots";
 			AMap<AString, ACell> fileCfg = engine.config().getFileConfig();
 			rootsCfg = (fileCfg != null) ? RT.ensureMap(fileCfg.get(Config.ROOTS)) : null;
 		}
@@ -235,33 +245,54 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (rootsCfg != null) {
 			for (var entry : rootsCfg.entrySet()) {
 				String name = entry.getKey().toString();
-				Root root = keepOrLoad(previous, name, entry.getValue());
+				String at = SettingPaths.entry(path, rootsCfg.keySet(), name);
+				Root root = keepOrLoad(previous, at, name, entry.getValue());
 				if (root != null) next.put(name, root);
 			}
 		}
 
-		// Default: if the operator configured nothing usable, give agents a
-		// fresh ephemeral 'tmp' root. Auto-cleaned on JVM exit. Operators can
-		// suppress this by configuring at least one explicit root.
-		if (next.isEmpty()) {
-			Root root = keepOrLoad(previous, "tmp", DEFAULT_ROOT);
-			if (root != null) {
-				next.put("tmp", root);
-				log.info("FileAdapter: no roots configured — defaulted to ephemeral 'tmp' root");
-			}
-		}
 		roots = java.util.Collections.unmodifiableMap(next);
+		// A temp root the new roots no longer hold is gone with its files
+		for (Root old : previous.values()) {
+			if (!next.containsValue(old)) discard(old);
+		}
+	}
+
+	/**
+	 * Deletes the directories of this adapter's temp roots: it is being
+	 * replaced, unloaded or shut down, and its roots go with it.
+	 */
+	@Override
+	public void close() {
+		Map<String, Root> closing = roots;
+		roots = Map.of();
+		for (Root root : closing.values()) discard(root);
+	}
+
+	/** Deletes a temp root's directory and its JVM-exit hook; any other root holds nothing to delete. */
+	private static void discard(Root root) {
+		if (!(root instanceof HostRoot host) || host.exitCleanup == null) return;
+		try {
+			Runtime.getRuntime().removeShutdownHook(host.exitCleanup);
+		} catch (IllegalStateException exiting) {
+			return; // the JVM is exiting, and the hook deletes the directory
+		}
+		host.exitCleanup.run();
 	}
 
 	/** The previous root of this name if its configuration is unchanged, else a new one; null if it is skipped. */
-	private Root keepOrLoad(Map<String, Root> previous, String name, ACell spec) {
+	private Root keepOrLoad(Map<String, Root> previous, String at, String name, ACell spec) {
 		Root old = previous.get(name);
-		return (old != null && old.spec.equals(spec)) ? old : loadRoot(name, spec);
+		return (old != null && old.spec.equals(spec)) ? old : loadRoot(at, name, spec);
 	}
 
-	/** A root built from its configuration, or null when the configuration is unusable and the root skipped. */
+	/**
+	 * A root built from its configuration, or null when the configuration is
+	 * unusable and the root skipped. The log says where the root is and what is
+	 * wrong, never what was given.
+	 */
 	@SuppressWarnings("unchecked")
-	private Root loadRoot(String name, ACell raw) {
+	private Root loadRoot(String at, String name, ACell raw) {
 		try {
 			if (raw instanceof AString s) {
 				return addPathRoot(raw, name, s.toString(), false, null);
@@ -283,8 +314,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 				int variants = (isTemp ? 1 : 0) + (dlfsCell != null ? 1 : 0)
 					+ (rm.containsKey(FIELD_PATH) && !isTemp ? 1 : 0);
 				if (variants > 1) {
-					log.warn("FileAdapter: root '{}' specifies more than one of 'path'/'temp'/'dlfs' — skipped", name);
-					return null;
+					throw new ConfigurationException("only one of 'path', 'temp' and 'dlfs' may be set");
 				}
 				if (isTemp) {
 					AString prefixCell = RT.ensureString(rm.get(FIELD_PREFIX));
@@ -299,16 +329,19 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 				} else {
 					AString p = RT.ensureString(rm.get(FIELD_PATH));
 					if (p == null) {
-						log.warn("FileAdapter: root '{}' missing 'path', 'temp', or 'dlfs' — skipped", name);
-						return null;
+						throw new ConfigurationException("one of 'path', 'temp' and 'dlfs' must be set");
 					}
 					return addPathRoot(raw, name, p.toString(), readOnly, description);
 				}
-			} else {
-				log.warn("FileAdapter: root '{}' must be string or map — skipped", name);
 			}
-		} catch (IOException | ConfigurationException | IllegalArgumentException e) {
-			log.warn("FileAdapter: root '{}' failed: {}", name, e.getMessage());
+			throw new ConfigurationException("a root must be a string or an object");
+		} catch (ConfigurationException e) {
+			log.warn(ROOT_SKIPPED, at, e.getMessage());
+		} catch (InvalidPathException e) {
+			log.warn(ROOT_SKIPPED, at, "its path is not valid on this system");
+		} catch (IOException | IllegalArgumentException e) {
+			// Their messages repeat the path
+			log.warn(ROOT_SKIPPED, at, "its directory cannot be opened (" + e.getClass().getSimpleName() + ")");
 		}
 		return null;
 	}
@@ -320,14 +353,13 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		}
 		String portable = configured.replace('\\', '/');
 		if (portable.startsWith("/") || portable.matches("^[A-Za-z]:.*")) {
-			throw new ConfigurationException("'subpath' must be relative: " + configured);
+			throw new ConfigurationException("'subpath' must be relative");
 		}
 		java.util.ArrayList<String> segments = new java.util.ArrayList<>();
 		for (String segment : portable.split("/")) {
 			if (segment.isEmpty() || ".".equals(segment)) continue;
 			if ("..".equals(segment)) {
-				throw new ConfigurationException(
-					"'subpath' must not contain '..': " + configured);
+				throw new ConfigurationException("'subpath' must not contain '..'");
 			}
 			segments.add(segment);
 		}
@@ -340,14 +372,12 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	private Root addPathRoot(ACell spec, String name, String pathStr, boolean readOnly, AString description) throws IOException {
 		Path canonical = Path.of(pathStr).toAbsolutePath().normalize();
 		if (!Files.isDirectory(canonical)) {
-			log.warn("FileAdapter: root '{}' path '{}' is not an existing directory — skipped",
-				name, canonical);
-			return null;
+			throw new ConfigurationException("'path' is not an existing directory");
 		}
 		// Real path so symlink-rooted configs are normalised once.
 		Path real = canonical.toRealPath();
 		log.info("FileAdapter: root '{}' -> {}{}", name, real, readOnly ? " (read-only)" : "");
-		return new HostRoot(spec, real, readOnly, false, description);
+		return new HostRoot(spec, real, readOnly, null, description);
 	}
 
 	private Root addTempRoot(ACell spec, String name, String prefix, Path parent, boolean readOnly, AString description) throws IOException {
@@ -357,9 +387,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			: Files.createTempDirectory(effPrefix);
 		Path real = tempDir.toRealPath();
 
-		// Recursive cleanup on JVM exit. File.deleteOnExit() can't handle
-		// non-empty directories, so we register our own hook.
-		Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+		// Deleted when the root is discarded or, if the JVM exits first, by this
+		// hook. File.deleteOnExit() can't handle non-empty directories.
+		Thread cleanup = new Thread(() -> {
 			try {
 				if (Files.exists(real)) deleteRecursive(real);
 			} catch (IOException e) {
@@ -367,11 +397,11 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 				System.err.println("FileAdapter: failed to clean up temp root '" + name
 					+ "' at " + real + ": " + e.getMessage());
 			}
-		}, "FileAdapter-tempCleanup-" + name));
+		}, "FileAdapter-tempCleanup-" + name);
+		Runtime.getRuntime().addShutdownHook(cleanup);
 
-		log.info("FileAdapter: temp root '{}' -> {} (auto-cleanup on JVM exit){}",
-			name, real, readOnly ? " (read-only)" : "");
-		return new HostRoot(spec, real, readOnly, true, description);
+		log.info("FileAdapter: temp root '{}' -> {}{}", name, real, readOnly ? " (read-only)" : "");
+		return new HostRoot(spec, real, readOnly, cleanup, description);
 	}
 
 	private Root addDLFSRoot(ACell spec, String name, String driveName, String subpath,
@@ -399,14 +429,25 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	}
 
 	/**
-	 * A resolved and authorised operation target.
+	 * A target checked for one ability on one request. Resolve again for a
+	 * different action or caller. Check read-only policy before mutation and
+	 * pass the original path through to the provider. The resource string is
+	 * for capability checks and results, and parsing it again can change names.
 	 *
 	 * @param mayCreate whether a write was authorised to create the target. One
 	 *        that was not was authorised at the target because it existed, so it
 	 *        may only change it.
 	 */
 	record FileTarget(Path base, Path path, String resource,
-			boolean readOnly, String binaryUrl, String rootName, boolean mayCreate) {}
+			boolean readOnly, AMap<AString, ACell> locators, String rootName, boolean mayCreate) {}
+
+	/** Whether a configured root is backed by this drive. */
+	boolean usesDrive(String drive) {
+		for (Root root : roots.values()) {
+			if (root instanceof DLFSRoot dlfs && dlfs.driveName.equals(drive)) return true;
+		}
+		return false;
+	}
 
 	private DLFSAdapter requireDLFSAdapter() {
 		AAdapter raw = engine.getAdapter("dlfs");
@@ -444,7 +485,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			}
 			if (mustExist && !Files.exists(target.path())) throw new NoSuchFileException(userPath);
 			return new FileTarget(target.root(), target.path(), target.resource(),
-				false, target.binaryUrl(), null, target.mayCreate());
+				false, target.locators(), null, target.mayCreate());
 		}
 
 		Root root = roots.get(rootName);
@@ -474,7 +515,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			}
 			if (mustExist && !Files.exists(target.path())) throw new NoSuchFileException(userPath);
 			return new FileTarget(logicalBase, target.path(), target.resource(),
-				root.readOnly, target.binaryUrl(), rootName, target.mayCreate());
+				root.readOnly, target.locators(), rootName, target.mayCreate());
 		}
 
 		Path base = ((HostRoot) root).canonical;
@@ -658,7 +699,9 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Resolves and authorises a path in a configured root exactly as file
 	 * operations do. Throws on an unknown root, a path that escapes the root
-	 * (lexically or via a symlink), or a denied capability.
+	 * (lexically or via a symlink), or a denied capability. A sibling adapter
+	 * must also check {@link #requireWritableRoot} for mutations and honour
+	 * {@code mayCreate} when opening the target.
 	 *
 	 * @param mustExist require the resolved path to exist (else {@link NoSuchFileException})
 	 */
@@ -750,6 +793,10 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		try (Resolved resolved = resolveEntry(ctx, endpoint.rootName(), endpoint.path(),
 				Capability.CRUD_READ, true)) {
 			Path path = resolved.path();
+			if (path instanceof DLPath file) {
+				return new covia.venue.storage.ContentProvider.Resolved(
+					FileOperations.dlfsContent(file, ref), MimeUtils.guessByName(endpoint.path()));
+			}
 			if (!Files.isRegularFile(path)) {
 				throw new NotFoundException("No file at reference: " + ref, ref.toString());
 			}
@@ -835,8 +882,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (mode == null || mode.isEmpty()) mode = "auto";
 
 		try (Resolved r = resolveEntry(ctx, rootName, pathArg, Capability.CRUD_READ, true)) {
-			String binaryUrl = r.entryPath() == null ? r.target().binaryUrl() : null;
-			return FileOperations.read(r.path(), mode, binaryUrl, engine, input);
+			AMap<AString, ACell> locators = r.entryPath() == null ? r.target().locators() : null;
+			return FileOperations.read(r.path(), mode, locators, engine, input);
 		}
 	}
 
@@ -885,8 +932,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_DELETE, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = rebindDestinationIfSameFilesystem(
-			sourceRef, targetRef, sourceTarget, destinationTarget);
 		requireWritable(sourceTarget);
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -919,8 +964,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			Capability.CRUD_READ, false);
 		FileTarget destinationTarget = resolveTarget(ctx, targetRef.rootName(), targetRef.path(),
 			Capability.CRUD_WRITE, false);
-		destinationTarget = rebindDestinationIfSameFilesystem(
-			sourceRef, targetRef, sourceTarget, destinationTarget);
 		// A read-only source is valid for copy; only the destination is mutated.
 		requireWritable(destinationTarget);
 		requireNew(destinationTarget, toArg);
@@ -945,6 +988,12 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		if (source.equals(sourceBase) || target.equals(targetBase)) {
 			throw new InvalidInputException("Refusing to move or copy the root itself");
 		}
+		// Compare names on one handle. The provider receives the original authorised
+		// paths and recognises the same working drive across independent lookups.
+		if (source instanceof DLPath from && target instanceof DLPath to) {
+			DLPath local = from.getFileSystem().localPath(to);
+			if (local != null) target = local;
+		}
 		if (source.equals(target)) {
 			throw new InvalidInputException("Source and destination are the same path: " + fromArg);
 		}
@@ -964,29 +1013,6 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 
 	/** A parsed endpoint: configured root name plus path relative to that root. */
 	private record FileEndpoint(String rootName, String path) {}
-
-	/** Keep same-root DLFS moves/copies on one connected provider view. */
-	private static FileTarget rebindDestinationIfSameFilesystem(FileEndpoint sourceRef,
-			FileEndpoint targetRef, FileTarget source, FileTarget target) throws IOException {
-		if (sourceRef.rootName() != null
-				&& sourceRef.rootName().equals(targetRef.rootName())) {
-			Path rebound = FileOperations.resolve(source.base(), targetRef.path(),
-				"root '" + sourceRef.rootName() + "'", false);
-			return new FileTarget(source.base(), rebound, target.resource(),
-				target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-		}
-		DLFSAdapter.DlfsFileRef sourceDlfs = DLFSAdapter.parseDlfsFileRef(source.resource());
-		DLFSAdapter.DlfsFileRef targetDlfs = DLFSAdapter.parseDlfsFileRef(target.resource());
-		if (sourceDlfs != null && targetDlfs != null
-				&& java.util.Objects.equals(sourceDlfs.ownerDID(), targetDlfs.ownerDID())
-				&& sourceDlfs.drive().equals(targetDlfs.drive())) {
-			Path rebound = FileOperations.resolve(source.base(), targetDlfs.path(),
-				"DLFS drive '" + sourceDlfs.drive() + "'", false);
-			return new FileTarget(source.base(), rebound, target.resource(),
-				target.readOnly(), target.binaryUrl(), target.rootName(), target.mayCreate());
-		}
-		return target;
-	}
 
 	/**
 	 * Parses a relative endpoint or {@code file://<root>/<path>} reference. The
@@ -1056,7 +1082,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		String pathArg = stringArg(input, FIELD_PATH);
 
 		try (Resolved r = resolveEntry(ctx, rootName, pathArg, Capability.CRUD_READ, false)) {
-			return DLFSAdapter.stat(r.path(), r.target().readOnly());
+			return FileOperations.stat(r.path(), r.target().readOnly());
 		}
 	}
 
@@ -1068,8 +1094,7 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		// It changes an entry that exists, so it creates nothing, a root's drive included
 		FileTarget target = resolveTarget(ctx, rootName, pathArg, Capability.CRUD_WRITE, true, false);
 		requireWritable(target);
-		requireDLFSAdapter().setMetadataAt(ctx, target.resource(), metadata);
-		return Maps.of(Fields.METADATA, metadata);
+		return FileOperations.setMetadata(target.path(), metadata);
 	}
 
 	// ==================== Helpers ====================

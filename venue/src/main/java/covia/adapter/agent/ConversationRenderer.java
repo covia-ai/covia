@@ -59,7 +59,6 @@ public final class ConversationRenderer {
 	 * turns and {@code maxChars} content characters, always favouring the newest
 	 * content. A zero turn limit is useful for metadata-only scans.
 	 */
-	@SuppressWarnings("unchecked")
 	public static HistoricalView historical(AMap<AString, ACell> frame,
 			int maxTurns, int maxChars) {
 		return historical(frame, maxTurns, maxChars, 0);
@@ -223,7 +222,6 @@ public final class ConversationRenderer {
 		return historical(Maps.of(GoalTreeContext.K_CONVERSATION, entries), maxTurns, maxChars, 0, skip);
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> expandArchives(AVector<ACell> entries, int depth) {
 		if (depth <= 0 || entries == null || entries.isEmpty()) return entries;
 		AVector<ACell> expanded = Vectors.empty();
@@ -286,6 +284,10 @@ public final class ConversationRenderer {
 		return (value instanceof CVMLong ts) ? ts.longValue() : 0;
 	}
 
+	/** What a model is told after a reply of its own that broke off. */
+	public static final String INTERRUPTED_NOTICE =
+		"The reply above broke off before it was finished. The user may have seen it as it stands.";
+
 	/** Renders every live turn and compacted segment in a frame. */
 	public static AVector<ACell> renderFull(AMap<AString, ACell> frame) {
 		return renderFull(frame, Labels.BRACKET);
@@ -295,19 +297,38 @@ public final class ConversationRenderer {
 		// A legacy frame renders as it will once migrated, so that migration never
 		// changes what the model is given: summaries name their turns either way.
 		if (frame != null && !frame.containsKey(GoalTreeContext.K_HISTORY)) frame = GoalTreeContext.migrateFrame(frame);
-		AVector<ACell> conversation = GoalTreeContext.activeConversation(frame);
+		AVector<ACell> conversation = GoalTreeContext.activeConversation(Declined.withNotices(frame, dialect));
 		if (conversation == null || conversation.count() == 0) return Vectors.empty();
 
 		AVector<ACell> messages = Vectors.empty();
+		boolean noticed = false; // a run of declined entries has shown its notice as a user message
 		for (long i = 0; i < conversation.count(); i++) {
 			ACell entry = conversation.get(i);
+			if (RT.getIn(entry, Fields.DECLINED) == null) noticed = false;
+			else if (noticed && repeatsNotice(entry)) continue;
+			else if (GoalTreeContext.ROLE_USER.equals(RT.getIn(entry, GoalTreeContext.K_ROLE))) noticed = true;
 			if (GoalTreeContext.isSegment(entry)) {
 				messages = messages.conj(renderSegment(entry, dialect));
 			} else if (GoalTreeContext.isLiveTurn(entry)) {
 				messages = messages.conj(withFailureCut(entry));
+				if (RT.getIn(entry, Fields.INTERRUPTED) != null) {
+					// A user message, not a system one: a provider may take those only
+					// in certain places, and this one has to stay next to the reply
+					messages = messages.conj(Labels.message(GoalTreeContext.ROLE_USER, dialect,
+						Labels.Kind.INTERRUPTED, INTERRUPTED_NOTICE));
+				}
 			}
 		}
 		return messages;
+	}
+
+	/** Whether a declined entry adds nothing to the notice before it: venue text
+	 *  with no sender to name, no call to answer and no tools to remove. */
+	private static boolean repeatsNotice(ACell entry) {
+		AMap<AString, ACell> turn = RT.ensureMap(entry);
+		return GoalTreeContext.isLiveTurn(turn) && !GoalTreeContext.ROLE_TOOL.equals(turn.get(GoalTreeContext.K_ROLE))
+			&& turn.get(Fields.CALLER) == null
+			&& turn.get(HarnessTools.K_TOOL_REMOVAL) == null;
 	}
 
 	/**
@@ -410,7 +431,12 @@ public final class ConversationRenderer {
 			// Historical views are bounded text projections, not model requests.
 			message = message.assoc(Fields.CONTENT, convex.core.util.JSON.print(message.get(Fields.CONTENT)));
 		}
-		return (message != null) ? message.dissoc(Fields.PROVIDER_STATE) : null;
+		if (message == null) return null;
+		ACell declined = RT.getIn(value, Fields.DECLINED);
+		if (declined != null) message = message.assoc(Fields.DECLINED, declined);
+		ACell interrupted = RT.getIn(value, Fields.INTERRUPTED);
+		if (interrupted != null) message = message.assoc(Fields.INTERRUPTED, interrupted);
+		return message.dissoc(Fields.PROVIDER_STATE);
 	}
 
 	@SuppressWarnings("unchecked")

@@ -14,7 +14,6 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import covia.adapter.AgentAdapter;
-import covia.adapter.agent.ContextInspectable.Inspection;
 import covia.api.Fields;
 import covia.exception.JobFailedException;
 import covia.venue.Agent;
@@ -136,7 +135,6 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 	 * conversation, the inbox, pending results, and a task rendered exactly as
 	 * the tool loop renders it — task tools included.
 	 */
-	@SuppressWarnings("unchecked")
 	private Preview preview(Inspection in, RequestContext ctx) {
 		AMap<AString, ACell> sourceConfig = in.config();
 		ModelSetup model = modelSetup(sourceConfig, ctx);
@@ -231,11 +229,10 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 	 * gone from the tail, this iteration's turns in band.
 	 */
 	@Override
-	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> stepContext(Inspection in, AMap<AString, ACell> assistant, RequestContext ctx) {
 		Preview p = preview(in, ctx);
 		FrameTools frameTools = p.frameTools();
-		AMap<AString, ACell> reply = assistant;
+		AMap<AString, ACell> reply = RT.ensureMap(frameTools.repairInvocations(assistant));
 		AVector<ACell> calls = RT.ensureVector(reply.get(K_TOOL_CALLS));
 		if (calls == null && p.spec().task() != null) {
 			AMap<AString, ACell> rewritten = recogniseTextualControlCall(reply, 0);
@@ -315,7 +312,7 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 		// The cycle record (#392) collects every inference and tool call made
 		// below — thread-confined, nothing threaded through the loop — and
 		// rides out on the output, or on the failure that ends the cycle.
-		CycleRecord.begin(ctx.getCycle());
+		CycleRecord.begin(ctx);
 		try {
 			return chat(ctx, input);
 		} catch (RuntimeException e) {
@@ -334,7 +331,6 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 		AVector<ACell> tasks = (AVector<ACell>) RT.getIn(input, Fields.TASKS);
 		AVector<ACell> pending = (AVector<ACell>) RT.getIn(input, Fields.PENDING);
 
-		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> recordConfig = (RT.getIn(input, Agent.KEY_CONFIG) instanceof AMap m) ? m : null;
 		ModelSetup model = modelSetup(recordConfig, ctx);
 
@@ -458,7 +454,6 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 	/** @param taskTools the cycle's task tools ({@link TaskTools#offered}) */
 	private record FixedPalette(AVector<ACell> taskTools, AVector<ACell> baseTools, AVector<ACell> harness,
 			AMap<AString, ACell> toolIndex, AVector<ACell> unavailable) {
-		@SuppressWarnings("unchecked")
 		AVector<ACell> tools() {
 			return (AVector<ACell>) taskTools.concat(harness).concat(baseTools);
 		}
@@ -471,7 +466,6 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 	/** The immutable tools for a session, with the cycle's task tools ahead of
 	 * them: declared harness tools and configured operations. Skill tools append
 	 * only when their skill loads. */
-	@SuppressWarnings("unchecked")
 	private FixedPalette fixedPalette(AMap<AString, ACell> config, RequestContext catalogCtx,
 			AVector<ACell> frames,
 			boolean cachePrefix, AVector<ACell> taskTools) {
@@ -510,7 +504,6 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 		AVector<ACell> messages = Vectors.empty();
 		int maxToolIterations = resolveMaxToolIterations(config);
 		ToolCycleEngine.Registry<FrameTools> registry = frameTools.registry();
-		@SuppressWarnings("unchecked")
 		final AVector<ACell>[] sinkMessages = new AVector[] { messages };
 		ToolCycleEngine.BatchSink sink = new ToolCycleEngine.BatchSink() {
 			@Override
@@ -546,7 +539,7 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 			inference = prepareRendering(inference, frameTools);
 			ContextAssembler.Prompt prompt = ContextAssembler.assemble(inference);
 
-			ACell assistant = invokeLevel3(model, prompt, ctx);
+			ACell assistant = callModel(model, prompt, ctx, frameTools);
 			if (isLengthLimited(assistant)) {
 				if (retriedAfterTruncation) {
 					log.warn("LLM response reached its output token limit again — failing the transition");
@@ -711,7 +704,6 @@ public class LLMAgentAdapter extends AbstractLLMAdapter implements FramesOwning 
 		return (task == null && tools != null && !tools.isEmpty()) ? ContextAssembler.REPLY_NOTICE : null;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> concatTools(AVector<ACell> fixed, AVector<ACell> loads) {
 		return (AVector<ACell>) fixed.concat(loads);
 	}

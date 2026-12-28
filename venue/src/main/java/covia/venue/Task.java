@@ -61,7 +61,7 @@ public final class Task extends ALatticeComponent<ACell>
 	/** The fields below a task read as stored. */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	public Blob getID() { return id; }

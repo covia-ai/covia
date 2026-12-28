@@ -1,6 +1,6 @@
 {
   "name": "Schedule Operation",
-  "description": "Schedule a grid operation to run at a future time, once or on a fixed interval. Returns a handle used to trigger the event early or cancel it. The operation fires with the authority captured from the caller. A tracked fire is a durable Job in your job history; an untracked fire leaves no record beyond the log.",
+  "description": "Schedule a grid operation to run at a future time, once or on a fixed interval. Returns a handle used to trigger the event early or cancel it. The operation fires with the authority captured from the caller. A tracked fire is a durable Job in your job history, a failed one when it could not start; an untracked fire leaves no record beyond the log.",
   "operation": {
     "adapter": "scheduler:schedule",
     "readOnly": false,
@@ -9,7 +9,7 @@
       "properties": {
         "operation": {
           "type": "string",
-          "description": "Reference of the operation to invoke when due"
+          "description": "Reference of the operation to invoke when due, such as v/ops/agent/request. It must resolve now"
         },
         "input": {
           "type": "object",

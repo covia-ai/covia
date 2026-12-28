@@ -1,9 +1,10 @@
 # Embedding a Venue
 
-For applications that run a Covia venue inside their own process, as GetMine
-and Brightside do. This is the supported embedder surface;
-`EmbedderContractTest` exercises it, so a change that breaks it fails Covia's
-own build. Raw lattice paths and other internals can change between minor
+For applications that run a Covia venue inside their own process. For a complete
+one to read, see [Tau](https://github.com/covia-ai/tau), an open-source personal
+agent for the desktop; GetMine embeds a venue too. This is the supported embedder surface;
+`EmbedderContractTest` and `RelayedMcpTest` exercise it, so a change that breaks
+it fails Covia's own build. Raw lattice paths and other internals can change between minor
 versions; use these entry points instead. An embedder calls these venue
 objects directly; the venue's operations are another route, suited to
 out-of-process clients and agents, and never required of an embedder.
@@ -47,6 +48,13 @@ mounts a venue and returns its engine, inert until you `launch()` or `start()`
 it; mounting a venue that is already mounted is refused
 (`CoviaApplication.ALREADY_MOUNTED`). `application.engine(venueKey)` returns a
 mounted venue's engine.
+
+The first venue to start in a process logs a warning if the JDK has a known
+fault that matters to a venue, such as CVE-2026-114938
+([deploy/README.md](../../deploy/README.md#install-java)); it starts all the
+same. Ship a JDK with the fix, or pass the option the warning names. If the
+JDK is not yours to choose, `JdkCheck.skip()`, called before the first venue
+starts, turns these warnings off for the process.
 
 Whoever opens a host runs its workers and closes it. Use the intervals above or
 your own; without the workers the venue publishes and saves only when it
@@ -227,6 +235,87 @@ the path as sent. Register the filter with `beforeMatched` and read the matched
 route's roles, `ctx.routeRoles()`, as the venue's own admission does, or the
 path it was registered with, `ctx.endpoints().matchedHttpEndpoint().path`.
 
+### WebSocket routes
+
+A route added with `routes.ws(path, handler, roles…)` opts into the venue's
+policy with the same `VenueRouteFeature` marks as an HTTP one, and each applies
+to the request that opens the socket:
+
+```java
+routes.ws("/api/product/live", ws -> ws.onMessage(message -> {
+    RequestContext caller = AuthMiddleware.callerContext(message);
+    // act as caller
+}), ADMITTED_USER, RATE_LIMITED);
+```
+
+- `AUTHENTICATED_IDENTITY` and `ADMITTED_USER` refuse an opening without a
+  credential the venue accepts; `RATE_LIMITED` counts openings, not messages. A
+  refusal is an HTTP answer with the status and body an HTTP route would give,
+  and no socket opens.
+- `LATTICE_SYNC` does nothing on a socket, since no handler completes a request:
+  one that writes lattice state calls `engine.syncState()` itself.
+- Every WebSocket route, marked or not, refuses a page from a browser origin the
+  venue does not allow ([CONFIG.md](CONFIG.md#browser-origins-cors)). If you sign
+  people in by cookie on one, list your origins in `corsOrigins`: with `"*"`, any
+  page can open it as whoever is signed in.
+- The venue's checks run before a `wsBeforeUpgrade` handler of yours, which can
+  then refuse what they accept.
+
+Inside a handler, `AuthMiddleware.callerContext(message)` is who opened the
+socket, as `VenueAuthenticator.authenticatedIdentity(message)` and
+`authenticatedUser(message)` name them. The credential is checked once, when the
+socket opens, so a socket stays open after it expires. What the caller may do
+is worked out each time you call `callerContext`: ask for it for each message,
+and don't keep it. To end sockets sooner, close them yourself.
+
+When the venue closes, it closes the sockets still open with code 1001 before
+the server stops. One still opening at that moment may be dropped without a code,
+so a client treats a lost connection as it does a 1001.
+
+### Your own sockets
+
+`covia.venue.socket` is what the venue keeps its own WebSockets with, for an
+application to use too. `SocketConnection.serve(ws, settings, listeners)` inside
+a `routes.ws` handler gives a served socket what `SocketClient` gives an opened
+one: pings, an end to one gone silent, a limit on message size and on what waits
+to be sent, and one message at a time in order.
+
+[RELAY.md](RELAY.md) builds on it, so that a venue nothing can connect to, such
+as one on a person's computer, answers requests from outside through a public
+server of yours.
+
+## MCP
+
+A venue whose config has an `mcp` block serves `/mcp`. An application changes
+what is offered there in one of two ways:
+
+- **Operations.** Register an adapter whose operations name a `toolName`, and add
+  it to `mcp.includeAdapters`. Each call is then a job like any other.
+- **A server of its own.** Pass `VenueServer.launch` (or `launchAsync`) a function
+  that makes one, a subclass of `covia.venue.api.MCP`:
+
+```java
+class AppMcp extends MCP {
+    AppMcp(Engine engine) { super(engine); }
+
+    @Override protected AVector<AMap<AString, ACell>> tools(Context ctx) {
+        return super.tools(ctx).conj(LOOKUP); // or only your own, to replace the venue's
+    }
+
+    @Override protected AMap<AString, ACell> callTool(ToolCall call) throws Exception {
+        return LOOKUP_NAME.equals(call.name()) ? lookup(call.arguments(), call.caller()) : super.callTool(call);
+    }
+}
+
+VenueServer.launch(config, store, routes, beforeStart, VenueClock.SYSTEM, AppMcp::new);
+```
+
+Either way sign-in, the DID allow-list, rate limits and sessions stay the
+venue's. A request with an access token is offered, and reaches, only the
+operations its token lists, so neither method above is asked about one. A tool
+answered in `callTool` runs as your own code: it checks what `call.caller()` may
+do, and leaves no job unless it starts one.
+
 ## Adapters
 
 Register your own adapters with `engine.registerAdapter(adapter)` on a
@@ -252,6 +341,11 @@ back, and `registerAdapter` throws.
   revokes the user, fails with `Engine.USER_DELETION_PENDING`, and leaves the
   adapter's data until an adapter of that name is active again.
 
+For [Lattice P2P](CONFIG.md#p2p-responsibilities), use the venue's peer
+snapshot and change events. Match peers to locally saved entries by
+`did:key`. A discovered node can remain visible after its connection
+closes, and a saved peer can be absent from the snapshot.
+
 **The venue jar sets the JVM's name resolver.** It registers
 `covia.adapter.GuardedResolver` as an `InetAddressResolverProvider`, the
 outbound guard's connect-time half. It answers every lookup as the JDK's own
@@ -261,11 +355,101 @@ guard's address rule. If your application ships its own provider, or sets
 adapter logs `HTTPAdapter.RESOLVER_INACTIVE` when installed. Keep the service
 file when you repackage the jar.
 
+### Watching P2P peers
+
+An embedded venue such as [Tau](https://github.com/covia-ai/tau) can use the
+same [P2P settings](CONFIG.md#p2p-network-adaptersp2p) as a headless venue.
+Joining publishes the venue's name and any declared DID under its node key
+before it dials its configured peers. Two outbound-only venues can learn
+each other's keys and names through a listening hub without a direct route.
+
+1. Look up `engine.findAdapter(P2PAdapter.class)`. It returns null if the
+   adapter is disabled or failed. Subscribe with `adapter.subscribe(listener)`
+   before the first read. There is no replay.
+2. Read `v/ops/p2p/peers` through `engine.jobs().invokeInternal` with an
+   empty map and a context with `p2p/read` on `<venue DID>/p2p`. The result
+   contains `joined`, `self` when joined, and a `peers` array. An active
+   adapter with joining off returns `joined: false` and an empty list.
+3. Have the listener schedule a refresh and return promptly. Serialize
+   reads off the UI thread and repeat a read if a change arrived during it.
+   A `PeerEvent` reports `appeared`, `updated`, `connected`, `disconnected`
+   or `removed` and carries the peer entry (the last entry on removal).
+   The name can arrive after the node record. A disconnected node can
+   remain listed. Refresh after configuration changes too, since joining
+   or leaving with no peers need not produce a peer event.
+4. Close the subscription when the view closes. If the adapter is replaced,
+   close the old subscription and repeat the lookup, subscription and read.
+
+Use the node's `did:key` to match entries. `connected` reports a live
+authenticated route (`reach` is `inbound` or `outbound`). Without one,
+`reach` is `relay` if the node declares a point of presence, otherwise
+`none`. The separate boolean `relay` says the node offers to forward
+Convex point messages for others. Joining enables forwarding by default.
+Set `adapters.p2p.relay` to `false` to opt out. Neither field guarantees
+delivery.
+
+Two outbound-only nodes connected to a willing relay can exchange encrypted
+point messages even without an advertised return path. The sender's success
+means a first hop accepted the message. Only the recipient can confirm
+delivery. [P2PAdapterTest](../src/test/java/covia/adapter/P2PAdapterTest.java)
+exercises this through the underlying Convex nodes on loopback. The adapter
+exposes no message operation. Point messages are separate from the
+[venue request relay](RELAY.md). Forwarding through a hub does not open
+a direct connection between the two nodes.
+
+A name or `alsoKnownAs` is a claim by the signer. Discovery alone
+establishes neither a Covia venue nor a hosted agent, and grants no
+access. Keep privately saved links separate from bootstrap peers, which
+the venue actively dials. An explicit
+`v/ops/p2p/connect` needs `p2p/manage` on the same resource and lasts
+only until the node stops.
+
+### Private saved peers
+
+Use the same [private directory](CONFIG.md#private-saved-peers) as the
+adapter operations without creating jobs. Obtain a fresh handle when
+the acting principal changes. Pass the caller's actual context for
+caller-directed work.
+
+```java
+var adapter = engine.findAdapter(P2PAdapter.class);
+if (adapter != null) {
+    SavedPeers directory = adapter.savedPeers(ctx);
+    directory.save(nodeDID, "Desk");
+    Map<String, String> labels = directory.list();
+    directory.save(nodeDID, null); // keep the key, follow its advertised name
+    directory.forget(nodeDID);
+}
+```
+
+`list()` returns an immutable snapshot keyed by node DID with an empty
+string for each unnamed entry. Watch `value()` for changes by equality.
+This opaque value can be null. Only the calling principal's slot is read.
+The handle checks access on each use and retains its account generation.
+
+During trusted startup, after registration and before workers resume,
+use `engine.context(ownerDID)` or `engine.venueContext()` for that
+principal's own data. In `engine.getVenueState().execute(draft -> ...)`,
+use `directory.inVenue(draft)` alongside the application adapter's draft.
+Copy only missing entries, remove migrated fields in the same commit,
+and keep app-specific settings such as hidden nodes in the application.
+Keep effects such as `engine.flush()` outside the retryable callback.
+If the adapter is disabled or failed, lookup returns null. Defer migration
+and leave the source intact.
+
 ## User data
 
 Find a user with `engine.getVenueState().users().ensure(did)`, or with
-`user(did)`, which is null for a user who is unknown or deleted. These components check no authority: they act for whatever code calls them,
-so the application decides who reaches them.
+`user(did)`, which is null for a user who is unknown or deleted.
+These components give trusted application code direct access to the lattice.
+
+**Authorise caller-directed work first.** The context in `engine.transact`
+selects a registered user. The callback can change that user's workspace
+and open or create drives. Neither the transaction nor a drive opened with
+`engine.getDLFSDrives` checks the caller's grants on each path. For an
+operation requested by a user or agent, use the venue adapters or enforce
+the same [authority checks](DLFS_ADAPTER.md#authority-boundary) before
+accessing the data. Keep raw drive handles within trusted code.
 
 - **Workspace.** `user.workspace()` is the user's workspace (`w`). Its
   `read`, `write`, `append`, `update` and `delete` take a path (a Convex
@@ -284,18 +468,51 @@ so the application decides who reaches them.
   });
   ```
   Keep I/O out of the body: it may run more than once.
+- **Your own components in a workspace.** `workspace.component(path, factory)`
+  puts a lattice component of the application's on the value at a path: a map,
+  an `Index`, or a further `Workspace`. It works the same on a live workspace
+  and in a transaction's draft, and the component's own transactions conflict
+  only with changes at its path:
+  ```java
+  Path path = CoviaPath.parse("app/notes");
+  Notes notes = user.workspace().component(path, Notes::new);
+  if (!notes.exists()) user.workspace().createPath(path);
+  notes.execute(draft -> draft.put(id, note));
+  ```
+  Nothing has to be at the path when the component is made, and making or
+  reading it writes nothing. Until something is there it reads as absent
+  (`exists()` is false and `get()` null, while `value()` throws
+  `MissingValueException`), a write is refused with `PathWriteException` and
+  a transaction with `MissingValueException`. Create the value with
+  `createPath` for a map, or for an index `createPath` for the levels above it
+  and `write(path, Index.none())`. A component made earlier then sees it, and
+  one held after its value is deleted never brings it back. The path's keys are fixed when the component is made,
+  and a level that does not exist yet is taken for a map, so make a component
+  for an item inside a list or a Blob-keyed `Index` once that container exists.
+- **Components on a whole record.** `user.cursor()`, `venueState.cursor()` and,
+  for an adapter's state, `AdapterState.cursor()`
+  ([ADAPTERS.md](ADAPTERS.md)) are public, and a component made on one may
+  commit transactions through it: each change is stamped as the record's own
+  changes are. The keys and layout beneath a user's or the venue's cursor are
+  internals. Reach a workspace through `user.workspace()`, never through
+  `user.cursor()`, which would skip the workspace's `updated` stamp. The
+  cursors of `Agent`, `JobRecord` and `Schedule` are not part of this surface.
+  `Agent.cursor()` stays public until an operation can shorten an agent's
+  `timeline` ([#612](https://github.com/covia-ai/covia/issues/612)); change it
+  inside one `agent.transact`, or with one `updateAndGet`.
 - **Workspace and drives together.** `engine.transact(ctx, work)` changes the
   context's user's workspace at the venue and their DLFS drives in one
   transaction: everything the body changes through its `UserTransaction`
   commits together, or none of it does, and no save of the venue's state holds
   part of it. `tx.workspace()` is the user's workspace, `tx.drive(name)` the
   drive (created if absent) and `tx.existingDrive(name)` the drive or null.
-  Files are created, written, moved and deleted through the drive's file
-  system, and an entry's metadata through its nodes:
+  Resolve each entry on the transaction's drive. You can also use Java NIO
+  on the entry's `path()` or the drive's `fileSystem()`.
   ```java
   engine.transact(RequestContext.of(userDID), tx -> {
-      DLFileSystem files = tx.drive("documents").fileSystem();
-      Files.write(files.getPath("/letter.pdf"), bytes);
+      var letter = tx.drive("documents").resolve("letter.pdf");
+      letter.write(inputStream);
+      letter.setMetadata(metadata);
       tx.workspace().write(CoviaPath.parse("letter"), record);
       return null;
   });
@@ -314,7 +531,20 @@ so the application decides who reaches them.
   the venue does not know is refused. A commit is in memory until the host's next sync saves it; call
   `engine.flush()` before acknowledging it elsewhere. `CoviaApplication.transact`
   is the same transaction over every mounted venue and any owner's drives
-  ([PERSISTENCE.md](PERSISTENCE.md#50-the-venues-working-copy-forks-are-transactions)).
+  ([PERSISTENCE.md](PERSISTENCE.md#the-venues-working-copy-and-transactions)).
+- **Using separate drive handles.** Two `engine.getDLFSDrives(owner)`
+  lookups on the same application can open separate NIO handles on the
+  same live drive. Use `fs.isSameDrive(other)` to compare working drives
+  and `fs.localPath(path)` to compare a path on another handle with paths
+  on this one. It returns null for a different working drive. Pass the
+  original paths to `Files.move` or `Files.copy`. A transaction draft, fork
+  or snapshot has its own identity.
+- **Reading a stable version.** `drive.snapshot()` fixes a component and
+  its descendants at one point in time. `drive.resolve(path).entry()` returns
+  an immutable filesystem entry or null if absent. Use `toNode()` only to
+  export an existing entry as a native node. A fork of a fixed drive accepts
+  temporary edits. Its `sync()` throws `ReadOnlyCursorException` and keeps
+  the edits. To publish, fork a writable live drive and sync that fork.
 - **Secrets.** Use `user.secrets().store(name, value, keys)` and
   `decrypt(name, keys)`, with `keys = SecretStore.keys(engine.getKeyPair())`.
 - **Agent conversations.** Read a session frame through
@@ -351,6 +581,27 @@ application that keeps the key itself signs with `VenueAuth.namedKeyPair`. See
 AUTH.md, "Nested installation identities below a did:key" and "Minting an
 identity token through an operation", and HELD_KEYS.md.
 
+## Upgrading from 0.12.x
+
+The first launch on a store from 0.12.x migrates it to venue version 5, before
+your launch hook runs. It is one-way: 0.12.x refuses the store afterwards with
+`UnsupportedVersionException` and writes nothing to it, so an application that
+may go back to 0.12.x keeps a copy of the store, with its keys, from before the
+upgrade. `VenueState.peekVersions` tells you beforehand whether a store is still
+to be migrated (see Migrating, above).
+
+| 0.12.x | Current |
+|--------|---------|
+| Convex 0.8.20 | Recompile modules against the Convex version in the root POM. For component reads use `value()` or a domain getter. Components bind their own entries with `entry(key)` and supply editing defaults with `DefaultCursor.create`. |
+| `workspace.cursor().path(key)` under an application's own component | `workspace.component(path, factory)`: a component's `cursor()` is now protected (see User data) |
+| `user.storage()` or `venueState.storage()` passed to a component | `user.cursor()` or `venueState.cursor()`: `storage()` is now protected, and it skipped the record's timestamp (see User data) |
+| A subclass of `covia.venue.api.MCP` overriding `listTools()` or `toolCall(params)` | Override `tools(ctx)` and `callTool(call)`, which are asked about every call, single or in a batch ([MCP](#mcp)) |
+| `engine.jobs().deleteJob` on an unfinished job removing its record while its work ran on | The job is cancelled first, with the reason `JobManager.JOB_DELETED`, so its adapter's `cancelIn` and `stop` run before the record goes ([JOBS.md](JOBS.md#deletion)) |
+| `Job.resume()` restarting a job in `INPUT_REQUIRED` or `AUTH_REQUIRED` whose adapter answered `canResume` | Refused with `InvalidStateException`: resume is for a `PAUSED` job, and a job waiting for input or authorisation is carried on by a message (COG-8) |
+| A mirror's record naming its call as `mirrorOf` (`JobManager.MIRROR_OF`) | The record does not say that it is a mirror. The venue keeps the call's id in the mirror's entry while the mirror is unfinished (`JobIndex.MIRROR_OF`) |
+| A job's `t/` scratch kept on its record as `temp`, for as long as the record, and reached in Java through `Jobs.scratch(id)` and `JobRecord.workspace()` | Scratch lasts until its job finishes, and no read of the job shows it: the venue keeps it with its entry for the job, reached as `VenueState.jobIndex().scratch(owner, id)`. Stored records lose `temp`, and only an unfinished job's is kept (venue version 5, [MIGRATE.md](MIGRATE.md)). An `agent:request` whose `outputPath` is in its own scratch is refused ([JOBS.md](JOBS.md#scratch)) |
+| `remoteAgent` on a `remoteagent` job's record, and `project` and `kind` on a Claude Code job's | Gone, from stored records too (venue version 5, [MIGRATE.md](MIGRATE.md)): a record holds what its caller is told, and an adapter keeps what recovers a job in the job's adapter data ([ADAPTERS.md](ADAPTERS.md#ending-a-job)). A Claude Code job's `session` stays |
+
 ## Upgrading from 0.11.0
 
 Audit application-owned agent context when upgrading: `config.context` and
@@ -370,8 +621,8 @@ names its issuer, not its unknown holder. Updated standard templates explain
 these distinctions; existing agents keep the prompts they were created with.
 See [AGENT_CONTEXT.md §1.2](AGENT_CONTEXT.md#12-instruction-labels-and-data-boundaries).
 
-| 0.11.0 | Current |
-|--------|---------|
+| 0.11.0 | 0.12.0 |
+|--------|--------|
 | `User`'s `agentAt`, `createAgent`, `forkAgent`, `removeAgent`, `getAgents` and `ensureAgent` | The user's agents, `user.agents()`: `at`, `create`, `createFork`, `remove` and `all` (empty, not null, when there are none); for `ensureAgent`, `create` then `agent`. `user.agent(id)` stays, and still finds a deleted agent: `agent.isTerminated()` says whether it is one |
 | `Agent`'s `initialise`, `initialiseFromFork` and `putRecord` | `user.agents().create` and `createFork`; a test seeding a raw record writes it through `agent.cursor()` |
 | `agent.updateConfigAndState(config, state)` and the static `Agent.applyStateChange` | `agent.update(null, null, config, state)`; `mergeRunResult` applies a transition's state change |

@@ -49,7 +49,7 @@ public final class Tasks extends IndexComponent<Blob, ACell>
 
 	/** The task under {@code id}, which need not be queued. */
 	public Task task(Blob id) {
-		return new Task(path(id), id);
+		return new Task(entry(id), id);
 	}
 
 	/**

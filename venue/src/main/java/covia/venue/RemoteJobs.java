@@ -1,6 +1,9 @@
 package covia.venue;
 
+import java.util.Collections;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -9,6 +12,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -135,7 +139,9 @@ public final class RemoteJobs implements AutoCloseable {
 	/** Requests started and not yet settled; {@link #close} waits for them. Its monitor guards {@link #closed}'s setting. */
 	private final Set<CompletableFuture<?>> requests = ConcurrentHashMap.newKeySet();
 	/** Guards {@link #abandoned}'s setting against a cancellation outcome being recorded. */
-	private final Object settling = new Object();
+	private final ReentrantLock settling = new ReentrantLock();
+	/** One lock for each job in use ({@link #lockOf}). */
+	private final Map<Job, ReentrantLock> locks = Collections.synchronizedMap(new WeakHashMap<>());
 	private final long intervalMs;
 	private final long maxDelayMs;
 	private volatile boolean closed;
@@ -220,12 +226,31 @@ public final class RemoteJobs implements AutoCloseable {
 		if (job.isRecorded()) engine.flush();
 	}
 
+	/**
+	 * The lock under which a job's remote work is bound, followed and answered.
+	 * A lock rather than the job's monitor, since these steps flush: see
+	 * {@link Engine#flush}.
+	 */
+	public ReentrantLock lockOf(Job job) {
+		return locks.computeIfAbsent(job, j -> new ReentrantLock());
+	}
+
+	private void locked(Job job, Runnable action) {
+		ReentrantLock lock = lockOf(job);
+		lock.lock();
+		try {
+			action.run();
+		} finally {
+			lock.unlock();
+		}
+	}
+
 	/** Fence submission callbacks against shutdown, without interpreting local cancellation remotely. */
 	public void received(Job job, Runnable action) {
-		synchronized (job) {
+		locked(job, () -> {
 			if (closed || suspended.contains(job.getID())) return;
 			action.run();
-		}
+		});
 	}
 
 	/**
@@ -278,17 +303,42 @@ public final class RemoteJobs implements AutoCloseable {
 
 	/** Bind a known ID before observing. Never call this by resubmitting on timeout. */
 	public void accepted(Job job, String id) {
-		if (id == null || id.isBlank()) throw new ResponseException("Remote response has no job ID");
-		job.update(data -> {
-			AMap<AString, ACell> record = shown(data);
-			ACell old = record.get(REMOTE_ID);
-			if (old != null && !old.equals(Strings.create(id))) {
-				throw new ResponseException("Remote job identity changed");
-			}
-			return data.assoc(DELEGATION, record.assoc(REMOTE_ID, Strings.create(id)).dissoc(NOT_FOLLOWED));
-		});
+		requireId(id);
+		job.update(data -> data.assoc(DELEGATION, sameRemote(data, id).assoc(REMOTE_ID, Strings.create(id)).dissoc(NOT_FOLLOWED)));
 		health(job, HEALTHY, null);
 		if (job.isRecorded()) engine.flush();
+	}
+
+	/**
+	 * As {@link #accepted(Job, String)}, for an adapter whose job owns the
+	 * remote job. {@code bind} makes cancelling {@code job} reach the remote
+	 * job, cancelling it at once when {@code job} is already cancelled. It runs
+	 * before the record shows the id, so whoever can see a job's remote id can
+	 * cancel the remote job: a cancellation never finds nothing to tell and
+	 * leaves the telling to a later step, which a venue shutting down would
+	 * refuse. An id the record refuses binds nothing.
+	 */
+	public void accepted(Job job, String id, Runnable bind) {
+		requireId(id);
+		sameRemote(job.getData(), id);
+		bind.run();
+		accepted(job, id);
+	}
+
+	private static void requireId(String id) {
+		if (id == null || id.isBlank()) throw new ResponseException("Remote response has no job ID");
+	}
+
+	/**
+	 * What a record shows of its remote work, which may come to name remote job {@code id}.
+	 *
+	 * @throws ResponseException if the record names another remote job
+	 */
+	private static AMap<AString, ACell> sameRemote(AMap<AString, ACell> data, String id) {
+		AMap<AString, ACell> record = shown(data);
+		ACell old = record.get(REMOTE_ID);
+		if (old != null && !old.equals(Strings.create(id))) throw new ResponseException("Remote job identity changed");
+		return record;
 	}
 
 	/**
@@ -347,10 +397,13 @@ public final class RemoteJobs implements AutoCloseable {
 
 	/** Records an outcome, unless close has given up on requests: nothing is written after that. */
 	private void recordCancellation(Job job, String remoteId, AMap<AString, ACell> result) {
-		synchronized (settling) {
+		settling.lock();
+		try {
 			if (abandoned) return;
 			job.recordCancellation(result.assoc(REMOTE_ID, Strings.create(remoteId)));
 			if (job.isRecorded()) engine.flush();
+		} finally {
+			settling.unlock();
 		}
 	}
 
@@ -458,7 +511,7 @@ public final class RemoteJobs implements AutoCloseable {
 	/** One request at a time per Job. A replacement fences callbacks from its predecessor. */
 	public void observe(Job job, Supplier<CompletableFuture<AMap<AString, ACell>>> poll,
 			Consumer<AMap<AString, ACell>> apply) {
-		synchronized (job) {
+		locked(job, () -> {
 			// Followed again: callbacks are no longer fenced as at shutdown
 			suspended.remove(job.getID());
 			Watch watch = new Watch(job, poll, apply);
@@ -467,7 +520,7 @@ public final class RemoteJobs implements AutoCloseable {
 			watch.listener = job.subscribe(j -> { if (j.isFinished()) stop(j); });
 			if (job.isFinished() || closed) { stop(job); return; }
 			watch.schedule(0);
-		}
+		});
 	}
 
 	/**
@@ -502,11 +555,11 @@ public final class RemoteJobs implements AutoCloseable {
 
 	/** Stops observation at shutdown and fences the job's late callbacks ({@link #received}). */
 	public void suspend(Job job) {
-		synchronized (job) {
+		locked(job, () -> {
 			stop(job);
 			suspended.add(job.getID());
 			health(job, SUSPENDED, null);
-		}
+		});
 	}
 
 	private void stop(Job job) {
@@ -551,7 +604,7 @@ public final class RemoteJobs implements AutoCloseable {
 			try { request = start(poll); }
 			catch (RuntimeException | Error error) { request = CompletableFuture.failedFuture(error); }
 			request.whenComplete((snapshot, error) -> {
-				synchronized (job) {
+				locked(job, () -> {
 					try {
 						if (!active()) return;
 						if (error != null) throw new java.util.concurrent.CompletionException(error);
@@ -572,7 +625,7 @@ public final class RemoteJobs implements AutoCloseable {
 						peer.release();
 						schedule(delay + java.util.concurrent.ThreadLocalRandom.current().nextLong(Math.max(1, delay / 4)));
 					}
-				}
+				});
 			});
 		}
 	}
@@ -606,7 +659,9 @@ public final class RemoteJobs implements AutoCloseable {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		}
-		synchronized (settling) { abandoned = true; }
+		settling.lock();
+		try { abandoned = true; }
+		finally { settling.unlock(); }
 	}
 
 	/** Closes at once, giving up on any request still running. */

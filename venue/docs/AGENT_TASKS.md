@@ -15,7 +15,7 @@ is the Job's id, and the Job holds its status and result
 ([JOBS.md](./JOBS.md)). While the task is open, the agent also holds a row for
 it at `g/<agent>/tasks/<id>`: its input, the further inputs queued behind that,
 and when it next runs. The row goes when the task ends. A task's `t/` scratch
-space lives on the Job.
+is its Job's, and lasts until the task ends ([JOBS.md](./JOBS.md#scratch)).
 
 Every task belongs to one session, named in the request or minted for it. A
 session can hold several tasks and chats.
@@ -38,7 +38,7 @@ An agent can be asked in three ways:
 | `loads` | Context to pre-load, only when the request creates the session |
 | `responseSchema` | The shape wanted for the result, shown to the agent |
 | `strict` | Enforce `responseSchema` when the task completes; requires one |
-| `outputPath` | Write the result here, as the asker. The Job then ends with a receipt `{status, outputPath, bytes}` instead of the result. A write that fails fails the task; a failed or cancelled task writes nothing |
+| `outputPath` | Write the result here, as the asker. The Job then ends with a receipt `{status, outputPath, bytes}` instead of the result. A write that fails fails the task; a failed or cancelled task writes nothing. A `t/` path is the scratch of the job the asker is working in, so it serves a request made from inside a job or task; a request made outside any has only its own scratch, which ends with it, and is refused |
 | `timeout` | How long a synchronous call waits for the result, in milliseconds (default 5000; 0 does not wait), before returning the Job's id and status. It does not affect the task: tasks have no deadline. An agent asking itself while it runs does not wait, since its task waits for the cycle in progress |
 
 A request is refused if the asker may not ask the agent (`config.accepts`, or
@@ -87,7 +87,7 @@ a reason, and the task runs again.
 | No reply | `FAILED` | A cycle ended without a reply, leaving the task open with nothing to bring it back (§5.2) |
 | Stuck | `FAILED` | A run presented it for its whole iteration budget without resolving it |
 | Wait lost | `FAILED` | It was parked on something that a restart or a session's removal ended |
-| Cancelled | `CANCELLED` | `agent:cancelTask`, whose optional `reason` becomes the Job's error, or cancelling the request Job. A cycle already working on the task is not stopped |
+| Cancelled | `CANCELLED` | `agent:cancelTask`, whose optional `reason` becomes the Job's error, or cancelling the request Job, either of which also stops a turn already working on the task; or `agent:cancelTurn`, which stops that turn ([AGENT_LOOP.md](./AGENT_LOOP.md) §2.5.2) |
 
 An agent that cannot continue is suspended instead, and the task stays queued
 for after it resumes ([AGENT_LOOP.md](./AGENT_LOOP.md) §3.4).

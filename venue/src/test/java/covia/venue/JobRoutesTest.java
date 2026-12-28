@@ -177,43 +177,96 @@ public class JobRoutesTest {
 	}
 
 	/**
-	 * A stream is read as its subscriber for its whole life, not only when it
-	 * opens. Once GET /jobs/{id} would refuse the caller — here the owner has
-	 * deleted the job while its handle runs on — the stream ends with a
-	 * not-found frame instead of carrying the detached job's updates. An
-	 * expired delegation ends a delegate's stream the same way.
+	 * Deleting a job that has not finished cancels it first, so its stream ends
+	 * as a cancelled job's does: the last frame is the record GET would have
+	 * shown at that moment, CANCELLED and saying why, and then the job is gone.
 	 */
 	@Test
-	public void jobSseEndsWhenTheJobCanNoLongerBeRead() throws Exception {
+	public void deletingAnUnfinishedJobEndsItsStreamWithTheCancellation() throws Exception {
 		VenueAuth auth = VenueAuth.keyPair(AKeyPair.generate());
 		RequestContext owner = RequestContext.of(Strings.create(auth.getDID()));
 		Job job = TestServer.ENGINE.jobs().invokeOperation("v/test/ops/never",
 			Maps.of(Fields.MESSAGE, "deleted-while-streaming"), owner);
 		String id = job.getID().toHexString();
+		String bearer = "Bearer " + auth.mintToken(TestServer.ENGINE.getDIDString().toString());
 		try {
 			HttpResponse<InputStream> sse = http.send(HttpRequest.newBuilder()
 				.uri(new URI(base + "/api/v1/jobs/" + id + "/sse"))
 				.header("Accept", "text/event-stream")
-				.header("Authorization", "Bearer " + auth.mintToken(TestServer.ENGINE.getDIDString().toString()))
+				.header("Authorization", bearer)
 				.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
 			try (InputStream in = sse.body()) {
 				assertEquals(200, sse.statusCode());
 				assertTrue(!readUntil(in, "status").get(10, TimeUnit.SECONDS).isEmpty(),
 					"the stream opens with the job record");
 
+				CompletableFuture<java.util.List<String>> after = readUntil(in, "CANCELLED");
 				assertTrue(TestServer.ENGINE.jobs().deleteJob(job.getID(), owner));
-				CompletableFuture<java.util.List<String>> after = readUntil(in, SseServer.JOB_NOT_FOUND);
-				job.cancel(); // the detached handle still publishes this update
 				java.util.List<String> frames = after.get(10, TimeUnit.SECONDS);
-				assertTrue(frames.stream().anyMatch(l -> l.contains(SseServer.JOB_NOT_FOUND)
-						&& l.contains("\"status\": 404")),
-					"the stream must end as GET would answer: " + frames);
-				assertTrue(frames.stream().noneMatch(l -> l.contains("CANCELLED")),
-					"a deleted job's update must not reach the stream: " + frames);
+				assertTrue(frames.stream().anyMatch(l -> l.contains("CANCELLED") && l.contains(JobManager.JOB_DELETED)),
+					"the stream must end with the cancellation and its reason: " + frames);
+				assertTrue(frames.stream().noneMatch(l -> l.contains(SseServer.JOB_NOT_FOUND)), frames.toString());
 			}
+			assertEquals(covia.grid.Status.CANCELLED, job.getStatus(), "the job's work was stopped, not left running");
+			HttpResponse<String> gone = send(HttpRequest.newBuilder()
+				.uri(new URI(base + "/api/v1/jobs/" + id)).header("Authorization", bearer).GET());
+			assertEquals(404, gone.statusCode(), gone.body());
 		} finally {
 			job.cancel();
 		}
+	}
+
+	/**
+	 * Pause and resume need the job's adapter. While it is stopped they are
+	 * refused as unavailable, the job unchanged, and the same request succeeds
+	 * once the adapter runs again (COG-21).
+	 */
+	@Test
+	public void pauseAndResumeAreUnavailableWhileTheJobsAdapterIsStopped() throws Exception {
+		String name = "stopped-adapter-test";
+		TestServer.ENGINE.registerAdapter(new covia.adapter.AAdapter() {
+			@Override public String getName() { return name; }
+			@Override public String getDescription() { return "Controls of a stopped adapter's job"; }
+			@Override protected void installAssets() {
+				installAsset(name + "/hold", Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, name + ":hold")));
+			}
+			@Override public boolean canPause(Job job) { return true; }
+			@Override public boolean canResume(Job job) { return true; }
+			@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx,
+					convex.core.data.AMap<convex.core.data.AString, ACell> meta, ACell input) {
+				return new CompletableFuture<>();
+			}
+		});
+		Job job = null;
+		try {
+			String id = invoke("v/ops/" + name + "/hold");
+			job = TestServer.ENGINE.jobs().getJob(Job.parseID(id));
+			TestEngine.awaitJob(job, j -> covia.grid.Status.STARTED.equals(j.getStatus()), 10_000,
+				() -> "the held job did not start");
+
+			assertTrue(TestServer.ENGINE.disableAdapter(name));
+			assertEquals(503, control(id, "pause").statusCode());
+			assertEquals(covia.grid.Status.STARTED, job.getStatus(), "a refused pause leaves the job as it was");
+			assertTrue(TestServer.ENGINE.enableAdapter(name));
+			assertEquals(200, control(id, "pause").statusCode());
+
+			assertTrue(TestServer.ENGINE.disableAdapter(name));
+			HttpResponse<String> resume = control(id, "resume");
+			assertEquals(503, resume.statusCode(), resume.body());
+			assertEquals(JobManager.ADAPTER_NOT_AVAILABLE + name, errorOf(resume));
+			assertEquals(covia.grid.Status.PAUSED, job.getStatus(), "a refused resume leaves the job as it was");
+			assertTrue(TestServer.ENGINE.enableAdapter(name));
+			assertEquals(200, control(id, "resume").statusCode());
+		} finally {
+			if (job != null) job.cancel();
+			TestServer.ENGINE.removeAdapter(name);
+		}
+	}
+
+	/** A lifecycle control of job {@code id}, as the public caller. */
+	private HttpResponse<String> control(String id, String action) throws Exception {
+		return send(HttpRequest.newBuilder().uri(new URI(base + "/api/v1/jobs/" + id + "/" + action))
+			.PUT(HttpRequest.BodyPublishers.noBody()));
 	}
 
 	private static void assertCurrentStates(java.util.List<String> frames) {

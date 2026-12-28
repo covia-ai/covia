@@ -13,7 +13,8 @@
 				"agentId": { "type": "string", "description": "Agent reference: a bare name for the caller's agent, g/<id>, /g/<id>, <ownerDID>/g/<id>, or the agent's DID <ownerDID>:g:<id>" },
 				"sessionId": { "type": "string", "description": "Hex ID of the idle session to compact, with or without a 0x prefix" },
 				"summary": { "type": "string", "minLength": 1, "description": "Summary of the replaced exchanges that future turns should retain. It is agent memory, not a privileged system instruction." },
-				"keep": { "type": "integer", "minimum": 0, "description": "Exchanges to keep after the summary. Defaults to the agent's compactKeep, 5 if unset; 0 replaces the whole conversation." }
+				"keep": { "type": "integer", "minimum": 0, "description": "Exchanges to keep after the summary. Defaults to the agent's compactKeep, 5 if unset; 0 replaces the whole conversation." },
+				"keepLoads": { "type": "array", "items": { "type": "string" }, "description": "Keys of the loads to keep, of those the agent loaded itself: skills, data and tools, each by the exact key its loaded header gives. The agent's others are dropped with the replaced conversation, and it can load them again. Omit to keep them all; [] drops them all. Loads pinned by the agent's config or when the session was created always stay, and a key matching no load is ignored." }
 			},
 			"required": ["agentId", "sessionId", "summary"]
 		},
@@ -26,7 +27,8 @@
 				"compacted": { "type": "boolean", "description": "Whether the summary replaced anything." },
 				"archivedTurns": { "type": "integer", "description": "Live conversation entries the summary replaced." },
 				"keptExchanges": { "type": "integer", "description": "Exchanges kept after the summary." },
-				"turnCount": { "type": "integer", "description": "Ordinary entries the session's context now stands for, summarised or kept, earlier summaries included." }
+				"turnCount": { "type": "integer", "description": "Ordinary entries the session's context now stands for, summarised or kept, earlier summaries included." },
+				"droppedLoads": { "type": "array", "items": { "type": "string" }, "description": "Keys of the loads dropped, present when keepLoads was given. Empty when nothing was compacted." }
 			}
 		}
 	}

@@ -2,7 +2,7 @@
 
 **Status:** current. What happens to an adapter's jobs whether
 or not it is started is in [ADAPTERS.md](ADAPTERS.md#an-adapter-that-is-not-running)
-and [JOBS.md](JOBS.md#recovery-on-restart-214).
+and [JOBS.md](JOBS.md#recovery-on-restart).
 
 This document settles what limits how much work the venue runs at once. The
 rule: **limit what is scarce, not jobs.** Nothing counts a user's jobs,
@@ -37,7 +37,8 @@ virtual thread:
 |------|-------|----------|
 | orchestration on its steps; each step on its sub-job; each `foreach` item | `Orchestrator` | unbounded: days for a step that asks a person |
 | agent run loop on the cycle's transition | `AgentAdapter.executeRunLoop` | unbounded |
-| transition on its model call; the model call's network I/O | `AbstractLLMAdapter`, `LangChainAdapter` | 120 s each by default |
+| transition on its model call | `AbstractLLMAdapter` | until the model has been silent for 300 s, by default |
+| model call on its provider's reply | `StreamedChatModel` | unbounded: its caller cancels it |
 | agent tool call on its sub-job; a wave on its calls | `AbstractLLMAdapter`, `ToolCycleEngine` | 300 s, then tracked as state |
 | `agent:trigger` with a wait | `AgentAdapter` | unbounded by default |
 | capability gate on its gate operation | `JobManager.evaluateGate` | 30 s |

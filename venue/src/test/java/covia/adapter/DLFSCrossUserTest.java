@@ -16,7 +16,9 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import covia.exception.AuthException;
 import covia.grid.Job;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -342,6 +344,58 @@ public class DLFSCrossUserTest {
 	}
 
 	@Test
+	public void testCrossUserRenameDrive() {
+		// Bob's own scope is unrestricted, and renames none of Alice's drives
+		AMap<AString, ACell> rename = Maps.of("drive", ALICE_DID + "/docs", "to", "papers");
+		failure("v/ops/dlfs/rename-drive", rename, BOB);
+		failure("v/ops/dlfs/rename-drive", rename, withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/docs", "crud", 3600)));
+		assertEquals(Vectors.of("docs"), aliceDrives());
+
+		run("v/ops/dlfs/rename-drive", rename, withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs", "crud", 3600)));
+		assertEquals(Vectors.of("papers"), aliceDrives());
+
+		// An owner the venue doesn't know has no drive to rename, and is not admitted
+		assertTrue(failure("v/ops/dlfs/rename-drive", Maps.of("drive", CAROL_DID + "/docs", "to", "papers"),
+			withProofs(BOB, ownerToken(CAROL_KP, BOB_DID, CAROL_DID + "/dlfs", "crud", 3600)))
+			.contains(DLFSAdapter.DRIVE_NOT_FOUND));
+		assertNull(engine.getVenueState().users().user(CAROL_DID));
+	}
+
+	@Test
+	public void testUnrestrictedScopeReachesNoOtherUsersDrives() {
+		// Bob's own scope is unrestricted, and reaches no other user's drives,
+		// known here or not
+		for (String owner : new String[] { ALICE_DID.toString(), CAROL_DID.toString() }) {
+			for (var call : java.util.Map.<String, ACell>of(
+					"v/ops/dlfs/create-drive", Maps.of("drive", owner + "/inbox"),
+					"v/ops/dlfs/delete-drive", Maps.of("drive", owner + "/docs"),
+					"v/ops/dlfs/list", Maps.of("drive", owner + "/docs"),
+					"v/ops/dlfs/write", Maps.of("drive", owner + "/docs", "path", "a.txt", "content", "x"),
+					"v/ops/file/write", Maps.of("path", owner + "/dlfs/docs/a.txt", "content", "x")).entrySet()) {
+				var job = engine.jobs().invokeInternal(call.getKey(), call.getValue(), BOB);
+				var refused = assertThrows(java.util.concurrent.ExecutionException.class,
+					() -> job.get(5, java.util.concurrent.TimeUnit.SECONDS), call.getKey());
+				assertInstanceOf(AuthException.class, refused.getCause(), call.getKey());
+			}
+		}
+		assertEquals(Vectors.of("docs"), aliceDrives());
+
+		assertNull(engine.getVenueState().users().user(CAROL_DID));
+
+		// Carol's grant creates one, and admits her as her own request would here
+		run("v/ops/dlfs/create-drive", Maps.of("drive", CAROL_DID + "/inbox"), withProofs(BOB,
+			ownerToken(CAROL_KP, BOB_DID, CAROL_DID + "/dlfs", "crud/write", 3600)));
+		assertNotNull(engine.getVenueState().users().user(CAROL_DID));
+
+		// An agent is not a user: it works in its owner's drives and has none itself
+		String agent = ALICE_DID + ":g:helper";
+		failure("v/ops/dlfs/create-drive", Maps.of("drive", agent + "/inbox"), ALICE);
+		assertNull(engine.getVenueState().users().user(Strings.create(agent)));
+	}
+
+	@Test
 	public void testCrossUserGrantOverPartOfADriveDeletesNoDrive() {
 		// A grant over a folder is checked against the drive deleteDrive acts on,
 		// whatever path the input names.
@@ -410,6 +464,35 @@ public class DLFSCrossUserTest {
 			Maps.of("drive", aliceDocs, "path", "shared/report.md"),
 			withProofs(BOB, forged.toMap()));
 		assertThrows(Exception.class, () -> read.awaitResult(5000));
+	}
+
+	@Test
+	public void metadataUsesTheAuthorisedPathWithoutDecodingItsNameAgain() {
+		String literal = "shared/note%20file";
+		String spaced = "shared/note file";
+		for (String name : new String[] { literal, spaced }) {
+			run("v/ops/dlfs/write", Maps.of("drive", "docs", "path", name, "content", "x"), ALICE);
+		}
+		var writer = withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/docs/shared/", "crud/write", 3600));
+		run("v/ops/file/set-metadata", Maps.of("path", ALICE_DID + "/dlfs/docs/shared/note%2520file",
+			"metadata", "literal"), writer);
+		assertEquals(Strings.create("literal"),
+			RT.getIn(run("v/ops/dlfs/stat", Maps.of("drive", "docs", "path", literal), ALICE), "metadata"));
+		assertNull(RT.getIn(run("v/ops/dlfs/stat", Maps.of("drive", "docs", "path", spaced), ALICE), "metadata"));
+	}
+
+	@Test
+	public void copyBetweenEquallyNamedDrivesKeepsEachOwner() {
+		run("v/ops/dlfs/create-drive", Maps.of("name", "docs"), BOB);
+		var reader = withProofs(BOB,
+			ownerToken(ALICE_KP, BOB_DID, ALICE_DID + "/dlfs/docs/shared/", "crud/read", 3600));
+		run("v/ops/file/copy", Maps.of(
+			"from", ALICE_DID + "/dlfs/docs/shared/report.md", "to", "dlfs/docs/copy.md"), reader);
+		assertEquals("quarterly numbers", RT.getIn(run("v/ops/dlfs/read",
+			Maps.of("drive", "docs", "path", "copy.md"), BOB), "content").toString());
+		assertEquals(CVMBool.FALSE, RT.getIn(run("v/ops/dlfs/stat",
+			Maps.of("drive", "docs", "path", "copy.md"), ALICE), "exists"));
 	}
 
 	// ========== Cross-user write / delete (authorised) ==========

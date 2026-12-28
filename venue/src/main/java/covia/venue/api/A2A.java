@@ -7,7 +7,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.A2AError;
@@ -19,6 +24,7 @@ import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
+import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskQueryParams;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +53,7 @@ import covia.exception.NotFoundException;
 import covia.grid.HexId;
 import covia.grid.Job;
 import covia.grid.Venue;
+import covia.venue.AccessControl;
 import covia.venue.Agent;
 import covia.venue.Engine;
 import covia.venue.Ids;
@@ -159,6 +166,12 @@ public class A2A extends ACoviaAPI {
 	private final String agentVersion;
 	private final AgentProvider agentProvider;
 
+	/** What the venue's own card lists: the configured skills, or one for its chat operation. */
+	private final List<AgentSkill> venueSkills;
+
+	/** The id of the skill the venue's card lists when none are configured. */
+	static final String CHAT_SKILL = "chat";
+
 
 	public A2A(Venue venue, AMap<AString, ACell> a2aConfig) {
 		super(venue);
@@ -179,6 +192,9 @@ public class A2A extends ACoviaAPI {
 				engine().getName() != null ? engine().getName().toString() : "Covia");
 		String orgUrl = stringOr(agentInfo, "providerUrl", "https://covia.ai");
 		this.agentProvider = new AgentProvider(orgName, orgUrl);
+		this.venueSkills = CardSkills.of(RT.getIn(agentInfo, CardSkills.SKILLS), (defaultChatOp == null) ? List.of()
+			: List.of(new AgentSkill(CHAT_SKILL, agentName, agentDescription, List.of("covia-venue"),
+				List.of(), List.of(), List.of(), List.of())));
 	}
 
 	public void addRoutes(RoutesConfig routes) {
@@ -223,7 +239,8 @@ public class A2A extends ACoviaAPI {
 	private AgentCard buildAgentCard(String baseUrl) {
 		// The venue front-door agent. Per-agent cards share the same builder
 		// (A2ACodec.agentCard), differing only in name/description/endpoint.
-		return A2ACodec.agentCard(agentName, agentDescription, agentVersion, agentProvider, baseUrl + "/a2a");
+		return A2ACodec.agentCard(agentName, agentDescription, agentVersion, agentProvider, baseUrl + "/a2a",
+			!engine().config().isPublicAccess(), venueSkills);
 	}
 
 	/**
@@ -268,7 +285,14 @@ public class A2A extends ACoviaAPI {
 		String name = stringOr(config, "name", ref.agentId());
 		String description = stringOr(config, "description", "Covia agent " + ref.agentId());
 		String endpoint = A2ACodec.agentEndpointUrl(getExternalBaseUrl(ctx, "", engine().config().getTrustedProxies()), ref.ownerDid(), ref.agentId());
-		return A2ACodec.agentCard(name, description, agentVersion, agentProvider, endpoint);
+		List<AgentSkill> skills = CardSkills.of(RT.getIn(config, Fields.A2A, CardSkills.SKILLS),
+			List.of(A2ACodec.agentSkill(ref.gridAddress(), name, description)));
+		return A2ACodec.agentCard(name, description, agentVersion, agentProvider, endpoint, !anyoneMayAsk(ref), skills);
+	}
+
+	/** Whether a caller who has not signed in may ask the agent. */
+	private boolean anyoneMayAsk(A2ACodec.AgentRef ref) {
+		return engine().config().isPublicAccess() && mayAsk(engine().context(engine().publicPrincipal()), ref);
 	}
 
 	// ==================== Per-agent JSON-RPC (COG-14) ====================
@@ -290,12 +314,68 @@ public class A2A extends ACoviaAPI {
 	 * an agent shares.
 	 */
 	private boolean mayAsk(RequestContext asker, A2ACodec.AgentRef ref) {
+		return mayAsk(asker, Strings.create(ref.gridAddress()));
+	}
+
+	private boolean mayAsk(RequestContext asker, AString resource) {
 		try {
-			engine().requireLocalAccess(asker, Strings.create(ref.gridAddress()), Abilities.AGENT_REQUEST);
+			engine().requireLocalAccess(asker, resource, Abilities.AGENT_REQUEST);
 			return true;
 		} catch (AuthException e) {
 			return false;
 		}
+	}
+
+	/**
+	 * Whether an asker the agent does not admit may still send this request:
+	 * one that stays within a session which admits the asker
+	 * ({@code Engine.sessionResource}, the session's own {@code accepts}). That
+	 * is a {@code SendMessage} continuing the session its {@code contextId}
+	 * names, or a by-id call ({@code GetTask}, {@code CancelTask},
+	 * {@code SubscribeToTask}, a {@code SendMessage} with a {@code taskId}) on
+	 * one of the asker's own tasks of this agent in such a session. Anything
+	 * else, a body that is not such a request included, is refused as before,
+	 * without saying why.
+	 */
+	private boolean mayAskInSession(Context ctx, RequestContext asker, A2ACodec.AgentRef ref) {
+		Map<?, ?> envelope;
+		try {
+			envelope = JsonUtil.OBJECT_MAPPER.fromJson(ctx.body(), Map.class);
+		} catch (JsonParseException e) {
+			return false;
+		}
+		if (envelope == null || !(envelope.get("method") instanceof String method)) return false;
+		AString address = Strings.create(ref.gridAddress());
+		Blob sid;
+		switch (method) {
+			case A2AMethods.SEND_MESSAGE_METHOD -> {
+				MessageSendParams params;
+				try {
+					params = parseParams(new Rpc(envelope.get("id"), method, envelope.get("params")),
+						MessageSendParams.class);
+				} catch (RuntimeException e) {
+					return false;
+				}
+				Message message = (params != null) ? params.message() : null;
+				if (message == null) return false;
+				sid = (message.taskId() != null) ? taskSession(message.taskId(), address, asker)
+					: (message.contextId() != null) ? HexId.parse(Strings.create(message.contextId())) : null;
+			}
+			case A2AMethods.GET_TASK_METHOD, A2AMethods.CANCEL_TASK_METHOD, A2AMethods.SUBSCRIBE_TO_TASK_METHOD ->
+				sid = (envelope.get("params") instanceof Map<?, ?> params && params.get("id") instanceof String taskId)
+					? taskSession(taskId, address, asker) : null;
+			default -> sid = null;
+		}
+		return sid != null && mayAsk(asker, Engine.sessionResource(address, sid));
+	}
+
+	/** The session of one of the asker's own tasks of the agent at {@code address}, or null. */
+	private Blob taskSession(String taskIdHex, AString address, RequestContext asker) {
+		Blob taskId = Blob.parse(taskIdHex);
+		AMap<AString, ACell> data = (taskId != null) ? ownTask(taskId, address, asker) : null;
+		if (data == null) return null;
+		ACell sid = data.get(Fields.SESSION_ID);
+		return (sid != null) ? HexId.parse(sid) : null;
 	}
 
 	/** True for the venue's public (unauthenticated) caller identity, per AuthMiddleware. */
@@ -349,7 +429,7 @@ public class A2A extends ACoviaAPI {
 		if (agent == null) { buildError(ctx, 404, "Not found"); return; }
 
 		RequestContext asker = askerContext(ctx);
-		if (!mayAsk(asker, ref)) {
+		if (!mayAsk(asker, ref) && !mayAskInSession(ctx, asker, ref)) {
 			denyPerAgentAccess(ctx, asker);
 			return;
 		}
@@ -366,7 +446,7 @@ public class A2A extends ACoviaAPI {
 				case A2AMethods.GET_TASK_METHOD -> {
 					TaskQueryParams params = parseParams(rpc, TaskQueryParams.class);
 					TaskRecord task = agentTask(ctx, id, params == null ? null : params.id(), ref, asker);
-					if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data()));
+					if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data(), params.historyLength()));
 				}
 				case A2AMethods.CANCEL_TASK_METHOD -> {
 					CancelTaskParams params = parseParams(rpc, CancelTaskParams.class);
@@ -381,7 +461,7 @@ public class A2A extends ACoviaAPI {
 				}
 				case A2AMethods.GET_EXTENDED_AGENT_CARD_METHOD ->
 					// The access gate already ran; the agent's extended card is
-					// its card — per-agent skills from offered ops are a later pass.
+					// its card.
 					writeResult(ctx, id, perAgentCard(ctx, ref, agent));
 				default ->
 					writeError(ctx, id, A2AErrorCodes.METHOD_NOT_FOUND, METHOD_NOT_FOUND + rpc.method());
@@ -395,7 +475,7 @@ public class A2A extends ACoviaAPI {
 	 * Per-agent {@code SendMessage}: a message without a {@code taskId} is
 	 * submitted to the agent as an {@code agent:request} task — on the session
 	 * a {@code contextId} names, or a fresh one — and the task Job becomes the
-	 * A2A Task (async — the client polls GetTask). A {@code taskId} attaches
+	 * A2A Task, answered once it has an answer ({@link #awaitAnswer}). A {@code taskId} attaches
 	 * input to that exact non-terminal agent task. Every send is therefore its
 	 * own task with its own reply; the per-agent surface never uses
 	 * {@code agent:chat} (#416).
@@ -408,7 +488,7 @@ public class A2A extends ACoviaAPI {
 		}
 		Message incoming = params.message();
 		if (incoming.taskId() != null) {
-			continueAgentTask(ctx, id, incoming, ref, rctx);
+			continueAgentTask(ctx, id, params, ref, rctx);
 			return;
 		}
 
@@ -436,12 +516,14 @@ public class A2A extends ACoviaAPI {
 		Blob taskId = job.getID();
 		AString asker = rctx.getUserDID();
 		recordFirstMessage(taskId, () -> engine().jobs().appendToHistory(taskId, asker, record));
-		writeResult(ctx, id, A2ACodec.toTask(job.getData()));
+		awaitAnswer(job, params);
+		writeSent(ctx, id, A2ACodec.toTask(job.getData(), historyLength(params)));
 	}
 
 	/** Continue one exact non-terminal {@code agent:request} Job of this agent. */
-	private void continueAgentTask(Context ctx, Object id, Message incoming,
+	private void continueAgentTask(Context ctx, Object id, MessageSendParams params,
 			A2ACodec.AgentRef ref, RequestContext rctx) {
+		Message incoming = params.message();
 		TaskRecord task = agentTask(ctx, id, incoming.taskId(), ref, rctx);
 		if (task == null) return;
 		Blob taskId = task.id();
@@ -477,8 +559,9 @@ public class A2A extends ACoviaAPI {
 		}
 		engine().jobs().appendToHistory(taskId, JobManager.accountOf(taskData), record);
 
+		awaitAnswer(engine().jobs().getJob(taskId), params);
 		AMap<AString, ACell> after = engine().jobs().getJobData(taskId, rctx);
-		writeResult(ctx, id, A2ACodec.toTask(after != null ? after : taskData));
+		writeSent(ctx, id, A2ACodec.toTask(after != null ? after : taskData, historyLength(params)));
 	}
 
 	private static boolean isTerminalTaskStatus(AString status) {
@@ -590,6 +673,11 @@ public class A2A extends ACoviaAPI {
 
 	// ==================== Method handlers ====================
 
+	/** How much of the task's history the sender wants back, or null for all. */
+	private static Integer historyLength(MessageSendParams params) {
+		return (params.configuration() == null) ? null : params.configuration().historyLength();
+	}
+
 	private void doSendMessage(Context ctx, Object id, MessageSendParams params) {
 		if (params == null || params.message() == null) {
 			writeError(ctx, id, A2AErrorCodes.INVALID_PARAMS, MESSAGE_REQUIRED);
@@ -600,12 +688,16 @@ public class A2A extends ACoviaAPI {
 		AMap<AString, ACell> record = A2ACodec.toMessageRecord(incoming, false);
 		if (incoming.taskId() == null) {
 			Job started = startChatTask(ctx, id, record, rctx);
-			if (started != null) writeResult(ctx, id, A2ACodec.toTask(started.getData()));
+			if (started == null) return;
+			awaitAnswer(started, params);
+			writeSent(ctx, id, A2ACodec.toTask(started.getData(), historyLength(params)));
 			return;
 		}
 		Blob taskId = deliverToTask(ctx, id, incoming.taskId(), record, rctx);
 		if (taskId == null) return;
-		writeResult(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx))));
+		awaitAnswer(engine().jobs().getJob(taskId), params);
+		writeSent(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx)),
+			historyLength(params)));
 	}
 
 	/**
@@ -692,22 +784,36 @@ public class A2A extends ACoviaAPI {
 
 	/**
 	 * The task a per-agent by-id call addresses, or null after writing the
-	 * refusal: one of the asker's own jobs whose recorded agent address is this
-	 * agent's. Ownership confines the asker to its own jobs; the address confines
-	 * the endpoint to this agent's. An unknown id, someone else's job and a job
-	 * that is no task of this agent are refused alike
+	 * refusal: one of the asker's own tasks of this agent ({@link #ownTask}). An
+	 * unknown id, someone else's job and a job that is no task of this agent are
+	 * refused alike
 	 * ({@link #AGENT_TASK_NOT_FOUND}): the endpoint is no oracle for other jobs.
 	 */
 	private TaskRecord agentTask(Context ctx, Object id, String taskIdHex,
 			A2ACodec.AgentRef ref, RequestContext asker) {
 		Blob taskId = parseTaskId(ctx, id, taskIdHex);
 		if (taskId == null) return null;
-		AMap<AString, ACell> data = readableJob(taskId, asker, asker.getUserDID());
-		if (data == null || !Strings.create(ref.gridAddress()).equals(data.get(Fields.ADDRESS))) {
+		AString address = Strings.create(ref.gridAddress());
+		AMap<AString, ACell> data = ownTask(taskId, address, asker);
+		if (data == null) {
 			writeError(ctx, id, A2AErrorCodes.TASK_NOT_FOUND, AGENT_TASK_NOT_FOUND);
 			return null;
 		}
 		return new TaskRecord(taskId, data);
+	}
+
+	/**
+	 * The record of the task {@code taskId} when it is one of the asker's own
+	 * tasks of the agent at {@code address}, or null: a job in the asker's
+	 * account it may read and, when an access token or a callable narrows the
+	 * asker, one that token asked ({@link AccessControl#askedIt}), whatever
+	 * else its caps let it read.
+	 */
+	private AMap<AString, ACell> ownTask(Blob taskId, AString address, RequestContext asker) {
+		AString account = asker.getUserDID();
+		AMap<AString, ACell> data = readableJob(taskId, asker, account);
+		if (data == null || !address.equals(data.get(Fields.ADDRESS))) return null;
+		return (asker.isNarrowed() && !AccessControl.askedIt(asker, account, data)) ? null : data;
 	}
 
 	/** A job's record when {@code rctx} may read it, else null. */
@@ -733,7 +839,7 @@ public class A2A extends ACoviaAPI {
 	/** Front-door {@code GetTask}: one of the caller's own jobs. */
 	private void doGetTask(Context ctx, Object id, TaskQueryParams params, RequestContext rctx) {
 		TaskRecord task = callerTask(ctx, id, params == null ? null : params.id(), rctx);
-		if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data()));
+		if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data(), params.historyLength()));
 	}
 
 	/** Front-door {@code CancelTask}: one of the caller's own jobs. */
@@ -761,17 +867,18 @@ public class A2A extends ACoviaAPI {
 
 	/**
 	 * Front-door {@code GetExtendedAgentCard} (#187): the authenticated agent
-	 * catalogue. An authenticated caller gets the venue card extended with one
-	 * skill per agent they are entitled to see — their own agents, per COG-14 §3.
+	 * catalogue. An authenticated caller gets the venue card, its own skills
+	 * followed by one per agent they are entitled to see — their own agents, per COG-14 §3.
 	 * An anonymous caller sees only the operator front door: the plain card,
 	 * no catalogue (and no error — nothing to disclose, nothing to probe).
 	 */
 	private void doGetExtendedCard(Context ctx, Object id) {
 		RequestContext rctx = AuthMiddleware.callerContext(ctx);
 		String endpoint = getExternalBaseUrl(ctx, "", engine().config().getTrustedProxies()) + "/a2a";
-		List<AgentSkill> skills = isAnonymousCaller(rctx) ? List.of() : catalogueSkills(rctx);
+		List<AgentSkill> skills = new ArrayList<>(venueSkills);
+		if (!isAnonymousCaller(rctx)) skills.addAll(catalogueSkills(rctx));
 		writeResult(ctx, id, A2ACodec.agentCard(agentName, agentDescription, agentVersion,
-				agentProvider, endpoint, skills));
+				agentProvider, endpoint, !engine().config().isPublicAccess(), skills));
 	}
 
 	/**
@@ -825,7 +932,7 @@ public class A2A extends ACoviaAPI {
 			Job started = startChatTask(ctx, id, record, rctx);
 			taskId = started == null ? null : started.getID();
 		} else taskId = deliverToTask(ctx, id, incoming.taskId(), record, rctx);
-		if (taskId != null) openSseStream(ctx, id, taskId, rctx);
+		if (taskId != null) openSseStream(ctx, id, taskId, rctx, historyLength(params));
 	}
 
 	/** Front-door {@code SubscribeToTask}: one of the caller's own jobs. */
@@ -844,7 +951,7 @@ public class A2A extends ACoviaAPI {
 			writeError(ctx, id, A2AErrorCodes.UNSUPPORTED_OPERATION, NO_FURTHER_UPDATES);
 			return;
 		}
-		openSseStream(ctx, id, task.id(), rctx);
+		openSseStream(ctx, id, task.id(), rctx, null);
 	}
 
 	/**
@@ -854,10 +961,12 @@ public class A2A extends ACoviaAPI {
 	 * POST response becomes {@code text/event-stream}; no JSON-RPC envelope
 	 * is written at the top level — each SSE frame is its own envelope.
 	 */
-	private void openSseStream(Context ctx, Object rpcId, Blob taskId, RequestContext rctx) {
+	private void openSseStream(Context ctx, Object rpcId, Blob taskId, RequestContext rctx,
+			Integer historyLength) {
 		Engine engine = engine();
 		new SseHandler(sseClient -> {
-			A2ASseSession session = new A2ASseSession(sseClient, engine, taskId, rpcId, rctx, CoviaAPI.jobOwner(ctx));
+			A2ASseSession session = new A2ASseSession(sseClient, engine, taskId, rpcId, rctx,
+				CoviaAPI.jobOwner(ctx), historyLength);
 			session.start();
 		}).handle(ctx);
 	}
@@ -901,6 +1010,62 @@ public class A2A extends ACoviaAPI {
 			if (!(e.getCause() instanceof IllegalArgumentException)) throw e;
 			throw new InvalidInputException(INVALID_PARAMS + rpc.method(), e);
 		}
+	}
+
+	/** The longest a {@code SendMessage} waits for its task (ms), as long as a synchronous {@code /invoke} waits. */
+	static final long MAX_WAIT_MS = CoviaAPI.MAX_WAIT_MS;
+
+	/**
+	 * Waits, as {@code SendMessage} does unless its caller sets
+	 * {@code returnImmediately}, until the task finishes or stops for input or
+	 * sign-in. The wait ends at {@link #MAX_WAIT_MS} whatever the task does, so
+	 * that a caller who has gone, or a task parked for days, cannot hold a
+	 * request open; the caller is then answered with the task as it stands and
+	 * follows it by its id. The task itself is never ended by the wait.
+	 *
+	 * @param job the task's live Job, or null when it is no longer live: there
+	 *        is then nothing to wait for
+	 */
+	private static void awaitAnswer(Job job, MessageSendParams params) {
+		if (job == null) return;
+		if (params.configuration() != null && Boolean.TRUE.equals(params.configuration().returnImmediately())) return;
+		awaitAnswer(job, MAX_WAIT_MS);
+	}
+
+	/** Waits until the job has an answer, or for {@code maxWaitMs}. */
+	static void awaitAnswer(Job job, long maxWaitMs) {
+		CompletableFuture<Void> answered = new CompletableFuture<>();
+		Consumer<Job> listener = updated -> { if (hasAnswer(updated)) answered.complete(null); };
+		// Listening before looking: an update between the two is seen by one of them
+		job.subscribe(listener);
+		try {
+			if (!hasAnswer(job)) answered.get(maxWaitMs, TimeUnit.MILLISECONDS);
+		} catch (TimeoutException e) {
+			// Still working: the caller is told so
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (ExecutionException e) {
+			throw new IllegalStateException(e); // never completed with a failure
+		} finally {
+			job.unsubscribe(listener);
+		}
+	}
+
+	/** Whether a task has finished, or stopped for something only its caller can give. */
+	private static boolean hasAnswer(Job job) {
+		AString status = job.getStatus();
+		return job.isFinished() || covia.grid.Status.INPUT_REQUIRED.equals(status)
+			|| covia.grid.Status.AUTH_REQUIRED.equals(status);
+	}
+
+	/**
+	 * Answers {@code SendMessage}. Its result is a {@code SendMessageResponse},
+	 * which holds the task under {@code task} because an agent may answer with a
+	 * {@code message} instead. {@code GetTask} and {@code CancelTask} answer with
+	 * the task itself.
+	 */
+	private void writeSent(Context ctx, Object id, Task task) {
+		writeResult(ctx, id, Map.of("task", task));
 	}
 
 	private void writeResult(Context ctx, Object id, Object result) {

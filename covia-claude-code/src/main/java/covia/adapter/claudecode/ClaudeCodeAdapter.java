@@ -40,6 +40,7 @@ import covia.exception.NotFoundException;
 import covia.exception.UnsupportedException;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -107,8 +108,6 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 		K_COMMAND, K_ENV, K_DEFAULTS, K_PROJECTS, K_MAX_SESSIONS, K_IDLE_SECONDS, K_ENABLED);
 
 	/** Refusals of the {@code adapters.claudecode} settings. */
-	public static final String UNKNOWN_SETTING =
-		"adapters.claudecode: unknown setting %s (known: command, env, defaults, projects, maxSessions, idleSeconds, enabled)";
 	public static final String PROJECTS_NOT_OBJECT = "adapters.claudecode.projects must be an object of project name -> settings";
 	public static final String COMMAND_EMPTY = "adapters.claudecode.command must not be empty";
 	public static final String COMMAND_NOT_ARGV = "adapters.claudecode.command must be the claude executable (a string) or an argv array";
@@ -204,12 +203,8 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 	public void configure(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				ACell k = config.entryAt(i).getKey();
-				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(k));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.claudecode", config, KNOWN_KEYS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		List<String> cmd = parseCommand(config.get(K_COMMAND));
 		int max = positiveInt(config.get(K_MAX_SESSIONS), DEFAULT_MAX_SESSIONS, "adapters.claudecode.maxSessions", 1);
@@ -231,7 +226,8 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 			if (projects != null) for (long i = 0; i < projects.count(); i++) {
 				var e = projects.entryAt(i);
 				String name = String.valueOf(e.getKey());
-				parsed.put(name, ProjectSpec.parse(name, e.getValue(), strict, ProjectSpec.Managed.CONFIG, ProjectSpec.VENUE_USER));
+				String at = SettingPaths.entry("adapters.claudecode.projects", projects.keySet(), name);
+				parsed.put(name, ProjectSpec.parse(at, name, e.getValue(), strict, ProjectSpec.Managed.CONFIG, ProjectSpec.VENUE_USER));
 			}
 		} catch (IllegalArgumentException e) {
 			// The options and project parsers also read a call's input; here they read the settings
@@ -322,7 +318,7 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 		for (var e : registry.entrySet()) {
 			String name = String.valueOf(e.getKey());
 			try {
-				runtimeProjects.put(name, ProjectSpec.parse(name, e.getValue(), false, ProjectSpec.Managed.RUNTIME, ProjectSpec.VENUE_USER));
+				runtimeProjects.put(name, ProjectSpec.parse("project " + name, name, e.getValue(), false, ProjectSpec.Managed.RUNTIME, ProjectSpec.VENUE_USER));
 				count++;
 			} catch (RuntimeException ex) {
 				log.warn("Claude Code: skipping project '{}': {}", name, ex.getMessage());
@@ -551,12 +547,21 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 			throw new InvalidInputException(INVALID_AGENT_DEFINITION + "Claude Code requires project");
 	}
 
+	/** Between the venue's line naming who sent an agent's turn and the turn's own text, in the prompt. */
+	public static final String FROM_SEPARATOR = "\n\n";
+
+	/**
+	 * An agent's turn is one {@code run}: its prompt is the turn's text, after
+	 * the venue's line naming who sent it and what carried it when there is
+	 * one, as a native agent sees that line before the turn.
+	 */
 	@Override public AgentInvocation agentInvocation(String operation, AMap<AString, ACell> definition,
-			ACell content, ACell session) {
+			ACell content, String from, ACell session) {
 		if (!"chat".equals(operation) && !"request".equals(operation))
-			return super.agentInvocation(operation, definition, content, session);
+			return super.agentInvocation(operation, definition, content, from, session);
+		AString text = (content instanceof AString s) ? s : Strings.create(convex.core.util.JSON.toString(content));
 		AMap<AString, ACell> input = definition.dissoc(Fields.ADAPTER).dissoc(K_SESSION)
-			.assoc(K_PROMPT, content instanceof AString ? content : Strings.create(convex.core.util.JSON.toString(content)));
+			.assoc(K_PROMPT, (from == null) ? text : Strings.create(from + FROM_SEPARATOR + text));
 		if (session != null) input = input.assoc(K_SESSION, session);
 		return new AgentInvocation("run", input);
 	}
@@ -719,12 +724,15 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 		TurnInteraction turnBinding = sj != null ? sj : new TurnInteraction();
 		bindInteraction(job, turnBinding);
 
-		job.update(d -> {
-			d = d.assoc(K_PROJECT, Strings.create(plan.project().name()));
-			if (multiTurn) d = d.assoc(K_KIND, KIND_SESSION);
-			if (plan.resumeId() != null) d = d.assoc(K_SESSION, Strings.create(plan.resumeId()));
-			return d;
-		});
+		// What restores a conversation after a restart is the adapter's own, kept with the
+		// unfinished job and not on its record: that it is a session, and its project.
+		if (multiTurn) {
+			engine.jobs().updateAdapterData(job, d -> d
+				.assoc(K_KIND, KIND_SESSION).assoc(K_PROJECT, Strings.create(plan.project().name())));
+		}
+		// The session a job continues stays on its record: an agent's next turn
+		// reads it there once the job has finished (agentSession).
+		if (plan.resumeId() != null) job.update(d -> d.assoc(K_SESSION, Strings.create(plan.resumeId())));
 		if (job.isFinished()) return;
 		if (plan.prompt() == null) {
 			// A session opened without a first prompt waits for input. It claims
@@ -921,16 +929,13 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 		}
 	}
 
-	private static boolean isSessionJob(Job job) {
-		return KIND_SESSION.equals(job.getData().get(K_KIND));
-	}
-
 	/** Rebuild the live state of a session job restored from the lattice (INPUT_REQUIRED at boot). */
 	@Override
 	protected RemoteInteraction restoreInteraction(Job job) {
-		if (!isSessionJob(job)) return null;
+		AMap<AString, ACell> kept = engine.jobs().adapterData(job);
+		if (kept == null || !KIND_SESSION.equals(kept.get(K_KIND))) return null;
 		AMap<AString, ACell> data = job.getData();
-		ACell projectName = data.get(K_PROJECT);
+		ACell projectName = kept.get(K_PROJECT);
 		ProjectSpec project = project(projectName == null ? null : projectName.toString());
 		if (project == null) {
 			job.fail("Claude Code project " + projectName + " no longer exists on this venue");
@@ -1030,7 +1035,7 @@ public class ClaudeCodeAdapter extends ARemoteAgentAdapter<RemoteInteraction> im
 			? ProjectSpec.VENUE_USER : callerUser.toString();
 		ProjectSpec spec;
 		try {
-			spec = ProjectSpec.parse(name, in.dissoc(Fields.NAME), true, ProjectSpec.Managed.RUNTIME, defaultUser);
+			spec = ProjectSpec.parse("project " + name, name, in.dissoc(Fields.NAME), true, ProjectSpec.Managed.RUNTIME, defaultUser);
 		} catch (IllegalArgumentException e) {
 			// The project parser also reads operator config; here it read the call's input
 			throw new InvalidInputException(e.getMessage(), e);

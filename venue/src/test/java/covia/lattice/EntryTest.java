@@ -58,7 +58,7 @@ public class EntryTest {
 		assertFalse(entry.write(null));
 		assertTrue(entry.exists());
 		assertTrue(area.resolve(path("a")).exists());
-		assertNull(entry.cursor().getOrDefault(null));
+		assertNull(entry.read());
 		assertTrue(entry.write(null), "a stored null counts as present");
 
 		assertTrue(entry.delete());
@@ -115,7 +115,7 @@ public class EntryTest {
 		Workspace area = area(before);
 		Entry inList = area.entry(path("list/x"));
 
-		assertNull(inList.cursor().getOrDefault(null));
+		assertNull(inList.read());
 		assertFalse(inList.exists());
 		assertFalse(inList.delete());
 		assertEquals(String.format(ValuePath.NOT_AN_INDEX, "/list", 1, "x"),
@@ -169,7 +169,7 @@ public class EntryTest {
 		Workspace area = area(Maps.of("jobs", Index.of(id, ONE)));
 		Entry entry = area.entry(path("jobs/" + id.toHexString()));
 
-		assertEquals(ONE, entry.cursor().getOrDefault(null));
+		assertEquals(ONE, entry.read());
 		assertTrue(entry.write(TWO));
 		assertEquals(Index.of(id, TWO), area.read(path("jobs")));
 	}

@@ -296,7 +296,8 @@ public abstract class Venue {
 	public abstract AMap<AString, ACell> resumeJob(Blob jobId);
 
 	/**
-	 * Delete a job record.
+	 * Delete a job record. A job that has not finished is cancelled first,
+	 * so its work stops.
 	 * @param jobId Job identifier
 	 * @return true if the job was deleted, false if not found
 	 */

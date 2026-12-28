@@ -1,6 +1,6 @@
 {
 	"name": "xAI Chat",
-	"description": "Chat with current xAI Grok models via the OpenAI-compatible xAI API. Grok 4.3 is the balanced default, 4.5 targets highest-quality work, and Grok Build is coding-specific.",
+	"description": "Chat with current xAI Grok models via the OpenAI-compatible xAI API. Grok 4.3 is the balanced default, and 4.7 targets coding and the highest-quality work.",
 	"creator": "Covia",
 	"dateCreated": "2026-04-15T00:00:00Z",
 	"keywords": [
@@ -29,7 +29,7 @@
 				},
 				"model": {
 					"type": "string",
-					"description": "Model name (grok-4.3 balanced, grok-4.5 quality, grok-build-0.1 coding).",
+					"description": "Model name (grok-4.3 balanced, grok-4.7 quality and coding).",
 					"default": "grok-4.3"
 				},
 				"systemPrompt": {
@@ -56,7 +56,11 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here. A model whose definition sets responsesApi takes the Responses API's names, such as reasoning.effort; older names with a counterpart there are translated."
+				},
+				"stream": {
+					"type": "boolean",
+					"description": "Publish the reply as the job's progress while it is written: progress.data holds received, the bytes of response so far, and content, the text so far. The result is the same either way."
 				},
 				"tools": {
 					"type": "array",

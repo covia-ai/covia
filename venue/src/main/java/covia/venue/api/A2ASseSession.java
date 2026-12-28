@@ -8,7 +8,6 @@ import java.util.function.Consumer;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.A2AErrorCodes;
 import org.a2aproject.sdk.spec.StreamingEventKind;
-import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 
 import convex.core.data.ACell;
@@ -56,6 +55,7 @@ public class A2ASseSession {
 	private final Object rpcRequestId;
 	private final RequestContext rctx;
 	private final AString owner;
+	private final Integer historyLength;
 
 	private final Consumer<Job> listener = this::onJobUpdate;
 	private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -63,12 +63,17 @@ public class A2ASseSession {
 
 	public A2ASseSession(SseClient sseClient, Engine engine, Blob taskId,
 			Object rpcRequestId, RequestContext rctx) {
-		this(sseClient, engine, taskId, rpcRequestId, rctx, null);
+		this(sseClient, engine, taskId, rpcRequestId, rctx, null, null);
 	}
 
+	/**
+	 * @param owner         the account whose job it is, or null to look it up from the id
+	 * @param historyLength how many of its most recent messages the first frame carries, or null for all
+	 */
 	public A2ASseSession(SseClient sseClient, Engine engine, Blob taskId,
-			Object rpcRequestId, RequestContext rctx, AString owner) {
+			Object rpcRequestId, RequestContext rctx, AString owner, Integer historyLength) {
 		this.owner = owner;
+		this.historyLength = historyLength;
 		this.sseClient = sseClient;
 		this.engine = engine;
 		this.taskId = taskId;
@@ -121,7 +126,7 @@ public class A2ASseSession {
 				return;
 			}
 			// Job already evicted (terminal). Emit snapshot + final frame and close.
-			sendFrame(A2ACodec.toTask(data));
+			sendFrame(A2ACodec.toTask(data, historyLength));
 			if (Job.isFinished(data)) {
 				sendFrame(A2ACodec.toStatusUpdate(data));
 			}
@@ -139,7 +144,7 @@ public class A2ASseSession {
 		if (data == null) { close(); return; }
 
 		// Frame 1: Task snapshot
-		sendFrame(A2ACodec.toTask(data));
+		sendFrame(A2ACodec.toTask(data, historyLength));
 
 		if (Job.isFinished(data)) {
 			sendFrame(A2ACodec.toStatusUpdate(data));

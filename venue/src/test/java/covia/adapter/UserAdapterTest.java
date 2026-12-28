@@ -53,6 +53,8 @@ class UserAdapterTest {
 		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/authentication-add"), engine.venueContext()));
 		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/authentication-revoke"), engine.venueContext()));
 		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/authentication-list"), engine.venueContext()));
+		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/update-config"), engine.venueContext()));
+		assertNotNull(engine.resolvePath(Strings.create("v/ops/user/set-config"), engine.venueContext()));
 	}
 
 	@Test
@@ -386,7 +388,7 @@ class UserAdapterTest {
 
 	@Test
 	void sudoRejectsTheUnauthenticatedPublicPrincipal() {
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		AString target = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
 		AuthException denied = assertThrows(AuthException.class,
 			() -> engine.sudoContext(RequestContext.of(publicDID), target));

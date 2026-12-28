@@ -1,22 +1,20 @@
 package covia.adapter.agent;
 
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
-import org.slf4j.Logger;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Blob;
-import convex.core.data.Maps;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AgentAdapter;
 import covia.api.Fields;
 import covia.venue.Agent;
+import covia.venue.Cancellation;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.Session;
@@ -163,10 +161,10 @@ interface FrameStore {
 		private final Agent agent;
 		private final Blob sid;
 		private final ACell epoch;
-		private final AtomicBoolean cancelled;   // may be null (no token supplied)
+		private final Cancellation cancelled;   // may be null (no token supplied)
 		private boolean aborted = false;
 
-		LatticeFrameStore(Agent agent, Blob sid, ACell epoch, AtomicBoolean cancelled) {
+		LatticeFrameStore(Agent agent, Blob sid, ACell epoch, Cancellation cancelled) {
 			this.agent = agent;
 			this.sid = sid;
 			this.epoch = epoch;
@@ -199,7 +197,7 @@ interface FrameStore {
 		@Override
 		public boolean aborted() {
 			if (aborted) return true;
-			if (cancelled != null && cancelled.get()) { aborted = true; return true; }
+			if (cancelled != null && cancelled.isCancelled()) { aborted = true; return true; }
 			return false;
 		}
 	}

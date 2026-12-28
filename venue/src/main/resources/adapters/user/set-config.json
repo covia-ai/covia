@@ -1,0 +1,44 @@
+{
+  "name": "Set user settings",
+  "description": "Replaces all of a user's settings with config, so settings it leaves out are cleared and {} clears them all. Settings: timezone, the zone a user's agents are told today's date in (a zone name such as Europe/London, which keeps its clock changes, or an offset such as +01:00 or UTC). Defaults to the caller. Requires user/config on <did>/config, which a user holds for their own, or admin/user/config on <venueDID>/users.",
+  "mcp": {
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  "operation": {
+    "adapter": "user:set-config",
+    "readOnly": false,
+    "input": {
+      "type": "object",
+      "properties": {
+        "did": {
+          "type": "string",
+          "description": "The user whose settings are replaced; defaults to the authenticated caller"
+        },
+        "config": {
+          "type": "object",
+          "description": "All of the user's settings",
+          "properties": {
+            "timezone": {
+              "type": "string",
+              "description": "A zone name such as Europe/London, or an offset such as +01:00 or UTC"
+            }
+          }
+        }
+      },
+      "required": ["config"]
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "did": { "type": "string" },
+        "config": { "type": "object", "description": "The user's settings after the change" }
+      },
+      "required": ["did", "config"]
+    }
+  }
+}

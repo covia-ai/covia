@@ -92,7 +92,7 @@ public final class Session extends ALatticeComponent<ACell>
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
 		return (start < end && K_C.equals(segments[start]))
-			? workspace().resolve(segments, start + 1, end) : CoviaValue.within(this, segments, start, end);
+			? workspace().resolve(segments, start + 1, end) : CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/** See {@link #resolve(AString[], int, int)}; none outside any user. */
@@ -227,6 +227,103 @@ public final class Session extends ALatticeComponent<ACell>
 			session = appendTurnsToRoot(session, Vectors.of(turn));
 			return session;
 		});
+	}
+
+	/**
+	 * The settings a session may carry in place of its agent's config
+	 * ({@link #effectiveConfig}): agent config keys, each optional. Who may
+	 * add to the session ({@code accepts}), and the model it runs on: the LLM
+	 * operation, the model id, the endpoint and key, and the model's options
+	 * and profile.
+	 */
+	public static final java.util.SortedSet<String> SETTINGS =
+		java.util.Collections.unmodifiableSortedSet(new java.util.TreeSet<>(java.util.stream.Stream.concat(
+			java.util.stream.Stream.of(Fields.ACCEPTS), Models.MODEL_KEYS.stream())
+			.map(AString::toString).toList()));
+
+	/** Refusal of a session setting that is not one of {@link #SETTINGS}. */
+	public static final String UNKNOWN_SETTING = "'%s' is not a session setting%s; a session may set: %s";
+	/** Refusal of session settings that are not a map. */
+	public static final String SETTINGS_NOT_A_MAP = "%s must be a map of session settings";
+
+	/**
+	 * The settings stored session {@code session} carries in place of its
+	 * agent's config, or null when it carries none.
+	 */
+	public static AMap<AString, ACell> config(ACell session) {
+		AMap<AString, ACell> config = RT.ensureMap(RT.getIn(session, Fields.CONFIG));
+		return (config == null || config.isEmpty()) ? null : config;
+	}
+
+	/** This session's own settings ({@link #config(ACell)}), or null when it has none. */
+	public AMap<AString, ACell> config() {
+		return config(getRecord());
+	}
+
+	/**
+	 * The config that applies in session {@code session}: the session's own
+	 * settings composed over the agent's config as {@code agent:update}
+	 * composes a change ({@link Agent#mergeConfig}). An agent setting the
+	 * session does not carry applies as it is, except that a session naming
+	 * another LLM operation does not inherit what set up the agent's
+	 * ({@link Models#inheritedBy}).
+	 *
+	 * @param agentConfig the agent's config (may be null)
+	 * @param session the stored session (may be null)
+	 * @param defaultLlmOperation the venue's, for an agent whose config names none
+	 * @return the config for the session, or {@code agentConfig} when the session carries no settings
+	 */
+	public static AMap<AString, ACell> effectiveConfig(AMap<AString, ACell> agentConfig, ACell session,
+			AString defaultLlmOperation) {
+		AMap<AString, ACell> own = config(session);
+		if (own == null) return agentConfig;
+		return Agent.mergeConfig(Models.inheritedBy(agentConfig, own, defaultLlmOperation), own);
+	}
+
+	/**
+	 * What is wrong with session settings given as {@code field}, or null when
+	 * they are well-formed: a map whose keys are {@link #SETTINGS}, each value
+	 * valid for its setting. A setting is cleared by naming it in a
+	 * {@link SettingsChange}'s {@code remove}, so null is not a value.
+	 */
+	public static String settingsProblem(ACell settings, String field) {
+		if (!(settings instanceof AMap<?, ?> map)) return SETTINGS_NOT_A_MAP.formatted(field);
+		for (var entry : map.entrySet()) {
+			AString name = RT.str(entry.getKey());
+			String problem = settingProblem(name);
+			if (problem != null) return problem;
+			String key = name.toString();
+			ACell value = entry.getValue();
+			if (value == null) return SettingsChange.NULL_SETTING.formatted(key);
+			if (Fields.ACCEPTS.toString().equals(key)) {
+				problem = Admission.problem(value);
+				if (problem != null) return field + "." + key + " " + problem;
+			}
+		}
+		return null;
+	}
+
+	/** Null when {@code name} is one of {@link #SETTINGS}, else the reason it is not. */
+	public static String settingProblem(AString name) {
+		String key = name.toString();
+		if (SETTINGS.contains(key)) return null;
+		return UNKNOWN_SETTING.formatted(key, covia.utils.NearestNames.hint(key, SETTINGS), String.join(", ", SETTINGS));
+	}
+
+	/**
+	 * Applies {@code change} to the session's own settings: a setting cleared
+	 * leaves the agent's to apply again.
+	 *
+	 * @return the session's settings after the change, empty when it has none; null when the session does not exist
+	 */
+	AMap<AString, ACell> updateConfig(SettingsChange change) {
+		AMap<AString, ACell>[] after = new AMap[1];
+		boolean found = update(session -> {
+			AMap<AString, ACell> settings = change.applyTo(config(session));
+			after[0] = settings;
+			return settings.isEmpty() ? session.dissoc(Fields.CONFIG) : session.assoc(Fields.CONFIG, settings);
+		});
+		return found ? after[0] : null;
 	}
 
 	public boolean setTitle(AString title) {
@@ -474,8 +571,35 @@ public final class Session extends ALatticeComponent<ACell>
 		});
 	}
 
+	/**
+	 * Keeps what had arrived of a reply its turn was stopped in, unless the turn
+	 * had already kept it. A session deleted meanwhile stays deleted.
+	 */
+	void keepInterrupted(AString content, CVMLong ts) {
+		if (getRecord() == null || content.toString().isBlank()) return;
+		update(session -> {
+			AVector<ACell> frames = frames(session);
+			AVector<ACell> turns = frames.isEmpty() ? Vectors.empty()
+				: GoalTreeContext.activeConversation(RT.ensureMap(frames.get(0)));
+			ACell last = turns.isEmpty() ? null : turns.get(turns.count() - 1);
+			if (RT.getIn(last, Fields.INTERRUPTED) != null && content.equals(RT.getIn(last, Fields.CONTENT))) return session;
+			return appendTurnsToRoot(session, Vectors.of(GoalTreeContext.interruptedTurn(content, ts)));
+		});
+	}
+
+	/** Whether any of stored session {@code session}'s {@code meta.parties} passes {@code test}. */
+	static boolean anyParty(ACell session, java.util.function.Predicate<AString> test) {
+		AVector<ACell> parties = RT.ensureVector(RT.getIn(session, K_META, K_PARTIES));
+		if (parties == null) return false;
+		for (long i = 0; i < parties.count(); i++) {
+			AString party = RT.ensureString(parties.get(i));
+			if (party != null && test.test(party)) return true;
+		}
+		return false;
+	}
+
 	static AMap<AString, ACell> newSession(AString caller,
-			AMap<AString, ACell> initialLoads, CVMLong created) {
+			AMap<AString, ACell> initialLoads, AMap<AString, ACell> settings, CVMLong created) {
 		AMap<AString, ACell> meta = Maps.of(
 			K_CREATED, created,
 			Fields.UPDATED, created,
@@ -485,11 +609,12 @@ public final class Session extends ALatticeComponent<ACell>
 		if (initialLoads != null && initialLoads.count() > 0) {
 			rootFrame = rootFrame.assoc(K_LOADS, initialLoads);
 		}
-		return Maps.of(
+		AMap<AString, ACell> session = Maps.of(
 			K_C,	   Maps.empty(),
 			K_PENDING, Vectors.empty(),
 			K_FRAMES,  Vectors.of(rootFrame),
 			K_META,	meta);
+		return (settings == null || settings.isEmpty()) ? session : session.assoc(Fields.CONFIG, settings);
 	}
 
 	/** Preserve inner frame precedence, including nil masks, when flattening loads. */

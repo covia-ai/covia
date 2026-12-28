@@ -3,6 +3,7 @@
   "description": "Decrypt a Convex ECIES blob using a secret-backed Ed25519 seed. Returns a native plaintext blob by default. Supply name to store plaintext securely (hex by default) and return only a reference. Without name, plaintext may be recorded in jobs or agent history. Wrong key or tampering fails authentication.",
   "operation": {
     "adapter": "crypto:decrypt",
+    "secretRefs": ["seed"],
     "readOnly": false,
     "activityLabel": "Decrypt Convex ECIES",
     "input": {

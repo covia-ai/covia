@@ -71,7 +71,6 @@ public class AgentWorkspaceTest {
 				.agent("workspace-agent");
 			Blob wsSid = Blob.fromHex("55550001555500015555000155550001");
 			wsAgent.sessions().create(wsSid, ALICE_DID, null);
-			AString wsSidHex = Strings.create(wsSid.toHexString());
 			wsAgent.session(wsSid).appendPending(Maps.of(
 				Strings.intern("content"), Strings.create("Learn about lattice technology")));
 
@@ -102,8 +101,11 @@ public class AgentWorkspaceTest {
 			wsAgent.session(wsSid).appendPending(Maps.of(
 				Strings.intern("content"), Strings.create("Continue learning")));
 
+			// Run 1 may still be exiting, and its last look for work may take this
+			// message itself. A trigger that is not forced then joins that run,
+			// where a forced one asks for a cycle more.
 			Job run2 = engine.jobs().invokeOperation("v/ops/agent/trigger",
-				Maps.of(Fields.AGENT_ID, "workspace-agent"), ALICE);
+				Maps.of(Fields.AGENT_ID, "workspace-agent", Fields.FORCE, CVMBool.FALSE), ALICE);
 			run2.awaitResult(30000);
 			watch.awaitRest(2);
 

@@ -69,7 +69,7 @@ class AuthResultTest {
 		auth = new VenueAuthenticator(engine);
 		key = AKeyPair.generate();
 		did = UCAN.toDIDKey(key.getAccountKey());
-		now = System.currentTimeMillis() / 1000;
+		now = engine.currentTimestamp().longValue() / 1000; // the time tokens are checked at, which is held
 		expiry = now + 3600;
 	}
 
@@ -272,7 +272,7 @@ class AuthResultTest {
 	void thePublicPrincipalNeverAuthenticates() {
 		// The venue key can sign its own public principal as a nested subject, and
 		// could issue a session for it; neither credential may authenticate.
-		AString publicDID = Strings.create(engine.getDIDString() + ":public");
+		AString publicDID = engine.publicPrincipal();
 		assertTrue(engine.isPublicPrincipal(publicDID));
 		AString selfIssued = Strings.create(VenueAuth.namedKeyPair(engine.getKeyPair(), publicDID.toString(), 300)
 			.mintToken(engine.getDIDString().toString()));
@@ -583,12 +583,13 @@ class AuthResultTest {
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 
-	/** Binding and ingress attribution use attributes and the matched endpoint's roles. */
+	/** Binding and ingress attribution use attributes and the matched endpoint's roles. The request has no headers. */
 	private static Context context(VenueRouteFeature... roles) {
 		Map<String, Object> attributes = new HashMap<>();
 		return (Context) Proxy.newProxyInstance(Context.class.getClassLoader(),
 			new Class<?>[] {Context.class}, (proxy, method, args) -> {
 				if (method.getName().equals("routeRoles")) return java.util.Set.of(roles);
+				if (method.getName().equals("header")) return null;
 				if (!method.getName().equals("attribute")) throw new UnsupportedOperationException(method.getName());
 				if (args.length == 1) return attributes.get(args[0]);
 				attributes.put((String) args[0], args[1]);

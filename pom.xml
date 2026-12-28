@@ -44,19 +44,28 @@
 		<maven.compiler.release>21</maven.compiler.release>
 		<maven.compiler.source>21</maven.compiler.source>
 		<junit.version>6.1.3</junit.version>
-		<convex.version>0.8.20</convex.version>
+		<convex.version>0.8.21-SNAPSHOT</convex.version>
+		<!-- The Convex commit that provides a SNAPSHOT convex.version, built by
+		     .github/scripts/install-convex.sh. Unused with a released version. -->
+		<convex.commit>f794769a2bb74a9e28502620ca5dd873d078b11c</convex.commit>
 		<maven.compiler.target>21</maven.compiler.target>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		
-		<logback.version>1.6.6</logback.version>
+		<logback.version>1.6.10</logback.version>
 		<slf4j.version>2.0.20</slf4j.version>
-		<javalin.version>7.2.4</javalin.version>
-		<langchain.version>1.23.0</langchain.version>
-		<mcp.version>2.1.0</mcp.version>
-		<a2a.version>1.5.1.Final</a2a.version>
+		<javalin.version>7.3.0</javalin.version>
+		<langchain.version>1.25.0</langchain.version>
+		<mcp.version>2.2.1</mcp.version>
+		<a2a.version>1.6.0.Final</a2a.version>
+		<jackson.version>2.23.1</jackson.version>
+		<!-- Jackson 3, which the MCP SDK uses. Keep to the SDK's 3.x line. -->
+		<jackson3.version>3.1.10</jackson3.version>
 		<!-- CommonMark: the workbench's Markdown renderer and the Telegram
 		     module's Markdown to Telegram HTML conversion. -->
-		<commonmark.version>0.32.0</commonmark.version>
+		<commonmark.version>0.33.0</commonmark.version>
+		<!-- The official Kubernetes Java client (kubernetes-client/java), for
+		     the covia-kubernetes module. -->
+		<kubernetes.client.version>28.0.0</kubernetes.client.version>
 		<!-- Flags for every forked test JVM (surefire and failsafe; modules with
 		     their own argLine splice this in). JDK 24+ warns once per JVM when a
 		     library touches sun.misc.Unsafe memory access (JEP 471); protobuf-java
@@ -87,7 +96,28 @@
 		<module>covia-documents</module>
 		<module>covia-speech</module>
 		<module>covia-claude-code</module>
+		<module>covia-kubernetes</module>
 	</modules>
+
+	<dependencyManagement>
+		<dependencies>
+			<!-- Align Jackson 2 across venue and optional modules (e.g. covia-discord via JDA) so downstream builds resolve the venue's version. -->
+			<dependency>
+				<groupId>com.fasterxml.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>tools.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson3.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<build>
 		<pluginManagement>
@@ -96,7 +126,7 @@
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-failsafe-plugin</artifactId>
-					<version>3.6.1</version>
+					<version>3.7.0</version>
 					<configuration>
 						<argLine>${covia.test.jvmflags}</argLine>
 					</configuration>
@@ -237,6 +267,7 @@
 						<excludeArtifact>covia-slack</excludeArtifact>
 						<excludeArtifact>covia-sonnylabs</excludeArtifact>
 						<excludeArtifact>covia-documents</excludeArtifact>
+						<excludeArtifact>covia-kubernetes</excludeArtifact>
 					</excludeArtifacts>
 				</configuration>
 			</plugin>

@@ -12,10 +12,12 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
+import covia.adapter.callable.CallableAdapter;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
@@ -158,6 +160,8 @@ public class AuthAdapter extends AAdapter implements AuthenticationMethods, Venu
 			// Who is present, where that is not the caller: a delegate under admin/sudo, or a callable's invoker
 			AString origin = (ctx != null) ? ctx.getOrigin() : null;
 			if (origin != null && !origin.equals(caller)) out = out.assoc(K_ORIGIN, origin);
+			AVector<ACell> calledThrough = CallableAdapter.calledThrough(ctx);
+			if (calledThrough != null) out = out.assoc(Fields.CALLED_THROUGH, calledThrough);
 			return CompletableFuture.completedFuture(out);
 		}
 		return CompletableFuture.failedFuture(

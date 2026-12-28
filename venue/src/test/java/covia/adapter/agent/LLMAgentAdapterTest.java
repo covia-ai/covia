@@ -21,10 +21,10 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.TestAdapter;
-import covia.adapter.agent.LLMAgentAdapter;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
+import covia.test.IntegrationTest;
 import covia.venue.Agent;
 import covia.venue.AgentWatch;
 import covia.venue.Engine;
@@ -74,27 +74,37 @@ public class LLMAgentAdapterTest {
 
 	// ========== L3 LLM timeout ==========
 
+	/**
+	 * A model call that never answers (test:never) fails its cycle once
+	 * {@code llmTimeoutMs} runs out, rather than stall the run loop, and the
+	 * timeout counts as a failure of the work, not an unusable model: the
+	 * chat fails and the agent sleeps, not suspended. Waits out the real 1 s
+	 * limit, the smallest the agent accepts.
+	 */
+	@IntegrationTest
 	@Test
-	public void testLlmTimeoutFailsTransition() {
-		// A hung provider call (test:never never completes) must fail the
-		// transition after llmTimeoutMs, not park the run loop forever.
-		LLMAgentAdapter adapter = (LLMAgentAdapter) engine.getAdapter("llmagent");
-		ACell config = Maps.of(
-			"llmOperation", "v/test/ops/never",
-			"llmTimeoutMs", 1000);
-		ACell input = Maps.of(
+	public void testLlmTimeoutFailsTheWorkNotTheAgent() throws Exception {
+		RequestContext owner = RequestContext.of(ALICE_DID);
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(
 			Fields.AGENT_ID, "llm-timeout-agent",
-			Agent.KEY_CONFIG, config,
-			Fields.MESSAGES, Vectors.of(Maps.of("content", "hang forever")));
+			Fields.CONFIG, Maps.of(
+				Fields.OPERATION, "v/ops/llmagent/chat",
+				"llmOperation", "v/test/ops/never",
+				"llmTimeoutMs", 1000)),
+			owner).awaitResult(5000);
 
-		long start = System.currentTimeMillis();
-		covia.exception.JobFailedException e = assertThrows(
-			covia.exception.JobFailedException.class,
-			() -> step(adapter,RequestContext.of(ALICE_DID), input));
-		assertTrue(e.getMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
-			"expected a timeout failure, got: " + e.getMessage());
-		assertTrue(System.currentTimeMillis() - start < 60_000,
-			"timeout must bound the wait");
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("llm-timeout-agent");
+		try (AgentWatch watch = AgentWatch.open(engine, ALICE_DID, "llm-timeout-agent")) {
+			Job chat = engine.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, "llm-timeout-agent", Fields.MESSAGE, "hang forever"), owner);
+			assertThrows(covia.exception.JobFailedException.class, () -> chat.awaitResult(10_000));
+			assertTrue(chat.getErrorMessage().contains(AbstractLLMAdapter.LLM_TIMEOUT_PREFIX),
+				"expected a timeout failure, got: " + chat.getErrorMessage());
+			assertEquals(covia.adapter.LangChainAdapter.NO_RESPONSE, chat.getErrorCode(), "the provider may have run it");
+			watch.awaitRest(1);
+		}
+		assertEquals(Agent.SLEEPING, agent.getStatus(), "a timeout does not suspend the agent");
+		assertNull(agent.getError(), "a timeout is not a fault in the agent");
 	}
 
 	@Test
@@ -244,7 +254,6 @@ public class LLMAgentAdapterTest {
 			Fields.MESSAGES, Vectors.of(Maps.of("content", "second message"))
 		);
 		ACell output2 = step(adapter,RequestContext.of(ALICE_DID), input2);
-		ACell state2 = RT.getIn(output2, Agent.KEY_STATE);
 
 		AString response = RT.ensureString(RT.getIn(output2, Fields.RESPONSE));
 		assertEquals("second message", response.toString());
@@ -392,7 +401,6 @@ public class LLMAgentAdapterTest {
 		Agent multiAgent = multiUser.agent("multi-run-agent");
 		Blob multiSid = Blob.fromHex("11110001111100011111000111110001");
 		multiAgent.sessions().create(multiSid, ALICE_DID, null);
-		AString multiSidHex = Strings.create(multiSid.toHexString());
 
 		// First run — deliver directly to avoid auto-wake race
 		multiAgent.session(multiSid).appendPending(Maps.of(
@@ -408,9 +416,11 @@ public class LLMAgentAdapterTest {
 		multiAgent.session(multiSid).appendPending(Maps.of(
 			Strings.intern("content"), Strings.create("Turn 2")));
 
+		// Not forced: the first run, still exiting, may take this message itself
+		// (AgentWorkspaceTest), and a forced trigger would ask for a cycle more.
 		engine.jobs().invokeOperation(
 			"v/ops/agent/trigger",
-			Maps.of(Fields.AGENT_ID, "multi-run-agent"),
+			Maps.of(Fields.AGENT_ID, "multi-run-agent", Fields.FORCE, CVMBool.FALSE),
 			RequestContext.of(ALICE_DID)).awaitResult(5000);
 		AgentWatch.awaitTimeline(engine, ALICE_DID, multiAgent, 2);
 
@@ -967,16 +977,62 @@ public class LLMAgentAdapterTest {
 	@Test public void testSkillLoadValidation() throws Exception {
 		writeAlphaSkill();
 
-		// Exactly one of name/ref
+		// Neither name nor ref → refusal
 		assertTrue(call(skillFrameTools(), HarnessTools.SKILL_LOAD, Maps.empty())
 			.toString().contains("exactly one"));
-		assertTrue(call(skillFrameTools(), HarnessTools.SKILL_LOAD,
-			Maps.of("name", "alpha", "ref", "w/skills/alpha"))
-			.toString().contains("exactly one"));
+
+		// Both name and ref agreeing on the same skill → accepted (#786)
+		ACell sameName = call(skillFrameTools(), HarnessTools.SKILL_LOAD,
+			Maps.of("name", "alpha", "ref", "alpha"));
+		assertNotNull(RT.getIn(sameName, "loaded"), sameName.toString());
+		ACell samePath = call(skillFrameTools(), HarnessTools.SKILL_LOAD,
+			Maps.of("name", "alpha", "ref", "w/skills/alpha"));
+		assertNotNull(RT.getIn(samePath, "loaded"), samePath.toString());
+
+		// Both name and ref disagreeing → corrective error naming the form to send (#786)
+		String conflict = call(skillFrameTools(), HarnessTools.SKILL_LOAD,
+			Maps.of("name", "alpha", "ref", "w/skills/beta")).toString();
+		assertTrue(conflict.contains("{\"name\": \"alpha\"}"), conflict);
 
 		// Unknown skill → diagnosable error naming it
 		assertTrue(call(skillFrameTools(), HarnessTools.SKILL_LOAD, Maps.of("name", "ghost"))
 			.toString().contains("ghost"));
+	}
+
+	@Test public void testSkillLoadUnchangedRepeatSkipsBodyReappend() throws Exception {
+		writeAlphaSkill();
+		FrameTools tools = skillFrameTools();
+
+		// First load writes the entry and appends the skill body.
+		ToolCycleEngine.ToolOutcome first = tools.registry().dispatch(
+			new ToolCycleEngine.ToolCall(Strings.create("call_1"), HarnessTools.SKILL_LOAD,
+				Maps.of("name", "alpha"), 0), tools);
+		assertTrue(first.events().count() > 0, "first load appends the skill body");
+
+		// Second load of the same unchanged skill returns a short notice and appends nothing (#760).
+		ToolCycleEngine.ToolOutcome second = tools.registry().dispatch(
+			new ToolCycleEngine.ToolCall(Strings.create("call_2"), HarnessTools.SKILL_LOAD,
+				Maps.of("name", "alpha"), 1), tools);
+		assertEquals(0L, second.events().count(),
+			"unchanged repeat load must not re-append the skill body");
+		assertNotNull(RT.getIn(second.result(), "loaded"), second.result().toString());
+		assertEquals("w/skills/alpha", RT.getIn(second.result(), "existing").toString());
+		assertEquals(Strings.create(Skills.ALREADY_LOADED.formatted("alpha")),
+			RT.getIn(second.result(), Fields.MESSAGE));
+
+		// After the stored skill changes, reloading appends the updated body.
+		engine.jobs().invokeOperation("v/ops/covia/write",
+			Maps.of("path", "w/skills/alpha",
+				"value", Maps.of(
+					"description", "Alpha skill updated",
+					"content", Maps.of("inline", "Updated alpha body"),
+					"skill", Maps.of("tools", Vectors.of(Strings.create("v/ops/covia/read"))))),
+			RequestContext.of(ALICE_DID)).awaitResult(5000);
+		ToolCycleEngine.ToolOutcome third = tools.registry().dispatch(
+			new ToolCycleEngine.ToolCall(Strings.create("call_3"), HarnessTools.SKILL_LOAD,
+				Maps.of("name", "alpha"), 2), tools);
+		assertTrue(third.events().count() > 0,
+			"reload after skill content changes must append the updated body");
 	}
 
 	@Test public void testSkillLoadBudgetPrecedence() throws Exception {
@@ -1057,7 +1113,7 @@ public class LLMAgentAdapterTest {
 		assertEquals(1, tools.refreshLoadSnapshot().tools().count());
 		assertEquals(Strings.create("w/skills/alpha"), RT.getIn(second, "existing"),
 			"structural result: existing names the path the identical content is already loaded under (#504)");
-		assertFalse(second.toString().contains("Already loaded"), "no prose note: " + second);
+		assertEquals(Strings.create(Skills.ALREADY_LOADED.formatted("alpha")), RT.getIn(second, Fields.MESSAGE));
 	}
 
 	@Test public void testRepeatedSkillLoadKeepsSingleEntry() throws Exception {
@@ -1624,7 +1680,6 @@ public class LLMAgentAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testParallelCompleteTaskPairsAllResultsAndSkipsLaterSideEffects() {
 		engine.jobs().invokeOperation(
 			"v/ops/agent/create",
@@ -1851,7 +1906,6 @@ public class LLMAgentAdapterTest {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	public void testTokensOnTimelineSessionJobAndContext() throws Exception {
 		// The full accounting pipeline over two chat cycles: timeline entries
 		// carry per-cycle usage, session meta.tokens accumulates across
@@ -2400,25 +2454,15 @@ public class LLMAgentAdapterTest {
 		assertTrue(response.toString().contains("Tool returned:"));
 	}
 
-	// ========== Built-in tools: message_agent ==========
+	// ========== agent:message ==========
 
 	@Test
-	public void testMessageAgentBuiltIn() {
-		// Create two agents
-		createTestAgent("sender-agent");
+	public void testAgentReceivesMessage() {
 		createTestAgent("receiver-agent");
-
-		// Manually call the built-in via processChat
-		LLMAgentAdapter adapter = (LLMAgentAdapter) engine.getAdapter("llmagent");
-
-		// Use test:toolllm-style mock that calls message_agent — but we can test
-		// the built-in directly by checking the tool dispatch
-		// For now, verify the agent exists and can receive messages
 		User user = engine.getVenueState().users().user(ALICE_DID);
 		Agent receiver = user.agent("receiver-agent");
 		assertFalse(receiver.sessions().hasPending());
 
-		// Deliver via agent:message (existing path) to verify receiver works.
 		// Delivery is verified through the op's result envelope — the receiver's
 		// run loop wakes on delivery and may drain session.pending before this
 		// test could read it, so internal pending state is not assertable here.
@@ -2829,18 +2873,6 @@ public class LLMAgentAdapterTest {
 	public void testBuildConfigToolsStringEntries() {
 		LLMAgentAdapter adapter = (LLMAgentAdapter) engine.getAdapter("llmagent");
 
-		AVector<ACell> toolsVec = Vectors.of(
-			(ACell) Strings.create("v/ops/agent/create"),
-			(ACell) Strings.create("v/ops/agent/list")
-		);
-
-		// Use reflection-free approach: call processChat with tools in config
-		// and verify the tools are present by checking configToolMap
-		// Actually, buildConfigTools is private — but we can test via processChat
-		// and check output state. However, the refactored pure helpers cover
-		// the logic. Let's test the integration path instead.
-
-		// Create agent with custom tools config, call processChat, verify it works
 		ACell config = Maps.of(
 			"llmOperation", "v/test/ops/llm",
 			"tools", Vectors.of("v/ops/agent/create", "v/ops/agent/list")

@@ -185,7 +185,7 @@ class A2AAdapterTest {
 		AString remoteTaskId = awaitRemoteTaskId(TwoVenueTestServer.ENGINE_A, send.getID());
 		assertNotNull(remoteTaskId);
 		AMap<AString, ACell> mirror = TwoVenueTestServer.ENGINE_A.jobs().getJobData(send.getID(),
-			RequestContext.of(Strings.create(TwoVenueTestServer.ENGINE_A.getDIDString() + ":public")));
+			RequestContext.of(TwoVenueTestServer.ENGINE_A.publicPrincipal()));
 		assertNotNull(mirror.get(Strings.create("a2aAgentAsset")),
 			"the mirror Job records the exact immutable agent profile used");
 
@@ -202,7 +202,7 @@ class A2AAdapterTest {
 			"completed remote task may be non-cancelable");
 		// The echo may already have completed and left the active cache.
 		TwoVenueTestServer.ENGINE_A.jobs().getJob(send.getID(),
-			RequestContext.of(Strings.create(TwoVenueTestServer.ENGINE_A.getDIDString() + ":public"))).cancel();
+			RequestContext.of(TwoVenueTestServer.ENGINE_A.publicPrincipal())).cancel();
 	}
 
 	// ==================== standard HTTP Bearer auth ====================
@@ -240,6 +240,34 @@ class A2AAdapterTest {
 		} finally {
 			remote.stop(0);
 		}
+	}
+
+	/** What is wrong with an address that gives no Agent Card is said in words, never the remote's own (#630). */
+	@Test
+	void agentCardFailures_sayWhatWentWrong() throws Exception {
+		HttpServer remote = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		remote.createContext("/", exchange -> {
+			boolean broken = exchange.getRequestURI().getPath().startsWith("/broken");
+			byte[] body = (broken ? "{\"name\": \"Broken\", not json" : "<!DOCTYPE HTML> not here").getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(broken ? 200 : 404, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+		});
+		remote.start();
+		String origin = "http://localhost:" + remote.getAddress().getPort();
+		try {
+			assertImportFails(origin, A2AAdapter.CARD_REFUSED.formatted(origin, 404));
+			assertImportFails(origin + "/broken", A2AAdapter.CARD_NOT_JSON.formatted(origin));
+		} finally {
+			remote.stop(0);
+		}
+		assertImportFails(origin, A2AAdapter.CARD_UNREACHABLE.formatted(origin));
+	}
+
+	private static void assertImportFails(String url, String reason) throws Exception {
+		Job job = TestServer.COVIA.invokeSync("v/ops/a2a/import-agent", Maps.of(Fields.NAME, "no-agent", Fields.URL, url));
+		assertEquals(Status.FAILED, job.getStatus());
+		assertEquals(reason, job.getErrorMessage());
 	}
 
 	@Test
@@ -322,7 +350,7 @@ class A2AAdapterTest {
 		});
 		remote.start();
 		try {
-			AString caller = Strings.create(TestServer.ENGINE.getDIDString() + ":public");
+			AString caller = TestServer.ENGINE.publicPrincipal();
 			User user = TestServer.ENGINE.getVenueState().users().ensure(caller);
 			user.secrets().store("A2A_PARTNER_" + port, "key-value",
 				SecretStore.keys(TestServer.ENGINE.getKeyPair()));
@@ -443,6 +471,40 @@ class A2AAdapterTest {
 		// A finished job leaves the active cache, so read the owner's record.
 		AMap<AString, ACell> finished = covia.getJobData(seed.getID()).get(5, java.util.concurrent.TimeUnit.SECONDS);
 		assertEquals(Status.COMPLETE, RT.ensureString(finished.get(Fields.STATUS)));
+	}
+
+	/** A venue before 0.13 answers {@code SendMessage} with the Task itself, not under {@code task}. */
+	@Test
+	void send_followsAnAgentThatAnswersWithTheTaskItself() throws Exception {
+		HttpServer remote = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		remote.createContext("/a2a", exchange -> {
+			String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			String state = request.contains("second turn") ? "TASK_STATE_COMPLETED" : "TASK_STATE_INPUT_REQUIRED";
+			byte[] bytes = ("{\"jsonrpc\":\"2.0\",\"id\":\"reply\",\"result\":{"
+				+ "\"id\":\"older-task\",\"contextId\":\"older-context\",\"status\":{\"state\":\"" + state + "\"}}}")
+				.getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, bytes.length);
+			exchange.getResponseBody().write(bytes);
+			exchange.close();
+		});
+		remote.start();
+		try {
+			VenueHTTP covia = TestServer.COVIA;
+			Job seed = covia.startJob(Strings.create("v/ops/a2a/raw/send"), Maps.of(
+				Fields.URL, Strings.create("http://localhost:" + remote.getAddress().getPort()),
+				Fields.MESSAGE, coviaMessageRecord("hello from test")));
+			AMap<AString, ACell> asked = awaitStable(seed.getID());
+			assertEquals(Status.INPUT_REQUIRED, RT.ensureString(asked.get(Fields.STATUS)));
+			assertEquals("older-task", String.valueOf(remoteId(asked)));
+
+			covia.sendMessage(seed.getID().toHexString(), coviaMessageRecord("second turn"));
+			AMap<AString, ACell> finished = covia.getJobData(seed.getID()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+			assertEquals(Status.COMPLETE, RT.ensureString(finished.get(Fields.STATUS)));
+			assertEquals(Strings.create("older-task"), RT.getIn(finished, Fields.OUTPUT, "id"));
+		} finally {
+			remote.stop(0);
+		}
 	}
 
 	/** #507: a reply the remote agent refuses, or never acknowledges, is an error
@@ -670,7 +732,7 @@ class A2AAdapterTest {
 				() -> "A2A mirror never recorded its remote task id: " + engine.jobs().getJobData(jobId));
 		}
 		AMap<AString, ACell> data = engine.jobs().getJobData(jobId,
-			RequestContext.of(Strings.create(engine.getDIDString() + ":public")));
+			RequestContext.of(engine.publicPrincipal()));
 		AString taskId = data != null ? remoteId(data) : null;
 		assertNotNull(taskId, "A2A mirror never recorded its remote task id: " + data);
 		return taskId;

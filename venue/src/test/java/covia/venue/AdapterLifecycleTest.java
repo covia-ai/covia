@@ -18,6 +18,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.auth.ucan.UCAN;
+import covia.api.Fields;
 import covia.adapter.AAdapter;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
@@ -91,6 +92,44 @@ public class AdapterLifecycleTest {
 			assertTrue(RT.ensureVector(RT.getIn(venueRead(engine,
 				"v/info/adapters/discovery-probe"), "operations")).isEmpty());
 		} finally { engine.close(); }
+	}
+
+	/**
+	 * A registration on a started venue is written before it returns: the
+	 * adapter's assets, enabled or disabled, and an enabled one's catalog.
+	 */
+	@Test
+	public void registrationOnAStartedVenueIsWrittenBeforeItReturns() throws Exception {
+		Engine engine = boot(Maps.of(Config.ADAPTERS, Maps.of("parked-probe", Maps.of(Config.ENABLED, false))));
+		try {
+			AAdapter live = assetProbe("stored-probe");
+			engine.registerAdapter(live);
+			for (var id : live.getInstalledAssets().keySet()) assertNotNull(engine.getAssets().get(id));
+			assertEquals(Maps.of("hello", "world"), engine.jobs().invokeOperation(
+				"v/ops/stored-probe/echo", Maps.of("hello", "world"), engine.venueContext()).awaitResult(5000));
+
+			AAdapter parked = assetProbe("parked-probe");
+			engine.registerAdapter(parked);
+			assertNull(engine.getAdapter("parked-probe"));
+			for (var id : parked.getInstalledAssets().keySet()) assertNotNull(engine.getAssets().get(id));
+			assertNull(venueRead(engine, "v/ops/parked-probe/echo"), "a disabled adapter's catalog is not published");
+		} finally { engine.close(); }
+	}
+
+	/** An adapter installing one asset of its own, published at {@code v/ops/<name>/echo}. */
+	private static AAdapter assetProbe(String name) {
+		return new AAdapter() {
+			@Override public String getName() { return name; }
+			@Override public String getDescription() { return "Asset write test"; }
+			@Override protected void installAssets() {
+				installAsset(name + "/echo", Maps.of("name", name,
+					"operation", Maps.of("adapter", name + ":echo")));
+			}
+			@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx,
+					AMap<AString, ACell> meta, ACell input) {
+				return CompletableFuture.completedFuture(input);
+			}
+		};
 	}
 
 	private static final String ECHO = "v/test/ops/echo";
@@ -435,7 +474,7 @@ public class AdapterLifecycleTest {
 			engine.registerAdapter(new FactAdapter());
 			Engine.addDemoAssets(engine);
 
-			AString publicDID = Strings.create(engine.getDIDString() + ":public");
+			AString publicDID = engine.publicPrincipal();
 			RequestContext publicCtx = RequestContext.ofAuthority(Authority.of(
 				publicDID, CapabilityChecker.readOnlyScope(publicDID)));
 			ACell shown = engine.jobs().invokeInternal(
@@ -514,6 +553,17 @@ public class AdapterLifecycleTest {
 				Strings.create("config"), Maps.of(Strings.create("other"), Strings.create("y"))));
 			assertEquals(Strings.create("http://ollama:11434"), RT.getIn(merged, "config", "ollamaUrl"));
 			assertEquals(Strings.create("y"), RT.getIn(merged, "config", "other"));
+
+			// The caller is told the configuration; the record never shows it, applied or refused
+			for (ACell config : new ACell[] {Maps.of("ollamaUrl", "http://ollama:11434"), Strings.create("not an object")}) {
+				Job job = engine.jobs().invokeOperation("v/ops/venue/adapter/configure",
+					Maps.of("name", "langchain", "config", config), engine.venueContext());
+				TestEngine.awaitJob(job, Job::isFinished, 10000, () -> "never finished");
+				AMap<AString, ACell> record = engine.jobs().getJobData(job.getID(), engine.venueContext());
+				assertEquals(Fields.HIDDEN, RT.getIn(record, Fields.INPUT, "config"));
+				assertEquals(Strings.create("langchain"), RT.getIn(record, Fields.INPUT, "name"));
+				if (Status.COMPLETE.equals(job.getStatus())) assertEquals(Fields.HIDDEN, RT.getIn(record, Fields.OUTPUT, "config"));
+			}
 
 			// The kernel marker is informational; venue authority may still disable it.
 			ACell kernel = asVenue(engine, "v/ops/venue/adapter/disable",

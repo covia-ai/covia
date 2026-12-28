@@ -711,9 +711,9 @@ adapter's first increment); the template is not yet.
 - **`v/agents/templates/project-manager`** (planned) — a goal-tree agent
   (`v/ops/goaltree/chat`) with the `project:*` structure, execution and
   governance tools, the manager template's delegation tools,
-  `covia:read/write`, and the skill above. `config.accepts: "owner"` by
-  default; a principal who wants to commission it from another account
-  adds their DID, and a project that wants it on the roster lists it in
+  `covia:read/write`, and the skill above. No `config.accepts` by
+  default, so only its owner and the owner's agents ask it; a principal who
+  wants to commission it from another account is added there, and a project that wants it on the roster lists it in
   `team`.
 
 A principal who wants a specialist (a coding agent with `claude-code:run`,

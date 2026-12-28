@@ -17,12 +17,22 @@ import convex.core.util.JSON;
  * string; that representation is parsed on ingress and produced again only
  * when a provider adapter requires it. Malformed provider output remains an
  * {@link AString} so the exact value can be audited and returned to the model
- * alongside the resulting tool error.</p>
+ * alongside the resulting tool error. Providers accept only a JSON object as a
+ * call's arguments, so in a request such a value travels inside one
+ * ({@link #toProviderJson}).</p>
  */
 public final class ToolCallArguments {
 
 	private static final AString K_TOOL_CALLS = Strings.intern("toolCalls");
 	private static final AString K_ARGUMENTS = Strings.intern("arguments");
+
+	/** The key a value that is not a JSON object is sent back to a provider under. */
+	static final AString K_INVALID_ARGUMENTS = Strings.intern("invalid_arguments");
+
+	/** Arguments that are not JSON; the start of the text follows. */
+	static final String NOT_JSON = "Tool arguments are not valid JSON: %s";
+	/** Arguments that are JSON but not an object; the start of the value follows. */
+	static final String NOT_AN_OBJECT = "Tool arguments must be a JSON object; got: %s";
 
 	private ToolCallArguments() {
 	}
@@ -44,7 +54,7 @@ public final class ToolCallArguments {
 		try {
 			parsed = JSON.parse(s);
 		} catch (Exception e) {
-			throw new IllegalArgumentException("Tool arguments are not valid JSON: " + snippet(s));
+			throw new IllegalArgumentException(NOT_JSON.formatted(snippet(s)));
 		}
 		if (parsed instanceof AString inner) {
 			String nested = inner.toString().trim();
@@ -58,6 +68,21 @@ public final class ToolCallArguments {
 			}
 		}
 		return parsed;
+	}
+
+	/**
+	 * Parses a call's arguments for dispatch. Every tool protocol the venue
+	 * speaks makes them an object, so any other value is refused.
+	 *
+	 * @throws IllegalArgumentException when the arguments are not a JSON object
+	 */
+	public static AMap<AString, ACell> parseObject(ACell rawArguments) {
+		ACell parsed = parse(rawArguments);
+		AMap<AString, ACell> object = RT.ensureMap(parsed);
+		if (object == null) {
+			throw new IllegalArgumentException(NOT_AN_OBJECT.formatted(snippet(JSON.print(parsed).toString())));
+		}
+		return object;
 	}
 
 	/**
@@ -101,13 +126,24 @@ public final class ToolCallArguments {
 
 	/**
 	 * Serialises canonical arguments for a provider API that represents them as
-	 * JSON text. AString is retained verbatim for legacy history and malformed
-	 * provider output; all structured cells are encoded at this boundary.
+	 * JSON text. The result is always a JSON object: a provider refuses a whole
+	 * request, and with it every later turn of the conversation, for one past
+	 * call whose arguments are anything else. Legacy text holding an object is
+	 * sent as it was; malformed text, and any other value, is sent as the value
+	 * of {@link #K_INVALID_ARGUMENTS}, so the model still sees what it wrote
+	 * beside the error it was given.
 	 */
 	public static String toProviderJson(ACell arguments) {
 		if (arguments == null) return "{}";
-		if (arguments instanceof AString string) return string.toString();
-		return JSON.print(arguments).toString();
+		ACell value = canonicalOrRaw(arguments);
+		if (!(value instanceof AMap)) value = Maps.of(K_INVALID_ARGUMENTS, value);
+		else if (isObjectText(arguments)) return arguments.toString();
+		return JSON.print(value).toString();
+	}
+
+	/** Whether this is JSON text of an object itself, not of a string holding one. */
+	private static boolean isObjectText(ACell arguments) {
+		return (arguments instanceof AString s) && s.toString().stripLeading().startsWith("{");
 	}
 
 	private static String snippet(String s) {

@@ -22,8 +22,8 @@
 				},
 				"model": {
 					"type": "string",
-					"description": "Model name. GPT-5.6 Terra is the balanced default; use Sol for maximum quality, Luna for efficient high-volume work, GPT-5.4 mini for coding/subagents, or GPT-5.4 nano for the lowest cost.",
-					"default": "gpt-5.6-terra"
+					"description": "Model name. GPT-6.1 Terra is the balanced default; use GPT-6.2 Sol for quality, GPT-6.3 Astra for the hardest work, GPT-6 Luna for high-volume work at the lowest cost, or GPT-5.4 mini for coding/subagents. An endpoint without the Responses API needs a GPT-5 or other model named.",
+					"default": "gpt-6.1-terra"
 				},
 				"systemPrompt": {
 					"type": "string",
@@ -41,15 +41,19 @@
 				},
 				"temperature": {
 					"type": "number",
-					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted"
+					"description": "Sampling temperature (e.g. 0 for deterministic extraction); provider default when omitted. GPT-5 models take it only without reasoning, so setting it turns their reasoning off."
 				},
 				"topP": {
 					"type": "number",
-					"description": "Nucleus sampling top_p; provider default when omitted"
+					"description": "Nucleus sampling top_p; provider default when omitted. GPT-5 models take it only without reasoning, so setting it turns their reasoning off."
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here. GPT-5 (at OpenAI) and GPT-6 models take the Responses API's fields, such as {\"reasoning\": {\"effort\": \"high\"}}; others take those of Chat Completions."
+				},
+				"stream": {
+					"type": "boolean",
+					"description": "Publish the reply as the job's progress while it is written: progress.data holds received, the bytes of response so far, and content, the text so far. The result is the same either way."
 				},
 				"tools": {
 					"type": "array",
@@ -83,6 +87,9 @@
 		},
 		"budget": {
 			"bytes": 500000
+		},
+		"byFamily": {
+			"gpt-6": {"options": {"responsesApi": true}}
 		}
 	}
 }

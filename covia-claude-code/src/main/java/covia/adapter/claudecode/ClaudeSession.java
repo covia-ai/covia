@@ -34,6 +34,7 @@ import convex.core.data.prim.CVMDouble;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.adapter.AAdapter;
 import covia.api.Fields;
 import covia.exception.UnavailableException;
 
@@ -618,7 +619,7 @@ final class ClaudeSession {
 		closeStdin();
 		p.descendants().forEach(ProcessHandle::destroyForcibly);
 		p.destroy();
-		CompletableFuture.delayedExecutor(KILL_GRACE_MS, TimeUnit.MILLISECONDS).execute(() -> {
+		CompletableFuture.delayedExecutor(KILL_GRACE_MS, TimeUnit.MILLISECONDS, AAdapter.VIRTUAL_EXECUTOR).execute(() -> {
 			if (p.isAlive()) p.destroyForcibly();
 		});
 	}

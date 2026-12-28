@@ -28,7 +28,7 @@ public class ApplicationMountTest {
 	private static final Config DEFAULT = new Config(null);
 
 	private static SignedData<?> record(CoviaApplication application, AccountKey venue) {
-		ACell record = RT.getIn(application.cursor().get(), Covia.GRID, Covia.VENUES, venue);
+		ACell record = RT.getIn(application.value(), Covia.GRID, Covia.VENUES, venue);
 		return (record instanceof SignedData<?> signed) ? signed : null;
 	}
 

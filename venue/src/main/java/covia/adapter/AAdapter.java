@@ -18,6 +18,7 @@ import convex.core.data.Strings;
 import convex.core.util.ThreadUtils;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Hash;
 import convex.core.data.Index;
 import convex.core.data.Path;
@@ -29,7 +30,9 @@ import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.CoviaException;
 import covia.exception.FaultException;
+import covia.exception.JobFailedException;
 import covia.exception.UnavailableException;
+import covia.grid.Assets;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Engine;
@@ -255,6 +258,13 @@ public abstract class AAdapter {
 	@SuppressWarnings("unchecked")
 	protected Index<Hash, AString> installedAssets = (Index<Hash, AString>) Index.EMPTY;
 
+	/**
+	 * Binds this adapter to the engine and its state and declares its assets
+	 * and catalogue ({@link #installAssets()}), in memory: the venue writes
+	 * them when it publishes the registration. Starts nothing.
+	 *
+	 * @param engine The engine this adapter is installed in
+	 */
 	public void install(Engine engine) {
 		this.engine=engine;
 		this.adapterState=engine.adapterState(getName());
@@ -430,6 +440,16 @@ public abstract class AAdapter {
 	}
 
 	/**
+	 * Stop what this adapter runs for an agent, {@code <owner>:g:<id>}, after
+	 * the deletion of what it held for the agent has committed
+	 * ({@link #deleteAgentState}). Idempotent, since every deletion of the agent
+	 * calls it, and called on disabled adapters too.
+	 */
+	public void onAgentDeleted(AString agentDID) {
+		// Most adapters run nothing for an agent.
+	}
+
+	/**
 	 * Stop user-owned workers and release external resources after deletion commits.
 	 * Must be idempotent, including when runs overlap, as a repeated deletion or
 	 * the adapter's replacement can make them; failures retain a durable retry marker and bar account
@@ -475,7 +495,7 @@ public abstract class AAdapter {
 	/**
 	 * Helper method to install a single asset from a resource path.
 	 *
-	 * <p>Stores the asset without publishing an operation declaration. Use
+	 * <p>Installs the asset without publishing an operation declaration. Use
 	 * {@link #installOperation(String, AMap)} for named metadata discovery, or
 	 * {@link #installAsset(String, String)} to also create an explicit catalogue
 	 * binding at {@code /v/ops/&lt;catalogPath&gt;}.</p>
@@ -678,8 +698,26 @@ public abstract class AAdapter {
 	}
 
 	/**
-	 * Shared implementation: store the asset, validate the catalog path, and
-	 * defer the materialisation write until {@link covia.venue.Engine#materialiseVOps}.
+	 * Installs a test model, built as {@link #installModel} builds a model,
+	 * under {@code /v/test/models/<catalogPath>}: beside the test operations
+	 * and out of the venue's model catalog.
+	 *
+	 * @param catalogPath the model's path below {@code v/test/models/}
+	 * @param metadata complete invocable operation metadata for the model
+	 * @return the installed asset hash
+	 */
+	protected Hash installTestModel(String catalogPath, AMap<AString, ACell> metadata) {
+		if (!isValidCatalogPath(catalogPath)) {
+			throw new IllegalArgumentException("Invalid catalog path: " + catalogPath);
+		}
+		Hash hash = installAsset(metadata);
+		if (hash != null) declare("v/test/models/", catalogPath, hash);
+		return hash;
+	}
+
+	/**
+	 * Shared implementation: install the asset, validate the catalog path, and
+	 * declare it for the venue to publish with the registration.
 	 */
 	private Hash installAssetAt(String prefix, String catalogPath, String resourcePath) {
 		Hash hash = installAsset(resourcePath);
@@ -885,11 +923,23 @@ public abstract class AAdapter {
 		return installAsset(JSON.printPretty(meta));
 	}
 
-    protected Hash installAsset(AString metaString) {
-		Hash assetHash = engine.storeAsset(metaString, parseMetadata(metaString), null);
+	/**
+	 * Installs an asset from its metadata text: records it among this
+	 * adapter's assets under its id, the hash of the parsed metadata. Nothing
+	 * is written here: the venue stores an adapter's installed assets when it
+	 * publishes the registration (docs/ADAPTERS.md, Lifecycle).
+	 *
+	 * @param metaString JSON metadata text
+	 * @return The asset's id
+	 * @throws IllegalArgumentException if the text is not a JSON object
+	 */
+	protected Hash installAsset(AString metaString) {
+		AMap<AString, ACell> meta = parseMetadata(metaString);
+		if (meta == null) throw new IllegalArgumentException(Assets.NOT_AN_OBJECT);
+		Hash assetHash = meta.getHash();
 		installedAssets = installedAssets.assoc(assetHash, metaString);
 		return assetHash;
-    }
+	}
 
 	/**
 	 * Parsed installed metadata, keyed by the hash of its JSON text. Every
@@ -1069,6 +1119,38 @@ public abstract class AAdapter {
 	}
 
 	/**
+	 * What an operation of this adapter passes on to another operation that its
+	 * caller names in {@code input}, or null when it runs none. The venue asks
+	 * before it records a job, and hides in the record what the other operation
+	 * declares secret, however deep operations are nested. An adapter that runs
+	 * an operation its caller names, with input its caller gives, answers here,
+	 * since the operation's own metadata cannot name the other's fields.
+	 *
+	 * <p>It answers from {@code input} alone, whatever its shape, and does
+	 * nothing: the operation has not started, and may yet be refused.</p>
+	 *
+	 * @param ctx The request, in which no capability gate runs
+	 * @param meta The operation's metadata
+	 * @param input Its input, with its defaults applied
+	 */
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		return null;
+	}
+
+	/**
+	 * The job on this venue whose output an operation of this adapter returns
+	 * as its own, as one that waits for a job's result does, or null when it
+	 * returns none. Asked as {@link #passesOn} is, so that the record hides in
+	 * the output what that job's own record hides.
+	 *
+	 * @param meta The operation's metadata
+	 * @param input Its input, with its defaults applied
+	 */
+	public Blob returnsOutputOf(AMap<AString, ACell> meta, ACell input) {
+		return null;
+	}
+
+	/**
 	 * Selects the result future exposed by {@code run}/{@code invokeInternal}
 	 * after this adapter has been invoked with a Job. Most operations expose the
 	 * Job's eventual output directly. Adapters may override when the operation's
@@ -1162,6 +1244,21 @@ public abstract class AAdapter {
 		completeFromJobFuture(job, future);
 	}
 
+	/**
+	 * As {@link #bridgeToJob}, for a Job whose result is another Job's, which
+	 * it ran or waited for: when that Job did not complete, this one fails with
+	 * its error, code and info.
+	 */
+	protected final void bridgeResultToJob(Job job, CompletableFuture<ACell> future) {
+		// Cancelling the Job cancels the future itself, so a run it started ends too
+		runs(job, future);
+		completeFromJobFuture(job, future.whenComplete((result, error) -> {
+			if (error != null && unwrap(error) instanceof JobFailedException failed) {
+				job.fail(failed.getErrorCode(), job.report(failed).getMessage(), failed.getInfo());
+			}
+		}));
+	}
+
 	// ===== Ending a job: its links and its running work =====
 
 	/** Work this adapter is running for its jobs, by job id: what {@link #stop} cancels. */
@@ -1183,7 +1280,12 @@ public abstract class AAdapter {
 			stopWork(job);
 			return;
 		}
-		job.future().whenComplete((result, error) -> work.remove(id, future));
+		CompletableFuture<ACell> outcome = job.future();
+		outcome.whenComplete((result, error) -> {
+			// Whoever cancels a run cancels its future, which then cancels the Job.
+			// A thread waiting on that future can get here first, so the work ends here too
+			if (work.remove(id, future) && outcome.isCancelled()) future.cancel(true);
+		});
 	}
 
 	private void stopWork(Job job) {
@@ -1427,6 +1529,16 @@ public abstract class AAdapter {
      */
     public void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
     	// Default: no-op.
+    }
+
+    /**
+     * Refuses, by throwing, a message {@code ctx} sends to {@code job} that
+     * this adapter may not take from it, beyond the {@code job/message} its
+     * sender needs. Default: nothing more. An adapter whose jobs speak to
+     * something with rules of its own, as an agent's do, asks them here.
+     */
+    public void requireMayMessage(Job job, RequestContext ctx) {
+    	// Default: job/message is all a message needs.
     }
 
     /**

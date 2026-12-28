@@ -1,7 +1,6 @@
 package covia.venue;
 
 import covia.lattice.CoviaPath;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -72,6 +71,8 @@ import covia.adapter.LangChainAdapter;
 import covia.adapter.MCPAdapter;
 import covia.adapter.callable.Callable;
 import covia.adapter.callable.CallableAdapter;
+import covia.adapter.rule.RuleAdapter;
+import covia.exception.RuleRefusedException;
 import covia.adapter.token.AccessToken;
 import covia.adapter.token.AccessTokens;
 import covia.adapter.token.TokenAdapter;
@@ -100,18 +101,18 @@ import covia.exception.UnsupportedException;
 import covia.exception.WrongScopeException;
 import covia.grid.AContent;
 import covia.grid.Asset;
-import covia.grid.Attribution;
 import covia.grid.Grid;
 import covia.grid.HexId;
 import covia.grid.Job;
-import covia.grid.Operation;
 import covia.grid.Venue;
 import covia.grid.auth.VenueAuth;
 import covia.grid.client.VenueHTTP;
 import covia.lattice.Cap;
 import covia.lattice.CapabilityChecker;
+import covia.lattice.CapabilityGate;
 import covia.lattice.Caps;
 import covia.lattice.Covia;
+import covia.lattice.CoviaValue;
 import covia.lattice.Namespace;
 import covia.venue.api.CoviaAPI;
 import covia.venue.auth.VenueAuthenticator;
@@ -130,7 +131,37 @@ public class Engine {
 	/** Hosted Covia application: the single publication and persistence boundary. */
 	private final CoviaApplication application;
 
-	protected AKeyPair keyPair=AKeyPair.generate();
+	protected final AKeyPair keyPair;
+
+	/** Suffix of a venue's public (anonymous) principal, {@code <venue>:public}. */
+	private static final AString PUBLIC_SUFFIX = Strings.intern(":public");
+	/** Separator after a DID in a resource path, {@code <did>/<path>}. */
+	private static final AString PATH_SEPARATOR = Strings.intern("/");
+	/** Prefix of a DID's assets after the DID, {@code <did>/a/<hash>}. */
+	private static final AString ASSETS_SEGMENT = Strings.intern("/a/");
+	/** Separator before a venue-managed user's name, {@code did:web:<host>:u:<name>}. */
+	private static final AString MANAGED_USER_SEGMENT = Strings.intern(":u:");
+
+	// The venue's identity, fixed by its config and key at construction
+	/** The DID this venue presents: the configured {@code did}, else the key's {@code did:key}. */
+	private final AString didString;
+	private final DID did;
+	/** {@code <did>:public}, the venue's public principal. */
+	private final AString publicPrincipal;
+	/** {@code <did>/}, before a path the venue owns. */
+	private final AString venuePathPrefix;
+	/** {@code <did>/a/}, before an asset the venue owns. */
+	private final AString venueAssetPrefix;
+	/** {@code <publicPrincipal>/}, before a path the public principal owns. */
+	private final AString publicPathPrefix;
+	/** The venue's discoverable {@code did:web} alias; null without a public hostname. */
+	private final AString webDID;
+	/** {@code <webDID>:public}; null without a web alias. */
+	private final AString webPublicPrincipal;
+	/** {@code <webDID>/a/}; null without a web alias. */
+	private final AString webAssetPrefix;
+	/** {@code <webDID>:u:}, before a managed user's name; null without a web alias. */
+	private final AString webManagedUserPrefix;
 
 	/**
 	 * Storage instance for content associated with assets
@@ -216,6 +247,15 @@ public class Engine {
 	private volatile boolean catalogPublished = false;
 
 	/**
+	 * Adapters registered while the venue starts whose writes wait for the
+	 * catalog's first publication ({@link #materialiseBootstrapState()}), in
+	 * registration order, so the start writes every adapter's assets and the
+	 * catalog in one transaction. Null outside a start, when each registration
+	 * writes its own. Guarded by the engine monitor.
+	 */
+	private java.util.List<AAdapter> unwritten;
+
+	/**
 	 * Monotonic version of the active adapter set — bumped on every activate,
 	 * disable and remove. Cheap staleness signal for consumers that snapshot
 	 * the adapter set (e.g. the MCP tool registry) without a listener
@@ -248,7 +288,10 @@ public class Engine {
 	private volatile Lifecycle lifecycle = Lifecycle.NEW;
 	private boolean launchClaimed;
 	private boolean launchInProgress;
+	/** Ends the launch's wait for its hook when the launch is cancelled or the engine closes. */
 	private final CompletableFuture<Void> launchCancelled = new CompletableFuture<>();
+	/** The readiness future of {@link #launchAsync}, null for a launch on the caller's thread. */
+	private volatile CompletableFuture<Engine> launchReady;
 	public static final String LAUNCH_ALREADY_CLAIMED = "Engine launch requires a new or prepared engine and may be called only once";
 	public static final String START_DURING_LAUNCH = "Engine activation is owned by the in-progress launch";
 
@@ -262,8 +305,19 @@ public class Engine {
 		this.config = java.util.Objects.requireNonNull(config, "config");
 		this.application = java.util.Objects.requireNonNull(application, "application");
 		this.keyPair = java.util.Objects.requireNonNull(keyPair, "keyPair");
+		AString declared = config.getDID();
+		this.didString = (declared != null) ? declared : DID.forKey(keyPair.getAccountKey());
+		this.did = DID.fromString(didString.toString());
+		this.publicPrincipal = didString.append(PUBLIC_SUFFIX);
+		this.venuePathPrefix = didString.append(PATH_SEPARATOR);
+		this.venueAssetPrefix = didString.append(ASSETS_SEGMENT);
+		this.publicPathPrefix = publicPrincipal.append(PATH_SEPARATOR);
+		this.webDID = config.getWebDID();
+		this.webPublicPrincipal = (webDID == null) ? null : webDID.append(PUBLIC_SUFFIX);
+		this.webAssetPrefix = (webDID == null) ? null : webDID.append(ASSETS_SEGMENT);
+		this.webManagedUserPrefix = (webDID == null) ? null : webDID.append(MANAGED_USER_SEGMENT);
 		validateDeclaredIdentity();
-		this.lattice = application.cursor();
+		this.lattice = application.host().cursor();
 		this.jobManager = new JobManager(this);
 		this.gridScheduler = new Scheduler(this);
 		this.venueProofs = new covia.venue.auth.VenueProofs(this);
@@ -289,6 +343,8 @@ public class Engine {
 		if (launchInProgress) throw new IllegalStateException(START_DURING_LAUNCH);
 		if (lifecycle == Lifecycle.STARTED) return this;
 		prepare();
+		// Registrations a prepared launch left waiting are written before any adapter starts
+		if (unwritten != null) writeBatch(false);
 		return activate();
 	}
 
@@ -410,6 +466,7 @@ public class Engine {
 	public CompletableFuture<Engine> launchAsync(Function<Engine, ? extends CompletionStage<?>> beforeStart) {
 		claimLaunch();
 		CompletableFuture<Engine> ready = new CompletableFuture<>();
+		launchReady = ready;
 		ready.whenComplete((engine, failure) -> {
 			if (ready.isCancelled()) launchCancelled.completeExceptionally(new CancellationException());
 		});
@@ -432,8 +489,14 @@ public class Engine {
 		launchInProgress = true;
 	}
 
+	/**
+	 * Reads the readiness future itself: {@link #launchCancelled} follows it in a
+	 * callback, which a thread waiting on the future may still be running when
+	 * {@code cancel} returns to its caller.
+	 */
 	private void checkLaunchCancellation() {
-		if (launchCancelled.isDone()) throw new CancellationException();
+		CompletableFuture<Engine> ready = launchReady;
+		if (launchCancelled.isDone() || (ready != null && ready.isCancelled())) throw new CancellationException();
 	}
 
 	private Engine launchInternal(Function<Engine, ? extends CompletionStage<?>> beforeStart) throws IOException {
@@ -447,6 +510,8 @@ public class Engine {
 				if (launchModules != null) modules = launchModules;
 				launchBuiltIns = null;
 				launchModules = null;
+				// Every registration up to the catalog's publication is written with it
+				openBatch();
 			}
 			if (builtIns == null) {
 				// Collect the start-up adapters first, so their state migrates in the
@@ -554,6 +619,8 @@ public class Engine {
 		if (lifecycle != Lifecycle.NEW) return prepare();
 		java.util.List<Modules.Discovered> modules = Modules.discoverModules(config);
 		java.util.List<AAdapter> builtIns = builtInAdapters(modules);
+		// Registrations from here to launch are written with the catalog
+		openBatch();
 		try {
 			prepare(startupAdapters(builtIns, modules));
 		} catch (IOException | RuntimeException | Error failure) {
@@ -586,6 +653,7 @@ public class Engine {
 		if (lifecycle != Lifecycle.NEW) {
 			throw new IllegalStateException("Engine cannot start from state " + lifecycle);
 		}
+		JdkCheck.warnOnce();
 		lifecycle = Lifecycle.STARTING;
 		try {
 			// Authentication also serves manually assembled engines without a
@@ -598,6 +666,8 @@ public class Engine {
 
 			this.contentStorage = createStorage();
 			this.contentStorage.initialise();
+			log.info("Venue time zone: {} ({})", timeZone().getId(),
+				config.isTimeZoneConfigured() ? "configured" : "the host's");
 
 			bootstrapUsers();
 			registerAdapter(auth);
@@ -615,7 +685,7 @@ public class Engine {
 		this.venueState.users().ensure(getDIDString());
 		// :public is one framework-owned shared principal, not a visitor account.
 		if (this.config.isPublicAccess()) {
-			this.venueState.users().ensure(Strings.create(getDIDString() + ":public"));
+			this.venueState.users().ensure(publicPrincipal);
 		}
 		// Admit venue-managed login identities created by the older split store.
 		AMap<AString, AMap<AString, ACell>> knownUsers = auth.getUsers();
@@ -818,9 +888,9 @@ public class Engine {
 	 */
 	private void requireKeyMatchesStore() {
 		var venues = application.venues();
-		var vs = venues.cursor().getOrDefault(null);
+		var vs = venues.records();
 		if (vs == null || vs.isEmpty()) return;                                  // fresh store
-		if (venues.get(getAccountKey()) != null) return;                         // normal restart
+		if (vs.get(getAccountKey()) != null) return;                         // normal restart
 
 		StringBuilder sb = new StringBuilder();
 		for (long i = 0; i < vs.count(); i++) {
@@ -872,6 +942,9 @@ public class Engine {
 	// Persistence — see venue/docs/PERSISTENCE.md
 	// ========================================================================
 
+	/** What a flush says of a caller that holds the engine's monitor. */
+	static final String FLUSH_IN_MONITOR = "Flush called while holding the engine's monitor";
+
 	/**
 	 * Publishes the complete hosted root and invokes the host store's physical
 	 * durability barrier.
@@ -885,8 +958,21 @@ public class Engine {
 	 * durability to someone outside: before acknowledging (an accepted job
 	 * handle, a webhook receipt, a login) and before an external effect that
 	 * must not be repeated after a crash. Each call does its own fsync.</p>
+	 *
+	 * <p>Never call it inside {@code synchronized}. It waits for the host's
+	 * lock, and on Java 21 to 23 a virtual thread that waits while it holds a
+	 * monitor keeps its carrier thread. A few of those leave the thread that has
+	 * the lock nothing to run on, and the venue stops for good. With Java
+	 * assertions on, as in tests, a caller that holds the engine's own monitor
+	 * is refused.</p>
 	 */
 	public void flush() {
+		assert !Thread.holdsLock(this) : FLUSH_IN_MONITOR;
+		flushNow();
+	}
+
+	/** The flush itself, for the engine's own start, close and adapter registration, which hold its monitor. */
+	private void flushNow() {
 		try {
 			publishApplicationRoot();
 			flushStore();
@@ -998,7 +1084,7 @@ public class Engine {
 
 		if (flush && venueState != null) {
 			try {
-				flush();
+				flushNow();
 			} catch (RuntimeException e) {
 				recordCloseFailure(startupFailure, "Final persistence flush failed during close", e);
 			}
@@ -1103,13 +1189,36 @@ public class Engine {
 	 * @param venue engine already prepared or started
 	 */
 	public static void addDemoAssets(Engine venue) {
-		installDefaultAdapters(venue);
+		// As at launch, the adapters' assets and the catalog are one transaction
+		venue.openBatch();
+		try {
+			registerDefaultAdapters(venue);
+		} catch (RuntimeException | Error failure) {
+			venue.discardBatch();
+			throw failure;
+		}
 		venue.materialiseBootstrapState();
 		venue.seedMcpServers();
 	}
 
-	/** Installs built-ins and configured modules without publishing the catalog. */
+	/**
+	 * Installs built-ins and configured modules and stores their assets
+	 * without publishing the catalog: before the catalog is published, in one
+	 * transaction.
+	 */
 	public static void installDefaultAdapters(Engine venue) {
+		venue.openBatch();
+		try {
+			registerDefaultAdapters(venue);
+		} catch (RuntimeException | Error failure) {
+			venue.discardBatch();
+			throw failure;
+		}
+		venue.writeRegistrations();
+	}
+
+	/** Registers the built-ins and configured modules. */
+	private static void registerDefaultAdapters(Engine venue) {
 		// Load operator-declared venue modules (external adapter jars) BEFORE
 		// materialisation, so module ops enter the catalog with everyone
 		// else's. Fail-fast on any load error — explicit config is explicit
@@ -1150,6 +1259,7 @@ public class Engine {
 			new Orchestrator(),
 			new TokenAdapter(),
 			new CallableAdapter(),
+			new RuleAdapter(),
 			new MCPAdapter(),
 			new LangChainAdapter(),
 			new CoviaAdapter(),
@@ -1162,11 +1272,14 @@ public class Engine {
 			new covia.adapter.A2AAdapter(),
 			new covia.adapter.RemoteAgentAdapter(),
 			new covia.adapter.P2PAdapter(),
+			new covia.adapter.tailscale.TailscaleAdapter(),
+			new covia.adapter.ConvexPeerAdapter(),
 			new ConvexAdapter(),
 			new covia.adapter.CryptoAdapter(),
 			new AgentAdapter(),
 			new SecretAdapter(),
 			new covia.adapter.SchedulerAdapter(),
+			new covia.adapter.websocket.WebSocketAdapter(),
 			new UserAdapter(),
 			new UCANAdapter(),
 			new DLFSAdapter(),
@@ -1174,6 +1287,7 @@ public class Engine {
 			new LLMAgentAdapter(),
 			new covia.adapter.agent.GoalTreeAdapter(),
 			new covia.adapter.HITLAdapter(),
+			new covia.adapter.notify.NotificationAdapter(),
 			new covia.adapter.ProjectAdapter(),
 			new covia.adapter.VenueAdapter()));
 	}
@@ -1184,16 +1298,87 @@ public class Engine {
 	}
 
 	/**
-	 * Materialises the adapter catalog and {@code /v/info/} snapshot together.
-	 * The complete snapshot is built and validated in a transaction's draft,
-	 * then committed to the Engine's connected state with one atomic update. A
-	 * failure before that point leaves the live state unchanged and creates no
-	 * Jobs.
+	 * Materialises the adapter catalog and {@code /v/info/} snapshot together,
+	 * with the assets of the adapters registered since the venue began to
+	 * start. The complete snapshot is built and validated in a transaction's
+	 * draft, then committed to the Engine's connected state with one atomic
+	 * update, and creates no Jobs.
+	 *
+	 * <p>Before the venue has started, each adapter's writes are a
+	 * subtransaction: an enabled adapter whose writes fail leaves none of
+	 * them and is failed ({@link #adapterFailure}), still installed, and the
+	 * rest commit; a disabled one's failure is logged. On a started venue any
+	 * failure leaves the live state unchanged and is thrown.</p>
 	 */
-	public void materialiseBootstrapState() {
-		VenueBootstrapMaterializer.materialiseBootstrapState(this);
-		catalogPublished = true;
+	public synchronized void materialiseBootstrapState() {
+		writeBatch(true);
 	}
+
+	/**
+	 * Begins a batch: registrations until {@link #writeBatch} wait to be
+	 * written with it. Only before the catalog is published; a batch already
+	 * open continues.
+	 */
+	private synchronized void openBatch() {
+		if (unwritten == null && !catalogPublished) unwritten = new java.util.ArrayList<>();
+	}
+
+	/** Abandons a batch whose registrations failed: what they registered is not written. */
+	private synchronized void discardBatch() {
+		unwritten = null;
+	}
+
+	/** Writes a batch's registrations without publishing the catalog. */
+	private synchronized void writeRegistrations() {
+		writeBatch(false);
+	}
+
+	/**
+	 * Writes the open batch's registrations in one transaction (see
+	 * {@link #materialiseBootstrapState()}): the assets of each adapter it
+	 * registered that is still registered and installed and, with
+	 * {@code bootstrap}, the complete catalog and venue information. Then, on
+	 * a started venue, starts the batch's live adapters, whose starts waited
+	 * for their writes. Caller holds the engine monitor.
+	 */
+	private void writeBatch(boolean bootstrap) {
+		java.util.List<AAdapter> batch = (unwritten == null) ? java.util.List.of() : unwritten;
+		unwritten = null;
+		java.util.List<AAdapter> storing = new java.util.ArrayList<>();
+		for (AAdapter adapter : batch) {
+			if (getRegisteredAdapter(adapter.getName()) == adapter && installedAdapters.contains(adapter)) {
+				storing.add(adapter);
+			}
+		}
+		java.util.List<AAdapter> publishing = new java.util.ArrayList<>();
+		if (bootstrap) {
+			for (String name : adapterRegistrationOrder) {
+				AAdapter adapter = adapters.get(name);
+				if (adapter != null) publishing.add(adapter);
+			}
+		}
+		if (!storing.isEmpty() || bootstrap) {
+			// Before the venue starts an adapter whose writes fail is failed, and the venue starts without it
+			boolean starting = !isStarted();
+			var failures = VenueBootstrapMaterializer.writeRegistrations(this, storing, publishing, bootstrap, starting);
+			for (var failed : failures.entrySet()) {
+				AAdapter adapter = failed.getKey();
+				RuntimeException reported = adapterFailed(PUBLISHING_ADAPTER, adapter, failed.getValue());
+				// A disabled adapter's failure is only logged, as when it cannot install
+				if (adapters.get(adapter.getName()) == adapter) failAdapter(adapter, reported, false);
+			}
+		}
+		// Set after any failed adapter is retracted: its catalog was never written
+		if (bootstrap) catalogPublished = true;
+		if (isStarted()) {
+			for (AAdapter adapter : storing) {
+				if (adapters.get(adapter.getName()) == adapter) startAdapter(adapter);
+			}
+		}
+	}
+
+	/** What failed when an adapter's assets, catalog or information cannot be written; the adapter's name follows. */
+	public static final String PUBLISHING_ADAPTER = "Publishing adapter %s";
 
 	/**
 	 * Materialises the adapter catalog on its own.
@@ -1204,7 +1389,8 @@ public class Engine {
 	 *             harmless and unnecessary.
 	 */
 	@Deprecated
-	public void materialiseVOps() {
+	public synchronized void materialiseVOps() {
+		if (unwritten != null) writeBatch(false);
 		VenueBootstrapMaterializer.materialiseAdapterCatalog(this);
 		catalogPublished = true;
 	}
@@ -1306,8 +1492,11 @@ public class Engine {
 	 * configuration, so it owns its jobs whether or not it is started
 	 * (docs/ADAPTERS.md, Lifecycle). A non-kernel adapter whose config says
 	 * {@code enabled: false} is parked as disabled, installed but not started.
-	 * After the bootstrap catalog has been published, an active registration
-	 * is materialised immediately.
+	 * The registration is written before this returns, in one transaction: the
+	 * adapter's installed assets, enabled or not, and once the catalog is
+	 * published an active adapter's catalog declarations and information.
+	 * While the venue starts, registrations are instead written together with
+	 * the catalog's first publication ({@link #materialiseBootstrapState()}).
 	 *
 	 * <p>First, enabled or not, the adapter's state is migrated to its
 	 * {@link AAdapter#stateVersion()}, unless the venue's start-up transaction
@@ -1355,7 +1544,10 @@ public class Engine {
 			if (refused != null) unconfiguredAdapters.add(name);
 			RuntimeException failure = (refused != null) ? refused : notInstalled;
 			if (failure != null && !disabled) adapterFailures.put(name, failure);
-			if (failure == null) log.info("Adapter '{}' disabled by configuration", name);
+			if (failure == null) {
+				log.info("Adapter '{}' disabled by configuration", name);
+				storeParkedAssets(adapter);
+			}
 			return;
 		}
 		activate(adapter, previous, true);
@@ -1363,8 +1555,27 @@ public class Engine {
 	}
 
 	/**
+	 * Stores the assets of a disabled adapter that installed: with the batch
+	 * while the venue starts, else in a transaction of its own. A failure is
+	 * the adapter's, and only logged, as a disabled adapter's failure to
+	 * install is. Caller holds the engine monitor.
+	 */
+	private void storeParkedAssets(AAdapter adapter) {
+		if (unwritten != null) {
+			unwritten.add(adapter);
+			return;
+		}
+		try {
+			VenueBootstrapMaterializer.writeAdapter(this, adapter, null, false);
+		} catch (RuntimeException | Error failure) {
+			adapterFailed(PUBLISHING_ADAPTER, adapter, failure);
+		}
+	}
+
+	/**
 	 * Installs an adapter once ({@link AAdapter#install}): binds it to this
-	 * engine and its state and declares its catalog, starting nothing. A
+	 * engine and its state and declares its assets and catalog in memory,
+	 * writing and starting nothing. A
 	 * failure is reported as the adapter's ({@link #adapterFailed}) and leaves
 	 * it uninstalled. Caller holds the engine monitor.
 	 *
@@ -1521,12 +1732,12 @@ public class Engine {
 		if (notInstalled != null) throw notInstalled;
 		new covia.venue.auth.AuthMethods(this).validateAdapter(adapter);
 		covia.venue.auth.VenueProofs.validateAdapter(adapter);
-		if (catalogPublished) {
-			if (previous == null) {
-				VenueBootstrapMaterializer.materialiseAdapter(this, adapter);
-			} else {
-				VenueBootstrapMaterializer.replaceAdapter(this, previous, adapter);
-			}
+		// While the venue starts, written and started with the catalog's publication
+		boolean batched = unwritten != null;
+		if (batched) {
+			unwritten.add(adapter);
+		} else {
+			VenueBootstrapMaterializer.writeAdapter(this, adapter, previous, catalogPublished);
 		}
 		adapters.put(name, adapter);
 		disabledAdapters.remove(name);
@@ -1540,7 +1751,7 @@ public class Engine {
 		try {
 			if (replacing) previous.stop();
 			resumeAdapterUserDeletions(adapter);
-			if (start && isStarted()) adapter.start();
+			if (start && isStarted() && !batched) adapter.start();
 		} catch (RuntimeException | Error failure) {
 			// A failed worker start must not leave a dispatchable partial adapter,
 			// including when module loading has not yet recorded its registration.
@@ -2082,7 +2293,9 @@ public class Engine {
 	}
 
 	/**
-	 * Stores an asset in the venue-level CAS (used by adapter registration).
+	 * Stores an asset in the venue-level CAS, at once. Adapters' installed
+	 * assets are not stored this way: the venue writes them when it publishes
+	 * their registration.
 	 */
 	public Hash storeAsset(AString meta, ACell content) {
 		return storeAsset(meta, RT.ensureMap(JSON.parse(meta)), content);
@@ -2090,8 +2303,7 @@ public class Engine {
 
 	/**
 	 * Stores an asset in the venue-level CAS from its metadata text and that
-	 * text's parse, for a caller that has already parsed it (adapter
-	 * installation parses each built-in text once per JVM). The two must match:
+	 * text's parse, for a caller that has already parsed it. The two must match:
 	 * the text is stored as given, and the map's hash is the asset's id.
 	 *
 	 * @param meta JSON metadata text
@@ -2195,7 +2407,6 @@ public class Engine {
 	public AVector<?> getAssetRecord(Hash assetID, AString userDID) {
 		if (assetID == null || userDID == null) return null;
 		if (userDID.equals(getDIDString())) return venueState.assets().get(assetID);
-		AString webDID = config.getWebDID();
 		if (webDID != null && userDID.equals(webDID)) return venueState.assets().get(assetID);
 		User user = getVenueState().users().user(userDID);
 		return (user != null) ? user.assets().get(assetID) : null;
@@ -2505,7 +2716,7 @@ public class Engine {
 			// not absence and propagates rather than being masked as "not found" (#175).
 			return null;
 		}
-		return (target == null) ? null : target.cursor().getOrDefault(null);
+		return (target == null) ? null : CoviaValue.read(target);
 	}
 
 	/**
@@ -2627,7 +2838,7 @@ public class Engine {
 	/** Whether a DID names this venue, including its discoverable did:web alias. */
 	private boolean isVenueIdentity(String did) {
 		if (getDIDString().toString().equals(did)) return true;
-		AString web = config.getWebDID();
+		AString web = webDID;
 		return web != null && web.toString().equals(did);
 	}
 
@@ -3428,7 +3639,7 @@ public class Engine {
 		}
 	}
 
-	private AMap<AString,ACell> STATUS_MAP=Maps.of(Fields.STATUS,Fields.OK);
+	private static final AMap<AString,ACell> STATUS_MAP=Maps.of(Fields.STATUS,Fields.OK);
 
 	public AMap<AString,ACell> getStatus() {
 		AMap<AString,ACell> status=STATUS_MAP;
@@ -3444,9 +3655,27 @@ public class Engine {
 		// jarVersion() prefers the venue's own Maven descriptor, then the jar
 		// manifest's Implementation-Version, else "dev" — never null. See #139, #420.
 		status=status.assoc(Fields.VERSION, Strings.create(jarVersion()));
+		status=status.assoc(Fields.VENUE_VERSION, CVMLong.create(VenueState.CURRENT_VERSION));
 		status=status.assoc(Fields.UCAN_PROFILE, UCAN.VERSION);
+		status=status.assoc(Fields.TIMEZONE, Strings.create(timeZone().getId()));
 
 		return status;
+	}
+
+	/** The venue's time zone ({@link Config#getTimeZone}). */
+	public java.time.ZoneId timeZone() {
+		return config.getTimeZone();
+	}
+
+	/**
+	 * The zone a date is shown in for {@code userDID} and their agents: the
+	 * user's own {@code timezone} setting when it names a zone, else the
+	 * venue's ({@link #timeZone}).
+	 */
+	public java.time.ZoneId timeZoneOf(AString userDID) {
+		User user = (userDID != null) ? getVenueState().users().user(userDID) : null;
+		java.time.ZoneId own = (user != null) ? TimeZones.parse(user.config().get(Fields.TIMEZONE)) : null;
+		return (own != null) ? own : timeZone();
 	}
 
 	/**
@@ -3466,7 +3695,7 @@ public class Engine {
 	}
 
 	public DID getDID() {
-		return DID.fromString(getDIDString().toString());
+		return did;
 	}
 
 	/**
@@ -3504,16 +3733,11 @@ public class Engine {
 	 * Builds a DID URL for an asset: {@code <venue-did>/a/<hex-hash>}
 	 */
 	public AString assetDIDURL(Hash hash) {
-		return getDIDString().append("/a/" + hash.toHexString());
+		return venueAssetPrefix.append(hash.toHexString());
 	}
 
 	public AString getDIDString() {
-		AString s=config.getDID();
-		if (s==null) {
-			AString key=Multikey.encodePublicKey(keyPair.getAccountKey());
-			s=Strings.create("did:key:"+key);
-		}
-		return s;
+		return didString;
 	}
 
 	/**
@@ -3537,7 +3761,7 @@ public class Engine {
 					+ ") — wrong seed or keystore?");
 			}
 		} else if (d.startsWith("did:web:")) {
-			AString web = config.getWebDID();
+			AString web = webDID;
 			if (!declared.equals(web)) {
 				throw new ConfigurationException("Declared venue identity " + declared
 					+ " does not match the venue's did:web form ("
@@ -3661,7 +3885,7 @@ public class Engine {
 			throw new InvalidInputException(
 				"username may contain only letters, numbers, '.', '_' and '-'");
 		}
-		AString base = config.getWebDID();
+		AString base = webDID;
 		if (base == null) {
 			throw new ConfigurationException("Venue-managed usernames require a public hostname "
 				+ "so they can use did:web; pass a full user DID instead");
@@ -3701,13 +3925,14 @@ public class Engine {
 		if (!SHORT_FORM.matcher(principal.toString()).matches()) {
 			throw new InvalidInputException(NOT_A_SHORT_FORM + principal);
 		}
-		AString base = config.getWebDID();
+		AString base = webDID;
 		if (base == null) throw new InvalidInputException(NO_SHORT_FORM + principal);
 		return Strings.create(base + ":" + principal);
 	}
 
-	/** Refusal of a principal the venue's configuration names that is no principal here; the setting and the reason follow. */
-	public static final String CONFIGURED_PRINCIPAL = "%s names no principal of this venue: %s";
+	/** Refusal of a short form the venue's configuration gives that names no principal here; the setting comes first. */
+	public static final String CONFIGURED_PRINCIPAL = "%s names no principal of this venue: give a full DID, "
+		+ "or on a venue with a public hostname u:<user> or u:<user>:g:<agentId>";
 
 	/**
 	 * A principal the venue's configuration names at {@code setting}, with a
@@ -3721,7 +3946,7 @@ public class Engine {
 		try {
 			return expandPrincipal(principal);
 		} catch (InvalidInputException e) {
-			throw new ConfigurationException(CONFIGURED_PRINCIPAL.formatted(setting, e.getMessage()), e);
+			throw new ConfigurationException(CONFIGURED_PRINCIPAL.formatted(setting));
 		}
 	}
 
@@ -3798,7 +4023,7 @@ public class Engine {
 	 * outside this venue's exact named-user namespace.
 	 */
 	public AString managedUserName(AString did) {
-		AString base = config.getWebDID();
+		AString base = webDID;
 		if (base == null || did == null) return null;
 		return userNameBelow(did, base);
 	}
@@ -3914,6 +4139,18 @@ public class Engine {
 			+ "public test venues may enable users.autoCreate.");
 	}
 
+	/**
+	 * Resolves the account a request's change lands in, once its authority over
+	 * that account's resource is checked: its own user's, or another's that a
+	 * grant reaches. A DID with no account yet is admitted only as its own first
+	 * request would be ({@link #admitUser}), so a grant its key signs is no way
+	 * round the venue's registration, and a deleted account stays deleted.
+	 */
+	public User admitOwner(AString owner) {
+		venueState.users().requireNotDeleted(owner);
+		return admitUser(owner);
+	}
+
 	public static final String PROTECTED_USER = "The venue and public principals cannot be deleted";
 	public static final String USER_DELETION_PENDING = "User access revoked; cleanup is pending unavailable adapters";
 
@@ -3928,7 +4165,7 @@ public class Engine {
 	public ACell deleteUser(RequestContext ctx, AString did) {
 		requireVenueAuthority(ctx, "users", Abilities.ADMIN_USER_DELETE);
 		requireNotSubPrincipal(did);
-		if (isVenuePrincipal(did) || Strings.create(getDIDString() + ":public").equals(did)) {
+		if (isVenuePrincipal(did) || publicPrincipal.equals(did)) {
 			throw new InvalidInputException(PROTECTED_USER);
 		}
 		return eraseUser(ctx, did);
@@ -4002,6 +4239,7 @@ public class Engine {
 		}
 		venueState.execute(draft -> registered.forEach((name, adapter) ->
 			adapter.deleteAgentState(agentDID, draft.adapterState(name))));
+		registered.values().forEach(adapter -> adapter.onAgentDeleted(agentDID));
 	}
 
 	private void finishCoreUserDeletion(AString did, covia.grid.Job deletingJob) {
@@ -4015,7 +4253,7 @@ public class Engine {
 	private void resumeCoreUserDeletions() {
 		AMap<AString, ACell> pending = venueState.pendingUserDeletions("_venue");
 		for (AString did : pending.keySet()) finishCoreUserDeletion(did, null);
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -4035,12 +4273,12 @@ public class Engine {
 					adapter.deleteUserState(did, draft.adapterState(name));
 				}
 			});
-			flush();
+			flushNow();
 			if (!venueState.pendingUserDeletions(name).containsKey(did)) continue;
 			adapter.onUserDeleted(did, null);
 			venueState.finishUserDeletion(name, did, tombstone);
 		}
-		if (!pending.isEmpty()) flush();
+		if (!pending.isEmpty()) flushNow();
 	}
 
 	/**
@@ -4091,7 +4329,6 @@ public class Engine {
 		// Presentation identity: the declared DID when it is did:web; otherwise
 		// the discoverable did:web form when a public hostname exists, else the
 		// key-derived DID. Consumers retain docID exactly as presented.
-		AString webDID=config.getWebDID();
 		boolean aliased=(webDID!=null) && !webDID.equals(canonicalDID);
 		AString docID=aliased ? webDID : canonicalDID;
 
@@ -4206,16 +4443,16 @@ public class Engine {
 	/**
 	 * Connects an owner's DLFS drives to the hosted lattice, enabling incremental blob
 	 * persistence when this engine has a store-backed application host.
+	 * Trusted storage access. The key selects the owner and signs changes.
+	 * Callers must enforce any request's authority before accessing the data.
 	 *
-	 * <p>Hosts without a store retain heap-backed behaviour.</p>
+	 * <p>Handles opened separately on this application for the same owner and
+	 * drive retain one working identity for atomic NIO moves. A draft, snapshot
+	 * or fork has a separate identity. Hosts without a store retain heap-backed
+	 * behaviour.</p>
 	 */
 	public convex.dlfs.DLFSDrives getDLFSDrives(AKeyPair ownerKey) {
-		// Authored over the shared region's cursor with this owner's key; the
-		// region the host delivers to holds no signer.
-		var region = convex.dlfs.DLFSRegion.connect(application.dlfs().cursor(),
-			application.hostStore(), ownerKey::signData,
-			application.venueContext()::currentTimestamp);
-		return region.drives(ownerKey.getAccountKey());
+		return application.drives(ownerKey);
 	}
 
 	/** Refusal of a user's transaction whose request context names no user. */
@@ -4229,6 +4466,10 @@ public class Engine {
 	 * transaction: everything the callback changes through its
 	 * {@link UserTransaction} commits together, or none of it does. The
 	 * transaction acts for the context's user, on their own workspace and drives.
+	 *
+	 * <p>This is a trusted embedding API. The context selects the user. The
+	 * callback has direct access to that user's data, with no per-path grant
+	 * checks. Authorise caller-directed work before entering the transaction.</p>
 	 *
 	 * <p>Before the transaction starts, a user with no DLFS key is given one,
 	 * since creating it writes the venue. The callback then runs once on the
@@ -4436,6 +4677,10 @@ public class Engine {
 	 *   <li><b>Presented UCAN proofs</b> — the pure fail-closed delegation
 	 *       check ({@link covia.lattice.CapabilityChecker#proofsCover}).</li>
 	 * </ol>
+	 *
+	 * <p>Each reaches only where what narrows the request, an access token or a
+	 * callable, covers it too ({@link #narrowingsCover}). The venue's asset
+	 * catalogue is open to every request.</p>
 	 */
 	public boolean crossUserAllows(RequestContext ctx, AString resource, AString ability) {
 		return crossUserAllows(ctx, resource, ability, null);
@@ -4453,11 +4698,10 @@ public class Engine {
 		// own /a/; internal operation resolution retains a documented compatibility
 		// fallback for installed venue operations.
 		if (isVenueCatalogRead(resource, ability)) return true;
+		if (!narrowingsCover(ctx, resource, ability, destination)) return false;
 		if (auth.isPublicAccessEnabled()) {
-			String publicDIDStr = getDIDString().toString() + ":public";
-			String r = resource.toString();
-			if (r.equals(publicDIDStr) || r.startsWith(publicDIDStr + "/")) {
-				AString publicDID = Strings.create(publicDIDStr);
+			if (resource.equals(publicPrincipal) || resource.startsWith(publicPathPrefix)) {
+				AString publicDID = publicPrincipal;
 				convex.core.data.AVector<ACell> publicScope = auth.getPublicScope(publicDID);
 				// null scope = operator-configured unrestricted public access
 				if (publicScope == null
@@ -4494,22 +4738,101 @@ public class Engine {
 	 * considered. False when {@code resource} is not an agent record here.
 	 */
 	private boolean acceptsAdmit(RequestContext ctx, AString resource) {
-		AString caller = (ctx == null) ? null : ctx.getAuthorityDID();
-		if (caller == null || resource == null) return false;
+		if (ctx == null || ctx.getAuthorityDID() == null) return false;
+		Accepts accepts = acceptsAt(resource);
+		return accepts != null && sessionCaller(ctx).admittedBy(accepts.policy());
+	}
+
+	/** The admission policy in force somewhere: an agent's {@code accepts}, or a session's own; null for none stated. */
+	private record Accepts(ACell policy) {}
+
+	/**
+	 * The admission policy for talking at {@code resource}, an agent record
+	 * {@code <owner>/g/<id>} or one of its sessions, whose own
+	 * {@code accepts}, when it has one, stands for the agent's. Null when
+	 * {@code resource} is neither here. Admission ({@link #acceptsAdmit}) and
+	 * the rule an {@code "owner"} policy is ({@link #admissionRule}) both read
+	 * it, so they never disagree on which policy governs a resource.
+	 */
+	private Accepts acceptsAt(AString resource) {
+		if (resource == null) return null;
 		AString owner = ownerOf(resource);
-		if (owner == null) return false;
+		if (owner == null) return null;
 		String rest = resource.toString().substring(owner.toString().length());
-		if (!rest.startsWith("/g/")) return false;
+		if (!rest.startsWith("/g/")) return null;
 		String agentId = rest.substring(3);
-		if (agentId.isEmpty() || agentId.indexOf('/') >= 0) return false;
+		String sessionHex = null;
+		int slash = agentId.indexOf('/');
+		if (slash >= 0) {
+			// <owner>/g/<id>/sessions/<sid>: talking within one session, whose
+			// own accepts, when it has one, stands for the agent's.
+			String tail = agentId.substring(slash);
+			agentId = agentId.substring(0, slash);
+			if (!tail.startsWith(SESSIONS_SEGMENT)) return null;
+			sessionHex = tail.substring(SESSIONS_SEGMENT.length());
+			if (sessionHex.isEmpty() || sessionHex.indexOf('/') >= 0) return null;
+		}
+		if (agentId.isEmpty()) return null;
 		User user = venueState.users().user(owner);
 		Agent agent = (user != null) ? user.agent(agentId) : null;
-		if (agent == null) return false;
+		if (agent == null) return null;
+		AMap<AString, ACell> own = null;
+		if (sessionHex != null) {
+			Blob sid = covia.grid.HexId.parse(Strings.create(sessionHex));
+			own = (sid != null) ? Session.config(agent.sessions().get(sid)) : null;
+		}
+		return new Accepts(Admission.policy(agent.getConfig(), own));
+	}
+
+	/**
+	 * The rule an {@code accepts} of {@link Admission#OWNER} is on talking at
+	 * {@code named} (RULES.md, "An agent's accepts"): the owner gate, with
+	 * nothing listed, on that agent or session for {@code ability}. Null
+	 * for any other policy, resource or ability. The policy is the owner's
+	 * own statement in the agent's config, so the rules check
+	 * ({@link #ruleDenial}) asks it beside the rules the owner has stored,
+	 * and it binds whoever they bind: the owner's agents and whoever holds a
+	 * grant included.
+	 */
+	private ACell admissionRule(AString named, AString ability) {
+		if (!isTalkAbility(ability)) return null;
+		Accepts accepts = acceptsAt(named);
+		if (accepts == null || !Admission.OWNER.equals(accepts.policy())) return null;
+		return Capability.create(named, ability).assoc(Capability.NB, Maps.of(Cap.GATE, RuleAdapter.OWNER_GATE));
+	}
+
+	/** The path segment under an agent record that names one of its sessions. */
+	private static final String SESSIONS_SEGMENT = "/sessions/";
+
+	/**
+	 * The resource for talking to agent {@code agentAddress} within session
+	 * {@code sid}: {@code <owner>/g/<id>/sessions/<sid>}. A grant or caps over
+	 * the agent cover it, and admission there follows the session's own
+	 * {@code accepts} when it has one ({@link #acceptsAdmit}).
+	 */
+	public static AString sessionResource(AString agentAddress, Blob sid) {
+		return Strings.create(agentAddress + SESSIONS_SEGMENT + sid.toHexString());
+	}
+
+	/**
+	 * The caller of {@code ctx} as admission sees it: whom it acts for
+	 * ({@link #actsFor}) and whether an {@code accepts} policy admits it
+	 * ({@link Admission#admits}), before what narrows it is considered.
+	 */
+	public Agent.SessionCaller sessionCaller(RequestContext ctx) {
+		AString caller = ctx.getAuthorityDID();
 		AString account = ctx.getUserDID();
-		AString web = config.getWebDID();
-		boolean actsForVenue = actsFor(account, caller, getDIDString()) || (web != null && actsFor(account, caller, web));
-		return Admission.admits(Admission.policy(agent.getConfig()), named -> actsFor(account, caller, named),
-			actsForVenue, isPublicPrincipal(caller));
+		return new Agent.SessionCaller() {
+			@Override public boolean actsFor(AString named) {
+				return caller != null && Engine.this.actsFor(account, caller, named);
+			}
+			@Override public boolean admittedBy(ACell accepts) {
+				if (caller == null) return false;
+				AString web = webDID;
+				boolean actsForVenue = actsFor(getDIDString()) || (web != null && actsFor(web));
+				return Admission.admits(accepts, this::actsFor, actsForVenue, isPublicPrincipal(caller));
+			}
+		};
 	}
 
 	/**
@@ -4577,7 +4900,7 @@ public class Engine {
 	public boolean isVenuePrincipal(AString principal) {
 		if (principal == null) return false;
 		if (principal.equals(getDIDString())) return true;
-		AString web = config.getWebDID();
+		AString web = webDID;
 		return web != null && principal.equals(web);
 	}
 
@@ -4636,10 +4959,8 @@ public class Engine {
 	 *  {@code <venueDID>/v/…} names no place. */
 	private boolean isVenueCatalogRead(AString resource, AString ability) {
 		if (!Capability.CRUD_READ.equals(ability) && !Abilities.ASSET_READ.equals(ability)) return false;
-		String value = resource.toString();
-		if (value.startsWith(getDIDString() + "/a/")) return true;
-		AString web = config.getWebDID();
-		return web != null && value.startsWith(web + "/a/");
+		return resource.startsWith(venueAssetPrefix)
+			|| (webAssetPrefix != null && resource.startsWith(webAssetPrefix));
 	}
 
 	/**
@@ -4674,13 +4995,20 @@ public class Engine {
 	 *  (a secret into an outbound request): a grant's {@code nb.url} caveat must
 	 *  cover it. */
 	public AString requireLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
+		AString owner = grantedLocalAccess(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+		return owner;
+	}
+
+	/** {@link #requireLocalAccess} before the rules on the resource are asked. */
+	private AString grantedLocalAccess(RequestContext ctx, AString resource, AString ability, AString destination) {
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
 			requireStanding(ctx);
-			return requireLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
+			return grantedLocalAccess(frame, ctx.inNamespace(resource), ability, destination);
 		}
 		if (ownedByCaller(ctx, resource) || (ctx != null && controlsAgentAt(ctx, resource))) {
-			requireAuthority(ctx, resource, ability, destination);   // own namespace → scope seam
+			requireGrants(ctx, resource, ability, destination);      // own namespace → scope seam
 			AString owner = ownerOf(resource);
 			return (owner != null) ? owner : (ctx != null) ? ctx.getUserDID() : null;
 		}
@@ -4850,16 +5178,24 @@ public class Engine {
 	}
 
 	/**
-	 * {@code check} with {@code asset/read}, else with {@code crud/read}: either
-	 * ability over a hash is enough to read the asset's metadata. Reports the
-	 * refusal of the expected ability.
+	 * {@code check} with {@code asset/read}, else with {@code crud/read}: a
+	 * grant of either ability over a hash is enough to read the asset's
+	 * metadata. Reports the lack of the expected ability.
+	 *
+	 * <p>The second ability stands in for a missing grant only: a rule's
+	 * refusal is final, and each check asks the rules on both abilities
+	 * ({@link #ruleAbilities}).</p>
 	 */
 	private static <T> T assetRead(java.util.function.Function<AString, T> check) {
 		try {
 			return check.apply(Abilities.ASSET_READ);
+		} catch (RuleRefusedException refused) {
+			throw refused;
 		} catch (covia.exception.AuthException denied) {
 			try {
 				return check.apply(Capability.CRUD_READ);
+			} catch (RuleRefusedException refused) {
+				throw refused;
 			} catch (covia.exception.AuthException alsoDenied) {
 				throw denied;
 			}
@@ -4880,16 +5216,11 @@ public class Engine {
 		if (owner == null) return false;
 		if (venueState.users().user(owner) != null) return true;
 
-		String value = owner.toString();
-		String venue = getDIDString().toString();
-		if (value.equals(venue) || value.equals(venue + ":public")) return true;
-
-		AString web = config.getWebDID();
-		if (web == null) return false;
-		String webValue = web.toString();
-		return value.equals(webValue)
-			|| value.equals(webValue + ":public")
-			|| value.startsWith(webValue + ":u:");
+		if (owner.equals(didString) || owner.equals(publicPrincipal)) return true;
+		if (webDID == null) return false;
+		return owner.equals(webDID)
+			|| owner.equals(webPublicPrincipal)
+			|| owner.startsWith(webManagedUserPrefix);
 	}
 
 	/**
@@ -4901,15 +5232,12 @@ public class Engine {
 	 */
 	public boolean isPublicPrincipal(AString principal) {
 		if (principal == null) return false;
-		String value = principal.toString();
-		if (value.equals(getDIDString() + ":public")) return true;
-		AString web = config.getWebDID();
-		return web != null && value.equals(web + ":public");
+		return principal.equals(publicPrincipal) || principal.equals(webPublicPrincipal);
 	}
 
 	/** The venue's public (anonymous) principal, {@code <venue>:public}. */
 	public AString publicPrincipal() {
-		return Strings.create(getDIDString() + ":public");
+		return publicPrincipal;
 	}
 
 	/**
@@ -5376,20 +5704,80 @@ public class Engine {
 		+ "principal acting for the user, and not work the venue carries on later";
 
 	/**
+	 * What a gate is told of the request making the use it rules on (UCAN.md
+	 * §3.3, "Capability gates"), in AUTHORITY.md's terms: the principal whose
+	 * {@code authority} applies, the {@code caller} that called into it and the
+	 * {@code origin} it authenticated as, each when there is one; its
+	 * {@code entry}, how it started ({@link Provenance#entry});
+	 * {@code narrowed}, true, when an access token or a callable narrows it;
+	 * {@code inPerson}, true, when its authority is a user present in person
+	 * ({@link #inPersonDenial}); and {@code direct}, true, when that user acts
+	 * directly ({@link #actsDirectlyAs}). A gate takes those two from here and
+	 * never works them out from the principals, which do not say who acted on
+	 * the way.
+	 *
+	 * <p>The owner of the resource being acted on is also told which of its own
+	 * tokens and callable those are, by path, as {@code tokens} and
+	 * {@code callable}. Another principal's are counted by {@code narrowed}
+	 * alone, so a gate never learns the names of tokens that are not its
+	 * resource's owner's.</p>
+	 *
+	 * @param resource the resource the use is on; a bare path is in the
+	 *                 namespace the request acts in
+	 */
+	public AMap<AString, ACell> requestFacts(RequestContext ctx, AString resource) {
+		AMap<AString, ACell> facts = Maps.empty();
+		if (ctx == null) return facts;
+		if (ctx.getAuthorityDID() != null) facts = facts.assoc(Fields.AUTHORITY, ctx.getAuthorityDID());
+		if (ctx.getCaller() != null) facts = facts.assoc(Fields.CALLER, ctx.getCaller());
+		if (ctx.getOrigin() != null) facts = facts.assoc(Fields.ORIGIN, ctx.getOrigin());
+		AString entry = Provenance.entry(ctx.getRoute());
+		if (entry != null) facts = facts.assoc(Fields.ENTRY, entry);
+		if (inPersonDenial(ctx) == null) facts = facts.assoc(Fields.IN_PERSON, CVMBool.TRUE);
+		if (actsDirectlyAs(ctx, ctx.getAuthorityDID())) facts = facts.assoc(Fields.DIRECT, CVMBool.TRUE);
+
+		AVector<ACell> tokens = ctx.getTokens();
+		AMap<AString, ACell> callable = ctx.getCallable();
+		if (tokens.isEmpty() && callable == null) return facts;
+		facts = facts.assoc(Fields.NARROWED, CVMBool.TRUE);
+		AString owner = ownerOf(resource);
+		if (owner == null) owner = ctx.getUserDID();
+		AVector<ACell> own = Vectors.empty();
+		for (ACell token : tokens) {
+			AString name = ownName(RT.ensureMap(token), owner);
+			if (name != null) own = own.conj(Strings.create(owner + "/" + TokenAdapter.resource(name)));
+		}
+		if (!own.isEmpty()) facts = facts.assoc(Fields.TOKENS, own);
+		AString called = ownName(callable, owner);
+		if (called != null) facts = facts.assoc(Fields.CALLABLE, CallableAdapter.resource(owner, called));
+		return facts;
+	}
+
+	/** The name of the token or callable {@code reference} names, when {@code owner} owns it; otherwise null. */
+	private static AString ownName(AMap<AString, ACell> reference, AString owner) {
+		if (reference == null || owner == null || !owner.equals(reference.get(Fields.OWNER))) return null;
+		return RT.ensureString(reference.get(Fields.NAME));
+	}
+
+	/**
 	 * Why {@code ctx} is not the user in person, or null when it is: the
 	 * principal whose authority applies is a user acting in its own account,
-	 * and that user is the request's origin
-	 * ({@link RequestContext#getOrigin()}). So an agent, the public
-	 * principal, a callable's call, a delegate under {@code admin/sudo} and
-	 * work resumed from what a job or event kept are each refused. An act that
-	 * needs the user present, such as answering their approval requests, asks
-	 * this beside its authority check.
+	 * that user is the request's origin
+	 * ({@link RequestContext#getOrigin()}), and the request has been that
+	 * user's all the way here, every record of its route vouching for them
+	 * ({@link Provenance#namesOnly}). So an agent, the public principal,
+	 * another principal's call into a callable, a call an agent or another
+	 * principal's callable made on the way, a delegate under
+	 * {@code admin/sudo} and work resumed from what a job or event kept are
+	 * each refused. An act that needs the user present, such as answering
+	 * their approval requests, asks this beside its authority check.
 	 */
 	public String inPersonDenial(RequestContext ctx) {
 		AString authority = (ctx == null) ? null : ctx.getAuthorityDID();
 		if (authority == null || isPublicPrincipal(authority)) return NOT_IN_PERSON;
 		if (!authority.equals(ctx.getUserDID())) return NOT_IN_PERSON;
 		if (!authority.equals(ctx.getOrigin())) return NOT_IN_PERSON;
+		if (!Provenance.namesOnly(ctx.getRoute(), authority)) return NOT_IN_PERSON;
 		return null;
 	}
 
@@ -5414,7 +5802,7 @@ public class Engine {
 	}
 
 	/** The access token that carried {@code ctx}, which narrows it, or null when none did. */
-	private static AMap<AString, ACell> presentedToken(RequestContext ctx) {
+	static AMap<AString, ACell> presentedToken(RequestContext ctx) {
 		AVector<ACell> tokens = ctx.getTokens();
 		return tokens.isEmpty() ? null : RT.ensureMap(tokens.get(tokens.count() - 1));
 	}
@@ -5543,6 +5931,182 @@ public class Engine {
 			AccessToken current = resolveToken(token);
 			return (current == null) ? Vectors.empty() : current.caps().scope();
 		}, RT.ensureString(token.get(Fields.OWNER)));
+	}
+
+	// ========== Rules (RULES.md) ==========
+
+	/**
+	 * Why a rule on {@code resource} refuses this use, or null when the use
+	 * satisfies every rule that applies. The rules are those the resource's
+	 * owner has placed on its account's resources, asked of every request but
+	 * the owner's own direct one ({@link #actsDirectlyAs}), once its grants
+	 * and what narrows it allow the use: a rule never authorises.
+	 *
+	 * <p>A rule's gate is told the use and the request
+	 * ({@link #requestFacts}) and runs with the owner's authority. Within a
+	 * gate's own evaluation none can run, so a gated rule refuses there; a
+	 * question asked before the invocation's input exists
+	 * ({@link #authorityMayCover}) counts each as passing.</p>
+	 *
+	 * @param resource the resource the use is on, as {@code ctx} names it
+	 */
+	public String ruleDenial(RequestContext ctx, AString resource, AString ability, AString destination) {
+		if (ctx == null || resource == null || ability == null) return null;
+		AString named = ruleResource(resource, ctx.getUserDID());
+		AString owner = ownerOf(named);
+		if (owner == null || actsDirectlyAs(ctx, owner)) return null;
+		AVector<ACell> rules = rulesOf(owner);
+		ACell admission = admissionRule(named, ability);
+		if (admission != null) rules = rules.conj(admission);
+		if (rules.isEmpty()) return null;
+		CapabilityGate gate = ctx.gatesPending() ? (gateOp, args, use) -> null
+			: ctx.isGateEvaluation() ? null
+			: (gateOp, args, use) -> jobs().evaluateRuleGate(gateOp, args, use, ctx, owner);
+		return CapabilityChecker.ruleDenial(rules, named, ruleAbilities(named, owner, ability), owner,
+			new CapabilityGate.Use(ctx.getOp(), ctx.getInvocationInput(), ctx.getAuthorityDID(), named, ability, destination), gate);
+	}
+
+	/**
+	 * The abilities whose rules a use of {@code ability} on {@code named}
+	 * must satisfy: its own and, where it reads {@code owner}'s assets, the
+	 * other ability that reads them. An asset's metadata is read with
+	 * {@code asset/read} or {@code crud/read}, so a rule on either binds both:
+	 * a data read of the assets or of what contains them is a read of an
+	 * asset, and a read of an asset is a data read there.
+	 */
+	private static List<AString> ruleAbilities(AString named, AString owner, AString ability) {
+		AString assets = Strings.create(owner + "/" + Namespace.A);
+		boolean within = Capability.resourceCovers(assets, named);
+		if ((within || Capability.resourceCovers(named, assets)) && Capability.abilityCovers(ability, Capability.CRUD_READ)) {
+			return List.of(ability, Abilities.ASSET_READ);
+		}
+		if (within && Capability.abilityCovers(ability, Abilities.ASSET_READ)) return List.of(ability, Capability.CRUD_READ);
+		return List.of(ability);
+	}
+
+	/**
+	 * Whether {@code ctx} is {@code owner} acting directly as themselves: in
+	 * person ({@link #inPersonDenial}), with nothing narrowing their
+	 * authority, and carried by nothing, its route being its own start alone
+	 * ({@link Provenance#isUncarried}). Such a request is not bound by the
+	 * rules its owner has set (RULES.md). One that came through an access
+	 * token, a callable's call, a schedule or any other carrier is, whatever
+	 * the context it runs in holds, and so is one under caps.
+	 */
+	public boolean actsDirectlyAs(RequestContext ctx, AString owner) {
+		return ctx != null && owner != null && owner.equals(ctx.getAuthorityDID())
+			&& inPersonDenial(ctx) == null && !ctx.isNarrowed() && ctx.getCaps() == null
+			&& Provenance.isUncarried(ctx.getRoute());
+	}
+
+	/**
+	 * Whether {@code ctx} may set, change or lift a rule of {@code owner}'s:
+	 * it is that owner acting directly ({@link #actsDirectlyAs}), whom no rule
+	 * of theirs binds. So nothing a rule binds lifts it, and the owner always
+	 * can (RULES.md).
+	 */
+	public boolean mayChangeRulesOf(RequestContext ctx, AString owner) {
+		return actsDirectlyAs(ctx, owner);
+	}
+
+	/** Refusal to make another way to act as an agent; the agent's DID follows, twice. */
+	public static final String NOT_ITS_OWN = "Only %s itself, or its owner acting directly, makes another way to act as %s";
+
+	/**
+	 * Why {@code ctx} may not make another way to act as {@code principal},
+	 * such as an access token that is it, an agent it controls or a change to
+	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
+	 * then let through too, so making such a way for an agent the request is
+	 * not itself is as much as changing its account's rules and needs the same
+	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal
+	 * a listed one (RULES.md). A user is listed by no rule that its agents and
+	 * tokens do not pass already, so this refuses none for one; what guards a
+	 * user's own bearer is its adapter's.
+	 */
+	public String standInDenial(RequestContext ctx, AString principal) {
+		if (principal == null || !covia.grid.Principals.isAgentDID(principal)) return null;
+		if (ctx != null && principal.equals(actingPrincipal(ctx))) return null;
+		if (mayChangeRulesOf(ctx, accountOf(principal))) return null;
+		return NOT_ITS_OWN.formatted(principal, principal);
+	}
+
+	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
+	private volatile AdapterState ruleState;
+
+	private AdapterState ruleState() {
+		AdapterState state = ruleState;
+		if (state == null) ruleState = state = adapterState(RuleAdapter.NAME);
+		return state;
+	}
+
+	/**
+	 * The rules that bind uses of {@code owner}'s resources: those the owner
+	 * has placed on them. A rule binds while it is stored, whatever state the
+	 * rule adapter is in: stopped, it changes none and its own gates cannot
+	 * run, so a rule that names one refuses all but the owner acting directly.
+	 */
+	public AVector<ACell> rulesOf(AString owner) {
+		AVector<ACell> rules = Vectors.empty();
+		for (var entry : RuleAdapter.stored(ruleState(), owner).entrySet()) rules = rules.conj(entry.getValue());
+		return rules;
+	}
+
+	/**
+	 * {@code resource} as rules name it (RULES.md, "one name for rules"): one name
+	 * for each thing, in its account. An asset is {@code <owner>/a/<hash>}
+	 * however it was referred to, a bare hash included. What an agent holds
+	 * under its own DID lies beneath its place in its owner's account,
+	 * {@code <owner>/g/<agentId>/…}, so a rule on the account or on the agent
+	 * covers it. A use that names no resource is of the account. Anything
+	 * else is its path in {@code namespace} or under the DID it names.
+	 *
+	 * @param namespace the account a bare {@code resource} is in
+	 * @return the resource, or as given when it is in no account, as the
+	 *         venue's {@code v/} view and a scheme reference are
+	 */
+	public static AString ruleResource(AString resource, AString namespace) {
+		if (resource == null) return null;
+		AString holder = ownerOf(resource);
+		if (holder == null) holder = namespace;
+		if (holder == null) return resource;
+		AString account = covia.grid.Principals.isAgentDID(holder) ? covia.grid.Principals.userOf(holder) : holder;
+		Hash asset = AssetAdapter.parseAssetId(resource);
+		if (asset != null && account.equals(holder)) {
+			return Strings.create(account + "/" + Namespace.A + "/" + asset.toHexString());
+		}
+		String bare = CapabilityChecker.canonicalResource(resource.toString(), null);
+		if (bare.equals("v") || bare.startsWith("v/") || CapabilityChecker.isScheme(bare)) return resource;
+		// A use that names no resource is of the account itself
+		String named = bare.isEmpty() ? holder.toString() : CapabilityChecker.canonicalResource(resource.toString(), holder);
+		if (account.equals(holder)) return named.equals(resource.toString()) ? resource : Strings.create(named);
+		return Strings.create(account + "/" + Namespace.G + "/" + covia.grid.Principals.agentIdOf(holder)
+			+ named.substring(holder.toString().length()));
+	}
+
+	/**
+	 * Refuses a use that a rule on its resource refuses ({@link #ruleDenial}).
+	 * {@link #requireAuthority} and {@link #requireLocalAccess} ask this
+	 * themselves; an adapter that admits a use some other way, as a callable's
+	 * gate does, asks it once the use is admitted.
+	 *
+	 * @throws RuleRefusedException when a rule refuses it
+	 */
+	public void requireRules(RequestContext ctx, AString resource, AString ability, AString destination) {
+		String refused = ruleDenial(ctx, resource, ability, destination);
+		if (refused != null) {
+			throw new RuleRefusedException(refused, ruleResource(resource, ctx.getUserDID()), ability, ctx.getAuthorityDID());
+		}
+	}
+
+	/**
+	 * Requires a grant that names {@code ability} on {@code resource}, even
+	 * from a request whose scope is unrestricted
+	 * ({@link RequestContext#requireExplicitCapability}), and that the use
+	 * satisfies the rules on the resource.
+	 */
+	public void requireExplicitAuthority(RequestContext ctx, AString resource, AString ability) {
+		ctx.requireExplicitCapability(resource, ability);
+		requireRules(ctx, resource, ability, null);
 	}
 
 	// ========== Callables (CALLABLES.md) ==========
@@ -5735,7 +6299,10 @@ public class Engine {
 	 * not. No caller need classify a resource before asking.</li>
 	 * </ul>
 	 *
-	 * <p>Grants are additive: nothing subtracts.</p>
+	 * <p>Grants are additive: nothing subtracts. A use they cover must also
+	 * satisfy the rules its resource's owner has placed on it
+	 * ({@link #ruleDenial}), which bind every request but that owner's own
+	 * direct one and grant nothing.</p>
 	 */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability) {
 		return authorityCovers(ctx, resource, ability, null);
@@ -5756,9 +6323,18 @@ public class Engine {
 	/** As above for a use that sends a value to {@code destination}: a grant's
 	 *  {@code nb.url} caveat must cover it. */
 	public boolean authorityCovers(RequestContext ctx, AString resource, AString ability, AString destination) {
+		return grantsCover(ctx, resource, ability, destination)
+			&& ruleDenial(ctx, resource, ability, destination) == null;
+	}
+
+	/**
+	 * What {@link #authorityCovers} asks before the rules on the resource: do
+	 * the request's grants, as what narrows it leaves them, cover the use?
+	 */
+	private boolean grantsCover(RequestContext ctx, AString resource, AString ability, AString destination) {
 		if (ctx == null) return false;
 		RequestContext frame = authorityFrame(ctx);
-		if (frame != ctx) return authorityCovers(frame, ctx.inNamespace(resource), ability, destination);
+		if (frame != ctx) return grantsCover(frame, ctx.inNamespace(resource), ability, destination);
 		if (isAnothers(ctx, resource)) return crossUserAllows(ctx, resource, ability, destination) && narrowingsCover(ctx, resource, ability, destination);
 		return scopeOrHeldCovers(ctx, resource, ability, destination);
 	}
@@ -5808,13 +6384,19 @@ public class Engine {
 
 	/** As above for a use that sends a value to {@code destination}. */
 	public void requireAuthority(RequestContext ctx, AString resource, AString ability, AString destination) {
+		requireGrants(ctx, resource, ability, destination);
+		requireRules(ctx, resource, ability, destination);
+	}
+
+	/** Throwing form of {@link #grantsCover}. */
+	private void requireGrants(RequestContext ctx, AString resource, AString ability, AString destination) {
 		requireStanding(ctx);
 		RequestContext frame = authorityFrame(ctx);
 		if (frame != ctx) {
-			requireAuthority(frame, ctx.inNamespace(resource), ability, destination);
+			requireGrants(frame, ctx.inNamespace(resource), ability, destination);
 			return;
 		}
-		if (authorityCovers(ctx, resource, ability, destination)) return;
+		if (grantsCover(ctx, resource, ability, destination)) return;
 		if (ctx != null && isAnothers(ctx, resource)) throw anothersDenial(ctx, resource, ability);
 		throw scopeDenial(ctx, resource, ability, destination);
 	}
@@ -5923,7 +6505,7 @@ public class Engine {
 	 * {@link #requireVenueAuthority}.
 	 */
 	public boolean hasVenueAuthority(RequestContext ctx, String resource, AString ability) {
-		return authorityCovers(ctx, Strings.create(getDIDString() + "/" + resource), ability);
+		return authorityCovers(ctx, venuePathPrefix.append(resource), ability);
 	}
 
 	/**
@@ -6006,10 +6588,30 @@ public class Engine {
 			case "OPTIONS" -> Abilities.OUTBOUND_HTTP_OPTIONS;
 			default -> throw new covia.exception.UnsupportedException(OUTBOUND_METHOD_UNSUPPORTED + method);
 		};
+		requireOutbound(ctx, ability, url, configured);
+	}
+
+	/**
+	 * Authorises opening a WebSocket to an address the caller chose, or sending
+	 * on one open to it: {@link Abilities#OUTBOUND_WEBSOCKET} on the caller's
+	 * {@code outbound}, whose {@code nb.url} is a {@code wss} address, and the
+	 * address policy.
+	 *
+	 * @return the address to connect to
+	 * @throws InvalidInputException when the address is malformed or refused by the address policy
+	 * @throws covia.exception.AuthException when the caller's authority does not cover it
+	 */
+	public java.net.URI requireOutboundSocket(RequestContext ctx, String url) {
+		java.net.URI uri = covia.utils.HTTPURLs.normalizeSocket(url);
+		requireOutbound(ctx, Abilities.OUTBOUND_WEBSOCKET, uri.toString(), null);
+		return uri;
+	}
+
+	private void requireOutbound(RequestContext ctx, AString ability, String url, String configured) {
 		// Protocol clients can legitimately encode separators in resource ids.
 		// Check the exact transmitted URL; address policy needs only its origin.
 		java.net.URI destination;
-		try { destination = java.net.URI.create(url); }
+		try { destination = java.net.URI.create(covia.utils.HTTPURLs.httpForm(url)); }
 		catch (IllegalArgumentException e) { throw new InvalidInputException(covia.utils.HTTPURLs.INVALID_URL); }
 		String origin = covia.utils.HTTPURLs.normalize(destination.getScheme() + "://" + destination.getRawAuthority() + "/").toString();
 		try {

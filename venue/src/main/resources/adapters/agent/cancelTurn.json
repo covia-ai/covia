@@ -1,0 +1,31 @@
+{
+	"name": "Cancel Agent Turn",
+	"description": "Stops the turn an agent is running in one session: its model call and running tool calls end, and the request or chat it was answering is cancelled with the reason. The agent is not suspended and carries on with its other sessions; a later message to this session starts a fresh turn. With toolCallId, stops only that running tool call, recorded as a cancelled job, and the turn carries on, told not to repeat it. Stopping what is not running changes nothing and answers cancelled: false. A message still queued is withdrawn by cancelling its chat Job. Requires agent administration authority, and job/manage on the request or chat Job the turn is answering.",
+	"dateCreated": "2026-12-22T00:00:00Z",
+	"operation": {
+		"adapter": "agent:cancelTurn",
+		"readOnly": false,
+		"internal": false,
+		"toolName": "agent_cancel_turn",
+		"input": {
+			"type": "object",
+			"properties": {
+				"agentId": { "type": "string", "description": "Agent reference: a bare name for the caller's agent, g/<id>, /g/<id>, <ownerDID>/g/<id>, or the agent's DID <ownerDID>:g:<id>" },
+				"sessionId": { "type": "string", "description": "Hex ID of the session whose turn to stop" },
+				"toolCallId": { "type": "string", "description": "Optional: stop only this running tool call, named by the toolCallId of the agent's tool:start event" },
+				"reason": { "type": "string", "description": "Optional: why it is stopped. Recorded as the error of the cancelled jobs, and told to the model when only a tool call is stopped" }
+			},
+			"required": ["agentId", "sessionId"]
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"agentId": { "type": "string" },
+				"address": { "type": "string", "description": "Canonical <ownerDID>/g/<agentId> address" },
+				"sessionId": { "type": "string" },
+				"toolCallId": { "type": "string" },
+				"cancelled": { "type": "boolean", "description": "Whether there was a running turn, or tool call, to stop" }
+			}
+		}
+	}
+}

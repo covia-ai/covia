@@ -13,7 +13,7 @@
 	<description>Telegram bot adapter for Covia venues — operator-declared bots that route Telegram chats to agents or operations and let agents send Telegram messages. Packaged as a loadable venue module (the shaded -module.jar), not part of covia.jar.</description>
 
 	<properties>
-		<telegram.version>10.3.0</telegram.version>
+		<telegram.version>10.4.1</telegram.version>
 		<covia.module.name>covia.telegram</covia.module.name>
 	</properties>
 

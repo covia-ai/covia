@@ -16,6 +16,7 @@ import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Abilities;
@@ -25,7 +26,10 @@ import covia.grid.Job;
 import covia.grid.Principals;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.Config;
 import covia.venue.Engine;
+import covia.venue.Models;
+import covia.venue.Session;
 import covia.venue.RequestContext;
 import covia.venue.SecretStore;
 import covia.venue.TestEngine;
@@ -179,6 +183,90 @@ public class AgentControllerTest {
 		assertThrows(AuthException.class, () -> engine.resolveSecret("s/API_KEY", member, "https://elsewhere.example/"));
 	}
 
+	/** Discovery tells an agent what its own model calls find: its harness's key, whatever its caps let its tools send. */
+	@Test
+	public void testModelDiscoveryIsReadyWhereAnAgentsModelCallsAre() {
+		assertComplete(create("tau", Vectors.of(Maps.of(Capability.CAN, Abilities.INVOKE)), ALICE));
+		assertComplete(create("child", null, parent()));
+		assertFalse(ready("tau"), "no key yet");
+		engine.getVenueState().users().ensure(alice).secrets()
+			.store("OPENAI_API_KEY", "sk-dummy", SecretStore.keys(engine.getKeyPair()));
+		assertTrue(ready("tau"), "its owner's key");
+		assertFalse(ready("child"), "its controller, a capped agent, may not use the key");
+	}
+
+	/** A token or callable an agent makes is no part of its run: discovery through one answers for that request's own caps. */
+	@Test
+	public void testDiscoveryThroughWhatAnAgentMadeAnswersForItsCaps() {
+		ACell invoke = Maps.of(Capability.CAN, Abilities.INVOKE);
+		assertComplete(create("tau", Vectors.of(invoke, cap("x/token/", Abilities.MCP_TOKEN),
+			cap("x/callable/", Abilities.CALLABLE_MANAGE)), ALICE));
+		RequestContext tau = engine.context(alice, agentDID("tau"));
+		engine.getVenueState().users().ensure(alice).secrets()
+			.store("OPENAI_API_KEY", "sk-dummy", SecretStore.keys(engine.getKeyPair()));
+
+		Job token = run("v/ops/mcp/create-token", Maps.of(Fields.NAME, "finder",
+			Fields.TOOLS, Vectors.of(MODELS), Fields.CAPS, Vectors.of(invoke)), tau);
+		assertComplete(token);
+		assertFalse(ready(run(MODELS, OPENAI, engine.tokenContext(
+			engine.tokens().lookup(RT.getIn(token.getOutput(), Fields.TOKEN).toString())))));
+
+		assertComplete(run("v/ops/callable/create", Maps.of(Fields.NAME, "finder", Fields.OPERATION, MODELS,
+			Fields.CAPS, Vectors.of(invoke), Fields.GATE, "v/ops/callable/gates/anyone"), tau));
+		assertFalse(ready(run("v/ops/callable/call", Maps.of(Fields.CALLABLE, alice + "/x/callable/finder",
+			Fields.INPUT, OPENAI), RequestContext.of(bob))));
+	}
+
+	private static final String MODELS = "v/ops/langchain/models";
+	private static final ACell OPENAI = Maps.of("provider", "openai");
+
+	/** Whether {@code langchain:models}, called as Alice's agent's tools are, reports OpenAI ready. */
+	private boolean ready(String agentId) {
+		return ready(run(MODELS, OPENAI, engine.context(alice, agentDID(agentId))));
+	}
+
+	/** Whether the discovery {@code job} ran reports its provider ready. */
+	private static boolean ready(Job job) {
+		assertComplete(job);
+		return CVMBool.TRUE.equals(RT.getIn(RT.ensureVector(RT.getIn(job.getOutput(), "providers")).get(0), "ready"));
+	}
+
+	/** An agent that names no model runs on its controller's, and follows it; the venue's default here needs a key nobody has. */
+	@Test
+	public void testAnAgentRunsOnItsControllersModelWhenItNamesNone() {
+		AMap<AString, ACell> chats = Maps.of(Fields.OPERATION, "v/ops/llmagent/chat");
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "maker", Fields.CONFIG, chats
+			.assoc(Config.CAPS, Config.UNRESTRICTED).assoc(Models.K_LLM_OPERATION, Strings.create("v/test/ops/llm"))), ALICE));
+		RequestContext maker = engine.context(alice, agentDID("maker"));
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "helper", Fields.CONFIG,
+			chats.assoc(Strings.create("systemPrompt"), Strings.create("Help."))), maker));
+		assertNull(agent("helper").getConfig().get(Models.K_LLM_OPERATION), "nothing is copied into its config");
+		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "helper", Fields.MESSAGE, "hello"), ALICE));
+
+		// A helper's helper finds the same model, two makers up.
+		RequestContext helper = engine.context(alice, agentDID("helper"));
+		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "helper",
+			Fields.CONFIG, Maps.of(Config.CAPS, Config.UNRESTRICTED)), ALICE));
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "second", Fields.CONFIG, chats), helper));
+		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "second", Fields.MESSAGE, "hello"), ALICE));
+
+		// One with a model of its own takes its controller's once that is cleared.
+		AMap<AString, ACell> own = Maps.of("llmOperation", "v/models/nobody/own");
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "older", Fields.CONFIG, chats.merge(own)), maker));
+		assertEquals(Status.FAILED, run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "older", Fields.MESSAGE, "hello"), ALICE).getStatus());
+		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "older",
+			Fields.CONFIG, Maps.of("llmOperation", null)), maker));
+		assertComplete(run("v/ops/agent/resume", Maps.of(Fields.AGENT_ID, "older"), ALICE));
+		assertComplete(run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "older", Fields.MESSAGE, "hello"), ALICE));
+
+		// The controller moves to a model that isn't there, and the helper with it.
+		assertComplete(run("v/ops/agent/update", Maps.of(Fields.AGENT_ID, "maker",
+			Fields.CONFIG, Maps.of("llmOperation", "v/models/nobody/none")), ALICE));
+		Job moved = run("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "helper", Fields.MESSAGE, "again"), ALICE);
+		assertEquals(Status.FAILED, moved.getStatus());
+		assertTrue(moved.getErrorMessage().contains("v/models/nobody/none"), moved.getErrorMessage());
+	}
+
 	/**
 	 * A job an agent's harness starts records the agent's controller, in the
 	 * controller's account, and acts with the controller's authority again when
@@ -254,6 +342,33 @@ public class AgentControllerTest {
 		assertRefused(update("bobs", ALICE), Engine.NOT_CONTROLLERS.formatted(address, bob));
 		assertComplete(update(address, bobWith(cap(address, Abilities.AGENT_WRITE))));
 		assertComplete(run("v/ops/agent/delete", Maps.of(Fields.AGENT_ID, "bobs"), ALICE));
+	}
+
+	/**
+	 * A session's own settings need what changing the agent's config needs:
+	 * the owner of an agent Bob controls may not set them, and is told so
+	 * whether or not the session exists; Bob, with agent/write, may.
+	 */
+	@Test
+	public void testOnlyTheControllerSetsASessionsSettings() {
+		String address = alice + "/g/bobs-sessions";
+		assertComplete(run("v/ops/agent/create", Maps.of(Fields.AGENT_ID, address, Fields.CONFIG, config(null)),
+			bobWith(cap(alice + "/g/", Abilities.AGENT_CREATE))));
+		Blob sid = Blob.fromHex("5e5510005e5510005e5510005e551000");
+		agent("bobs-sessions").sessions().create(sid, alice, null);
+		AMap<AString, ACell> open = Maps.of(Fields.ACCEPTS, "anyone");
+
+		assertRefused(updateSession(address, sid, open, ALICE), Engine.NOT_CONTROLLERS.formatted(address, bob));
+		assertRefused(updateSession(address, Blob.fromHex("5e5510015e5510015e5510015e551001"), open, ALICE),
+			Engine.NOT_CONTROLLERS.formatted(address, bob));
+		assertNull(Session.config(agent("bobs-sessions").sessions().get(sid)));
+		assertComplete(updateSession(address, sid, open, bobWith(cap(address, Abilities.AGENT_WRITE))));
+		assertEquals(open, Session.config(agent("bobs-sessions").sessions().get(sid)));
+	}
+
+	private Job updateSession(String address, Blob sid, AMap<AString, ACell> config, RequestContext ctx) {
+		return run("v/ops/agent/update-session", Maps.of(Fields.AGENT_ID, address,
+			Fields.SESSION_ID, Strings.create(sid.toHexString()), Fields.SET, config), ctx);
 	}
 
 	/**

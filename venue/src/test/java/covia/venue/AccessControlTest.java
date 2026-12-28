@@ -308,7 +308,7 @@ public class AccessControlTest {
 	public void testPublicScopeBoundsSharedAnonymousJobs() {
 		// Every anonymous caller is the one public principal, so its jobs are
 		// shared: the operator's public scope decides what any of them may do.
-		AString pub = Strings.create(engine.getDIDString() + ":public");
+		AString pub = engine.publicPrincipal();
 		Job job = engine.jobs().invokeOperation("v/test/ops/never", Maps.of(Fields.MESSAGE, "anon-a"),
 			RequestContext.of(pub));
 		RequestContext readOnly = RequestContext.of(pub).withCaps(CapabilityChecker.readOnlyScope(pub));

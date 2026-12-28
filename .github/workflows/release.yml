@@ -20,11 +20,13 @@ jobs:
 
     # Never a JDK 25 before 25.0.3 (JDK-8370887, late timeouts): fetch the
     # newest 25, and the build below fails on an affected one.
+    # Microsoft's build, as in test.yml.
     - name: Set up JDK 25
-      uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         java-version: '25'
-        distribution: 'temurin'
+        distribution: 'microsoft'
+        verify-signature: true
         check-latest: true
         cache: 'maven'
 
@@ -89,7 +91,8 @@ jobs:
         test -f covia-documents/target/covia-documents-*-module.jar
         test -f covia-speech/target/covia-speech-*-module.jar
         test -f covia-claude-code/target/covia-claude-code-*-module.jar
-        if jar tf venue/target/covia.jar | grep -Eq '^(covia/python/|covia/adapter/python/|covia/adapter/sql/|covia/adapter/telegram/|covia/adapter/discord/|covia/adapter/whatsapp/|covia/adapter/slack/|covia/adapter/sonnylabs/|covia/adapter/documents/|covia/adapter/speech/|covia/adapter/claudecode/)'; then
+        test -f covia-kubernetes/target/covia-kubernetes-*-module.jar
+        if jar tf venue/target/covia.jar | grep -Eq '^(covia/python/|covia/adapter/python/|covia/adapter/sql/|covia/adapter/telegram/|covia/adapter/discord/|covia/adapter/whatsapp/|covia/adapter/slack/|covia/adapter/sonnylabs/|covia/adapter/documents/|covia/adapter/speech/|covia/adapter/claudecode/|covia/adapter/kubernetes/)'; then
           echo "::error::Optional module classes leaked into covia.jar"
           exit 1
         fi
@@ -102,7 +105,7 @@ jobs:
       run: |
         # Run inside each jar's directory so the checksum file names the bare
         # jar and verifies with `sha256sum -c` next to the downloaded file.
-        for jar in covia-python-adapter/target/*-module.jar covia-sql/target/*-module.jar covia-telegram/target/*-module.jar covia-discord/target/*-module.jar covia-whatsapp/target/*-module.jar covia-slack/target/*-module.jar covia-sonnylabs/target/*-module.jar covia-documents/target/*-module.jar covia-speech/target/*-module.jar covia-claude-code/target/*-module.jar; do
+        for jar in covia-python-adapter/target/*-module.jar covia-sql/target/*-module.jar covia-telegram/target/*-module.jar covia-discord/target/*-module.jar covia-whatsapp/target/*-module.jar covia-slack/target/*-module.jar covia-sonnylabs/target/*-module.jar covia-documents/target/*-module.jar covia-speech/target/*-module.jar covia-claude-code/target/*-module.jar covia-kubernetes/target/*-module.jar; do
           (cd "$(dirname "$jar")" && sha256sum "$(basename "$jar")" > "$(basename "$jar").sha256")
         done
 
@@ -146,7 +149,9 @@ jobs:
           covia-speech/target/*-module.jar \
           covia-speech/target/*-module.jar.sha256 \
           covia-claude-code/target/*-module.jar \
-          covia-claude-code/target/*-module.jar.sha256
+          covia-claude-code/target/*-module.jar.sha256 \
+          covia-kubernetes/target/*-module.jar \
+          covia-kubernetes/target/*-module.jar.sha256
 
     - name: Update latest release
       env:
@@ -186,4 +191,6 @@ jobs:
           covia-speech/target/*-module.jar \
           covia-speech/target/*-module.jar.sha256 \
           covia-claude-code/target/*-module.jar \
-          covia-claude-code/target/*-module.jar.sha256
+          covia-claude-code/target/*-module.jar.sha256 \
+          covia-kubernetes/target/*-module.jar \
+          covia-kubernetes/target/*-module.jar.sha256

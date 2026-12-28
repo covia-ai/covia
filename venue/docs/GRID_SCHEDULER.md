@@ -149,11 +149,18 @@ earliest next event across the venues is due. A `DrivenClock`, as a unit test's
 engine has, wakes nothing: whoever moves the clock calls the update
 ([EMBEDDING.md](./EMBEDDING.md#time)).
 
-**One lock per venue** covers every index mutation — `schedule`, `cancel`,
-`trigger`, claims by an update, agent wakes, user and caller cancellation —
-each run on its caller's thread. There is no cross-thread race on the index and
-no claim flag: a claim reads the head and removes it under the lock. All
-ordering lives in the lattice index; nothing scans sleeping events.
+**One lock per venue** covers every index mutation the scheduler makes —
+`schedule`, `cancel`, `trigger`, claims by an update, agent wakes, user and
+caller cancellation — each run on its caller's thread. There is no claim flag:
+a claim reads the head and removes it under the lock. All ordering lives in the
+lattice index; nothing scans sleeping events.
+
+A venue transaction can also change the schedule through
+`VenueState.schedule()`, without that lock: a HITL answer cancels its expiry
+event this way, and so may an embedder. So the transaction that commits a claim
+first checks that the event is still as the claim read it. One cancelled or
+changed since does not fire and is not put back; `trigger` fails with a
+`ConflictException`.
 
 **Next due query.** `CoviaApplication.nextDue()` reports the earliest queued
 timestamp across started, non-closing mounted venues as a `CVMLong`, or `null`
@@ -187,7 +194,7 @@ nothing due holds no thread.
    **not** started yet. So an event is never consumed without its Job, nor a
    Job recorded for an event left due. A crash after the commit leaves an
    unstarted PENDING Job, which recovery fails as interrupted; the fire is
-   not repeated. Because the claim and every other mutation hold the lock, a
+   not repeated. Because every claim holds the lock, a
    `trigger` of the same event either already ran (the drain finds it gone)
    or runs after. This gives **at-most-once** firing.
 3. Starts each claimed event's Job (§7) on a fresh virtual thread,
@@ -198,8 +205,8 @@ nothing due holds no thread.
    the next due event. Adapters run blocking I/O off the invoking thread
    ([ADAPTERS.md](./ADAPTERS.md)), so a place is held only briefly.
 4. Completes the update's future once every event due by `t` has started,
-   giving their Jobs in the order claimed; an event whose Job could not be
-   prepared has none. Overlapping updates each get the Jobs claimed while they
+   giving their Jobs in the order claimed; an event that left no Job (below)
+   has none. Overlapping updates each get the Jobs claimed while they
    waited that were due by their own time. How each resolves is its own: a
    test waits on the Job.
 
@@ -216,9 +223,12 @@ launch has finished recovery, and from the moment close begins, it starts
 nothing, so events falling due then stay in the schedule for its next start.
 Its close fails any update still waiting on it with `ShuttingDownException`.
 
-If a Job cannot be prepared or recorded (unresolvable op, capability denied,
-account deleted), the event is still claimed — the schedule advances, there is
-no Job and no `lastJob`, and the error is logged (or returned, for `trigger`).
+An event that comes due but cannot start, because its operation no longer
+resolves or its caller is refused, is still claimed and the schedule advances.
+A tracked fire leaves a Job, FAILED with the reason, which `lastJob` names. Its
+`input` is left out when the operation does not resolve, since its secret fields
+are then unknown. An untracked fire leaves no Job, and neither does any fire
+once the account is deleted. The error is logged (or returned, for `trigger`).
 
 **Claim-then-invoke** is chosen over invoke-then-remove so a crash mid-fire can
 at worst *drop* an event, never double-run a user's operation. Schedules that
@@ -306,6 +316,10 @@ operations, described by intent:
 
 - **schedule** — register an event for a future time (absolute) or after a delay
   (relative), with an operation reference and its input; returns a handle.
+  The reference must resolve for the caller when scheduling, and is refused
+  otherwise, so an operation cannot be scheduled before it exists. A reference
+  written `adapter:operation`, such as `agent:request`, is refused with the
+  path to use, `v/ops/agent/request`.
   Optional `repeat: {every: <millis>}` makes it recurring (with neither `time`
   nor `after`, the first fire is one interval from now); optional `track`
   chooses durable or transient fires (§7); optional `description` (a string
@@ -324,7 +338,8 @@ operations, described by intent:
   `created`, `repeat`, `lastFired` and `lastJob` where present. `track` is the effective
   tracking the next fire will use, after venue policy. `input` is shown as a
   job record would hold it: the fields the operation declares in
-  `secretFields` are hidden, resolved as a job record's `op` is, and `input`
+  `secretFields` and `secretRefs`, and those of an operation it runs in turn, are hidden,
+  resolved as a job record's `op` is, and `input`
   is withheld when the operation no longer resolves, since its secret fields
   are then unknown. The stored input is untouched, because firing replays it.
   Its `context` is authority, not description, and is never listed.
@@ -345,6 +360,11 @@ Job's business; the scheduler's only memory of executions is `lastFired` and,
 for tracked fires, the Job ID (`lastJob`) on a recurring record. Read that Job
 (`GET /api/v1/jobs/{id}`) for its status, result or failure — the same surface
 every other job uses.
+
+A Job a fire starts names its event in its record's `schedule`: the event's
+`id`, which `list` gives and which stays the same for every fire. So a job list
+can tell scheduled runs from the ones their principal started, and find the
+schedule a run came from.
 
 **Tracked vs transient fires.** Each fire is either
 
@@ -407,7 +427,7 @@ and how the run loop treats a fire, are in [AGENT_LOOP.md §4.6](./AGENT_LOOP.md
 - The event records the agent's owner as its `caller`, and a state naming the owner alone, so it fires with the owner's own authority, exactly as the
   owner calling `agent:trigger` would (§5).
 - When it fires, `agent:trigger` (a transient Job, so no session is minted and
-  no durable Job is recorded) calls `wakeAgent(force:false)`. The run
+  no durable Job is recorded) calls `wakeAgent`. The run
   loop runs iff there is work (a session message, a ready task, which includes a
   parked task whose `wakeTime` has come, or the agent's own wake from a trigger:
   AGENT_LOOP.md §4.6); it processes what's

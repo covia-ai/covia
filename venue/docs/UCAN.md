@@ -105,7 +105,8 @@ The layers below compose; a permission at one layer does not supply another.
 | `invoke` | Generic lookup and execution of an operation reference | Resource permission, or an execution gate on directly bound tools and framework calls |
 | Domain ability / CRUD | The particular action on its actual resource | Granting rights, or exemption from identity-bound restrictions |
 | `grant/<ability>` | Venue-signed issuance over a resource (§4.1) | Exercising the granted ability; held-key signing has its own authority |
-| `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise |
+| `nb.gate` / `nb.url` | Conditions on the grant carrying them | A global deny rule; another covering unconditional grant can authorise. A requirement on the resource itself is a rule |
+| Rules ([RULES.md](RULES.md)) | Requirements the owner of a resource places on every use of it but their own direct use, whatever grant let the request in | Authority: a rule is asked only of a use that grants and narrowing already allow |
 | `accepts` / callable gate | Admission to ask an agent or enter a callable | Transfer of the asker's authority to the agent, or permission to inspect/manage it |
 | Skills, tool declarations and model facets | What is offered to a model, and how its context/inference is assembled | Resource grants or a sandbox for the configured harness |
 
@@ -134,7 +135,9 @@ Resources are **DID URLs** — the DID identifies the authority (user/owner), th
 | `did:key:zAlice.../w/projects/foo` | Specific workspace key |
 | `did:key:zAlice.../o/` | All operations |
 | `did:key:zAlice.../g/helper` | Specific agent |
+| `did:key:zAlice.../g/helper/sessions/<sid>` | Talking to that agent within one session (`agent/request`, `agent/message`); admission there follows the session's own `accepts` ([AGENT_SESSIONS.md](AGENT_SESSIONS.md#44-session-settings)) |
 | `did:key:zAlice.../s/api-key` | Specific secret |
+| `did:key:zAlice.../config/timezone` | One of Alice's settings (`user/config`); `.../config` for all of them. A name, not a path: no path reaches a user's settings |
 | `did:key:zAlice.../x/oauth/google` | Alice's connected Google account (`x/oauth/` for all of them) |
 | `did:key:zAlice.../x/crypto/keys/z6Mk...` | A key in Alice's keyring (`x/crypto/keys/` for all of them) |
 | `did:key:zAlice.../dlfs/docs/` | All files on Alice's `docs` DLFS drive |
@@ -142,7 +145,17 @@ Resources are **DID URLs** — the DID identifies the authority (user/owner), th
 
 **Attenuation rule:** A resource URI is a valid attenuation of a parent if it is equal to or a sub-path of the parent. `did:.../w/projects/foo` attenuates `did:.../w/`.
 
-**DLFS is a DID-scoped namespace.** A DLFS drive is addressed as `<ownerDID>/dlfs/<drive>[/<path>]` — a plain DID-URL path where `/dlfs/` is a namespace segment alongside `/w/` and `/j/` (the CAD038 DID-scoped path profile; `RootAuthorityPolicy.ownerDID` derives the owner with no special cases). A caller reaches another user's drive by naming it as a DID-URL `drive` reference (`did:key:zAlice.../docs`); the venue authorises the op against this resource for the ability it needs (`crud/read` for reads, `crud/write` for writes, `crud/delete` for deletes) via the presented proofs (the same `proofsCover` gate as `/w/`). Reads, writes and deletes are all permitted when the proof authorises them; a mutation lands on the owner's drive under the owner's key (custodial), with the caller's identity recorded on the job. An agent's *own* drive is the bare `dlfs/<drive>/<path>` shorthand, canonicalised to `<callerDID>/dlfs/…` like any bare lattice path — so own-drive caps and cross-user grants never alias. The legacy scheme form `dlfs://<drive>/<path>` remains accepted as an own-drive shorthand (normalised to the path form at enforcement); cross-user grants use the path form only. A caller-supplied `asset` reference in a cross-user write resolves under the *caller's* authority, never the drive owner's.
+**DLFS is a DID-scoped namespace.** A grant names
+`<ownerDID>/dlfs/<drive>[/<path>]`. In a DLFS operation, `drive` can be
+`<ownerDID>/<drive>` with the entry named separately in `path`. Bare
+`dlfs/<drive>/<path>` and the legacy `dlfs://<drive>/<path>` refer to the
+request's own user namespace. Use the full DID-scoped path for a cross-user grant.
+
+Covia checks the caller's authority for the requested action. On a delegated
+write, the job records the caller and the venue signs the registry with the
+owner's custodial DLFS key. The caller must independently be allowed to read
+any supplied `contentRef` or `asset`. See the [filesystem authority boundary](DLFS_ADAPTER.md#authority-boundary)
+for the required abilities, creation checks and limits of direct storage access.
 
 This aligns with `DIDURL` from convex-core — the DID is the authority, the path is the namespace scope.
 
@@ -200,9 +213,10 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/venue/restart` | — | Restart a standalone venue process or hand off to a successor jar |
 | `admin/venue/gc` | — | Garbage-collect the venue's Etch store online (`<venueDID>/store`) |
 | `admin/venue/compact` | — | Reserved for compacting the venue's store (`<venueDID>/store`); no operation checks it yet |
-| `outbound` | every `outbound/*` | Ordinary outbound transports on `<ownerDID>/outbound`; currently HTTP |
+| `outbound` | every `outbound/*` | Ordinary outbound transports on `<ownerDID>/outbound`: HTTP and WebSockets |
 | `outbound/http` | every `outbound/http/*` | HTTP requests; method leaves `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, with destination constraints in `nb.url` ([OUTBOUND.md](OUTBOUND.md)) |
-| `admin/outbound/bypass` | — | Have the venue dial any HTTP, MCP, A2A, model, Convex peer or venue target, unchecked by its outbound guard (`<venueDID>/outbound`); ordinary HTTP permission remains required |
+| `outbound/websocket` | — | Open a WebSocket and send on it, with destination constraints in `nb.url`, a `wss` address ([OUTBOUND.md](OUTBOUND.md)) |
+| `admin/outbound/bypass` | — | Have the venue dial any HTTP, WebSocket, MCP, A2A, model, Convex peer or venue target, unchecked by its outbound guard (`<venueDID>/outbound`); ordinary `outbound` permission remains required |
 | `secret/use` | — | Use a secret's value in an operation without seeing it; bindable to a destination with `nb.url` |
 | `secret/extract` | — | Reveal an owned secret through a direct owner call |
 | `oauth` | every `oauth/*` | All connected-account operations |
@@ -225,8 +239,12 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/token/<access point>` | - | Work directly on access tokens that carry that access point, such as `admin/token/mcp`; a token carrying several needs each leaf, and fetching a kept bearer also needs the token's source authority |
 | `callable/call` | - | Call a callable without passing its gate (`<owner>/x/callable/<name>`; [CALLABLES.md](./CALLABLES.md)) |
 | `callable/manage` | - | Create, change or delete a callable (`<owner>/x/callable/<name>`); changing one also needs its source authority |
+| `rule/manage` | - | Create, change or delete a rule (`<owner>/x/rule/<name>`; [RULES.md](./RULES.md)). Also needs the owner acting directly |
+| `websocket/manage` | - | Open or close a WebSocket the venue keeps (`<owner>/x/websocket/<name>`); `crud/read` on it lists it and reads its messages ([adapters/WEBSOCKET.md](adapters/WEBSOCKET.md)) |
+| `websocket/send` | - | Send on a WebSocket the venue keeps, with the sender's own `outbound/websocket` for its address |
 | `schedule/manage` | - | Cancel or trigger a scheduled event (`<owner>/x/schedule/<id>`); `crud/read` on it lists it ([GRID_SCHEDULER.md](GRID_SCHEDULER.md) §5) |
 | `hitl/request` | - | Deliver a human-in-the-loop question to another user's inbox; asking within one's own user family needs no capability |
+| `user/config` | - | Change a user's settings (`user:update-config`, `user:set-config`) on `<did>/config`, or one setting on `<did>/config/<setting>`; a user holds it for their own ([GRID_LATTICE_DESIGN.md](GRID_LATTICE_DESIGN.md#user-config-record)) |
 | `admin/user/create` | - | Create an account |
 | `admin/user/delete` | - | Delete an account |
 | `admin/user/read` | - | Read account information |
@@ -235,11 +253,22 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/user/import` | - | Import stored state into an empty account |
 | `admin/user/authentication-add` | - | Add a sign-in key to another account, so its holder can sign in as that account |
 | `admin/user/authentication-revoke` | - | Revoke another account's sign-in key |
+| `admin/user/config` | - | Change any account's settings |
 | `admin/adapter/read` | - | List venue adapters and modules (`<venue>/adapters`) |
 | `admin/adapter/manage` | - | Manage venue adapters and modules (`<venue>/adapters`) |
+| `notify/read` | - | Read the account feed (`x/notify/feed`, with its agents' beneath it), principal inbox (`x/notify/inbox`) or presenting token's inbox (`x/notify/client`). Each requires a grant on that resource. |
+| `notify/subscribe` | - | Change subscriptions on the selected inbox, with read access to that inbox and the source. |
+| `notify/update` | - | Mark read or archive on the selected inbox, with read access. |
+| `notify/publish` | - | Publish, send to oneself or withdraw as the account principal on `x/notify/feed`. An agent telling its own owner needs no capability. With feed read, inspect its history and recipients. See [Notifications](AGENT_NOTIFICATIONS.md). |
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |
 | `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`) |
 | `p2p/manage` | - | Connect the venue's P2P node (`<venue>/p2p`) |
+| `p2p/saved/read` | - | List the acting principal's saved nodes and labels (`<account DID>/x/p2p`) |
+| `p2p/saved/save` | - | Save a node and replace or clear its local name (`<account DID>/x/p2p`) |
+| `p2p/saved/forget` | - | Remove a saved node and its local name (`<account DID>/x/p2p`) |
+| `convex-peer/read` | - | Inspect the embedded consensus peer (`<venue>/convex-peer`) |
+| `convex-peer/manage` | - | Start or stop the configured temporary network, including discarding its ledger (`<venue>/convex-peer`) |
+| `tailscale/read` | - | Read the venue host's Tailscale daemon (`<venue>/tailscale`) |
 | `grant/<ability>` | Narrower grants within that ability | Issue a grant at a granting surface; distinct from exercising the ability (COG-17) |
 
 To pass on part of a grant you hold, sign a narrower grant with your own key
@@ -273,6 +302,7 @@ being installed or a tool being advertised grants no resource authority.
 | WhatsApp | `whatsapp/send`, `whatsapp/download`, `whatsapp/manage` | `U/whatsapp/<binding>`. [Configuration](CONFIG.md#whatsapp-and-slack-text-messaging) |
 | Slack | `slack/send`, `slack/manage` | `U/slack/<binding>`. [Configuration](CONFIG.md#whatsapp-and-slack-text-messaging) |
 | Claude Code | `claudecode/run`, `claudecode/manage` | Run/session access: `U/claudecode/<project>`. Project creation/deletion: `V/claudecode/projects`. The CLI's work also depends on the project's configured permissions. [Configuration](CONFIG.md#claude-code-covia-claude-code) |
+| Kubernetes | `kubernetes/read`, `kubernetes/write` | `U/kubernetes/<cluster>/<namespace>` for namespaced objects, `U/kubernetes/<cluster>` for cluster-wide ones (covering every namespace). Each request also needs outbound HTTP authority for the API server; a cluster's `namespaces` allow-list and the venue's own cluster credentials bound every grant. [Configuration](CONFIG.md#kubernetes-covia-kubernetes) |
 | Python | `admin/execute/python` | `V/python/operations/<id>`; in-process code execution is venue authority. [Contract](adapters/PYTHON.md) |
 
 Documents, speech and SonnyLabs introduce no separate ability family. They
@@ -309,14 +339,88 @@ decides, per invocation, whether the capability applies.
   nb: { gate: "v/ops/glassbox/pay-gate" } }
 ```
 
-The gate op is invoked with `{operation, input, caller}` describing the
-invocation being authorised; the capability applies **iff the gate op
-succeeds**. Arbitrary policy — a three-line checker, an orchestration, a
-lattice lookup against per-caller limits — without a policy language: the
+The gate op is invoked with the use being authorised and the request making
+it ([the gate's input](#the-gates-input)); the capability applies **iff the
+gate op succeeds**. Arbitrary policy — a three-line checker, an orchestration,
+a lattice lookup against per-caller limits — without a policy language: the
 gate is an ordinary auditable, content-addressed operation. Test gates ship
 in the test adapter: `v/test/ops/allowgate`, `v/test/ops/denygate`, and
 `v/test/ops/amountgate` (passes iff `input.amount <= 2000` — the canonical
 argument-conditional example).
+
+A capability may give its gate settings as `nb.args`, an object, which the
+gate receives in its input beneath what the venue tells it, as an operation's
+defaults are:
+
+```
+{ with: "x/token", can: "admin/token",
+  nb: { gate: "v/ops/rule/gates/owner", args: { present: "direct" } } }
+```
+
+`args` with no `gate` makes the capability malformed.
+
+##### The gate's input
+
+One shape for every gate, wherever it sits: on a grant, on a callable
+([CALLABLES.md](CALLABLES.md#the-gates-input)) or on a rule
+([RULES.md](RULES.md)). It is Covia's form of the question a Convex trust
+monitor is asked: may this subject do this action to this object?
+
+```
+{
+  operation:    <the operation being invoked, as its caller named it>,
+  input:        <its input>,
+  caller:       <DID of the principal that acted>,
+  with:         <the resource the check is on, in full form>,
+  can:          <the ability the check is for>,
+  destination?: <where the use sends a value, when it sends one>,
+  request: {
+    authority:  <DID of the principal whose authority applies>,
+    caller?:    <DID that called into that authority: a callable's caller, a delegate under admin/sudo>,
+    origin?:    <DID the request authenticated as where it entered the venue>,
+    entry?:     "direct" | "auth" | "token" | <another adapter's name>,
+    inPerson?:  true,
+    direct?:    true,
+    narrowed?:  true,
+    tokens?:    [ "<ownerDID>/x/token/<name>", ... ],
+    callable?:  "<ownerDID>/x/callable/<name>"
+  }
+}
+```
+
+- **`with` and `can`** name the right being checked, so a gate rules on the
+  act and not only on the name of the operation that asked. An operation that
+  checks several rights asks the gate once for each.
+- **`request`** is the request in [AUTHORITY.md](AUTHORITY.md)'s terms.
+  `authority`, `caller` and `origin` are its three principals, each present
+  when the request has one. `entry` says how it started: `direct` for trusted
+  code in process, else the adapter that wrote its first route record, such as
+  `auth` for a door that authenticated its principal or `token` for an access
+  token ([AUTHORITY.md, Provenance](AUTHORITY.md#provenance)); work the venue
+  starts itself has none.
+- **`narrowed`** is true when an access token or a callable narrows the
+  request. `tokens` and `callable` then name the ones that belong to the
+  owner of the resource being checked, by path. Another principal's are
+  counted by `narrowed` alone, so a gate never learns the names of tokens
+  that are not its resource's owner's.
+- **`inPerson`** is true when the request's `authority` is a user present in
+  person ([VENUE_AUTHORITY.md](VENUE_AUTHORITY.md#how-it-works-today), "In
+  person"). A gate reads it and never works it out from `authority`, `caller`
+  and `origin`: an agent the user handed the request to, calling a callable
+  of the user's, has that user as `authority` and `origin` and is not the
+  user.
+- **`direct`** is true when that user acts directly: in person, with no
+  access token, callable or caps narrowing the request, and nothing having
+  carried it. It is the request [a rule](RULES.md#decisions) does not bind
+  its owner by, so a gate that must tell a user from one of their access
+  tokens reads it.
+- **`caller` and `origin` are always given in full**, whoever owns the gate:
+  a provider's gate is told who called and whom the request first
+  authenticated as, through however many callables it came, as a Convex trust
+  monitor is told its subject.
+- **The venue fills every field above.** Nothing in them comes from the
+  request's content or from `nb.args`, so a gate may rely on them. A gate's
+  settings, from `nb.args` or its operation's defaults, are its other fields.
 
 When a gate is an orchestration that relies on step output schemas, set
 `operation.strict: true` on the orchestration. Strict orchestration resolves
@@ -355,8 +459,8 @@ Semantics (see `CapabilityChecker.allows` and `JobManager.evaluateGate`):
   carries execution context but creates no durable Job record.
 - **Delegation paths**: every gate from root through leaf must pass. Distinct
   proof paths are alternatives; the first fully accepted path authorises.
-  A repeated gate reference is evaluated once for the immutable
-  `{operation, input, caller}` decision. Path collection is provided by
+  A repeated gate reference is evaluated once for one decision, whose
+  use is the same throughout. Path collection is provided by
   Convex-Dev/convex#643.
 
 #### Destinations (`nb.url`)
@@ -568,7 +672,7 @@ request:
 - **A check that happens later needs its evidence kept.** Grant proofs are
   kept only for work that continues after the request: a scheduled event
   keeps them with the event, and a recorded job keeps them in its entry,
-  which no route reads, as part of its state (JOBS.md, A job's state). They
+  where no route reads them, as part of its state (JOBS.md, A job's state). They
   are kept in the form checked on arrival, with no second signature check,
   since the store is the trust boundary for the whole record. The work
   presents them again each time it acts, through `Engine.contextOf`, which
@@ -882,6 +986,7 @@ record is an entry no grant of theirs covers.
 | `dlfs:createDrive` | `{ with: "dlfs", can: "crud/write" }` |
 | `dlfs:delete` | `{ with: "dlfs/<drive>/<path>", can: "crud/delete" }` |
 | `dlfs:deleteDrive` | `{ with: "dlfs/<drive>", can: "crud/delete" }` |
+| `dlfs:renameDrive` | `crud/read` and `crud/delete` on `dlfs/<drive>`, `crud/write` on `dlfs/<to>` and on `dlfs` |
 | `secret:list` | `{ with: "s/", can: "crud/read" }` (names only) |
 | `secret:set` | `secret/write` on `s/<name>` |
 | `hitl:list` | `{ with: "h/", can: "crud/read" }` |
@@ -889,12 +994,13 @@ record is an entry no grant of theirs covers.
 | Job status/result, REST GET/SSE, Grid Job reads and A2A GetTask | `job/read` on `<owner>/j/<id>` |
 | Job cancel/pause/resume/delete, including REST controls | `job/manage` on `<owner>/j/<id>`; response is an acknowledgement |
 | Job message delivery and task-specific agent continuation | `job/message` on `<owner>/j/<id>`; agent routes also enforce agent access |
-| A2A CancelTask / continuation | `job/read` plus `job/manage` / `job/message`, because A2A returns a Task record |
+| A2A CancelTask / continuation | `job/read` plus `job/manage` / `job/message`, because A2A returns a Task record. An access token needs none of these on what it asked an agent (JOBS.md, Job capabilities) |
 | `GET /api/v1/jobs`, and the caller's job count in `/status` | `{ with: "j/", can: "job/read" }`; `/status` leaves out the count without it |
 | `secret:delete` | `{ with: "s/<name>", can: "crud/delete" }` |
 | `secret:extract` | `{ with: "s/<name>", can: "secret/extract" }`, plus the direct-owner restriction in *Secret extraction* above |
 | Any venue HTTP send, including model and bound-tool requests | `<ownerDID>/outbound` × `outbound/http/<method>`, checked at each send against the actual URL; [OUTBOUND.md](OUTBOUND.md) defines harness and infrastructure authority |
 | Any adapter sending a secret (`apiKey`, `bearerSecret`, `secretHeaders`, `{s/NAME}`, an operation's `secretKey`, MCP `auth`, A2A auth) | `{ with: "<ownerDID>/s/<name>", can: "secret/use" }`, its `nb.url` checked against the request's destination |
+| `websocket:connect` / `close`, `send`, `receive` / `list` | `websocket/manage`, `websocket/send`, `crud/read` on `<owner>/x/websocket/<name>`; opening and sending also need `outbound/websocket` for the address ([adapters/WEBSOCKET.md](adapters/WEBSOCKET.md)) |
 | `http:*` with `bearerSecret: "oauth/<provider>"` | `{ with: "<ownerDID>/x/oauth/<provider>", can: "oauth/use" }`, its `nb.url` checked against the request's destination |
 | `oauth:status` | `{ with: "x/oauth/", can: "crud/read" }`, or `x/oauth/<provider>` for one provider |
 | `oauth:connect` | `{ with: "x/oauth/<provider>", can: "oauth/connect" }` |
@@ -917,12 +1023,13 @@ record is an entry no grant of theirs covers.
 | `asset:list` | `{ with: "", can: "asset/read" }` (unscoped in local caps) |
 | `asset:pin`, archive output stored as an asset, A2A import asset | `asset/store` on `a/`, plus source reads and any binding write |
 | Grid / REST generic operation invocation | `invoke` on the supplied operation reference (for example `v/ops/http/get`, `v/models/<provider>/<id>` or `o/<op>`), plus the action's resource checks |
+| Rule management | `rule/manage` on `<owner>/x/rule/<name>`, and the owner acting directly; listing uses `crud/read` on `x/rule` ([RULES.md](RULES.md)) |
 | `scheduler:list` / cancel / trigger | `crud/read` / `schedule/manage` on `<owner>/x/schedule/<id>`; scheduling gives no continuing control right, and the deferred invocation is checked when it fires ([GRID_SCHEDULER.md](GRID_SCHEDULER.md)) |
 | `preferences:preferences` | `crud/write` on `x/preferences/<path>` (the root when no path is supplied); read through its view with `crud/read` ([PREFERENCES.md](PREFERENCES.md)) |
 | Memory operations | Read/write the configured workspace path with CRUD, including the parent check when creating it |
 | Vault and archive operations | Underlying file/DLFS read, write and delete checks; no separate `vault` or `archive` ability |
 | Held keys and phrases | `key/*` leaves on `<holder>/x/crypto/keys/<key>` or `<holder>/x/crypto/mnemonics/<id>`; listing needs `crud/read` on both collections ([HELD_KEYS.md](HELD_KEYS.md)) |
-| Token management | `admin/token/<access point>` or `mcp/token` on `<owner>/x/token/<name>`; listing uses `crud/read`, source authority and retained-bearer restrictions remain separate ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)) |
+| Token management | `admin/token/<access point>` or `mcp/token` on `<owner>/x/token/<name>`; listing uses `crud/read`, source authority and retained-bearer restrictions remain separate, and a user's own bearer needs the user in person ([ACCESS_TOKENS.md](ACCESS_TOKENS.md)) |
 | Callable management / admission | `callable/manage` / `callable/call` on `<owner>/x/callable/<name>`; listing uses `crud/read`, a successful gate can also admit, and changing a callable needs source authority ([CALLABLES.md](CALLABLES.md)) |
 | Venue, users, MCP management, P2P and outbound bypass | The exact resource/ability pairs and additional restrictions in [ADMIN.md](ADMIN.md); ordinary signed-in ownership does not grant venue authority |
 
@@ -936,8 +1043,10 @@ they may now be narrowed to `a/`. Signed grants name `<ownerDID>/a/`.
 **Target-side admission (#447).** Before proofs are consulted, the two "talk"
 rows — `agent/request` (`agent:request`, `agent:trigger`) and `agent/message`
 (`agent:message`, `agent:chat`, `agent:query`) on `<ownerDID>/g/<id>` — may be
-admitted by the agent record's own `config.accepts`: `"owner"` (default:
-nobody without a delegation), `"venue"` (the venue operator — the venue
+admitted by the agent record's own `config.accepts`: none stated (the
+default: nobody without a delegation), `"owner"` (nobody, and the owner
+alone may talk to it: a [rule](RULES.md#an-agents-accepts) on the agent that
+binds the owner's own agents and a delegation's holder too), `"venue"` (the venue operator — the venue
 principal and what acts for it, never every user hosted here), `"anyone"`
 (every caller, the anonymous public principal included), or an array of
 principal DIDs (a user of this venue perhaps in short form,
@@ -964,7 +1073,7 @@ naturally:
 
 | Grant | Covers |
 |-------|--------|
-| `file://` | every configured file root |
+| `file://` | root discovery and all host and temporary roots |
 | `file://scratch/` | every path inside the `scratch` root |
 | `file://scratch/agent-output/` | one subtree of one root |
 | `dlfs/` | every drive of the owner |
@@ -1044,9 +1153,9 @@ another namespace, from a relationship it holds: running its own agent
 principal that made the call (COG-8), and is kept in that caller's account,
 an agent's being its owner's; a record the venue keeps in an account leaves
 out a caller that is that account (`covia.grid.Attribution`). Jobs,
-scheduled events and HITL requests all do. A gate's input is
-`{operation, input, caller}` on both the held grant and the proof path: it
-rules on who acted, not where.
+scheduled events and HITL requests all do. A gate's input has the same shape
+on a held grant and on a proof path (§3.3): its `caller` is who acted, and its
+`request` says whose authority applies and how the request came in.
 
 What a principal may do *now* is decided in one place, `Engine.context`.
 `context(principal)` is a principal in its own namespace: the public principal

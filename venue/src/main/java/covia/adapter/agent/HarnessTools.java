@@ -52,6 +52,8 @@ final class HarnessTools {
 	private static final AString K_ADDED      = Strings.intern("added");
 	private static final AString K_NOTE       = Strings.intern("note");
 	private static final AString K_ERRORS     = Strings.intern("errors");
+	private static final AString K_LOADED     = Strings.intern("loaded");
+	private static final AString K_PINNED     = Strings.intern("pinned");
 	private static final AString K_NAME       = Strings.intern("name");
 	private static final AString K_INPUT      = Strings.intern("input");
 	private static final AString K_SUMMARY    = Strings.intern("summary");
@@ -232,6 +234,25 @@ final class HarnessTools {
 	}
 
 	/**
+	 * Unwraps {@code invoke_tool} arguments the model wrapped once too often:
+	 * {@code {input: {name, input}}}, the whole request sent as its own
+	 * {@code input}. Without a name beside it the outer object asks for nothing,
+	 * so this has one valid reading; refusing it makes the model write its
+	 * arguments, perhaps a whole document, a second time. Only that exact shape
+	 * is taken, and only for a tool the session can call.
+	 *
+	 * @param callable whether the session can call a tool of this name
+	 * @return the inner request, or {@code arguments} itself when it is any other shape
+	 */
+	static ACell unwrapInvocation(ACell arguments, Predicate<String> callable) {
+		if (!(arguments instanceof AMap<?, ?> outer) || outer.count() != 1) return arguments;
+		if (!(RT.getIn(arguments, K_INPUT) instanceof AMap<?, ?> inner) || inner.count() != 2) return arguments;
+		if (!(RT.getIn(inner, K_NAME) instanceof AString name)
+				|| !(RT.getIn(inner, K_INPUT) instanceof AMap)) return arguments;
+		return callable.test(name.toString()) ? inner : arguments;
+	}
+
+	/**
 	 * Decodes an {@code invoke_tool} call. {@code input} is the target tool's
 	 * arguments, and a tool's arguments are an object under every tool protocol
 	 * the venue speaks (MCP {@code inputSchema}, provider tool use) and under the
@@ -354,7 +375,7 @@ final class HarnessTools {
 					return Strings.create("Error: operations must contain only operation paths");
 				}
 				if (!operationPresent(scope, operation)) {
-					scope.context.requireExplicitCapability(operation, Abilities.TOOL_LOAD);
+					scope.engine.requireExplicitAuthority(scope.context, operation, Abilities.TOOL_LOAD);
 				}
 			}
 		} catch (RuntimeException e) {
@@ -420,6 +441,9 @@ final class HarnessTools {
 		final Skills.SkillSources skillSources;
 		final AMap<AString, ACell> config;
 		AMap<AString, ACell> loads;
+		/** The version of each pinned skill in the frame's persisted initial
+		 *  context, or null when it is rendered afresh for each model call. */
+		AMap<AString, ACell> pinnedSkills;
 
 		LoadScope(Engine engine, RequestContext context,
 				AMap<AString, ACell> loads, AMap<AString, ACell> outerLoads,
@@ -484,6 +508,8 @@ final class HarnessTools {
 		}
 		ACell vol = RT.getIn(input, Loads.K_VOLATILE);
 		if (vol instanceof CVMBool) meta = meta.assoc(Loads.K_VOLATILE, vol);
+		ACell kept = keptPinned(key, scope);
+		if (kept != null) return kept;
 		scope.loads = scope.loads.assoc(key, meta);
 		String note = Loads.isVolatile(meta)
 			? "Loaded as agent-managed context. It is checked before every model call and appends only when changed."
@@ -545,14 +571,29 @@ final class HarnessTools {
 			+ ". Ordinary tool results are conversation history, not persistent loads, and need no cleanup.");
 	}
 
+	/**
+	 * The answer to a load whose key holds a pinned entry in the innermost
+	 * tier, or null when it holds none. Such an entry was declared with the
+	 * session: a load leaves it in place, since replacing it with an
+	 * agent-managed entry would put it within {@code context_unload}'s reach.
+	 * A pinned entry in an outer tier needs no check, as a load only shadows it.
+	 */
+	private static ACell keptPinned(AString key, LoadScope scope) {
+		ACell local = scope.loads.get(key);
+		if (local == null || Loads.isAgentManaged(local)) return null;
+		return Maps.of(AbstractLLMAdapter.K_PATH, key,
+			K_LOADED, CVMBool.TRUE,
+			K_PINNED, CVMBool.TRUE);
+	}
+
 	static ACell skillLoad(ACell input, LoadScope scope) {
 		try {
 			Skills.LoadOutcome outcome = Skills.load(scope.engine, scope.context,
 				scope.skillSources, input,
-				ContextChain.effective(scope.outerLoads, scope.loads));
-			if (outcome.entryMeta() != null) {
-				scope.loads = scope.loads.assoc(outcome.path(), outcome.entryMeta());
-			}
+				ContextChain.effective(scope.outerLoads, scope.loads), scope.pinnedSkills);
+			ACell kept = keptPinned(outcome.path(), scope);
+			if (kept != null) return kept;
+			if (outcome.entryMeta() != null) scope.loads = scope.loads.assoc(outcome.path(), outcome.entryMeta());
 			return outcome.result();
 		} catch (RuntimeException e) {
 			return Strings.create("Error: skill_load failed: " + AbstractLLMAdapter.toolFailure(e, SKILL_LOAD, FaultException.VENUE));

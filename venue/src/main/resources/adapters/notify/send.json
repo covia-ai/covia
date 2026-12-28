@@ -1,0 +1,71 @@
+{
+	"name": "Notify your owner",
+	"description": "Tell your owner something that needs no answer: a task finished, something failed, a deadline is near. It returns at once and nothing waits on it. The owner reads it when they next look. To ask for a decision or information, use the human-request operation instead. A person calling it notifies themselves.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:send",
+		"readOnly": false,
+		"toolName": "notify_send",
+		"input": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"type": "string",
+					"description": "The kind of news, in lower-case dotted words, such as task.finished."
+				},
+				"name": {
+					"type": "string",
+					"description": "What happened, in one short line (at most 256 bytes). The owner may see only this."
+				},
+				"description": {
+					"type": "string",
+					"description": "What they need to know, in plain text (at most 4096 bytes). They see only the notification, not your conversation."
+				},
+				"key": {
+					"type": "string",
+					"description": "Names this notification among those you send, to replace or withdraw it later. Sending the same content under the same key again returns the same id."
+				},
+				"occurredAt": {
+					"type": "integer",
+					"description": "When it happened, in epoch milliseconds, if not now."
+				},
+				"data": {
+					"description": "Structured detail for a client, such as the path of the result."
+				},
+				"replace": {
+					"type": "boolean",
+					"description": "Put this in place of what you sent under the same key, which is withdrawn. Without it, different content under a key in use is refused."
+				}
+			},
+			"required": [
+				"type",
+				"name"
+			],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$"
+				},
+				"source": {
+					"type": "object",
+					"properties": {
+						"principal": {
+							"type": "string"
+						},
+						"instance": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"principal"
+					],
+					"additionalProperties": false
+				}
+			}
+		}
+	}
+}

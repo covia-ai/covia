@@ -148,7 +148,7 @@ That config grants unrestricted anonymous capabilities and deletes its state on
 exit. Keep the host-side bind exactly on `127.0.0.1`; do not expose this test
 configuration to a LAN or the internet.
 
-Or download the executable JAR from the [latest release](https://github.com/covia-ai/covia/releases/tag/latest) and run it (requires **Java 21+**):
+Or download the executable JAR from the [latest release](https://github.com/covia-ai/covia/releases/tag/latest) and run it (requires **Java 21+**; on x64 use 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update, which fix [CVE-2026-114938](deploy/README.md#install-java)):
 
 ```bash
 java -jar covia.jar
@@ -176,6 +176,19 @@ Operations are provided by pluggable **adapters**. Out of the box a venue can:
 | Manage secrets & capabilities | `secret`, `ucan` | Per-user encrypted secrets; signed UCAN capability tokens |
 
 Operations are **self-describing** (JSON Schema in/out) and **discoverable**, so both humans and AI agents can find and invoke them.
+
+---
+
+## Built with Covia: Tau
+
+[**Tau**](https://github.com/covia-ai/tau) is an open-source personal agent that
+runs on your own computer, under your own identity. It is a desktop app with a
+Covia venue inside, and shows what that gives an agent product: assistants with
+memory and skills, scoped access for tools such as Claude Code, decisions that
+wait for a person, and a record of every call that left the machine.
+
+Building an agent of your own? Read Tau's source beside
+[Embedding a Venue](venue/docs/EMBEDDING.md).
 
 ---
 
@@ -249,11 +262,12 @@ Each SDK can connect by URL, DNS name, or DID, and supports Ed25519 keypair and 
 Requires **Java 21+** and **Maven 3.7+**.
 
 ```bash
+.github/scripts/install-convex.sh   # while develop uses an unreleased Convex
 mvn clean install            # build all modules and run tests
 java -jar venue/target/covia.jar
 ```
 
-> All dependencies — including [Convex](https://github.com/Convex-Dev/convex) — resolve from Maven Central, so a clean clone builds with the one command above. Full details — module layout, release flow, troubleshooting — are in [`BUILD.md`](BUILD.md).
+> Dependencies resolve from Maven Central. The exception is [Convex](https://github.com/Convex-Dev/convex) while `convex.version` is a snapshot: the first command builds the pinned commit, and does nothing otherwise. Full details — module layout, release flow, troubleshooting — are in [`BUILD.md`](BUILD.md).
 
 | Module | Purpose |
 |--------|---------|
@@ -271,6 +285,7 @@ java -jar venue/target/covia.jar
 | `covia-documents` | Optional loadable documents module — readable text from PDF and Office files (PDFBox, POI) behind `mode: "extract"` on file, vault and DLFS reads |
 | `covia-speech` | Optional loadable speech module — transcribes audio and speaks text over an OpenAI-compatible audio API (a cloud provider or a local server); transcription doubles as a messaging `mediaOperation` |
 | `covia-claude-code` | Optional loadable Claude Code module — drives the Claude Code CLI in venue-authorised project directories (runs and resumable sessions) |
+| `covia-kubernetes` | Optional loadable Kubernetes module — lets agents inspect and run workloads on the clusters an operator declares |
 
 The standard venue and Docker image have no Python dependency. Java 21 builds
 the Java-21-safe `covia-python` facade and the optional adapter module with

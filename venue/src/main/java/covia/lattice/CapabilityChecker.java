@@ -2,6 +2,7 @@ package covia.lattice;
 
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -80,9 +81,9 @@ public class CapabilityChecker {
 	 * complete path: every {@code nb.gate} must pass, while malformed or unknown
 	 * caveats reject that path. Paths are alternatives, so another structurally
 	 * valid path may still authorise. A missing evaluator rejects gated paths.
-	 * Repeated references to the same gate are evaluated once per authorisation
-	 * decision because the operation, input and caller are identical throughout
-	 * that decision.</p>
+	 * Repeated references to the same gate with the same settings are evaluated once per authorisation
+	 * decision because the use ({@link CapabilityGate.Use}) is identical
+	 * throughout that decision.</p>
 	 */
 	public static boolean proofsCover(AVector<ACell> proofs, AString caller, RootAuthorityPolicy rootPolicy,
 			AString resource, AString ability, long now, AString opRef,
@@ -105,7 +106,7 @@ public class CapabilityChecker {
 		// signatures and treats resources as opaque, so the relying party
 		// normalises its view of the verified claims before the authority check.
 		Predicate<AVector<ACell>> caveats = new ProofCaveatEvaluator(
-			opRef, invocationInput, caller, gate, destination);
+			new CapabilityGate.Use(opRef, invocationInput, caller, resource, ability, destination), gate);
 		return UCANValidator.isAuthorised(normaliseProofs(proofs), caller, resource,
 			ability, rootPolicy, now, caveats);
 	}
@@ -125,50 +126,46 @@ public class CapabilityChecker {
 
 	/** Stateful per-decision predicate passed to convex-core's proof walker. */
 	private static final class ProofCaveatEvaluator implements Predicate<AVector<ACell>> {
-		private final AString opRef;
-		private final ACell input;
-		private final AString caller;
+		private final CapabilityGate.Use use;
 		private final CapabilityGate gate;
-		private final AString destination;
-		private final Map<AString, Boolean> gateResults = new HashMap<>();
+		private final Map<Asked, Boolean> gateResults = new HashMap<>();
 
-		private ProofCaveatEvaluator(AString opRef, ACell input, AString caller,
-				CapabilityGate gate, AString destination) {
-			this.opRef = opRef;
-			this.input = input;
-			this.caller = caller;
+		/** One question to a gate: the gate and the settings its capability gives it. */
+		private record Asked(AString gate, AMap<AString, ACell> args) {}
+
+		private ProofCaveatEvaluator(CapabilityGate.Use use, CapabilityGate gate) {
+			this.use = use;
 			this.gate = gate;
-			this.destination = destination;
 		}
 
 		@Override
 		public boolean test(AVector<ACell> path) {
 			if (path == null) return false;
-			Set<AString> gates = new LinkedHashSet<>();
+			Set<Asked> gates = new LinkedHashSet<>();
 			for (long i = 0; i < path.count(); i++) {
 				AMap<AString, ACell> map = RT.castMap(path.get(i));
 				if (map == null) return false;
 				Cap cap = Cap.of(map);
-				if (!cap.valid() || cap.urlDenial(destination) != null) return false;
+				if (!cap.valid() || cap.urlDenial(use.destination()) != null) return false;
 				AString gateOp = cap.gate();
 				if (gateOp != null) {
 					// normaliseProofs binds a bare gate to its link's issuer; one still
 					// bare came from a link it could not rewrite, so names no one's gate.
 					if (isBareGate(gateOp)) return false;
-					gates.add(gateOp);
+					gates.add(new Asked(gateOp, cap.args()));
 				}
 			}
 			if (gates.isEmpty()) return true;
 			if (gate == null) return false;
-			for (AString gateOp : gates) {
-				Boolean allowed = gateResults.get(gateOp);
-				if (allowed == null && !gateResults.containsKey(gateOp)) {
+			for (Asked asked : gates) {
+				Boolean allowed = gateResults.get(asked);
+				if (allowed == null && !gateResults.containsKey(asked)) {
 					try {
-						allowed = (gate.evaluate(gateOp, opRef, input, caller) == null);
+						allowed = (gate.evaluate(asked.gate(), asked.args(), use) == null);
 					} catch (Throwable t) {
 						allowed = false;
 					}
-					gateResults.put(gateOp, allowed);
+					gateResults.put(asked, allowed);
 				}
 				if (!allowed) return false;
 			}
@@ -361,16 +358,11 @@ public class CapabilityChecker {
 		// Pass 2: covering grants WITH caveats — evaluated in declaration order,
 		// the first grant whose every caveat holds wins. Denial details
 		// accumulate so a refused caller sees why each applicable grant said no.
+		CapabilityGate.Use use = new CapabilityGate.Use(opRef, invocationInput, callerDID,
+			resourceStr, abilityStr, destination);
 		StringBuilder denials = null;
 		for (Cap cap : scope.conditionallyCovering(resourceStr, abilityStr)) {
-			String detail = cap.urlDenial(destination);
-			if (detail == null && cap.gate() != null) {
-				// A held grant is its owner's: a bare gate names the owner's operation.
-				AString gateOp = bindGate(cap.gate(), ownerDID);
-				detail = (gate == null)
-					? "gate " + gateOp + " cannot be evaluated in this context"
-					: gate.evaluate(gateOp, opRef, invocationInput, callerDID);
-			}
+			String detail = caveatDenial(cap, ownerDID, gate, use);
 			if (detail == null) return null;                    // every caveat holds — authorised
 			if (denials == null) denials = new StringBuilder();
 			else denials.append("; ");
@@ -400,6 +392,62 @@ public class CapabilityChecker {
 				+ "ask the operator to widen auth.public.caps — see UCAN.md §4.7");
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * Null when {@code use} satisfies every caveat of {@code cap}, a capability
+	 * of {@code ownerDID}'s; otherwise why not. A bare gate names the owner's
+	 * operation, and with no evaluator a gate cannot pass.
+	 */
+	private static String caveatDenial(Cap cap, AString ownerDID, CapabilityGate gate, CapabilityGate.Use use) {
+		String detail = cap.urlDenial(use.destination());
+		if (detail != null || cap.gate() == null) return detail;
+		AString gateOp = bindGate(cap.gate(), ownerDID);
+		return (gate == null) ? "gate " + gateOp + " cannot be evaluated in this context"
+			: gate.evaluate(gateOp, cap.args(), use);
+	}
+
+	/** Refusal by a rule: the ability, the resource the rule is on, and why its caveats refuse the use. */
+	public static final String RULE_REFUSES = "Refused by a rule on %2$s for %1$s: %3$s";
+
+	/** Why a stored rule that cannot be read refuses every use it touches; why it is malformed follows. */
+	public static final String RULE_MALFORMED = "the rule is malformed: ";
+
+	/**
+	 * Why the rules {@code ownerDID} has placed on its resources refuse a use,
+	 * or null when it satisfies every rule that applies (RULES.md). A rule is
+	 * a capability with caveats and applies to each use that touches it
+	 * ({@link Cap#touches}); the use must satisfy every caveat of every such
+	 * rule. A rule never authorises: it is asked only of a use that grants and
+	 * narrowing already allow. One that cannot be evaluated refuses.
+	 *
+	 * @param rules     the owner's rules, each {@code {with, can, nb}}; a bare
+	 *                  {@code with} or gate is in the owner's namespace
+	 * @param resource  the resource the use is on
+	 * @param abilities the use's ability, then any other whose rules bind it
+	 *                  because it does the same to this resource
+	 * @param use       the use, as a gate is told of it: its resource and
+	 *                  ability are set here
+	 * @param gate      runs a rule's gate, or null when none can run now
+	 */
+	public static String ruleDenial(AVector<ACell> rules, AString resource, List<AString> abilities, AString ownerDID,
+			CapabilityGate.Use use, CapabilityGate gate) {
+		if (rules == null || rules.isEmpty() || resource == null || abilities.isEmpty()) return null;
+		AString resourceStr = Strings.create(canonicalResource(resource.toString(), ownerDID));
+		CapabilityGate.Use checked = new CapabilityGate.Use(use.operation(), use.input(), use.caller(),
+			resourceStr, abilities.get(0), use.destination());
+		AVector<ACell> named = namedIn(rules, ownerDID);
+		for (long i = 0; i < named.count(); i++) {
+			Cap rule = Cap.of(RT.ensureMap(named.get(i)));
+			if (abilities.stream().noneMatch(ability -> rule.touches(resourceStr, ability))) continue;
+			String invalid = rule.invalid();
+			String detail = (invalid != null) ? RULE_MALFORMED + invalid : caveatDenial(rule, ownerDID, gate, checked);
+			if (detail != null) {
+				AString with = rule.with();
+				return RULE_REFUSES.formatted(rule.can(), (with == null || with.count() == 0) ? ownerDID : with, detail);
+			}
+		}
+		return null;
 	}
 
 	/**

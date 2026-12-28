@@ -24,7 +24,7 @@
 				"sessionId": { "type": "string", "description": "The session read." },
 				"start": { "type": "integer", "description": "Present only when the input had no start: the position of the first entry returned." },
 				"next": { "type": "integer", "description": "Present only when the range held more than limit entries: the position to continue from." },
-				"entries": { "type": "array", "items": { "type": "object" }, "description": "The stored entries, unchanged, oldest first. entries[i] is at position start + i, with start as passed or returned." }
+				"entries": { "type": "array", "items": { "type": "object" }, "description": "The stored entries, unchanged, oldest first. entries[i] is at position start + i, with start as passed or returned. An entry a model provider declined has declined: {provider, model, category, ts}; an agent reads a notice in place of its content." }
 			}
 		}
 	}

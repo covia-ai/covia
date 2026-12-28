@@ -31,9 +31,12 @@ import covia.lattice.Namespace;
  */
 public record AgentAddress(AString owner, AString agentId) {
 
+	/** The forms a reference takes, for a refusal. */
+	public static final String FORMS = "an agent id, g/<agentId>, "
+		+ "<ownerDID>/g/<agentId> or an agent DID <ownerDID>:g:<agentId>";
+
 	/** Refusal for a reference that names no agent; the reference follows. */
-	public static final String NOT_AN_AGENT = "An agent reference is an agent id, g/<agentId>, "
-		+ "<ownerDID>/g/<agentId> or an agent DID <ownerDID>:g:<agentId>, not: ";
+	public static final String NOT_AN_AGENT = "An agent reference is " + FORMS + ", not: ";
 
 	/** Refusal for a relative reference with no user to read it against; the reference follows. */
 	public static final String NO_OWNER = "A relative agent reference needs an authenticated caller: ";

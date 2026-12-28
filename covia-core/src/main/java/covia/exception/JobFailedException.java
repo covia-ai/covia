@@ -1,5 +1,8 @@
 package covia.exception;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
 import covia.grid.Job;
 
 @SuppressWarnings("serial")
@@ -31,5 +34,10 @@ public class JobFailedException extends CoviaException {
 	/** Optional adapter-specific code, or null for an unclassified failure. */
 	public String getErrorCode() {
 		return job.getErrorCode();
+	}
+
+	/** The structured facts the Job recorded beside its error, or null when there are none. */
+	public AMap<AString, ACell> getInfo() {
+		return job.getInfo();
 	}
 }

@@ -1,0 +1,36 @@
+{
+	"name": "Withdraw notification",
+	"description": "Take back a notification you sent that no longer applies, such as a problem since fixed. Nobody has it outstanding any more, and its key is free to use again. It stays in history.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:withdraw",
+		"readOnly": false,
+		"toolName": "notify_withdraw",
+		"input": {
+			"type": "object",
+			"properties": {
+				"key": {
+					"type": "string",
+					"description": "The key you sent it with."
+				}
+			},
+			"required": [
+				"key"
+			],
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"withdrawn": {
+					"type": "boolean",
+					"description": "False when nothing you sent holds that key."
+				},
+				"id": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$"
+				}
+			}
+		}
+	}
+}

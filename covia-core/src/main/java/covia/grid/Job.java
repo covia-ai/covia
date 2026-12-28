@@ -580,6 +580,32 @@ public class Job {
 	}
 
 	/**
+	 * The structured facts recorded beside this job's outcome, such as those
+	 * that go with its {@linkplain #getErrorCode code}, which their producer
+	 * defines.
+	 * @return The facts, or null when there are none
+	 */
+	public AMap<AString, ACell> getInfo() {
+		return RT.ensureMap(getData().get(Fields.INFO));
+	}
+
+	/** What a record says of why its work did not complete, each of them optional. */
+	private static final AString[] FAILURE_FIELDS = { Fields.ERROR, Fields.ERROR_CODE, Fields.INFO };
+
+	/**
+	 * {@code record} with the {@code error}, {@code errorCode} and {@code info}
+	 * of {@code source}, for a record that takes another's outcome. A field the
+	 * source does not have is absent from the result.
+	 */
+	public static AMap<AString, ACell> withFailure(AMap<AString, ACell> record, AMap<AString, ACell> source) {
+		for (AString field : FAILURE_FIELDS) {
+			ACell value = source.get(field);
+			record = (value == null) ? record.dissoc(field) : record.assoc(field, value);
+		}
+		return record;
+	}
+
+	/**
 	 * The principal that made this job's call, as a client is handed the job's
 	 * record ({@link Attribution#inFull}): a user or one of a user's agents.
 	 * @return the caller's DID, or null when the record names none
@@ -667,8 +693,8 @@ public class Job {
 	protected void onPaused() {}
 
 	/**
-	 * Whether this Job's suspended work can be restarted through {@link #resume()}.
-	 * Without it the Job advances only by message delivery.
+	 * Whether this Job's paused work can be restarted through {@link #resume()}.
+	 * Without it {@link #resume()} is refused.
 	 */
 	protected boolean supportsResume() { return false; }
 
@@ -699,15 +725,15 @@ public class Job {
 
 	/**
 	 * Atomically resumes a paused Job, then restarts its work ({@link #onResumed}).
-	 * @throws InvalidStateException if the job is not paused or waiting
+	 * A Job waiting for input or authorisation is carried on by a message, not
+	 * by resuming it (COG-8).
+	 * @throws InvalidStateException if the job is not PAUSED
 	 * @throws UnsupportedException if its operation cannot restart its work this way
 	 */
 	public void resume() {
 		boolean changed = commitUpdate(job -> {
-			ACell status = job.get(Fields.STATUS);
-			if (!Status.PAUSED.equals(status) && !Status.INPUT_REQUIRED.equals(status)
-					&& !Status.AUTH_REQUIRED.equals(status)) {
-				throw new InvalidStateException("Cannot resume job: expected PAUSED, INPUT_REQUIRED, or AUTH_REQUIRED");
+			if (!Status.PAUSED.equals(job.get(Fields.STATUS))) {
+				throw new InvalidStateException("Cannot resume job: expected PAUSED");
 			}
 			if (!supportsResume()) throw new UnsupportedException(
 				"Cannot resume job: its operation does not provide a resume action");
@@ -859,18 +885,32 @@ public class Job {
 	 * @param message Human-readable explanation
 	 */
 	public void fail(String code, String message) {
+		fail(code, message, null);
+	}
+
+	/**
+	 * Fails with an optional code and structured facts, committed with the message.
+	 * @param code Optional producer-defined code; null leaves the field absent
+	 * @param message Human-readable explanation, complete without the other two
+	 * @param info Optional structured facts, which their producer defines; null leaves the field absent
+	 */
+	public void fail(String code, String message, AMap<AString, ACell> info) {
 		if (isFinished()) return;
-		update(job -> {
-			job = job.assoc(Fields.STATUS, Status.FAILED);
-			job = job.assoc(Fields.ERROR, Strings.create(message));
-			job = code == null ? job.dissoc(Fields.ERROR_CODE)
-				: job.assoc(Fields.ERROR_CODE, Strings.create(code));
-			return job;
-		});
+		update(job -> failed(job, code, message, info));
+	}
+
+	/** Job data as a failure leaves it: the status, the reason, and the code and info when there are any. */
+	protected static AMap<AString, ACell> failed(AMap<AString, ACell> job, String code, String message,
+			AMap<AString, ACell> info) {
+		job = job.assoc(Fields.STATUS, Status.FAILED).assoc(Fields.ERROR, Strings.create(message));
+		job = (code == null) ? job.dissoc(Fields.ERROR_CODE) : job.assoc(Fields.ERROR_CODE, Strings.create(code));
+		return (info == null) ? job.dissoc(Fields.INFO) : job.assoc(Fields.INFO, info);
 	}
 
 	/** Fail this Job with what it {@linkplain #report reports} of {@code cause},
-	 * retained, not persisted, for result-oriented in-process callers. */
+	 * retained, not persisted, for result-oriented in-process callers. The Job
+	 * records the code and info the exception's type defines, if any
+	 * ({@link CoviaException#failureCode}). */
 	public void fail(Throwable cause) {
 		fail(cause, UnaryOperator.identity());
 	}
@@ -879,8 +919,9 @@ public class Job {
 	protected void fail(Throwable cause, UnaryOperator<AMap<AString, ACell>> decorate) {
 		CoviaException reported = (cause == null) ? null : report(cause);
 		String detail = (reported == null) ? "Operation failed" : reported.getMessage();
-		commitUpdate(job -> decorate.apply(job).assoc(Fields.STATUS, Status.FAILED)
-			.assoc(Fields.ERROR, Strings.create(detail)).dissoc(Fields.ERROR_CODE), reported, null);
+		String code = (reported == null) ? null : reported.failureCode();
+		AMap<AString, ACell> info = (reported == null) ? null : reported.failureInfo();
+		commitUpdate(job -> failed(decorate.apply(job), code, detail, info), reported, null);
 	}
 
 	/** The error a cancellation with no reason records; the job's id follows when it has one. */

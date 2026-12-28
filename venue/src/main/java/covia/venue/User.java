@@ -10,6 +10,8 @@ import convex.core.data.Maps;
 import convex.core.data.Path;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import convex.lattice.cursor.DefaultCursor;
+import covia.api.Fields;
 import covia.lattice.AccessPolicy;
 import covia.lattice.CoviaValue;
 import convex.lattice.ALatticeComponent;
@@ -19,7 +21,6 @@ import covia.lattice.Covia;
 import covia.lattice.Namespace;
 import covia.lattice.Entry;
 import covia.lattice.Owner;
-import covia.lattice.ValuePath;
 import convex.lattice.NoSuchPathException;
 import covia.lattice.Workspace;
 import convex.lattice.cursor.StampedCursor;
@@ -68,7 +69,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** Framework-internal read of a path in this user's record. */
 	ACell readInternalPath(Path path) {
-		return resolve(path).cursor().getOrDefault(null);
+		return CoviaValue.read(resolve(path));
 	}
 
 	/**
@@ -97,7 +98,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** This user's workspace ({@code w}). */
 	public Workspace workspace() {
-		return new Workspace(this.<ACell>wrapped(Namespace.W).withDefault(Maps.empty()));
+		return new Workspace(DefaultCursor.create(this.<ACell>wrapped(Namespace.W), Maps.empty()));
 	}
 
 	/**
@@ -113,7 +114,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 		Agents agents = agents();
 		for (AString agentId : agents.all().keySet()) {
 			Agent agent = agents.agent(agentId);
-			if (agent != null) size += storedSize(agent.workspace().cursor().getOrDefault(null));
+			if (agent != null) size += storedSize(CoviaValue.read(agent.workspace()));
 		}
 		return size;
 	}
@@ -124,7 +125,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** This user's operation definitions ({@code o}), held as a workspace. */
 	public Workspace operations() {
-		return new Workspace(this.<ACell>wrapped(Namespace.O).withDefault(Maps.empty()));
+		return new Workspace(DefaultCursor.create(this.<ACell>wrapped(Namespace.O), Maps.empty()));
 	}
 
 	/** One namespace of this user's record; a change creates it, and the record, when absent. */
@@ -134,7 +135,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 
 	/** A namespace that holds a collection: absent, it reads as {@code empty}, so a transaction on it starts from that. */
 	private <T extends ACell> AForkableCursor<T> collection(AString namespace, T empty) {
-		return this.<T>namespace(namespace).withDefault(empty);
+		return DefaultCursor.create(this.<T>namespace(namespace), empty);
 	}
 
 	/** The data of a namespace held in an {@code {updated, data}} record, which a change stamps. */
@@ -159,7 +160,6 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 	 *
 	 * @return AssetStore wrapping the user's "a" cursor
 	 */
-	@SuppressWarnings("unchecked")
 	public AssetStore assets() {
 		return new AssetStore(collection(Namespace.A, Index.none()));
 	}
@@ -192,9 +192,42 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 		return cursor().getOrDefault(null);
 	}
 
+	/**
+	 * The user's own settings, {@code config} beside {@code meta} in the
+	 * record: the venue's to read and to change through the user operations,
+	 * reached by no path ({@link #resolve}). An absent map is empty.
+	 */
+	public AMap<AString, ACell> config() {
+		AMap<AString, ACell> config = RT.ensureMap(RT.getIn(get(), Fields.CONFIG));
+		return (config != null) ? config : Maps.empty();
+	}
+
+	/**
+	 * Changes the user's settings in one atomic update of their record.
+	 *
+	 * @param change the settings after the change, given those before it
+	 * @return the settings after the change, or null when the account does not exist
+	 */
+	public AMap<AString, ACell> updateConfig(java.util.function.UnaryOperator<AMap<AString, ACell>> change) {
+		Object[] result = new Object[1];
+		cursor().updateAndGet(record -> {
+			result[0] = null;
+			if (!(record instanceof AMap<?, ?> map) || map.get(Covia.K_DELETED) != null) return record;
+			@SuppressWarnings("unchecked")
+			AMap<AString, ACell> fields = (AMap<AString, ACell>) map;
+			AMap<AString, ACell> before = RT.ensureMap(fields.get(Fields.CONFIG));
+			AMap<AString, ACell> after = change.apply((before != null) ? before : Maps.empty());
+			result[0] = after;
+			return after.isEmpty() ? fields.dissoc(Fields.CONFIG) : fields.assoc(Fields.CONFIG, after);
+		});
+		@SuppressWarnings("unchecked")
+		AMap<AString, ACell> after = (AMap<AString, ACell>) result[0];
+		return after;
+	}
+
 	/** This user's HITL inbox ({@code h/}). */
 	public Inbox inbox() {
-		return new Inbox(this.<Index<Blob, AMap<AString, ACell>>>wrapped(Namespace.H).withDefault(Index.none()));
+		return new Inbox(DefaultCursor.create(this.<Index<Blob, AMap<AString, ACell>>>wrapped(Namespace.H), Index.none()));
 	}
 
 	/** This user's jobs ({@code j/}), bound to this user or transaction draft. */
@@ -236,7 +269,7 @@ public class User extends ALatticeComponent<ACell> implements TransactionalCompo
 		if (Namespace.H.equals(segment)) return inbox().resolve(segments, start + 1, end);
 		if (Namespace.S.equals(segment)) return secrets().resolve(segments, start + 1, end);
 		if (Namespace.A.equals(segment)) return assets().resolve(segments, start + 1, end);
-		if (Namespace.G.equals(segment)) return CoviaValue.within(this, segments, start, end);
+		if (Namespace.G.equals(segment)) return CoviaValue.within(this, cursor(), segments, start, end);
 		throw new NoSuchPathException(segments, start, end);
 	}
 

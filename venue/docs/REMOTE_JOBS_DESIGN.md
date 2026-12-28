@@ -1,16 +1,20 @@
 # Remote job execution and observation
 
-Status: first delivery implemented, 2026-09-10. Source review: `8c162168de1e60d98b0bfd838c92ca02c9f0cfc0`.
-The implemented contract is in [JOBS.md](JOBS.md#remote-delegation). This document
-also describes planned extensions; it does not claim they have all shipped.
+The reasoning behind remote delegation, and the extensions to it that are not
+built. What the venue does is defined in [JOBS.md](JOBS.md#remote-delegation);
+where the two differ, JOBS.md is right.
 
-The first delivery implements unkeyed submit-once, durable handle recovery,
-a connection kept in the job's entry for recovery, shared bounded observation,
-and conservative acceptance uncertainty. Synchronous adapters and simple
-requests remain valid without keys or delegation machinery. Transient/private
-jobs retain their existing recording policy. Optional submission keys,
-receiver-side deduplication, automatic credential renewal, and SSE observation
-remain extensions. Explicit cancellation confirmation is tracked separately.
+- **Built:** submit-once without a key, recovery of the remote handle after a
+  restart, the connection kept in the job's entry for that recovery, shared
+  bounded observation, an explicit record of unknown acceptance, and a prompt
+  acknowledgement from `/invoke`. Synchronous adapters and simple requests
+  need none of this, and a transient or private job keeps its recording
+  policy.
+- **Proposed, not built:** submission keys with receiver-side deduplication
+  ([Submission](#submission-close-the-lost-acknowledgement-window)), automatic
+  credential renewal, recording a delegated call made from a transient job,
+  and observation over SSE. The sections below state these as requirements;
+  none of them is a promise the venue makes today.
 
 ## Decision
 
@@ -45,59 +49,42 @@ mirrored normally. If the peer lost the record as well, the outcome remains
 unknown. Neither case authorises automatic re-execution. Any stronger execution
 recovery guarantee must come from the particular adapter and backend.
 
-## Evidence at the reviewed baseline
-
-- `GridAdapter.invokeRun` calls `Venue.run`. `VenueHTTP.runRequest` waits on
-  `/api/v1/run`, returning output without a remote Job handle. Its default HTTP
-  deadline is 120 seconds. The generic adapter bridge turns transport failure
-  into a terminal local failure, even when remote processing continues.
-- `/api/v1/invoke` already returns a Job record and Location. However, the
-  handler calls `JobManager.invokeOperation`, which starts the adapter before
-  returning. A synchronous adapter can delay even the supposedly asynchronous
-  acknowledgement. There is no submission deduplication contract today.
-- `VenueHTTP.invoke` starts SDK background polling with a default 30-second
-  caller wait budget. Replacing `run` with `invoke(...).thenCompose(Job::future)`
-  alone would therefore retain a lifetime failure path.
-- `A2AAdapter.startPoller` fails its local mirror after 30 minutes. It retains
-  a remote task ID but has no recovery/suspension override.
-- `Job.commitUpdate` provides atomic local state transitions. Its continuation
-  runs in a `finally` path even if persistence throws; that is not a physical
-  durability barrier authorising an external submission. `Engine.flush()` is
-  the existing physical barrier for persistent engines.
-
-Related P2 work, deliberately tracked separately:
-[cancellation outcome #511](https://github.com/covia-ai/covia/issues/511),
-[interrupted observation #512](https://github.com/covia-ai/covia/issues/512),
-[late polling failure #513](https://github.com/covia-ai/covia/issues/513).
-The separate restart finding is a dependency of durable delegation: merely
-removing the deadlines would leave work orphaned on restart.
-
 ## State and invariants
 
 Use one authoritative delegation descriptor per local Job, in two parts. What
 the caller can follow is on the Job's record, committed with its
 status/output; how the venue follows it is the venue's own, in the Job's
 entry (JOBS.md, The venue's job entries). Do not maintain another competing
-execution status in the scheduler or adapter workspace. Proposed fields:
+execution status in the scheduler or adapter workspace. The fields kept today:
 
 ```text
 delegation (on the record):
   remoteId                       absent until acceptance is known
-  remoteStatus, remoteRevision    last authoritative observation, if available
+  remoteStatus                   last authoritative observation, if available
   notFollowed                    why the venue stopped following, while it has
 
 in the entry:
-  version
   protocol                       covia | a2a
   target                         verified DID when available; endpoint/tenant
   ownsRemote                     whether cancelling here cancels the remote job
+  observation                    submitting | healthy | retrying | auth-required |
+                                 acceptance-unknown | suspended | adapter-unavailable
+  observationErrorType,          the last observation failure's type and, for an
+  observationError               expected failure, its reason
+```
+
+Proposed with keyed submission and durable retry scheduling, and not kept
+today:
+
+```text
+on the record:
+  remoteRevision                 orders observations without comparing clocks
+
+in the entry:
   requestKey, requestDigest      stable identity of this submission
   phase                          prepared | submitting | observing | resolved
   observedAt                     local observation time
-  observation                    healthy | retrying | auth-required |
-                                 acceptance-unknown | unavailable
-  lastObservationError           bounded, redacted diagnostic
-  nextAction, nextAttemptAt       durable description of the next step
+  nextAction, nextAttemptAt      durable description of the next step
   generation                     rejects superseded callbacks
 ```
 
@@ -275,24 +262,21 @@ a lifetime mirror. Public `/run` and SDK waits may time out independently. Clien
 needing a recoverable local handle should invoke `grid:run` through `/invoke`.
 No transparent POST replay from the generic HTTP client.
 
-The P2 cancellation issue needs its own follow-up contract. Preserve current local
-cancellation semantics meanwhile, explicitly report that remote cessation is
-unconfirmed, and retain correlation for reconciliation. Never describe a cancelled
-local waiter as proof that the remote operation rolled back or stopped.
+Local cancellation is a local decision: the venue attempts the remote
+cancellation once and records what it learned (JOBS.md, Remote delegation).
+Never describe a cancelled local waiter as proof that the remote operation
+rolled back or stopped.
 
-## Delivery and validation
+## Invariants to hold under test
 
-1. Introduce the delegation descriptor, protocol-neutral observation loop, and
-   recorded-job policy. Replace remote Grid `/run` and the A2A 30-minute lifetime
-   failure with bounded status requests. Implement recovery/suspension and an
-   explicit acceptance-unknown result for peers without submission guarantees.
-2. Add Covia durable keyed acceptance and prompt acknowledgement using
-   prepare/start. Enable automatic submission reconciliation only after peer
-   capability is established. Keep legacy fallback conservative.
-3. Add optional SSE and complete the separately tracked cancellation and
-   interrupted-task interaction work. Polling correctness is the baseline.
+Keyed acceptance and automatic reconciliation of a lost acknowledgement come
+only once a peer's deduplication guarantee is established; until then the
+submit-once path stays conservative. SSE observation is an optimisation over
+polling, which is the baseline for correctness.
 
-Required deterministic tests use a fake clock and controllable local peer:
+Each row is an invariant of the design, to be shown by a deterministic test
+on a driven clock against a controllable local peer. The rows that name a
+key or a deduplication tombstone apply once keyed submission exists:
 
 | Scenario | Required invariant |
 |---|---|

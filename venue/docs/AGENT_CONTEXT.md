@@ -24,7 +24,7 @@ Every inference is one call with one input:
 
 ```json
 {
-  "model": "claude-sonnet-5-5",
+  "model": "claude-sonnet-5-6",
   "messages": [ {"role": "system", "content": "..."}, ... ],
   "tools": [ ... ]
 }
@@ -75,6 +75,7 @@ sessions[sessionId]
       ├─ contextStart             Long (active suffix start)
       ├─ loads?                   Loads
       ├─ observations?            Map<String, Observation>
+      ├─ declined?                Vector<{entries, provider?, model?, category?, ts}>  (§1.4)
       └─ renderedContext?         RenderedContext
 ```
 
@@ -98,6 +99,7 @@ shape:
   head:         Long,                    // end index of the head band
   live:         Long,                    // end index of the initial live band
   labels:       String?,                 // selected label dialect
+  pinnedSkills: Map<String, Hash>?,      // the version of each pinned skill in it, by load key (SKILLS.md §5.3)
   sourceConfig: Map                      // required; declarative rebuild key
 }
 
@@ -202,11 +204,12 @@ framework/audit fields. `providerState` is optional and absent from legacy
 records and replies that need no continuation. Agent/session code preserves it
 without interpretation. A provider edge may restore it only when both
 `provider` and `model` match the current inference; other providers, model
-changes, malformed state and unknown block types ignore it. It is currently
-used for Anthropic signed and redacted thinking blocks on all assistant turns,
-including final answers and signed blocks with empty text. The current SDK
-represents one thinking block followed by redacted blocks; arbitrary original
-block ordering still requires upstream support (MODELS.md). It is not assistant content and is not duplicated in `renderedContext`;
+changes, malformed state and unknown block types ignore it. Which providers
+use it, and for what, is in [MODELS.md §5.4](MODELS.md): for Anthropic, signed
+and redacted thinking blocks on all assistant turns, including final answers and
+signed blocks with empty text. The current SDK represents one thinking block
+followed by redacted blocks; arbitrary original block ordering still requires
+upstream support (MODELS.md). It is not assistant content and is not duplicated in `renderedContext`;
 `agent:history` returns it with the rest of the stored entry and the legacy
 `agent:sessionRead` leaves it out. Compaction keeps it in
 the exact archived `items` but does not replay archived state through the
@@ -266,6 +269,8 @@ The label renderer therefore handles only blocks that genuinely travel as instru
 | Trusted operator context | `[Pinned context: <label>]` | `<pinned-context label="…">` | `## Pinned context: <label>` |
 | Late system message (§3.2.1) | `[system: …]` | `<system>` | `## System` |
 | Compacted conversation segment (assistant memory): the first and last turn it stands for, by position in the frame's history, so `agent:history` can read exactly those back | `[Compacted: turns <from>–<to>] <summary>` | `<compacted from="…" to="…">` | `## Compacted: turns <from>–<to>` |
+| In place of an entry a model provider declined (§1.4): always this text. A tool result and a summary hold the text without the label | `[Declined] A message here was declined by the model provider and is not shown.` | `<declined>…</declined>` | `## Declined` |
+| After a reply that broke off (§1.5): always this text | `[Interrupted] The reply above broke off before it was finished. The user may have seen it as it stands.` | `<interrupted>…</interrupted>` | `## Interrupted` |
 | Ancestor context (goal tree) | `[Ancestor Context]` | `<ancestors>` | `## Ancestor context` |
 | Tool-failure diagnostic | `[Tool failure: <name>] <reason>` | `<tool-failure name="…">` | `## Tool failure: <name>` |
 | Who a turn comes from (COG-20 §4): before every incoming user turn with a recorded caller except the owner's when where it came from has not changed (When it appears, below); its provenance text, worded for the agent | `[From <who> via <adapter> (<text>); acting as <who> via <adapter> (<text>) …]` | `<from>…</from>` | `## From …` |
@@ -274,7 +279,7 @@ The label renderer therefore handles only blocks that genuinely travel as instru
 | Empty-state signal | `[No pending tasks, messages, or job results. …]` | `<no-input>` | `## No input` |
 | Budget warning | `[Context budget] <pct>% …` | `<context-budget>` | `## Context budget` |
 | Unavailable tools | `[Configured tools unavailable in this session. …]` | `<unavailable-tools>` | `## Unavailable tools` |
-| Current date | `Current date: <date>.` | `Current date: <date>.` | `Current date: <date>.` |
+| Current date | `Current date: <date> (<zone>).` | `Current date: <date> (<zone>).` | `Current date: <date> (<zone>).` |
 
 A block is its label followed by its body; in `xml` the body is followed by the closing tag. A one-line element — the date — is a line in every dialect. Fields interpolated into an instruction label come only from operator configuration or validated runtime metadata and are escaped for the chosen dialect. Labels on untrusted declarations remain data fields in tool results.
 
@@ -316,7 +321,8 @@ keeps the original route and adds no ingress record. A route recorded before
 routes named where they started establishes no continuity. A legacy turn
 without a recorded caller has no source label and breaks continuity;
 generated notices and tool results have their own labels or roles, not an
-implied owner source.
+implied owner source. An agent on Claude Code receives the same line at the
+front of its prompt ([AGENT_SESSIONS.md §2.2](./AGENT_SESSIONS.md#22-external-agent-sessions)).
 
 **Turns recorded before.** A turn whose route does not name where it started
 keeps its earlier label wording: its
@@ -610,6 +616,66 @@ tool manifest, inference tail or context selection, reproducing every past
 model request, replaying external side effects, or resuming at arbitrary past
 execution points. Retained conversation and compaction history must remain
 complete without becoming a sequence of full execution checkpoints.
+
+### 1.4 Entries a model provider declined
+
+A provider that declines a call declines it again for as long as the content
+that caused it is sent. The previous call was answered, so the cause is among
+what the conversation has gained since. When a call fails as declined
+([MODELS.md §5.3](MODELS.md#53-inference-options-and-upstream-support)), the
+runtime marks those entries: the cycle's input when its first call is declined,
+the tool results when a later one is, and with them any context the venue
+appended or summary a compaction wrote in between. An assistant entry is never
+marked, so every tool call keeps its result. The declined call is not retried;
+its task or chat fails ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+
+History is append-only, so the entries are unchanged and the frame records the
+mark:
+
+```text
+Frame
+  declined?: [{entries: [position, …], provider?, model?, category?, ts}, …]
+```
+
+Each position is an entry's in the frame's history, and an entry a compaction
+repeats is declined where its original is. The mark lasts as long as the
+session, whichever model it runs on later.
+
+**What a model is shown.** Every rendering of history for a model shows the
+fixed notice of §1.2 in place of a marked entry: a cycle's calls, `agent:query`
+and `agent:summarise`, a subgoal's ancestor context, and `agent:history`,
+`agent:sessionRead` and `agent:sessions` when an agent reads. A message keeps
+its sender's `From` element, a tool result its call, and a summary the turns it
+names. Entries the venue wrote next to a declined message do not repeat the
+notice.
+
+**What a person is shown.** Anyone else reading the history gets each entry as it
+was sent, with `declined: {provider?, model?, category?, ts}` on the marked ones.
+
+**Loads and watched context.** A load the agent made in marked entries
+(`skill_load`, `context_load`, `more_tools`) is undone: the tools it added go,
+no later rendering or compaction loads its content again, and the agent may load
+it again itself. Runtime notices, and watched values declared by the config or
+with the session, are observed afresh by the next call, so the agent does not
+lose them. A value the agent was already watching stays hidden until it changes.
+Pinned context that is not watched is in the frame's rendered prefix, not its
+history, so it is never marked; a provider that declines that declines every
+call until the operator changes it.
+
+### 1.5 Replies that broke off
+
+A reply is shown while it is written ([AGENT_LOOP.md §2.6](AGENT_LOOP.md#26-live-events)),
+so when its model call fails part-way, or its turn is stopped
+([AGENT_LOOP.md §2.5.2](AGENT_LOOP.md#252-stopping-one-turn-or-one-call)), someone
+may have read the beginning. That text is kept as an assistant entry with
+`interrupted: true`, and the task or chat fails with the reason, or ends as the
+stop says. Only text is kept: a tool call that had not arrived whole
+is dropped and never runs. A failure before any text leaves no entry.
+
+A model is shown the text as its own reply, followed by the fixed notice of §1.2
+as a user message, so that it stays beside the reply on every provider. A person
+reading the history gets the entry with its `interrupted` mark. The entry does
+not count as an answer when a later call is declined (§1.4).
 
 ---
 
@@ -1111,6 +1177,8 @@ scratch-elision pass rewrites the conversation.
 
 A version-1 frame appends the summary, covering the replaced range of the old selection, then repeats the kept exchanges' incoming messages and answers, each marked `repeatOf` with its original's history position, and moves `contextStart` to the summary; every existing history cell stays unchanged. The kept exchanges' tool calls and results, late tool outcomes and diagnostics stay only in history, at their original positions before `contextStart` and outside the summary's range: `agent:history` reads them by position, while `archivedConversation`, which expands the summary, does not reach them. A repeated answer leaves out its provider continuation data, which belongs to the tool exchange left out. Legacy frames nest the replaced entries under `items`, followed by the kept entries as they are; the runtime migrates a frame before compacting it. Archives are not copied into the Job result. The live observation index and the derived materialisation of active agent-managed loads are cleared, while their declarations and all pinned declarations remain. The next inference therefore looks like the first inference of a conversation followed by the summary and the kept exchanges: the shared initial-load resolver reads current stable bodies, skill contributions and tool schemas/routes, and the shared observation pass reads current watched values. Loaded context, skill bodies and watched values from the kept exchanges are therefore not repeated: they appear once, rendered afresh. Those completed immutable results and the replacement prefix are installed through the normal atomic frame updates; compaction itself performs no source reads. A later compaction references the earlier summary together with all turns appended since it, keeping the provider-visible representation bounded without discarding the audit history. The shared `compact` tool works in both LLM runtimes, keeping the exchange in progress among the kept ones: its incoming message stays and its tool work so far is left to the summary, so a long tool loop is reclaimed too. And `agent:compactSession` applies the same transform to an idle session for an authorised owner, who may name the number of exchanges to keep (`keep`).
 
+**An owner's compaction may drop loads.** Skills and data the agent loaded for an earlier part of the conversation are rendered again after a compaction, and can outweigh what it kept. `keepLoads` on `agent:compactSession` lists the load keys to keep; every other agent-managed load is dropped in the same atomic update, with the tools and skill sources it brought, as `context_unload` would drop it. `[]` drops them all, and leaving it out keeps them all. Pinned loads always stay, and a key that names no load is ignored. A compaction that replaces nothing drops nothing. The next context holds nothing of a dropped load, so loading it again sends it whole. The result lists the dropped keys, in load order, as `droppedLoads`.
+
 Everything else is an append. Context state is obtained by folding its events in order; a repeated load makes its newest result current without pretending the model never saw the older one. That small amount of stale history is normal for an LLM conversation, while recency puts the relevant value nearest the reply. Compacted segments are `assistant` turns because their summaries are agent-authored and may describe untrusted tool data; persisting them never promotes them to operator instruction. Runtime diagnostics retain their own semantic role, and the edge keeps every event in place on every provider (§3.2.1).
 
 ### 5.7 Pending results
@@ -1135,7 +1203,7 @@ Assistant and tool messages accumulated *within* this cycle. These are conversat
 The line described in §3.4, present at ≥ 70%, escalating at ≥ 90%. Silence is the normal case, so it costs nothing until it means something.
 
 ### 5.11 Current date
-One line, changing daily, taken from the Spec's clock — never from the system clock inside a section, so assembly stays pure. Kept out of the head precisely so the cacheable prefix contains no changing value; a date change appends a new runtime-state notice, preserving the earlier dates in place.
+One line, changing daily, taken from the Spec's clock — never from the system clock inside a section, so assembly stays pure. The date is the one in the zone the agent's owner sees dates in: their `timezone` setting ([GRID_LATTICE_DESIGN.md](./GRID_LATTICE_DESIGN.md#user-config-record)), else the venue's (`timezone` in [CONFIG.md](./CONFIG.md)), else the host's. The line names that zone and its offset on that date, as `Current date: 2026-12-17 (Australia/Sydney, UTC+11).`, or the offset alone for a zone that is one (`UTC`, `UTC+05:30`). It gives no time of day, so it changes only when the date or the zone's offset does. Kept out of the head precisely so the cacheable prefix contains no changing value; a date change appends a new runtime-state notice, preserving the earlier dates in place.
 
 ### 5.12 Unavailable tools
 Tool resolution failures observed during initialisation or a current append — reported so the agent adapts rather than calling into a void. The adapter registry is not polled by assembly; a restored operation becomes available through an explicit tool-state event or prefix rebuild.
@@ -1232,9 +1300,10 @@ runtime-owned fields. This is their canonical definition:
 | `toolBindings` | Vector<{`definition`: Map, `operation`: String, `activityLabel`?: String}>? | Materialised route, exact provider schema, and optional UI-only activity label for stable load tools; the single durable source for rendering, dispatch, and activity events. The label is omitted when it equals the provider tool name; legacy bindings without it use that same fallback |
 | `skills` | Vector<String>? | Snapshotted individual skill sources contributed by a loaded skill |
 | `skillsets` | Vector<String>? | Snapshotted skillset sources contributed by a loaded skill |
+| `contentId` | Hash? | The version of a loaded skill the model was given: the identity of its metadata and text together |
 
-For an agent-managed entry, `tools`, `toolBindings`, `skills`, `skillsets` and
-the derived skill label are materialised when the entry is loaded. Compaction
+For an agent-managed entry, `tools`, `toolBindings`, `skills`, `skillsets`,
+`contentId` and the derived skill label are materialised when the entry is loaded. Compaction
 removes those derived skill/tool fields and `appended`, but retains the source
 declaration, ownership, trust, budget and order. The next inference runs the
 same initial-load resolver as a new conversation. A cached model atomically
@@ -1265,6 +1334,7 @@ inner child frames. Rules:
 
 - **The effective set is a union down the chain; inner shadows outer** on a path collision. Declarations are folded without resolving their content; stable content is materialised for a missing cached prefix or rendered ephemerally for an uncached inference, while volatile content is observed before inference.
 - **Unload is ownership-safe:** only an agent-managed entry in the innermost writable tier can be removed. Removing a local shadow reveals any pinned outer entry. Pinned entries cannot be hidden with `context_unload`.
+- **A load never takes over a pinned entry:** a `context_load` or `skill_load` whose key holds a pinned entry in the innermost tier, such as a skill declared when the session was minted, leaves that entry as it is and answers `{path, loaded: true, pinned: true}`, so the entry stays out of `context_unload`'s reach. A load whose key is pinned only in an outer tier shadows it, as above.
 - **Frames read config, never mutate it** — one writer per durable frame.
 - **Budgets are advisory** — never a basis for silent eviction.
 - **Loads live in the conversation they were made in.** A run with no stored session has a conversation for the call, so its loads last for that call.
@@ -1284,7 +1354,9 @@ state.
 ### 7.3 Frame scoping
 
 A goaltree subgoal inherits the parent's active load declarations but owns its
-own `renderedContext`, `conversation` and `observations`. It therefore observes
+own `renderedContext`, `conversation` and `observations`. What the parent's
+loads appended is in the parent's conversation, so the subgoal's first render
+resolves each inherited load afresh, as after compaction (§5.6). It observes
 a volatile source for itself without mutating the parent's latest value; the
 parent checks again when it next runs. Child load mutations remain scoped to the
 child and do not pollute parent or siblings.

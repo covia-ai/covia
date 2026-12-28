@@ -4,6 +4,7 @@ import java.util.function.Supplier;
 
 import convex.lattice.ALatticeComponent;
 import convex.lattice.cursor.MissingValueException;
+import covia.lattice.CoviaValue;
 
 /** Transactions on records that may not exist. */
 final class Records {
@@ -26,7 +27,7 @@ final class Records {
 		try {
 			return transaction.get();
 		} catch (MissingValueException e) {
-			if (record.storage().getOrDefault(null) != null) throw e;
+			if (CoviaValue.read(record) != null) throw e;
 			return absent;
 		}
 	}

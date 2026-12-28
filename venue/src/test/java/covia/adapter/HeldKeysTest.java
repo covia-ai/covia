@@ -27,7 +27,6 @@ import convex.core.json.schema.JsonSchema;
 import convex.core.util.JSON;
 import covia.api.Abilities;
 import covia.api.Fields;
-import covia.exception.AuthException;
 import covia.grid.Job;
 import covia.grid.Principals;
 import covia.venue.Engine;
@@ -196,7 +195,7 @@ class HeldKeysTest {
 	@Test void thePublicPrincipalHasNoKeyringAndReachesNoOtherHolders() {
 		String key = resource(heldKey());
 		AString alice = ctx.getUserDID();
-		ctx = RequestContext.of(Strings.create(engine.getDIDString() + ":public"));
+		ctx = RequestContext.of(engine.publicPrincipal());
 		assertNotNull(failure("generate-key", Maps.of("keyring", true)));
 		assertNotNull(failure("list-keys", Maps.empty()));
 		assertNotNull(failure("sign", Maps.of("key", key, "data", "0x00")));

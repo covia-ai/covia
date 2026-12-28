@@ -80,7 +80,6 @@ public class LLMAgentOllamaIT {
 		Agent ollamaAgent = ollamaUser.agent("ollama-agent");
 		Blob ollamaSid = Blob.fromHex("44440001444400014444000144440001");
 		ollamaAgent.sessions().create(ollamaSid, ALICE_DID, null);
-		AString ollamaSidHex = Strings.create(ollamaSid.toHexString());
 		ollamaAgent.session(ollamaSid).appendPending(Maps.of(
 			Strings.intern("content"), Strings.create("What is the capital of France?")));
 

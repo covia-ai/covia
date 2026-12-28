@@ -74,7 +74,6 @@ public class SkillsAdapter extends AAdapter {
 
 	private static final AString K_SKILL     = Strings.intern("skill");
 	private static final AString K_SKILLSET  = Strings.intern("skillset");
-	private static final AString K_REF      = Strings.intern("ref");
 	private static final AString K_BODY     = Strings.intern("body");
 	private static final AString K_CONTEXT  = Strings.intern("context");
 	private static final AString K_SKILLS   = Strings.intern("skills");
@@ -114,7 +113,7 @@ public class SkillsAdapter extends AAdapter {
 		for (long i = 0; i < refs.count(); i++) {
 			if (RT.ensureString(refs.get(i)) == null) {
 				throw new ConfigurationException("adapters.skills." + key
-					+ " entries must be ref strings, got: " + refs.get(i));
+					+ "[" + i + "] must be a ref string");
 			}
 		}
 	}
@@ -516,10 +515,5 @@ public class SkillsAdapter extends AAdapter {
 	 *  must not decide which grant a caller needs. */
 	private void requireReadCap(RequestContext ctx, AString source) {
 		engine.requireMetadataRead(ctx, source);
-	}
-
-	private static String strInput(ACell input, String key) {
-		AString s = RT.ensureString(RT.getIn(input, key));
-		return (s != null) ? s.toString() : "";
 	}
 }

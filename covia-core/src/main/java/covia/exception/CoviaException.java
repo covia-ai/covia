@@ -1,5 +1,9 @@
 package covia.exception;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+
 /**
  * Base class for Covia client and server custom exceptions. Its message is
  * written for the caller. A failure the caller can cause or act on is one of
@@ -10,12 +14,45 @@ package covia.exception;
 @SuppressWarnings("serial")
 public class CoviaException extends RuntimeException {
 
+	private String code;
+	private transient AMap<AString, ACell> info;
+
 	public CoviaException(String message) {
 		super(message);
 	}
 
 	public CoviaException(String message, Throwable cause) {
 		super(message, cause);
+	}
+
+	/**
+	 * The {@code errorCode} a Job failed with this exception records, or null
+	 * for none: the code its type defines, or the one whoever raised it
+	 * {@linkplain #recording gave it}. A {@link JobFailedException} has none,
+	 * since its code is its own Job's.
+	 */
+	public String failureCode() {
+		return code;
+	}
+
+	/** The {@code info} a Job failed with this exception records, or null for none. */
+	public AMap<AString, ACell> failureInfo() {
+		return info;
+	}
+
+	/**
+	 * Gives this failure the {@code errorCode} and {@code info} a Job failed
+	 * with it records, for a kind of failure that several exception types
+	 * report. Called as the failure is raised, before anyone else sees it.
+	 *
+	 * @param code the producer's code, or null for none
+	 * @param info the structured facts that go with it, or null for none
+	 * @return this failure
+	 */
+	public CoviaException recording(String code, AMap<AString, ACell> info) {
+		this.code = code;
+		this.info = info;
+		return this;
 	}
 
 	/**

@@ -11,6 +11,21 @@ if [[ ! "${DEPLOY_IMAGE:-}" =~ ^ghcr.io/covia-ai/covia@sha256:[0-9a-f]{64}$ ]]; 
   exit 1
 fi
 
+# Remove the Covia images no container uses, before the pull so that a full
+# disk can't stop the deploy that would clear it. Docker refuses, without
+# --force, to remove an image a container uses, so the one running now stays
+# until the next deploy, to go back to. (`docker image prune -f` removes none of
+# them where Docker uses the containerd image store.) Nothing else is removed:
+# no other image, no container, no volume, no venue's store or its backups.
+# What it can't remove never stops the deploy.
+for image in $(docker image ls -aq --no-trunc ghcr.io/covia-ai/covia | sort -u); do
+  if docker image rm "$image" > /dev/null 2>&1; then
+    echo "removed unused image $image"
+  else
+    echo "kept image $image"
+  fi
+done
+
 # Pull the selected image (public on GHCR: no login needed). Stop here if the pull
 # fails, or the old image would be restarted behind a green deploy.
 if ! docker pull "$DEPLOY_IMAGE"; then
@@ -138,6 +153,3 @@ if ! curl -sf --max-time 10 --resolve venue-3.covia.ai:443:127.0.0.1 \
   sudo nginx -T 2>/dev/null | grep -n proxy_pass || true
   exit 1
 fi
-
-# Prune old images
-docker image prune -f

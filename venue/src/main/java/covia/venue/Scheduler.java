@@ -29,6 +29,7 @@ import convex.core.lang.RT;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConflictException;
 import covia.exception.NotFoundException;
 import covia.exception.ShuttingDownException;
 import covia.grid.Asset;
@@ -115,6 +116,8 @@ public class Scheduler {
 	public static final String NOT_ITS_ACCOUNT = "%s acts in %s, not the account its DID names, so it cannot schedule";
 	/** Why an event did not fire: the agent that scheduled it has been deleted, so it was dropped. */
 	public static final String AGENT_GONE = "%s no longer exists, so its scheduled event was dropped";
+	/** Why an event did not fire: it was cancelled or changed while its fire was being prepared. */
+	public static final String EVENT_CHANGED = "The scheduled event was cancelled or changed before it could fire";
 	/** Refusal for work reaching a scheduler the venue has shut down. */
 	public static final String SHUT_DOWN = "Scheduler is shut down";
 
@@ -322,18 +325,19 @@ public class Scheduler {
 
 	/**
 	 * An event's input as a job record for its operation would hold it: the
-	 * fields the operation declares in {@code secretFields} are hidden, by the
-	 * same code and the same resolution of the recorded {@code op} that job
-	 * records use (#228, #499). The stored input is untouched, since firing
-	 * replays it. Null when there is no input, or when the operation does not
-	 * resolve: its secret fields are then unknown, so nothing is shown rather
-	 * than everything.
+	 * fields the operation declares in {@code secretFields}, and those declared
+	 * by an operation it passes its input on to, are hidden, by the same code
+	 * and the same resolution of the recorded {@code op} that job records use
+	 * (#228, #499). The stored input is untouched, since firing replays it.
+	 * Null when there is no input, or when the operation does not resolve: its
+	 * secret fields are then unknown, so nothing is shown rather than everything.
 	 */
 	private ACell listedInput(AMap<AString, ACell> rec) {
 		ACell input = rec.get(K_INPUT);
 		if (input == null) return null;
-		Asset op = engine.jobs().resolveRecordedOp(RT.ensureString(rec.get(K_OP)), accountOf(rec));
-		return (op == null) ? null : OutputRules.of(op.meta()).redact(input);
+		AString account = accountOf(rec);
+		Asset op = engine.jobs().resolveRecordedOp(RT.ensureString(rec.get(K_OP)), account);
+		return (op == null) ? null : OutputRules.of(engine, op.meta(), input, RequestContext.of(account)).redactInput(input);
 	}
 
 	/**
@@ -614,12 +618,15 @@ public class Scheduler {
 	 * </ul>
 	 * So an event is never consumed without its Job, nor a Job recorded for an
 	 * event left due. The Job's live handle is then published; its adapter
-	 * starts later, off the lock ({@link #fire}). If the Job cannot be prepared
-	 * or recorded (unresolvable op, capability denied, account deleted), the
-	 * event is still claimed, and the error travels with the claim for the
-	 * caller to see. An event whose scheduling agent no longer exists is
+	 * starts later, off the lock ({@link #fire}). An event that cannot run
+	 * (unresolvable op, caller refused) is still claimed: tracked, it gets a
+	 * Job that fails with the reason when started; untracked, or when its
+	 * account is deleted, it gets none, and the error travels with the claim for
+	 * the caller to see. An event whose scheduling agent no longer exists is
 	 * removed, recurring or not, and fails the same way: nothing fires as a
-	 * deleted agent.
+	 * deleted agent. An event cancelled or changed since {@code rec} was read,
+	 * by a venue transaction outside this scheduler, is left as that
+	 * transaction made it and does not fire.
 	 */
 	private Claimed claim(Blob key, AMap<AString, ACell> rec, long now, boolean advance) {
 		AString gone = goneAgent(rec);
@@ -630,39 +637,50 @@ public class Scheduler {
 		JobManager.Prepared prepared = null;
 		RuntimeException error = null;
 		boolean tracked = isTracked(rec);
+		AString op = RT.ensureString(rec.get(K_OP));
+		Blob id = Schedule.idOf(key);
 		try {
 			engine.getVenueState().users().requireNotDeleted(accountOf(rec));
+		} catch (RuntimeException e) {
+			error = e;
+		}
+		if (error == null) try {
 			// The fire is a request of its own, started by the scheduler for the event's
 			// caller: how the event was scheduled is not part of its route
 			RequestContext fire = fireContext(rec).via(SCHEDULER, fireRecord(key, rec), fireText(rec));
-			prepared = tracked ? engine.jobs().prepareTracked(RT.ensureString(rec.get(K_OP)), rec.get(K_INPUT), fire)
-				: engine.jobs().prepareUntracked(RT.ensureString(rec.get(K_OP)), rec.get(K_INPUT), fire);
+			prepared = tracked ? engine.jobs().prepareTracked(op, rec.get(K_INPUT), fire, id)
+				: engine.jobs().prepareUntracked(op, rec.get(K_INPUT), fire, id);
 		} catch (RuntimeException e) {
 			error = e;
+			if (tracked && !(e instanceof ShuttingDownException)) {
+				prepared = engine.jobs().prepareRefused(op, listedInput(rec), accountOf(rec),
+					RT.ensureString(rec.get(K_CALLER)), id, e);
+			}
 		}
 		JobManager.Prepared job = prepared;
 		Entry entry = new Entry(key, rec);
 		RuntimeException refused;
 		try {
 			refused = engine.getVenueState().transact(draft -> {
-				Blob id = null;
+				if (!draft.schedule().holds(entry)) return new ConflictException(EVENT_CHANGED);
+				Blob jobId = null;
 				RuntimeException failure = null;
 				if (job != null) {
 					try {
-						id = job.record(draft);
+						jobId = job.record(draft);
 					} catch (RuntimeException e) {
 						// A deleted account is refused before the Job is written: the claim commits without it
 						failure = e;
 					}
 				}
-				draft.schedule().recordFire(entry, now, advance, tracked ? id : null);
+				draft.schedule().recordFire(entry, now, advance, tracked ? jobId : null);
 				return failure;
 			});
 		} catch (RuntimeException | Error e) {
 			if (job != null) job.abandon();
 			throw e;
 		}
-		if (job == null) return new Claimed(rec, null, error);
+		if (job == null) return new Claimed(rec, null, (refused != null) ? refused : error);
 		if (refused != null) {
 			job.abandon();
 			return new Claimed(rec, null, refused);

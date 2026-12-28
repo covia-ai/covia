@@ -7,9 +7,11 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.data.util.CellExplorer;
 import convex.core.lang.RT;
+import covia.api.Fields;
 import covia.exception.ConflictException;
 import covia.exception.InvalidInputException;
 import covia.venue.Agent;
@@ -180,7 +182,6 @@ public class GoalTreeContext {
 	 * given id — the frame-settling pop-dedupe: never synthesise a second
 	 * result for a call the parent already has one for.
 	 */
-	@SuppressWarnings("unchecked")
 	public static boolean hasToolResultFor(AMap<AString, ACell> frame, AString id) {
 		if (id == null) return false;
 		AVector<ACell> conv = activeConversation(frame);
@@ -222,7 +223,6 @@ public class GoalTreeContext {
 	 * complete() tool's input was the value and is not stored) — the caller
 	 * substitutes an honest "result may be lost" note.
 	 */
-	@SuppressWarnings("unchecked")
 	public static ACell terminalValue(AMap<AString, ACell> frame) {
 		AVector<ACell> conv = activeConversation(frame);
 		if (conv == null) conv = Vectors.empty();
@@ -326,7 +326,6 @@ public class GoalTreeContext {
 	 * Generates a root goal description from a combination of pending work.
 	 * Summarises multiple messages and tasks into a single description.
 	 */
-	@SuppressWarnings("unchecked")
 	public static String describeTransitionInput(
 			AVector<ACell> messages, AVector<ACell> tasks, AVector<ACell> pending) {
 		int msgCount = (messages != null) ? (int) messages.count() : 0;
@@ -662,7 +661,7 @@ public class GoalTreeContext {
 
 			int budget = budgetForDepth(activeIndex - 1 - i);
 			AString desc = RT.ensureString(frame.get(K_DESCRIPTION));
-			AVector<ACell> conversation = archivedConversation(frame);
+			AVector<ACell> conversation = archivedConversation(Declined.withNotices(frame, dialect));
 
 			sb.append("\n");
 			if (desc != null) sb.append("Goal: ").append(desc).append("\n");
@@ -705,8 +704,9 @@ public class GoalTreeContext {
 	 * @param frame the frame after it, the same frame when nothing was replaced
 	 * @param replaced live entries the summary replaced; 0 when nothing was
 	 * @param kept exchanges kept after the summary
+	 * @param dropped keys of the loads dropped with what was replaced, in load order
 	 */
-	public record Compaction(AMap<AString, ACell> frame, long replaced, long kept) {
+	public record Compaction(AMap<AString, ACell> frame, long replaced, long kept, AVector<ACell> dropped) {
 		public boolean applied() { return replaced > 0; }
 	}
 
@@ -737,10 +737,22 @@ public class GoalTreeContext {
 	 *
 	 * @param provenance optional non-rendered fields for the summary
 	 */
-	@SuppressWarnings("unchecked")
 	public static Compaction compact(AMap<AString, ACell> frame, String summary,
 			AMap<AString, ACell> provenance, int keep) {
-		Compaction none = new Compaction(frame, 0, 0);
+		return compact(frame, summary, provenance, keep, null);
+	}
+
+	/**
+	 * {@link #compact(AMap, String, AMap, int)}, which also drops every
+	 * agent-managed load whose key is not in {@code keepLoads}. Pinned loads
+	 * stay, and a compaction that replaces nothing drops nothing.
+	 *
+	 * @param keepLoads keys of the loads to keep, or null to keep them all
+	 */
+	@SuppressWarnings("unchecked")
+	public static Compaction compact(AMap<AString, ACell> frame, String summary,
+			AMap<AString, ACell> provenance, int keep, java.util.Set<AString> keepLoads) {
+		Compaction none = new Compaction(frame, 0, 0, Vectors.empty());
 		AVector<ACell> conversation = activeConversation(frame);
 		AVector<ACell> replaced = compactedPart(conversation, keep);
 		if (replaced.isEmpty()) return none;
@@ -759,7 +771,7 @@ public class GoalTreeContext {
 			}
 		}
 		// Compaction starts a fresh provider-visible context around the summary.
-		// Keep the active load declarations, but invalidate their materialised
+		// Keep the active load declarations the caller did not drop, but invalidate their materialised
 		// bodies, contributions and tool schemas; watched values likewise get a
 		// fresh baseline. The next inference resolves all of that outside the
 		// atomic state update and installs the replacement prefix in one shot.
@@ -779,9 +791,12 @@ public class GoalTreeContext {
 		compacted = compacted.dissoc(K_RENDERED_CONTEXT)
 			.dissoc(K_OBSERVATIONS);
 		AMap<AString, ACell> loads = getLoads(compacted);
-		AMap<AString, ACell> reloads = Loads.invalidateAgentMaterialisation(loads);
+		AVector<ACell> dropped = Loads.agentManagedExcept(loads, keepLoads);
+		AMap<AString, ACell> reloads = loads;
+		for (ACell key : dropped) reloads = reloads.dissoc((AString) key);
+		reloads = Loads.invalidateAgentMaterialisation(reloads);
 		if (reloads != loads) compacted = withLoads(compacted, reloads);
-		return new Compaction(compacted, live, keep);
+		return new Compaction(compacted, live, keep, dropped);
 	}
 
 	/**
@@ -902,10 +917,19 @@ public class GoalTreeContext {
 		return frame.dissoc(K_RENDERED_CONTEXT);
 	}
 
+	/** What had arrived of a reply that broke off, as the conversation keeps it (AGENT_CONTEXT.md §1.5). */
+	public static AMap<AString, ACell> interruptedTurn(AString content, CVMLong ts) {
+		return Maps.of(
+			K_ROLE, ROLE_ASSISTANT,
+			K_CONTENT, content,
+			Fields.INTERRUPTED, CVMBool.TRUE,
+			Agent.K_SOURCE, Agent.SOURCE_TRANSITION,
+			Fields.TS, ts);
+	}
+
 	/**
 	 * Appends a turn to the active frame's conversation.
 	 */
-	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> appendTurn(AMap<AString, ACell> frame, ACell turn) {
 		return appendTurns(frame, Vectors.of(turn));
 	}
@@ -984,6 +1008,31 @@ public class GoalTreeContext {
 		return updated;
 	}
 
+	/**
+	 * Forgets the observations whose messages are among {@code declined}, so the
+	 * next call observes their values afresh: all but the job results and the
+	 * values the agent loaded itself, which stay as they were last shown.
+	 */
+	static AMap<AString, ACell> forgetObservations(AMap<AString, ACell> frame, java.util.Set<ACell> declined) {
+		AMap<AString, ACell> observations = RT.ensureMap(frame.get(K_OBSERVATIONS));
+		if (observations == null) return frame;
+		AMap<AString, ACell> own = getLoads(frame);
+		AMap<AString, ACell> kept = observations;
+		for (var entry : observations.entrySet()) {
+			AString id = entry.getKey();
+			if (ContextAssembler.PENDING_OBSERVATION.equals(id) || Loads.agentObserves(own, id)) continue;
+			AVector<ACell> messages = RT.ensureVector(RT.getIn(entry.getValue(), ContextAssembler.K_OBSERVATION_MESSAGES));
+			if (messages == null) continue;
+			for (ACell message : messages) {
+				if (!declined.contains(message)) continue;
+				kept = kept.dissoc(id);
+				break;
+			}
+		}
+		if (kept == observations) return frame;
+		return kept.isEmpty() ? frame.dissoc(K_OBSERVATIONS) : frame.assoc(K_OBSERVATIONS, kept);
+	}
+
 	private static long observationOrder(ACell value) {
 		ACell order = RT.getIn(value, ContextAssembler.K_OBSERVATION_ORDER);
 		return (order instanceof CVMLong n) ? n.longValue() : Long.MAX_VALUE;
@@ -1017,7 +1066,6 @@ public class GoalTreeContext {
 	 * Counts live (non-segment) turns in a frame's conversation.
 	 */
 	public static long countLiveTurns(AMap<AString, ACell> frame) {
-		@SuppressWarnings("unchecked")
 		AVector<ACell> conversation = activeConversation(frame);
 		if (conversation == null) return 0;
 		long count = 0;

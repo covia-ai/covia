@@ -9,14 +9,36 @@ host setup and store backups.
 - JDK 21+; CI and releases use JDK 25, and source targets Java 21.
   **Never test on JDK 25 before 25.0.3:** JDK-8370887 delays timeouts.
   CI and release builds reject affected versions with `-Dcovia.jdk.check=ERROR`.
+  A venue on x64 should run on 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update
+  ([CVE-2026-114938](deploy/README.md#install-java)).
 - Maven 3.7+ and Git. Publishing to Maven Central needs Maven 3.9 or 3.10: the
   Central plugin does not yet work with Maven 4.
-- Dependencies come from Maven Central; versions are pinned in the root POM.
+- The root POM pins dependencies. This branch needs an unreleased Convex, the
+  `0.8.21-SNAPSHOT` at the commit in `convex.commit`: install it first, as below.
+  Move to a published Convex before a release, which refuses a snapshot.
 
 The optional CPython bridge needs Java 22+ for its FFM implementation. Java 21
 builds retain the facade, report Python unavailable and skip native tests.
 Release builds include the Python adapter's FFM backend; the standard venue
-depends on neither Python module.
+depends on neither Python module. Likewise the Tailscale adapter's Windows
+pipe client is built only on Java 25+; a venue built on older Java loads
+without it.
+
+### Building with an unreleased Convex
+
+Convex publishes no snapshots, so while `convex.version` in the root POM is a
+`-SNAPSHOT`, build the pinned commit into your local Maven repository once, and
+again whenever `convex.commit` changes (Git Bash on Windows):
+
+```sh
+.github/scripts/install-convex.sh
+```
+
+CI and the Docker builds from source run the same script. Arguments go to Maven:
+`"-Dmaven.repo.local=$PWD/dev/maven"`, given to both builds, keeps them apart from
+`~/.m2`. To move to another Convex, set `convex.version` and `convex.commit`
+together. With a released Convex the script does nothing and Maven Central
+provides it.
 
 ## Building the Project
 
@@ -71,7 +93,7 @@ The two heavy groups are off by default, including when selecting a single test.
 Integration tests cover components working together, background activity and
 external services; small synchronous helper tests stay in the default suite.
 Unreachable services cause a skip (`covia.test.Reachable`); failures after a
-connection opens count normally. See [venue testing rules](venue/CLAUDE.md#testing).
+connection opens count normally. See [venue testing rules](venue/AGENTS.md#testing).
 
 Real speech-model tests have a separate opt-in. Normal tests, integration tests,
 QA and release builds do not download speech models. To run the model checks
@@ -100,7 +122,7 @@ stop a stray venue only by its `jps` PID.
 
 ### Upstream checks
 
-In a Convex checkout at the tag named by `convex.version`, run the cursor,
+In a Convex checkout at the tag named by `convex.version` (or at `convex.commit`), run the cursor,
 component and DLFS regressions (`mvnw.cmd` on Windows):
 
 ```sh
@@ -108,7 +130,7 @@ component and DLFS regressions (`mvnw.cmd` on Windows):
 ```
 
 `javalin.version` in the root `pom.xml` must match the one that Convex release was
-built with (`convex-restapi/pom.xml` at the same tag). Covia's MCP endpoint extends
+built with (`convex-restapi/pom.xml` at the same tag or commit). Covia's MCP endpoint extends
 Convex's `McpServer` and the venue mounts Convex's DLFS WebDAV routes, so a mismatch
 compiles but fails at runtime. A Javalin major upgrade therefore lands in Convex first.
 
@@ -204,6 +226,14 @@ for GCP, a develop run deploys venue-test and a master run deploys venue-1 and
 venue-2. Its latest attempt must have succeeded and its record must still
 exist. An earlier run selects an older image; restoring incompatible stores also
 requires their matching backup and keys (see [deployment guide](deploy/README.md)).
+
+To give a venue a newer Java without a newer Covia, run *Refresh Docker image
+Java* from `develop` with the publishing run of the build it has. That puts the
+same `covia.jar` on the Java pinned in develop's `Dockerfile`, starts it once,
+pushes it as `:<sha>-java<version>` and leaves the channel tags alone. Its own
+run ID is then a valid `publish_run_id` for the deploy workflows.
+Dependabot checks weekly for a newer image to pin; a new major Java version is
+taken on purpose, not proposed.
 
 ### Repository setup
 
@@ -303,9 +333,9 @@ host can depend on one of them through Maven. The venue also publishes its test
 jar (`venue-<version>-tests.jar`), which module tests take as a test-scoped
 dependency for shared test support such as `TestTemp`: the Central plugin
 leaves out only whole artifacts. `covia-python`, `covia-python-adapter`,
-`covia-whatsapp`, `covia-slack`, `covia-sonnylabs` and `covia-documents` are
-not published; the root pom's `excludeArtifacts` lists them, and a module is
-published by taking it off that list.
+`covia-whatsapp`, `covia-slack`, `covia-sonnylabs`, `covia-documents` and
+`covia-kubernetes` are not published; the root pom's `excludeArtifacts` lists
+them, and a module is published by taking it off that list.
 
 The venue modules are loadable modules rather than dependencies of the
 standard venue. Their shaded `-module.jar`s are GitHub Releases artifacts only
@@ -373,7 +403,8 @@ mvn clean deploy -Prelease -DskipUpload=true
 ```
 `target/central-publishing/central-bundle.zip` should hold, for each published
 module, its jar, sources, javadoc and POM with their signatures and checksums,
-and nothing else (`unzip -l`).
+and nothing else (`unzip -l`). Check that no javadoc jar is nearly empty: a
+Javadoc error doesn't fail the build, and leaves a jar of a few hundred bytes.
 
 **Publish a release** — only after the GitHub Release for the tag is live:
 ```bash

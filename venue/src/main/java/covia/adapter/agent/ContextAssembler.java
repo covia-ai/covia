@@ -2,8 +2,7 @@ package covia.adapter.agent;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -131,6 +130,7 @@ public final class ContextAssembler {
 	private static final AString K_RENDERED_HEAD     = Strings.intern("head");
 	private static final AString K_RENDERED_LIVE     = Strings.intern("live");
 	private static final AString K_RENDERED_LABELS   = Strings.intern("labels");
+	private static final AString K_RENDERED_SKILLS   = Strings.intern("pinnedSkills");
 	private static final AString K_RENDERED_CONFIG   = Strings.intern("sourceConfig");
 	private static final AString K_RENDERED_VERSION  = Strings.intern("renderVersion");
 	private static final AString K_RENDERED_TOOLS    = Strings.intern("tools");
@@ -160,15 +160,15 @@ public final class ContextAssembler {
 	public record Rendered(AVector<ACell> tools, AMap<AString, ACell> toolIndex,
 			int baseToolStart, int baseToolEnd, AVector<ACell> messages,
 			int headEnd, int liveEnd, AString labels,
-			AMap<AString, ACell> sourceConfig) {
+			AMap<AString, ACell> sourceConfig, AMap<AString, ACell> pinnedSkills) {
 		public Rendered {
 			tools = (tools != null) ? tools : Vectors.empty();
 			toolIndex = (toolIndex != null) ? toolIndex : Maps.empty();
 			messages = (messages != null) ? messages : Vectors.empty();
 			sourceConfig = normaliseConfig(sourceConfig);
+			pinnedSkills = (pinnedSkills != null) ? pinnedSkills : Maps.empty();
 		}
 
-		@SuppressWarnings("unchecked")
 		public AVector<ACell> baseTools() {
 			return (AVector<ACell>) tools.slice(baseToolStart, baseToolEnd);
 		}
@@ -178,7 +178,7 @@ public final class ContextAssembler {
 				throw new IllegalArgumentException("Invalid base tool range");
 			}
 			return new Rendered(tools, index, baseStart, baseEnd,
-				messages, headEnd, liveEnd, labels, sourceConfig);
+				messages, headEnd, liveEnd, labels, sourceConfig, pinnedSkills);
 		}
 
 		ACell toCell() {
@@ -193,6 +193,7 @@ public final class ContextAssembler {
 				K_RENDERED_LIVE, CVMLong.create(liveEnd),
 				K_RENDERED_CONFIG, sourceConfig);
 			if (labels != null) value = value.assoc(K_RENDERED_LABELS, labels);
+			if (!pinnedSkills.isEmpty()) value = value.assoc(K_RENDERED_SKILLS, pinnedSkills);
 			return value;
 		}
 
@@ -227,7 +228,8 @@ public final class ContextAssembler {
 				(AVector<ACell>) messages,
 				Math.toIntExact(head.longValue()), Math.toIntExact(live.longValue()),
 				RT.ensureString(map.get(K_RENDERED_LABELS)),
-				(AMap<AString, ACell>) sourceConfig);
+				(AMap<AString, ACell>) sourceConfig,
+				(map.get(K_RENDERED_SKILLS) instanceof AMap<?, ?> skills) ? (AMap<AString, ACell>) skills : null);
 		}
 
 		boolean matchesConfig(AMap<AString, ACell> config) {
@@ -273,9 +275,17 @@ public final class ContextAssembler {
 	 * @param task the outstanding task as a user message for runtime observation, or null
 	 * @param unavailable configured tools that did not resolve, as {@code {operation, reason}}
 	 * @param notice a runtime notice to retain when changed, or null
-	 * @param now the current date; null takes it from the venue's clock, in the
-	 *        system time zone
+	 * @param now the current time in the zone the agent's owner sees dates in;
+	 *        null takes it from the venue's clock, in the owner's zone
+	 *        ({@link Engine#timeZoneOf})
 	 */
+	/** The user whose agent a context is for: the execution's owner, else the request's account. */
+	private static AString ownerOf(RequestContext ctx) {
+		if (ctx == null) return null;
+		RequestContext.ExecutionScope scope = ctx.getExecutionScope();
+		return (scope != null && scope.ownerDID() != null) ? scope.ownerDID() : ctx.getUserDID();
+	}
+
 	public record Spec(
 			Engine engine,
 			RequestContext ctx,
@@ -300,7 +310,7 @@ public final class ContextAssembler {
 			ACell task,
 			AVector<ACell> unavailable,
 			String notice,
-			LocalDate now,
+			ZonedDateTime now,
 			AMap<AString, ACell> sourceConfig) {
 
 		public Spec {
@@ -319,7 +329,7 @@ public final class ContextAssembler {
 			toolLoop = orEmpty(toolLoop);
 			unavailable = orEmpty(unavailable);
 			if (now == null) now = Instant.ofEpochMilli(engine.currentTimestamp().longValue())
-				.atZone(ZoneId.systemDefault()).toLocalDate();
+				.atZone(engine.timeZoneOf(ownerOf(ctx)));
 		}
 
 		/** Backwards-compatible construction: when there is no separately
@@ -332,7 +342,7 @@ public final class ContextAssembler {
 				AMap<AString, ACell> effectiveLoads, AVector<ACell> frames,
 				AVector<ACell> pending, AVector<ACell> input, boolean hasInput,
 				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable,
-				String notice, LocalDate now) {
+				String notice, ZonedDateTime now) {
 			this(engine, ctx, capsCtx, config, sessionId, headNotice, budget, labels,
 				toolCalling, true, null, tools, loadElements, loadExchanges,
 				effectiveLoads, frames, pending, input, hasInput, toolLoop, task,
@@ -345,7 +355,7 @@ public final class ContextAssembler {
 				String sessionId, String headNotice, long budget, AString labels, boolean toolCalling,
 				AVector<ACell> tools, AVector<ACell> loadElements, AMap<AString, ACell> effectiveLoads,
 				AVector<ACell> frames, AVector<ACell> pending, AVector<ACell> input, boolean hasInput,
-				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, LocalDate now) {
+				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, ZonedDateTime now) {
 			this(engine, ctx, capsCtx, config, sessionId, headNotice, budget, labels, toolCalling,
 				tools, loadElements, null, effectiveLoads, frames, pending, input, hasInput,
 				toolLoop, task, unavailable, notice, now);
@@ -356,7 +366,7 @@ public final class ContextAssembler {
 				String sessionId, String headNotice, long budget, AString labels,
 				AVector<ACell> tools, AVector<ACell> loadElements, AMap<AString, ACell> effectiveLoads,
 				AVector<ACell> frames, AVector<ACell> pending, AVector<ACell> input, boolean hasInput,
-				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, LocalDate now) {
+				AVector<ACell> toolLoop, ACell task, AVector<ACell> unavailable, String notice, ZonedDateTime now) {
 			this(engine, ctx, capsCtx, config, sessionId, headNotice, budget, labels, true,
 				tools, loadElements, null, effectiveLoads, frames, pending, input, hasInput,
 				toolLoop, task, unavailable, notice, now);
@@ -629,7 +639,7 @@ public final class ContextAssembler {
 	}
 
 	private static final AString RUNTIME_OBSERVATION = Strings.intern("runtime.guidance");
-	private static final AString PENDING_OBSERVATION = Strings.intern("runtime.pending");
+	static final AString PENDING_OBSERVATION = Strings.intern("runtime.pending");
 	private static final String RUNTIME_STATE_NOTICE = "Current runtime state (supersedes earlier runtime state notices):";
 
 	private static boolean hasRuntimeObservation(Spec spec) {
@@ -639,7 +649,6 @@ public final class ContextAssembler {
 
 	/** Renders the initial vectors. Cached callers persist the returned value
 	 * before the provider invocation; uncached callers use and discard it. */
-	@SuppressWarnings("unchecked")
 	public static Rendered initialise(Spec spec) {
 		Prompt p = new Prompt(spec.budget(), spec.cachePrefix());
 		p.tools(fixedManifest(spec.tools()));
@@ -661,7 +670,7 @@ public final class ContextAssembler {
 		return new Rendered(p.tools(), Maps.empty(), 0, 0, p.messages(),
 			p.marks().getOrDefault(Band.HEAD, 0),
 			p.marks().getOrDefault(Band.LIVE, 0), spec.labels(),
-			spec.sourceConfig());
+			spec.sourceConfig(), Skills.pinnedVersions(spec.effectiveLoads()));
 	}
 
 	/**
@@ -688,7 +697,6 @@ public final class ContextAssembler {
 		return out;
 	}
 
-	@SuppressWarnings("unchecked")
 	private static AVector<ACell> concat(AVector<ACell> a, AVector<ACell> b) {
 		return a.isEmpty() ? b : (AVector<ACell>) a.concat(b);
 	}
@@ -938,7 +946,7 @@ public final class ContextAssembler {
 			K_OBSERVATION_ID, id,
 			Strings.intern("instructions"), (instructions != null) ? instructions : Vectors.empty(),
 			Strings.intern("data"), (data != null) ? data : Vectors.empty());
-		return ToolCallIds.synthetic("context-observation", identity);
+		return ToolCallIds.synthetic(ToolCallIds.CONTEXT_OBSERVATION, identity);
 	}
 
 	/** Venue-authored transition when a declaration stops being watched. */
@@ -1019,7 +1027,6 @@ public final class ContextAssembler {
 	 * context_unload. When a skill contributes several data entries, its map
 	 * value becomes a vector rather than repeating the key or making more calls.
 	 */
-	@SuppressWarnings("unchecked")
 	static AVector<ACell> contextExchanges(AVector<ACell> entries) {
 		return contextExchanges(entries, null);
 	}
@@ -1064,7 +1071,7 @@ public final class ContextAssembler {
 		AVector<ACell> calls = Vectors.empty();
 		AVector<ACell> results = Vectors.empty();
 		if (!pinned.isEmpty()) {
-			AString id = (eventId != null) ? ToolCallIds.synthetic("context-pinned", eventId)
+			AString id = (eventId != null) ? ToolCallIds.synthetic(ToolCallIds.CONTEXT_PINNED, eventId)
 				: PINNED_LIVE_ID;
 			calls = calls.conj(contextCall(id, PINNED_CONTEXT_TOOL));
 			results = results.conj(AbstractLLMAdapter.toolResultMessage(id, PINNED_CONTEXT_TOOL, pinned));
@@ -1093,7 +1100,7 @@ public final class ContextAssembler {
 	 *  the originating call id, or the real load key and iteration as fallback. */
 	static AString contextEventId(AString callId, int iteration, AString key) {
 		ACell identity = (callId != null) ? callId : Vectors.of(CVMLong.create(iteration), key);
-		return ToolCallIds.synthetic("context", identity);
+		return ToolCallIds.synthetic(ToolCallIds.CONTEXT, identity);
 	}
 
 	/**
@@ -1178,7 +1185,7 @@ public final class ContextAssembler {
 	 * be repeated, and the listing is the natural answer to the plural request.
 	 */
 	static AVector<ACell> pendingResults(Spec spec) {
-		AString callId = ToolCallIds.synthetic("job-results", spec.pending());
+		AString callId = ToolCallIds.synthetic(ToolCallIds.JOB_RESULTS, spec.pending());
 		ContextLoader loader = new ContextLoader(spec.engine());
 		loader.setCellExplorer(new CellExplorer((int) Math.max(MIN_ENTRY_BUDGET, spec.budget() / 20)));
 		StringBuilder sb = new StringBuilder();
@@ -1262,7 +1269,8 @@ public final class ContextAssembler {
 		if (spec.task() == null && ToolPalette.names(spec.tools()).stream().anyMatch(TaskTools.NAMES::contains)) {
 			parts.add(NO_TASK_NOTICE);
 		}
-		parts.add("Current date: " + spec.now() + ".");
+		parts.add("Current date: " + spec.now().toLocalDate() + " ("
+			+ covia.venue.TimeZones.describe(spec.now().getZone(), spec.now().toInstant()) + ").");
 		if (spec.unavailable().count() > 0) {
 			StringBuilder sb = new StringBuilder(
 				"Configured tools unavailable in this session. Do not claim that actions "

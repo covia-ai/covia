@@ -16,6 +16,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.lattice.cursor.DefaultCursor;
 import covia.lattice.AccessPolicy;
 import covia.lattice.CoviaValue;
 import convex.lattice.ALatticeComponent;
@@ -158,8 +159,15 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	/** Identity of a schedulable thread within an agent — a session or a task.
 	 *  Selects which index {@link #setThreadWakeTime} writes the wakeTime into. */
 	public enum ThreadKind { SESSION, TASK }
-	/** Result of an atomic session intake mutation; MISSING when the agent, or the session, is not there to take it. */
-	public enum SessionIntake { APPLIED, MISSING, LOADS_ON_EXISTING }
+	/**
+	 * What a session intake did. {@code MISSING}: the agent, or the session, is
+	 * not there to take it. {@code MINT_ON_EXISTING}: what only a new session
+	 * takes ({@link Mint}) was given for one that exists. {@code NOT_A_PARTY}:
+	 * the session exists, but the caller who named it may not add to it
+	 * ({@link #mayAddTo}); a caller is told only that the session is unknown,
+	 * as for one that does not exist.
+	 */
+	public enum SessionIntake { APPLIED, MISSING, MINT_ON_EXISTING, NOT_A_PARTY }
 
 	private final AString owner;
 	private final AString agentId;
@@ -317,6 +325,28 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		return RT.ensureString(RT.getIn(record, K_CONFIG, Fields.OPERATION));
 	}
 
+	/**
+	 * Agent config {@code later} composed over {@code earlier}: each key
+	 * {@code later} names replaces the earlier value, except that two maps
+	 * under one key are composed the same way, so {@code later} need state
+	 * only the nested keys it changes.
+	 */
+	@SuppressWarnings("unchecked")
+	public static AMap<AString, ACell> mergeConfig(AMap<AString, ACell> earlier, AMap<AString, ACell> later) {
+		if (earlier == null || earlier.isEmpty()) return (later != null) ? later : Maps.empty();
+		if (later == null || later.isEmpty()) return earlier;
+		AMap<AString, ACell> merged = earlier;
+		for (var entry : later.entrySet()) {
+			AString key = (AString) entry.getKey();
+			ACell incoming = entry.getValue();
+			if (merged.get(key) instanceof AMap<?, ?> em && incoming instanceof AMap<?, ?> im) {
+				incoming = mergeConfig((AMap<AString, ACell>) em, (AMap<AString, ACell>) im);
+			}
+			merged = merged.assoc(key, incoming);
+		}
+		return merged;
+	}
+
 	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> getConfig() {
 		AMap<AString, ACell> r = getRecord();
@@ -360,12 +390,12 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 
 	/** The agent's queue of tasks, bound to this agent (including when this agent is a draft). */
 	public Tasks tasks() {
-		return new Tasks(this.<Index<Blob, ACell>>inRecord(K_TASKS).withDefault(Index.none()));
+		return new Tasks(DefaultCursor.create(this.<Index<Blob, ACell>>inRecord(K_TASKS), Index.none()));
 	}
 
 	/** The agent's sessions, bound to this agent (including when this agent is a draft). */
 	public Sessions sessions() {
-		return new Sessions(getContext(), this.<Index<Blob, ACell>>inRecord(K_SESSIONS).withDefault(Index.none()), owner, agentId);
+		return new Sessions(getContext(), DefaultCursor.create(this.<Index<Blob, ACell>>inRecord(K_SESSIONS), Index.none()), owner, agentId);
 	}
 
 	/** A field of the agent's record: a change creates it, and is refused ({@link #MISSING}) for a missing agent. */
@@ -400,7 +430,7 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		if (K_N.equals(segment)) return workspace().resolve(segments, start + 1, end);
 		if (K_TASKS.equals(segment)) return tasks().resolve(segments, start + 1, end);
 		if (K_SESSIONS.equals(segment)) return sessions().resolve(segments, start + 1, end);
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 	/** A session ({@code sessions/<id>}), named by its id in hex, whether or not it exists. */
@@ -424,7 +454,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * as many turns wins over a late publication. Independent instructions merge.
 	 * A deleted/replaced session or stopped agent returns null.
 	 */
-	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> saveSessionSummary(Blob sid, AMap<AString, ACell> expectedSession,
 			AString instruction, AMap<AString, ACell> summary) {
 		return Records.ifPresent(this, () -> transact(draft -> {
@@ -441,7 +470,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @param route the request's route ({@code RequestContext.getRoute}); null
 	 *        for none, recorded as an empty route
 	 */
-	@SuppressWarnings("unchecked")
 	public boolean claimExternalTurn(Blob sid, Blob jobId, AString caller, AVector<ACell> route,
 			ACell content, boolean create) {
 		return Records.ifPresent(this, () -> transact(draft -> {
@@ -456,16 +484,111 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * agent removal or competing session creation from landing between the two
 	 * record changes.
 	 */
-	public SessionIntake addTaskInSession(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, Blob taskId, ACell taskData) {
-		return intakeSession(sid, caller, initialLoads, true, draft -> draft.tasks().add(taskId, taskData));
+	public SessionIntake addTaskInSession(Blob sid, AString caller, Mint mint, Blob taskId, ACell taskData,
+			boolean createIfMissing, SessionCaller named) {
+		return intakeSession(sid, caller, mint, createIfMissing, named,
+			draft -> draft.tasks().add(taskId, taskData));
 	}
 
-	/** Atomically creates/reuses a session and appends one pending envelope. */
-	public SessionIntake appendSessionPending(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, ACell envelope, boolean createIfMissing) {
-		return intakeSession(sid, caller, initialLoads, createIfMissing,
+	/**
+	 * Atomically creates/reuses a session and appends one pending envelope.
+	 *
+	 * @param named the caller that named the session, which decides whether it
+	 *        may add to an existing one ({@link #mayAddTo}); null where the
+	 *        venue chose the session, such as a binding's conversation or the
+	 *        delivery of an answer to the session that asked
+	 */
+	public SessionIntake appendSessionPending(Blob sid, AString caller, Mint mint, ACell envelope,
+			boolean createIfMissing, SessionCaller named) {
+		return intakeSession(sid, caller, mint, createIfMissing, named,
 			draft -> draft.session(sid).appendPending(envelope));
+	}
+
+	/**
+	 * What a session is created with, given only when it is created: the root
+	 * frame's declared loads and the session's own settings
+	 * ({@link Session#SETTINGS}), either of which may be null. Settings come
+	 * with {@code authorise}, which refuses, by throwing, a caller that may
+	 * not give them, judged on the record as it stands when the session is
+	 * created ({@link SettingsCheck}).
+	 */
+	public record Mint(AMap<AString, ACell> loads, AMap<AString, ACell> settings, SettingsCheck authorise) {
+		/** Nothing to create a session with. */
+		public static final Mint NONE = new Mint(null, null, null);
+
+		/** Whether there is anything here, which only a new session can take. */
+		public boolean given() { return loads != null || settings != null; }
+	}
+
+	/**
+	 * Refuses, by throwing, a change of a session's own settings its caller
+	 * may not make. It is asked inside the change, on the record as it then
+	 * stands, so neither a change of controller nor one of who may talk is
+	 * bypassed.
+	 */
+	@FunctionalInterface
+	public interface SettingsCheck {
+		/**
+		 * @param controller the agent's controller
+		 * @param before     the admission policy in force in the session ({@link Admission#policy(AMap, AMap)}); for a new session, the agent's
+		 * @param after      the policy in force there once the settings are as given
+		 */
+		void check(AString controller, ACell before, ACell after);
+	}
+
+	/**
+	 * A caller as session admission sees it ({@code Engine.sessionCaller}).
+	 */
+	public interface SessionCaller {
+		/** Whether the caller acts for {@code principal}: is it, or an agent whose chain of controllers leads to it. */
+		boolean actsFor(AString principal);
+		/** Whether {@code accepts}, an admission policy ({@link Admission}), admits the caller. */
+		boolean admittedBy(ACell accepts);
+	}
+
+	/**
+	 * Whether a caller that named session {@code sid} may add to it
+	 * (security#52): it acts for the agent's owner or controller, or for the
+	 * agent itself; or the session's own {@code accepts}, when it has one,
+	 * admits it; or, when it has none, it acts for one of the session's
+	 * {@code parties}, who started it. A session's {@code accepts} replaces
+	 * its parties, so it may leave out the one who started it.
+	 * Admission to the agent decides who may ask it at all; this decides whose
+	 * conversation a request joins. False for a session that does not exist.
+	 */
+	public boolean mayAddTo(Blob sid, SessionCaller named) {
+		return mayAddToSession(sessions().get(sid), named);
+	}
+
+	/** As {@link #mayAddTo(Blob, SessionCaller)}, for a stored session value. */
+	private boolean mayAddToSession(ACell session, SessionCaller named) {
+		if (!(session instanceof AMap<?, ?>)) return false;
+		if (named.actsFor(owner) || named.actsFor(getController())) return true;
+		if (owner != null && agentId != null
+				&& named.actsFor(covia.grid.Principals.agentDID(owner, agentId))) return true;
+		AMap<AString, ACell> own = Session.config(session);
+		if (own != null && own.containsKey(Fields.ACCEPTS)) return named.admittedBy(own.get(Fields.ACCEPTS));
+		return Session.anyParty(session, named::actsFor);
+	}
+
+	/**
+	 * Applies {@code change} to session {@code sid}'s own settings, in one
+	 * transaction with {@code check} on the agent's controller as the record
+	 * holds it then, so a change of controller is never bypassed. The check
+	 * comes first, so a caller it refuses learns nothing of the session.
+	 *
+	 * @param check refuses, by throwing, a caller that may not make the change
+	 * @return the session's settings after the change, empty when it has none; null when the agent or session does not exist
+	 */
+	public AMap<AString, ACell> updateSessionSettings(Blob sid, SettingsCheck check, SettingsChange change) {
+		return Records.ifPresent(this, () -> transact(draft -> {
+			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return null;
+			AMap<AString, ACell> own = Session.config(draft.sessions().get(sid));
+			check.check(draft.getController(), Admission.policy(draft.getConfig(), own),
+				Admission.policy(draft.getConfig(), change.applyTo(own)));
+			if (draft.sessions().get(sid) == null) return null;
+			return draft.session(sid).updateConfig(change);
+		}), null);
 	}
 
 	/**
@@ -473,17 +596,22 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * snapshot. A terminated agent takes nothing: its work was given back when
 	 * it terminated ({@link #terminate}).
 	 */
-	private SessionIntake intakeSession(Blob sid, AString caller,
-			AMap<AString, ACell> initialLoads, boolean create,
-			java.util.function.Consumer<Agent> change) {
+	private SessionIntake intakeSession(Blob sid, AString caller, Mint mint, boolean create,
+			SessionCaller named, java.util.function.Consumer<Agent> change) {
+		Mint given = (mint != null) ? mint : Mint.NONE;
 		return Records.ifPresent(this, () -> transact(draft -> {
 			if (!draft.exists() || TERMINATED.equals(draft.getStatus())) return SessionIntake.MISSING;
 			Sessions sessions = draft.sessions();
 			ACell raw = sessions.get(sid);
-			if (raw != null && initialLoads != null) return SessionIntake.LOADS_ON_EXISTING;
+			if (raw != null && named != null && !draft.mayAddToSession(raw, named)) return SessionIntake.NOT_A_PARTY;
+			if (raw != null && given.given()) return SessionIntake.MINT_ON_EXISTING;
 			if (raw == null) {
 				if (!create) return SessionIntake.MISSING;
-				sessions.create(sid, caller, initialLoads);
+				if (given.settings() != null) {
+					given.authorise().check(draft.getController(), Admission.policy(draft.getConfig()),
+						Admission.policy(draft.getConfig(), given.settings()));
+				}
+				sessions.create(sid, caller, given.loads(), given.settings());
 				raw = sessions.get(sid);
 			}
 			if (!(raw instanceof AMap<?, ?>)) return SessionIntake.MISSING;
@@ -559,6 +687,20 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 		return epoch != null && epoch.equals(RT.getIn(getRecord(), K_IN_CYCLE, K_EPOCH));
 	}
 
+	/**
+	 * Revokes the claim {@code epoch}, stopping its cycle, when it is still the
+	 * agent's.
+	 *
+	 * @return false when it was not: the cycle had ended, or not begun
+	 */
+	public boolean revokeClaim(ACell epoch) {
+		return Records.ifPresent(this, () -> transact(draft -> {
+			if (!draft.holdsClaim(epoch)) return false;
+			draft.releaseClaim();
+			return true;
+		}), false);
+	}
+
 	/** Revokes the agent's cycle claim, as startup does for a cycle no executor runs. */
 	public void revokeClaim() {
 		if (RT.getIn(getRecord(), K_IN_CYCLE) != null) execute(Agent::releaseClaim);
@@ -607,7 +749,7 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 
 	/** What {@link #beginCycle} took. */
 	public enum CycleStart {
-		/** What was picked changed after it was picked (the task's row, or the session it picked alone has gone), so nothing was taken. */
+		/** What was picked changed after it was picked (the task's row, the messages presented, or the session it picked alone has gone), so nothing was taken. */
 		MOVED,
 		/** The agent is SUSPENDED or TERMINATED, or gone: it was issued no claim, and nothing was taken. */
 		STOPPED,
@@ -635,21 +777,26 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * @param sid the picked session, or null
 	 * @param epoch the cycle's claim
 	 * @param turns user turns for the presented messages, then the task's input
-	 * @param drainCount how many presented messages leave the session's pending queue
+	 * @param taken the presented messages, which leave the front of the session's
+	 *        pending queue; when they are no longer there as picked, nothing is taken
 	 */
-	@SuppressWarnings("unchecked")
 	public CycleStart beginCycle(Blob taskId, ACell pickedTask, Blob sid, ACell epoch,
-			AVector<ACell> turns, long drainCount) {
+			AVector<ACell> turns, AVector<ACell> taken) {
 		Objects.requireNonNull(epoch);
 		return Records.ifPresent(this, () -> transact(draft -> {
 			AMap<AString, ACell> record = draft.getRecord();
 			if (record == null || isStopped(record)) return CycleStart.STOPPED;
+			long presented = (taken == null) ? 0 : taken.count();
+			if (presented > 0 && draft.session(sid).getRecord() != null) {
+				AVector<ACell> queued = draft.session(sid).pending();
+				if (queued.count() < presented || !queued.slice(0, presented).equals(taken)) return CycleStart.MOVED;
+			}
 			if (taskId != null) {
 				ACell current = draft.getTasks().get(taskId);
 				if (current == null || !current.equals(pickedTask)) return CycleStart.MOVED;
 				draft.tasks().task(taskId).present();
 			}
-			boolean sessionClaimed = sid != null && draft.session(sid).beginCycle(epoch, turns, drainCount);
+			boolean sessionClaimed = sid != null && draft.session(sid).beginCycle(epoch, turns, presented);
 			if (taskId == null && sid != null && !sessionClaimed) return CycleStart.MOVED;
 			AMap<AString, ACell> claim = Maps.of(K_EPOCH, epoch);
 			if (sessionClaimed) claim = claim.assoc(Fields.SESSION_ID, sid);
@@ -886,9 +1033,24 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	/**
 	 * Records a stopped cycle, one whose claim was revoked (AGENT_LOOP.md
 	 * §2.5.1): appends its timeline entry, naming the stop when
-	 * {@code agent:suspend} made it, and changes nothing the cycle took. A
-	 * TERMINATED agent is written no more. Returns the record after.
+	 * {@code agent:suspend} made it, and changes nothing the cycle took. The
+	 * text of a reply it stopped part-way stays in its session as an
+	 * interrupted turn (AGENT_CONTEXT.md §1.5). A TERMINATED agent is written
+	 * no more. Returns the record after.
+	 *
+	 * @param sid the session the cycle worked in, or null
+	 * @param unfinishedReply what had arrived of that reply, or null
 	 */
+	public AMap<AString, ACell> recordStoppedCycle(AMap<AString, ACell> entry, Blob sid, AString unfinishedReply) {
+		return Records.ifPresent(this, () -> transact(draft -> {
+			if (sid != null && unfinishedReply != null && !TERMINATED.equals(status(draft.getRecord()))) {
+				draft.session(sid).keepInterrupted(unfinishedReply, now());
+			}
+			return draft.recordStoppedCycle(entry);
+		}), null);
+	}
+
+	/** As {@link #recordStoppedCycle(AMap, Blob, AString)}, for a cycle that was writing no reply. */
 	public AMap<AString, ACell> recordStoppedCycle(AMap<AString, ACell> entry) {
 		return update(r -> {
 			if (TERMINATED.equals(r.get(K_STATUS))) return r;
@@ -907,10 +1069,14 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 * work it picks (AGENT_LOOP.md §4.6). A wake already pending stands, so
 	 * wakes recorded before a cycle begins are taken together. A stopped agent
 	 * records none.
+	 *
+	 * @return whether a wake is now recorded
 	 */
-	public void wake() {
+	public boolean wake() {
 		long due = now().longValue();
-		update(r -> isStopped(r) || isWakeDue(r, due) ? r : r.assoc(K_WAKE_TIME, CVMLong.create(due)));
+		AMap<AString, ACell> record = update(r ->
+			isStopped(r) || isWakeDue(r, due) ? r : r.assoc(K_WAKE_TIME, CVMLong.create(due)));
+		return record != null && isWakeDue(record, due);
 	}
 
 	/** Whether the agent's own wake ({@link #wake}) has fallen due by {@code now}. */
@@ -1026,7 +1192,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	}
 
 	/** Shallow-merge: incoming keys override existing, existing keys preserved. */
-	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> merge(AMap<AString, ACell> existing, AMap<AString, ACell> incoming) {
 		if (existing == null) return incoming;
 		AMap<AString, ACell> result = existing;
@@ -1059,7 +1224,6 @@ public class Agent extends ALatticeComponent<ACell> implements TransactionalComp
 	 *
 	 * @return The new record (check status to determine if loop should continue)
 	 */
-	@SuppressWarnings("unchecked")
 	public AMap<AString, ACell> mergeRunResult(
 			ACell snapshotState,
 			ACell newState,

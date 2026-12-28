@@ -17,8 +17,11 @@ import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.FilePart;
 import org.a2aproject.sdk.spec.FileWithBytes;
 import org.a2aproject.sdk.spec.FileWithUri;
+import org.a2aproject.sdk.spec.HTTPAuthSecurityScheme;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.Part;
+import org.a2aproject.sdk.spec.SecurityRequirement;
+import org.a2aproject.sdk.spec.SecurityScheme;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
@@ -129,48 +132,47 @@ public class A2ACodec {
 
 	// ==================== Agent Card rendering (COG-14) ====================
 
+	/** The name an Agent Card gives the bearer token a venue takes. */
+	static final String BEARER = "bearer";
+
+	/** How a caller signs in, on every card. */
+	private static final Map<String, SecurityScheme> SECURITY_SCHEMES = Map.of(BEARER,
+		new HTTPAuthSecurityScheme(null, "Bearer", "A token this venue accepts, as for its REST API"));
+
+	/** What a card requires when it can't be used without signing in. */
+	private static final List<SecurityRequirement> SIGN_IN =
+		List.of(SecurityRequirement.builder().scheme(BEARER, List.of()).build());
+
 	/**
 	 * Build an A2A Agent Card. Shared by the venue front-door card and per-agent
-	 * cards (COG-14) — only the name, description, and endpoint URL differ, so the
-	 * capabilities / transports / modes stay consistent across both.
+	 * cards (COG-14), so the capabilities / transports / modes stay consistent
+	 * across both.
 	 *
 	 * @param name        the agent's display name
 	 * @param description the agent's description
 	 * @param version     the venue/agent version string
 	 * @param provider    the hosting venue, as the card's {@code provider}
 	 * @param endpointUrl the JSON-RPC endpoint clients POST to (the card's interface)
+	 * @param signIn      whether a caller has to sign in
+	 * @param skills      what the agent offers to do, on the venue's extended card the caller's agents too (#187)
 	 */
 	public static AgentCard agentCard(String name, String description, String version,
-			AgentProvider provider, String endpointUrl) {
-		return agentCard(name, description, version, provider, endpointUrl, List.of());
-	}
-
-	/**
-	 * Build an A2A Agent Card carrying skills. Used by the extended-card catalogue
-	 * (#187), where the venue front-door card lists the caller's agents as skills.
-	 */
-	public static AgentCard agentCard(String name, String description, String version,
-			AgentProvider provider, String endpointUrl, List<AgentSkill> skills) {
+			AgentProvider provider, String endpointUrl, boolean signIn, List<AgentSkill> skills) {
 		// extendedAgentCard = true: GetExtendedAgentCard is served on both the
 		// front door (the authenticated catalogue, #187) and per-agent endpoints.
 		AgentCapabilities capabilities = new AgentCapabilities(true, false, true, null);
 		AgentInterface iface = new AgentInterface("JSONRPC", endpointUrl, "", "1.0");
-		return AgentCard.builder()
-				.name(name)
-				.description(description)
-				.version(version)
-				.provider(provider)
-				.capabilities(capabilities)
-				.supportedInterfaces(List.of(iface))
-				.defaultInputModes(List.of("text/plain", "application/json"))
-				.defaultOutputModes(List.of("text/plain", "application/json"))
-				.skills(skills)
-				.build();
+		List<String> modes = List.of("text/plain", "application/json");
+		// Not the SDK's builder: it adds preferredTransport, a field A2A 1.0 removed.
+		// The last three are such fields: url, preferredTransport, additionalInterfaces.
+		return new AgentCard(name, description, provider, version, null, capabilities, modes, modes, skills,
+				SECURITY_SCHEMES, signIn ? SIGN_IN : null, null, List.of(iface), null,
+				null, null, null);
 	}
 
 	/**
-	 * A catalogue entry for the extended card (#187): one skill per agent the
-	 * caller may see. The skill id is the agent's canonical grid address
+	 * An agent as one skill: its entry in the extended card's catalogue (#187),
+	 * and what its own card lists when its config names no skills. The skill id is the agent's canonical grid address
 	 * ({@code <ownerDID>/g/<agentId>}), which is also its A2A endpoint path —
 	 * a client reaches the agent at {@code <origin>/a2a/<skill.id>} and fetches
 	 * its card at the well-known path below that base.
@@ -232,6 +234,16 @@ public class A2ACodec {
 	 * Artifact with a single Part. History = persisted message log.</p>
 	 */
 	public static Task toTask(AMap<AString, ACell> jobData) {
+		return toTask(jobData, null);
+	}
+
+	/**
+	 * As {@link #toTask(AMap)}, with no more of the history than a caller asks
+	 * for (A2A 1.0 §3.2.4).
+	 *
+	 * @param historyLength how many of the most recent messages to carry, or null for all
+	 */
+	public static Task toTask(AMap<AString, ACell> jobData, Integer historyLength) {
 		if (jobData == null) throw new IllegalArgumentException("jobData must not be null");
 
 		Blob jobId = extractJobId(jobData);
@@ -240,19 +252,47 @@ public class A2ACodec {
 		TaskStatus status = toTaskStatus(jobData);
 		List<Artifact> artifacts = toArtifacts(jobData);
 		List<Message> history = toHistory(jobData, contextId, id);
+		if (historyLength != null && historyLength < history.size()) {
+			history = history.subList(history.size() - historyLength, history.size());
+		}
 
 		return new Task(id, contextId, status, artifacts, history, null);
 	}
 
 	/**
 	 * Build a TaskStatus from a Job data record. A working Task's status
-	 * carries the Job's progress as its message.
+	 * carries the Job's progress as its message, and that of a Task that ended
+	 * without completing carries why.
 	 */
 	public static TaskStatus toTaskStatus(AMap<AString, ACell> jobData) {
 		TaskState state = toTaskState(RT.ensureString(jobData.get(Fields.STATUS)));
 		OffsetDateTime ts = extractTimestamp(jobData);
-		Message progress = (state == TaskState.TASK_STATE_WORKING) ? progressMessage(jobData) : null;
-		return new TaskStatus(state, progress, ts);
+		Message message = switch (state) {
+			case TASK_STATE_WORKING -> progressMessage(jobData);
+			case TASK_STATE_FAILED, TASK_STATE_CANCELED, TASK_STATE_REJECTED -> reasonMessage(jobData);
+			default -> null;
+		};
+		return new TaskStatus(state, message, ts);
+	}
+
+	/** Why a Job did not complete, as an agent Message; null when its record gives no reason. */
+	private static Message reasonMessage(AMap<AString, ACell> jobData) {
+		ACell error = jobData.get(Fields.ERROR);
+		String reason = (error == null) ? "" : error.toString();
+		if (reason.isBlank()) return null;
+		return statusMessage(jobData, List.of(new TextPart(reason, null)), extractJobId(jobData).toHexString() + "-error");
+	}
+
+	/** What a Task's status says, as an agent Message of that Task. */
+	private static Message statusMessage(AMap<AString, ACell> jobData, List<Part<?>> parts, String messageId) {
+		String taskId = extractJobId(jobData).toHexString();
+		return Message.builder()
+				.role(Message.Role.ROLE_AGENT)
+				.parts(parts)
+				.messageId(messageId)
+				.contextId(extractContextId(jobData, taskId))
+				.taskId(taskId)
+				.build();
 	}
 
 	// ==================== Progress ====================
@@ -269,14 +309,7 @@ public class A2ACodec {
 		if (text != null) parts.add(new TextPart(text, null));
 		if (data != null) parts.add(new DataPart(JSON.json(data), null));
 		if (parts.isEmpty()) return null;
-		String taskId = extractJobId(jobData).toHexString();
-		return Message.builder()
-				.role(Message.Role.ROLE_AGENT)
-				.parts(parts)
-				.messageId(java.util.UUID.randomUUID().toString())
-				.contextId(extractContextId(jobData, taskId))
-				.taskId(taskId)
-				.build();
+		return statusMessage(jobData, parts, java.util.UUID.randomUUID().toString());
 	}
 
 	/**
@@ -326,10 +359,14 @@ public class A2ACodec {
 	private static List<Artifact> toArtifacts(AMap<AString, ACell> jobData) {
 		ACell output = jobData.get(Fields.OUTPUT);
 		if (output == null) return List.of();
-		Part<?> part = toPart(output);
+		List<Part<?>> parts = new ArrayList<>(2);
+		if (output instanceof AMap<?, ?> && RT.getIn(output, Fields.OUTPUT) instanceof AString text && !text.isEmpty()) {
+			parts.add(new TextPart(text.toString(), null));
+		}
+		parts.add(toPart(output));
 		Artifact artifact = Artifact.builder()
 				.artifactId(extractJobId(jobData).toHexString())
-				.parts(List.of(part))
+				.parts(parts)
 				.build();
 		return List.of(artifact);
 	}
@@ -385,7 +422,6 @@ public class A2ACodec {
 	 * shape is {role, parts, messageId?, contextId?, taskId?} — fall back to
 	 * the Task's contextId/taskId if the record didn't carry them.
 	 */
-	@SuppressWarnings("unchecked")
 	public static Message fromMessageRecord(AMap<AString, ACell> record,
 			String defaultContextId, String defaultTaskId) {
 		if (record == null) return null;

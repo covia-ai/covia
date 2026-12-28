@@ -168,6 +168,29 @@ public class AuditLogTest {
 		assertFalse(events.get(1).containsKey(Audit.K_ORIGIN), "the user in person needs no second name");
 	}
 
+	/** A callable's call acts as its issuer, so its events name the callable and who called it. */
+	@Test
+	public void aCallThroughACallableNamesWhoCalled() {
+		String venue = "audit-callable.example";
+		Audit audit = new Audit(true, venue);
+		Engine engine = TestEngine.ENGINE;
+		AString alice = UCAN.toDIDKey(AKeyPair.generate().getAccountKey()), bob = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		Job made = engine.jobs().invokeOperation("v/ops/callable/create", Maps.of(Fields.NAME, "open",
+			Fields.OPERATION, "v/ops/secret/set", Fields.CAPS, covia.lattice.Caps.UNRESTRICTED), RequestContext.of(alice));
+		made.awaitResult(10_000);
+		RequestContext call = engine.callContext(RequestContext.of(bob),
+			((covia.adapter.callable.CallableAdapter) engine.getAdapter("callable")).callables()
+				.callable(alice, Strings.create("open")).reference());
+
+		audit.event(Audit.SECRET_WRITE, call, Audit.K_NAME, "KEY");
+		audit.event(Audit.SECRET_WRITE, RequestContext.of(alice), Audit.K_NAME, "KEY");
+		List<Map<String, String>> events = events(Audit.LOGGER, venue);
+		assertEquals(alice.toString(), events.get(0).get(Audit.K_DID));
+		assertEquals(Vectors.of(Maps.of(Fields.CALLABLE, alice + "/x/callable/open", Fields.CALLER, bob)),
+			convex.core.util.JSON.parse(events.get(0).get(Audit.K_CALLED_THROUGH)));
+		assertFalse(events.get(1).containsKey(Audit.K_CALLED_THROUGH), "the issuer's own request came through none");
+	}
+
 	@Test
 	public void offByDefaultButEveryRequestGetsAnId() throws Exception {
 		String venue = "audit-off.example";
@@ -256,6 +279,29 @@ public class AuditLogTest {
 	}
 
 	@Test
+	public void aRefusedWebSocketIsARequestLikeAnyOther() throws Exception {
+		String venue = "audit-socket.example";
+		VenueServer server = VenueServer.launch(Maps.of(
+			Config.PORT, 0, Config.STORE, "memory", Config.HOSTNAME, venue,
+			Config.LOGGING, Maps.of(Config.ACCESS, true)), List.of(routes ->
+				routes.ws("/ws/mine", ws -> {}, covia.venue.server.VenueRouteFeature.AUTHENTICATED_IDENTITY)));
+		HttpResponse<String> refused;
+		try {
+			refused = TestHTTP.CLIENT.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + "/ws/mine"))
+				.header("Sec-WebSocket-Version", "13").build(), HttpResponse.BodyHandlers.ofString());
+			assertEquals(401, refused.statusCode());
+		} finally {
+			server.close(); // after which nothing is still being handled
+		}
+		String id = refused.headers().firstValue(RequestLog.HEADER).orElseThrow();
+		List<Map<String, String>> lines = events(RequestLog.LOGGER, venue).stream()
+			.filter(m -> id.equals(m.get(RequestLog.MDC_KEY))).toList();
+		assertEquals(1, lines.size(), "one line for the request");
+		assertEquals("/ws/mine", lines.get(0).get("path"));
+		assertEquals("401", lines.get(0).get("status"));
+	}
+
+	@Test
 	public void inboundRequestIdOnlyFromATrustedProxyAndOnlyWhenPlain() throws Exception {
 		VenueServer direct = launch("rid-direct.example", false);
 		try {
@@ -295,7 +341,7 @@ public class AuditLogTest {
 		String v2Value = "sk-v2-" + System.nanoTime();
 
 		// Written as a venue did before key versions existed: no keyVersion.
-		user.secrets().path(Strings.create("MIGRATING")).set(Maps.of(
+		user.secrets().put(Strings.create("MIGRATING"), Maps.of(
 			Strings.create("encrypted"), Blob.wrap(AESGCM.encrypt(keys.forVersion(SecretStore.KEY_VERSION_1),
 				v1Value.getBytes(StandardCharsets.UTF_8))),
 			Fields.UPDATED, CVMLong.create(1000L)));

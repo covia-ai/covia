@@ -98,6 +98,36 @@ public class GridAdapter extends AAdapter {
 		}
 	}
 
+	/** A run or a wait for a result fails as the job it ran or waited for did. */
+	@Override
+	protected void bridgeToJob(Job job, CompletableFuture<ACell> future) {
+		bridgeResultToJob(job, future);
+	}
+
+	/** A run or invoke passes on its {@code input}; what another venue's operation declares is not known here. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		String operation = getSubOperation(meta);
+		boolean run = "run".equals(operation);
+		if (!run && !"invoke".equals(operation)) return null;
+		try {
+			if (resolveVenue(meta, input) != null) return PassedInput.elsewhere(Fields.INPUT);
+		} catch (InvalidInputException | InvalidDefinitionException e) {
+			return PassedInput.unknown(Fields.INPUT);
+		}
+		return new PassedInput(Fields.INPUT, RT.ensureString(RT.getIn(input, Fields.OPERATION)), ctx, run);
+	}
+
+	@Override
+	public Blob returnsOutputOf(AMap<AString, ACell> meta, ACell input) {
+		if (!"jobResult".equals(getSubOperation(meta))) return null;
+		try {
+			return (resolveVenue(meta, input) == null) ? parseJobId(RT.getIn(input, Fields.ID)) : null;
+		} catch (InvalidInputException | InvalidDefinitionException e) {
+			return null; // the call is refused for the same reason
+		}
+	}
+
 	private void delegate(Job job, RequestContext ctx, ACell meta, ACell input) {
 		AString operation = RT.ensureString(RT.getIn(input, Fields.OPERATION));
 		boolean existing = "jobResult".equals(getSubOperation(RT.ensureMap(meta)));
@@ -128,8 +158,8 @@ public class GridAdapter extends AAdapter {
 			observer.received(job, () -> {
 			if (error != null) { observer.submissionFailed(job, error); return; }
 			try {
-				observer.accepted(job, accepted.getID().toHexString());
-				bindCancellation(job, remote.venue(), accepted.getID());
+				observer.accepted(job, accepted.getID().toHexString(),
+					() -> bindCancellation(job, remote.venue(), accepted.getID()));
 				if (job.isFinished()) return;
 				applyRemote(job, accepted.getData());
 			} catch (RuntimeException | Error failure) {
@@ -198,7 +228,7 @@ public class GridAdapter extends AAdapter {
 		AString localStatus = Status.PENDING.equals(status) ? Status.STARTED : status;
 		job.update(data -> {
 			AMap<AString, ACell> next = RemoteJobs.observed(data, status).assoc(Fields.STATUS, localStatus);
-			if (Job.isFinished(snapshot)) next = next.assoc(Fields.ERROR, snapshot.get(Fields.ERROR));
+			if (Job.isFinished(snapshot)) next = Job.withFailure(next, snapshot);
 			return next.equals(data) ? null : next;
 		});
 	}

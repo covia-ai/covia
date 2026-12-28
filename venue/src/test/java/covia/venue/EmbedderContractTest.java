@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
+import convex.core.data.AHashMap;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
@@ -24,7 +25,11 @@ import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.etch.EtchStore;
+import convex.lattice.IndexComponent;
 import convex.lattice.LatticeHost;
+import convex.lattice.MapComponent;
+import convex.lattice.TransactionalComponent;
+import convex.lattice.cursor.AForkableCursor;
 import covia.adapter.AAdapter;
 import covia.adapter.agent.GoalTreeContext;
 import covia.lattice.CoviaPath;
@@ -34,7 +39,7 @@ import covia.venue.server.VenueServer;
 
 /**
  * The surface an embedding application uses, exercised the way GetMine and
- * Brightside use it (venue/docs/EMBEDDING.md). A change that breaks one of
+ * Tau use it (venue/docs/EMBEDDING.md). A change that breaks one of
  * these calls fails here before it reaches an embedder.
  */
 @DurabilityTest
@@ -50,7 +55,7 @@ class EmbedderContractTest {
 	static final Path RECORD_PATH = CoviaPath.parse("embedder/record");
 	static final ACell RECORD = Maps.of("name", "embedded", "count", 3);
 
-	/** An embedder's own adapter, keeping per-user state as GetMine's and Brightside's do. */
+	/** An embedder's own adapter, keeping per-user state as GetMine's and Tau's do. */
 	static final class EmbedderAdapter extends AAdapter {
 		@Override public String getName() { return ADAPTER; }
 		@Override public String getDescription() { return "Embedder contract test"; }
@@ -181,6 +186,64 @@ class EmbedderContractTest {
 			host.close();
 			assertThrows(IllegalStateException.class, host::sync);
 			host.close(); // closing again changes nothing
+		}
+	}
+
+	/** Components of an embedder's own, one over a map and one over an Index. */
+	static final class Notes extends MapComponent<AString, ACell>
+			implements TransactionalComponent<AHashMap<AString, ACell>, Notes> {
+		Notes(AForkableCursor<AHashMap<AString, ACell>> cursor) { super(cursor); }
+		@Override public Notes rebind(AForkableCursor<AHashMap<AString, ACell>> cursor) { return new Notes(cursor); }
+	}
+
+	static final class Items extends IndexComponent<Blob, ACell>
+			implements TransactionalComponent<Index<Blob, ACell>, Items> {
+		Items(AForkableCursor<Index<Blob, ACell>> cursor) { super(cursor); }
+		@Override public Items rebind(AForkableCursor<Index<Blob, ACell>> cursor) { return new Items(cursor); }
+	}
+
+	@Test void embedderKeepsItsOwnComponentsInAWorkspace() throws Exception {
+		Path notesPath = CoviaPath.parse("embedder/notes");
+		Path itemsPath = CoviaPath.parse("embedder/items");
+		AString key = Strings.create("k");
+		Blob id = Blob.fromHex("0a0b");
+		Engine engine = Engine.createTemp(Maps.empty());
+		try {
+			User alice = engine.getVenueState().users().ensure(ALICE);
+
+			// Made before its value, a component reads as absent and changes nothing.
+			ACell before = alice.get();
+			Notes notes = alice.workspace().component(notesPath, Notes::new);
+			assertFalse(notes.exists());
+			assertNull(notes.get(key));
+			assertSame(before, alice.get());
+
+			alice.workspace().createPath(notesPath);
+			alice.workspace().write(itemsPath, Index.none());
+			notes.execute(draft -> draft.put(key, CVMLong.ONE));
+			assertEquals(CVMLong.ONE, alice.workspace().read(CoviaPath.parse("embedder/notes/k")));
+
+			// In a user transaction the components' changes land together, or not at all.
+			assertThrows(IllegalStateException.class, () -> alice.execute(draft -> {
+				draft.workspace().component(notesPath, Notes::new).put(key, CVMLong.create(2));
+				draft.workspace().component(itemsPath, Items::new).put(id, RECORD);
+				throw new IllegalStateException("test");
+			}));
+			assertEquals(CVMLong.ONE, notes.get(key));
+			alice.execute(draft -> {
+				draft.workspace().component(notesPath, Notes::new).put(key, CVMLong.create(2));
+				draft.workspace().component(itemsPath, Items::new).put(id, RECORD);
+			});
+			assertEquals(CVMLong.create(2), notes.get(key));
+			assertEquals(RECORD, alice.workspace().component(itemsPath, Items::new).get(id));
+
+			// Components on the user's and the venue's own cursors commit through them.
+			new Workspace(alice.cursor()).execute(draft -> draft.write(AREA, RECORD));
+			assertEquals(RECORD, RT.getIn(alice.get(), ADAPTER));
+			assertEquals(engine.getVenueState().get(),
+				new Workspace(engine.getVenueState().cursor()).transact(draft -> draft.read(CoviaPath.EMPTY)));
+		} finally {
+			engine.close();
 		}
 	}
 }

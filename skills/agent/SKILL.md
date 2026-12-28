@@ -82,7 +82,7 @@ never starts under an unintended backend:
 ```
 agent_create agentId="Bob" config=[
   "v/agents/templates/worker",
-  {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-5"}
+  {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-6"}
 ]
 ```
 
@@ -212,7 +212,7 @@ Set via `llmOperation` (a `v/ops/langchain/...` path):
 | `v/ops/langchain/openai` | OpenAI | Requires `OPENAI_API_KEY` secret |
 | `v/ops/langchain/anthropic` | Anthropic (Claude) | Requires `ANTHROPIC_API_KEY` secret |
 | `v/ops/langchain/ollama` | Ollama (local) | Requires Ollama running locally |
-| `v/ops/langchain/mistral` | Mistral | Requires `MISTRAL_API_KEY` secret (`mistral-medium-latest` default) |
+| `v/ops/langchain/mistral` | Mistral | Requires `MISTRAL_API_KEY` secret (`mistral-large-latest` default) |
 | `v/ops/langchain/openrouter` | OpenRouter (many vendors, one key) | Requires `OPENROUTER_API_KEY` secret; model ids like `anthropic/claude-sonnet-5`, default `openrouter/auto` |
 
 Run `covia_list path=v/ops/langchain` to see every provider installed on the venue (e.g. `xai`).
