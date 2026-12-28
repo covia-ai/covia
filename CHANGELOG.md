@@ -137,7 +137,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** `agent:create`, `agent:from-skills` and `agent:fork` refuse a new agent id with anything but the letters `a-z` and `A-Z`, digits, `.`, `-` and `_`; agents with other ids keep working (#810).
 - **Breaking:** `covia:list` leaves out a `fields` value over 1,000 bytes, as `truncated` with its size, unless `maxSize`, now in its input schema, is raised; `GET /values/list` still allows 1 MB (#776).
 - `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
-- Logback 1.6.7.
+- Requires Convex 0.8.21. Rebuild adapter modules with the venue.
+- Logback 1.6.10.
 
 ### Fixed
 
@@ -147,7 +148,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A tool call whose arguments give a key twice in one object goes back to the model to correct. The last value won and the others were lost.
 - Several thinking blocks in one Claude reply go back to Claude as they came. They were joined into one, which Anthropic refuses (#826).
 - A store from 0.11 or earlier holding an empty session id now upgrades.
-- A venue that fails to start always closes its store, so the same process can open it again.
+- A venue that fails to start closes its store, so the same process can open it again.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
