@@ -22,7 +22,8 @@ Dependency versions are in the root `pom.xml`.
 
 ## Build and run
 
-- JDK 21+ (25+ recommended) and Maven 3.7+. Never test on JDK 25 before
+- JDK 25 (recommended; 21 to 24 builds and runs with a startup warning, but is
+  not maintained) and Maven 3.7+. Never test on JDK 25 before
   25.0.3: JDK-8370887 fires virtual-thread timeouts tens of seconds late, so
   jobs stall and tests fail. The build warns on one; `-Dcovia.jdk.check=ERROR`
   (CI and release) fails it.

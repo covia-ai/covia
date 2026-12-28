@@ -6,7 +6,9 @@ host setup and store backups.
 
 ## Prerequisites
 
-- JDK 21+; CI and releases use JDK 25, and source targets Java 21.
+- JDK 25, which CI and releases use and Covia recommends. Source targets Java 21,
+  so JDK 21 to 24 builds and runs a venue, with a warning at startup; those
+  versions are not maintained and get only the Java 21 fallback check.
   **Never test on JDK 25 before 25.0.3:** JDK-8370887 delays timeouts.
   CI and release builds reject affected versions with `-Dcovia.jdk.check=ERROR`.
   A venue on x64 should run on 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update

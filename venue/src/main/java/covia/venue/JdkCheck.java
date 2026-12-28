@@ -10,13 +10,22 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Known faults of the JDK a venue runs on that its operator should hear about
- * at startup. The venue starts all the same. An application that embeds a venue
+ * What the operator of a venue should hear at startup about the JDK it runs
+ * on: that it is older than the one Covia recommends, and its known faults.
+ * The venue starts all the same. An application that embeds a venue
  * can turn this off with {@link #skip()}.
  */
 public final class JdkCheck {
 
 	private static final Logger log = LoggerFactory.getLogger(JdkCheck.class);
+
+	/** The first Java version Covia recommends and is tested on. */
+	static final int RECOMMENDED = 25;
+
+	/** A JDK older than {@link #RECOMMENDED}: it runs, without the upkeep the recommended one gets. */
+	static final String OLDER_THAN_RECOMMENDED =
+		"JDK %s is older than Java 25, which Covia recommends and is tested on. The venue runs, but earlier versions "
+		+ "are not maintained, and on Java 21 to 23 a busy venue can stall";
 
 	/** JDK-8370887: on JDK 25 before 25.0.3, virtual-thread and CompletableFuture timeouts can fire tens of seconds late. */
 	static final String LATE_TIMEOUTS =
@@ -51,7 +60,7 @@ public final class JdkCheck {
 		DONE.set(true);
 	}
 
-	/** Logs each fault of the running JDK as a warning, once per process however many venues it runs. */
+	/** Logs each line about the running JDK as a warning, once per process however many venues it runs. */
 	static void warnOnce() {
 		if (!DONE.compareAndSet(false, true)) return;
 		faults(Runtime.version(), System.getProperty("os.arch"), jvmArgs()).forEach(log::warn);
@@ -67,10 +76,11 @@ public final class JdkCheck {
 	 * @param jdk The JDK's version
 	 * @param arch Its {@code os.arch}
 	 * @param jvmArgs The arguments the JVM was started with
-	 * @return a line for each known fault, none for a JDK without one
+	 * @return a line if the JDK is older than recommended and one for each known fault; none for a recommended JDK without one
 	 */
 	static List<String> faults(Runtime.Version jdk, String arch, List<String> jvmArgs) {
 		List<String> faults = new ArrayList<>();
+		if (jdk.feature() < RECOMMENDED) faults.add(OLDER_THAN_RECOMMENDED.formatted(jdk));
 		if (jdk.feature() == 25 && jdk.update() < 3) faults.add(LATE_TIMEOUTS.formatted(jdk));
 		boolean x64 = arch.equals("amd64") || arch.equals("x86_64");
 		if (x64 && !hasBase64Fix(jdk) && !jvmArgs.contains(NO_BASE64_INTRINSICS)) faults.add(BASE64_OVERFLOW.formatted(jdk));

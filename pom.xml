@@ -221,7 +221,7 @@
 								<requireJavaVersion>
 									<level>${covia.jdk.check}</level>
 									<version>[21,25),[25.0.3,)</version>
-									<message>JDK 25 before 25.0.3 has JDK-8370887: virtual-thread and CompletableFuture timeouts can fire tens of seconds late, so jobs can stall and tests fail intermittently. Use JDK 21-24 or 25.0.3+.</message>
+									<message>JDK 25 before 25.0.3 has JDK-8370887: virtual-thread and CompletableFuture timeouts can fire tens of seconds late, so jobs can stall and tests fail intermittently. Use JDK 25.0.3+, which Covia recommends, or JDK 21-24.</message>
 								</requireJavaVersion>
 							</rules>
 						</configuration>
