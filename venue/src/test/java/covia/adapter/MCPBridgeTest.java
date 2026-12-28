@@ -8,6 +8,8 @@ import org.junit.jupiter.api.TestInfo;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,11 +29,14 @@ import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
+import convex.core.data.Blob;
 import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
+import convex.core.util.JSON;
+import covia.adapter.agent.AbstractLLMAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.UnavailableException;
@@ -39,14 +44,19 @@ import covia.grid.Asset;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.lattice.CapabilityChecker;
+import covia.test.IntegrationTest;
+import covia.venue.Agent;
+import covia.venue.AgentWatch;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.TestEngine;
 import covia.venue.TestServer;
 import covia.venue.TestSignal;
-import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.client.McpAsyncClient;
+import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import reactor.core.publisher.Mono;
 
 /**
  * MCP server bridging (#80), exercised against the venue's OWN MCP endpoint —
@@ -279,42 +289,41 @@ public class MCPBridgeTest {
 		int tools = session.request(McpClientSession.TOOLS_LIST, client -> {
 			session.retire();
 			assertFalse(session.idleSince(Long.MAX_VALUE), "a session in use is not idle");
-			return client.listTools().tools().size();
+			return toolCount(client);
 		});
 		assertTrue(tools > 0);
 		assertFalse(session.isConnected());
+	}
+
+	private static Mono<Integer> toolCount(McpAsyncClient client) {
+		return client.listTools().map(listed -> listed.tools().size());
 	}
 
 	/** A request that fails takes the connection out of use, and the others running over it still finish. */
 	@Test
 	public void testAFailedRequestLeavesOthersTheirConnection() throws Exception {
 		try (McpClientSession session = new McpClientSession(TestServer.BASE_URL, null)) {
-			CompletableFuture<McpSyncClient> running = new CompletableFuture<>();
-			CountDownLatch replaced = new CountDownLatch(1);
+			CompletableFuture<McpAsyncClient> running = new CompletableFuture<>();
+			CompletableFuture<Void> replaced = new CompletableFuture<>();
 			CompletableFuture<Integer> slow = CompletableFuture.supplyAsync(() -> session.request(McpClientSession.TOOLS_LIST, client -> {
 				running.complete(client);
-				try {
-					assertTrue(replaced.await(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS));
-				} catch (InterruptedException e) {
-					throw new IllegalStateException(e);
-				}
-				return client.listTools().tools().size();
+				return Mono.fromFuture(replaced).then(toolCount(client));
 			}), AAdapter.VIRTUAL_EXECUTOR);
-			McpSyncClient shared = running.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
+			McpAsyncClient shared = running.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
 
 			assertThrows(UnavailableException.class, () -> session.request(McpClientSession.TOOLS_LIST, client -> {
 				assertSame(shared, client, "callers share a connection");
-				throw new RuntimeException(new IOException("injected"));
+				return Mono.error(new RuntimeException(new IOException("injected")));
 			}));
 			assertFalse(session.isConnected());
-			McpSyncClient next = session.request(McpClientSession.TOOLS_LIST, client -> client);
+			McpAsyncClient next = session.request(McpClientSession.TOOLS_LIST, Mono::just);
 			assertNotSame(shared, next, "a connection that failed is replaced");
 			assertTrue(session.isConnected());
 
-			replaced.countDown();
+			replaced.complete(null);
 			assertTrue(slow.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS) > 0);
-			assertThrows(RuntimeException.class, shared::listTools, "the last request over it closes it");
-			assertSame(next, session.request(McpClientSession.TOOLS_LIST, client -> client), "the new one stays in use");
+			assertThrows(RuntimeException.class, () -> shared.listTools().block(), "the last request over it closes it");
+			assertSame(next, session.request(McpClientSession.TOOLS_LIST, Mono::just), "the new one stays in use");
 		}
 	}
 
@@ -323,13 +332,13 @@ public class MCPBridgeTest {
 	public void testARequestOverARetiredSessionClosesItsConnection() {
 		McpClientSession session = new McpClientSession(TestServer.BASE_URL, null);
 		session.retire();
-		McpSyncClient[] used = new McpSyncClient[1];
+		McpAsyncClient[] used = new McpAsyncClient[1];
 		assertTrue(session.request(McpClientSession.TOOLS_LIST, client -> {
 			used[0] = client;
-			return client.listTools().tools().size();
+			return toolCount(client);
 		}) > 0);
 		assertFalse(session.isConnected());
-		assertThrows(RuntimeException.class, used[0]::listTools);
+		assertThrows(RuntimeException.class, () -> used[0].listTools().block());
 	}
 
 	/** tools-list shows what a server says of a tool, as a bridged operation does (#772). */
@@ -592,6 +601,217 @@ public class MCPBridgeTest {
 		} finally {
 			failing.stop(0);
 		}
+	}
+
+	// ========== Tool calls that run long ==========
+
+	/**
+	 * An MCP server of one tool, {@code lookup}, which answers a call only when
+	 * the test says, and notes what it is told meanwhile.
+	 */
+	private static final class HeldServer implements AutoCloseable {
+		static final String TOOL = "lookup";
+		private final HttpServer server;
+		final String origin;
+		final String url;
+		/** The JSON-RPC id of the call, once it has arrived. */
+		final CompletableFuture<ACell> called = new CompletableFuture<>();
+		/** The params of the cancellation the server was sent. */
+		final CompletableFuture<ACell> cancelled = new CompletableFuture<>();
+		/** The call's result, or null to close the connection without one. */
+		final CompletableFuture<ACell> answer = new CompletableFuture<>();
+		/** Whether the server has lost its sessions, as one that restarted has. */
+		volatile boolean forgetful = false;
+
+		HeldServer() throws IOException {
+			server = HttpServer.create(new InetSocketAddress(0), 0);
+			server.setExecutor(AAdapter.VIRTUAL_EXECUTOR);
+			server.createContext("/mcp", exchange -> {
+				try (exchange) {
+					ACell message = JSON.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+					ACell id = RT.getIn(message, "id");
+					String method = String.valueOf(RT.getIn(message, "method"));
+					if (id == null) {
+						if (McpClientSession.CANCELLED.equals(method)) cancelled.complete(RT.getIn(message, "params"));
+						exchange.sendResponseHeaders(202, -1);
+						return;
+					}
+					ACell result = switch (method) {
+						case "initialize" -> Maps.of("protocolVersion", "2025-06-18",
+							"capabilities", Maps.of("tools", Maps.empty()),
+							"serverInfo", Maps.of("name", "held", "version", "1"));
+						case "tools/call" -> {
+							if (forgetful) {
+								exchange.sendResponseHeaders(404, -1);
+								yield null;
+							}
+							called.complete(id);
+							yield answer.join();
+						}
+						default -> Maps.empty();
+					};
+					if (result == null) return; // the connection closes with nothing said
+					byte[] body = JSON.print(Maps.of("jsonrpc", "2.0", "id", id, "result", result)).toString()
+						.getBytes(StandardCharsets.UTF_8);
+					exchange.getResponseHeaders().add("Content-Type", "application/json");
+					if (method.equals("initialize")) exchange.getResponseHeaders().add("Mcp-Session-Id", "held");
+					exchange.sendResponseHeaders(200, body.length);
+					exchange.getResponseBody().write(body);
+				}
+			});
+			server.start();
+			origin = "http://localhost:" + server.getAddress().getPort();
+			url = origin + "/mcp";
+		}
+
+		/** A call of the tool, as a job of {@code ctx}. */
+		Job call(Engine engine, RequestContext ctx) {
+			return engine.jobs().invokeOperation("v/ops/mcp/tools-call",
+				Maps.of(Fields.SERVER, url, Fields.TOOL_NAME, TOOL, Fields.ARGUMENTS, Maps.empty()), ctx);
+		}
+
+		@Override
+		public void close() {
+			answer.complete(null);
+			server.stop(0);
+		}
+	}
+
+	private static <T> T await(CompletableFuture<T> signal) throws Exception {
+		return signal.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
+	}
+
+	/** Cancelling the job of a tool call ends the call, and cancels it at the server as MCP asks of a sender. */
+	@Test
+	public void testCancellingAToolCallCancelsItAtTheServer() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		try (HeldServer server = new HeldServer()) {
+			Job job = server.call(engine, ctx);
+			ACell id = await(server.called);
+			engine.jobs().cancelJob(job.getID(), ctx);
+			assertEquals(Status.CANCELLED, job.getStatus());
+			ACell told = await(server.cancelled);
+			assertEquals(id, RT.getIn(told, "requestId"), "the cancellation names the call");
+			assertEquals(Strings.create(McpClientSession.REASON_CANCELLED), RT.getIn(told, "reason"));
+		}
+	}
+
+	/** A tool call not answered within its limit says that the tool may have run, and is cancelled at the server. */
+	@Test
+	public void testAToolCallPastItsLimitMayHaveRun() throws Exception {
+		Duration limit = Duration.ofMillis(200);
+		try (HeldServer server = new HeldServer();
+				McpClientSession session = new McpClientSession(server.url, null, null, limit)) {
+			UnavailableException failure = assertThrows(UnavailableException.class,
+				() -> session.callTool(null, CallToolRequest.builder(HeldServer.TOOL).arguments(Map.of()).build()));
+			assertEquals(McpClientSession.NO_ANSWER.formatted(server.origin,
+				McpClientSession.TOOL_CALL.formatted(HeldServer.TOOL), McpClientSession.span(limit)), failure.getMessage());
+			assertEquals(McpClientSession.NO_RESPONSE_CODE, failure.failureCode());
+			assertEquals(Maps.of(Fields.SERVER, server.origin), failure.failureInfo());
+			ACell told = await(server.cancelled);
+			assertEquals(await(server.called), RT.getIn(told, "requestId"));
+			assertEquals(Strings.create(McpClientSession.REASON_LIMIT), RT.getIn(told, "reason"));
+		}
+	}
+
+	/** A tool call that ends unanswered says whether the server received it: a connection that breaks, or none. */
+	@Test
+	public void testAnUnansweredToolCallSaysWhetherItWasSent() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		String what = McpClientSession.TOOL_CALL.formatted(HeldServer.TOOL);
+		String gone;
+		try (HeldServer server = new HeldServer()) {
+			gone = server.origin;
+			Job job = server.call(engine, ctx);
+			await(server.called);
+			server.answer.complete(null);
+			assertThrows(Exception.class, () -> job.awaitResult(15000));
+			assertEquals(McpClientSession.CONNECTION_LOST.formatted(server.origin, what), job.getErrorMessage());
+			assertEquals(McpClientSession.NO_RESPONSE_CODE, job.getErrorCode());
+			assertEquals(Maps.of(Fields.SERVER, server.origin), job.getData().get(Fields.INFO));
+		}
+
+		// Nothing listens there now, so no connection is made
+		Job job = engine.jobs().invokeOperation("v/ops/mcp/tools-call",
+			Maps.of(Fields.SERVER, gone + "/mcp", Fields.TOOL_NAME, HeldServer.TOOL, Fields.ARGUMENTS, Maps.empty()), ctx);
+		assertThrows(Exception.class, () -> job.awaitResult(15000));
+		assertEquals(McpClientSession.NOT_SENT.formatted(gone, what), job.getErrorMessage());
+		assertEquals(McpClientSession.NOT_SENT_CODE, job.getErrorCode());
+	}
+
+	/**
+	 * A server that no longer holds the session, as after it restarts, refuses
+	 * the next call unrun, which can be made again; a call it had accepted
+	 * before may have run.
+	 */
+	@Test
+	public void testAServerThatLostTheSessionSaysWhichCallsMayHaveRun() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		String what = McpClientSession.TOOL_CALL.formatted(HeldServer.TOOL);
+		try (HeldServer server = new HeldServer()) {
+			Job accepted = server.call(engine, ctx);
+			await(server.called);
+			server.forgetful = true;
+			Job refused = server.call(engine, ctx);
+			assertThrows(Exception.class, () -> refused.awaitResult(15000));
+			assertEquals(McpClientSession.SESSION_LOST.formatted(server.origin, what), refused.getErrorMessage());
+			assertNull(refused.getErrorCode());
+
+			assertThrows(Exception.class, () -> accepted.awaitResult(15000));
+			assertEquals(McpClientSession.CONNECTION_LOST.formatted(server.origin, what), accepted.getErrorMessage());
+			assertEquals(McpClientSession.NO_RESPONSE_CODE, accepted.getErrorCode());
+		}
+	}
+
+	/** A tool on another server may run for longer than listing or connecting waits. */
+	@IntegrationTest
+	@Test
+	public void testAToolMayRunLongerThanARequestWaits() {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		addServer("selfslow", TestServer.BASE_URL, null, ctx).awaitResult(15000);
+		long delay = McpClientSession.REQUEST_LIMIT.toMillis() + 1000;
+		Job call = engine.jobs().invokeOperation("o/mcp/selfslow/test_delay", Maps.of(Fields.DELAY, delay,
+			Fields.OPERATION, "v/test/ops/echo", Fields.INPUT, Maps.of("value", "late")), ctx);
+		assertEquals(Strings.create("late"), RT.getIn(call.awaitResult(delay + 15000), "value"));
+	}
+
+	/**
+	 * An agent's call to a tool on another server that outlasts the agent's
+	 * {@code toolCallTimeoutMs}: the agent is told the job it runs as and
+	 * carries on, and the outcome reaches its session when the tool ends
+	 * (AGENT_LOOP.md §3.4.2). Waits out the limit's 1 s minimum.
+	 */
+	@IntegrationTest
+	@Test
+	public void testAnAgentIsGivenALongToolCallsOutcomeLater() throws Exception {
+		RequestContext ctx = RequestContext.of(ALICE_DID);
+		addServer("selflate", TestServer.BASE_URL, null, ctx).awaitResult(15000);
+		String tool = "o/mcp/selflate/test_hold";
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "late-mcp",
+			Fields.CONFIG, TestEngine.unrestricted(Maps.of(Fields.OPERATION, "v/ops/llmagent/chat",
+				"llmOperation", "v/test/ops/llm", AbstractLLMAdapter.K_TOOL_CALL_TIMEOUT_MS, 1000))), ctx).awaitResult(15000);
+		Agent agent = engine.getVenueState().users().user(ALICE_DID).agent("late-mcp");
+		Blob sid = Blob.fromHex("1a7e00001a7e00001a7e00001a7e0001");
+		agent.sessions().create(sid, ALICE_DID, null);
+
+		String gateName = TestEngine.uniqueName("late-mcp");
+		try (TestAdapter.TestGate gate = TestAdapter.createGate(gateName);
+				AgentWatch watch = AgentWatch.open(engine, ALICE_DID, "late-mcp")) {
+			ACell stepped = engine.jobs().invokeOperation("v/ops/agent/step", Maps.of(
+				Fields.AGENT_ID, "late-mcp", Fields.SESSION_ID, sid.toHexString(),
+				"assistant", Maps.of("toolCalls", Vectors.of(Maps.of("id", "c-late", "name", tool,
+					"arguments", Maps.of("gate", gateName, "result", "finished-late"))))), ctx).awaitResult(15000);
+			String told = String.valueOf(RT.getIn(stepped, Fields.CALLS, 0L, Fields.RESULT));
+			java.util.regex.Matcher job = java.util.regex.Pattern.compile("running as job (0x[0-9a-f]+)\\.").matcher(told);
+			assertTrue(job.find(), "the agent is told the job the call is still running as: " + told);
+			assertEquals(String.format(AbstractLLMAdapter.TOOL_STILL_RUNNING, tool, 1000L, job.group(1)), told);
+			assertTrue(gate.awaitEntered(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS), "the tool is still running at the server");
+
+			gate.release();
+			watch.awaitState("the outcome in the session", () -> agent.session(sid).getRecord() != null
+				&& String.valueOf(agent.session(sid).getRecord()).contains("finished-late"));
+		}
+		assertEquals(0, agent.getPending().count(), "a delivered outcome leaves the pending index");
 	}
 
 	// ========== Tool-level curation (#80 — the tool is the entity) ==========

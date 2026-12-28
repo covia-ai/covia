@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
+import java.time.Duration;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
@@ -152,6 +153,42 @@ public class McpClientSessionTest {
 			new RuntimeException(new java.util.concurrent.TimeoutException(SERVER_TEXT)));
 		assertMapped(UnavailableException.class, McpClientSession.UNREACHABLE.formatted(ORIGIN, what),
 			new RuntimeException("Client failed to initialize", new java.net.ConnectException(SERVER_TEXT)));
+	}
+
+	/** A tool call that ends without its answer says whether the server received it, so whether the tool may have run. */
+	@Test
+	public void testAnUnansweredToolCallSaysWhetherItWasSent() {
+		String what = McpClientSession.TOOL_CALL.formatted("lookup");
+		Duration limit = Duration.ofMinutes(90);
+		RuntimeException timeout = new RuntimeException(new java.util.concurrent.TimeoutException(SERVER_TEXT));
+		RuntimeException broken = new RuntimeException(new java.io.IOException(SERVER_TEXT));
+		RuntimeException refused = new RuntimeException(new java.net.ConnectException(SERVER_TEXT));
+
+		assertUnanswered(McpClientSession.NO_ANSWER.formatted(ORIGIN, what, "90 minutes"), McpClientSession.NO_RESPONSE_CODE,
+			McpClientSession.failure(URL, what, limit, true, timeout));
+		assertUnanswered(McpClientSession.CONNECTION_LOST.formatted(ORIGIN, what), McpClientSession.NO_RESPONSE_CODE,
+			McpClientSession.failure(URL, what, limit, true, broken));
+		// No connection was made, or the session never opened: the call did not leave
+		assertUnanswered(McpClientSession.NOT_SENT.formatted(ORIGIN, what), McpClientSession.NOT_SENT_CODE,
+			McpClientSession.failure(URL, what, limit, true, refused));
+		assertUnanswered(McpClientSession.NOT_SENT.formatted(ORIGIN, what), McpClientSession.NOT_SENT_CODE,
+			McpClientSession.failure(URL, what, limit, false, timeout));
+	}
+
+	private static void assertUnanswered(String message, String code, RuntimeException failure) {
+		UnavailableException typed = assertInstanceOf(UnavailableException.class, failure);
+		assertEquals(message, typed.getMessage());
+		assertFalse(message.contains(SERVER_TEXT) || message.contains("secret-path"), message);
+		assertEquals(code, typed.failureCode());
+		assertEquals(Maps.of(Fields.SERVER, ORIGIN), typed.failureInfo());
+	}
+
+	@Test
+	public void testALimitIsWordedInItsLargestWholeUnit() {
+		assertEquals("1 hour", McpClientSession.span(Duration.ofHours(1)));
+		assertEquals("90 minutes", McpClientSession.span(Duration.ofMinutes(90)));
+		assertEquals("1 second", McpClientSession.span(Duration.ofSeconds(1)));
+		assertEquals("1500 ms", McpClientSession.span(Duration.ofMillis(1500)));
 	}
 
 	@Test

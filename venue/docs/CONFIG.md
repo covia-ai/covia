@@ -2309,6 +2309,39 @@ calls. It closes one that has gone unused for five minutes, and all of a
 mirrored server's when it is removed or refreshed, once the calls running over
 them have finished; the next call connects again.
 
+A call to a tool on another server waits for as long as the tool runs: MCP
+leaves that to the sender, and a tool that works through an agent or a person
+can take minutes or more. The call is its job, as any operation's is. An agent
+that made it carries on after its own `toolCallTimeoutMs` and is given the
+outcome when it comes ([AGENT_LOOP.md §3.4.2](AGENT_LOOP.md#342-deferred-results)),
+and cancelling the job ends the wait.
+
+```json
+{
+  "mcp": {
+    "outboundToolCallTimeout": 3600000
+  }
+}
+```
+
+- `outboundToolCallTimeout` (ms, default an hour) is the most the venue waits
+  for a tool's answer. Connecting to a server and listing its tools wait ten
+  seconds.
+- A call that is cancelled, or passes that limit, is cancelled at the server
+  with `notifications/cancelled`. Whether the tool then stops is the server's
+  to decide.
+- A call that ends without an answer says whether the tool may have run.
+  `errorCode` `mcp:not-sent`: no connection was made, so the server received
+  nothing and calling again is safe. `mcp:no-response`: the call was sent, and
+  the connection broke or the limit passed before the answer, so the tool may
+  have run or still be running. `info` holds the `server`, as its origin.
+- A server that has restarted no longer holds the venue's session. It refuses
+  the next call unrun, which fails saying so and can be made again; a call it
+  had accepted before fails with `mcp:no-response`.
+- An answer lost on the way is not noticed before the limit: a server, or a
+  proxy in front of it, that closes the call's stream without answering leaves
+  the call waiting. Its caller is not held up meanwhile, and can cancel it.
+
 `v/ops/mcp/refresh` follows the same split: `{name}` reconciles a mirror
 fully (vanished tools deleted); `{path}` refreshes curated tools in place —
 schemas/annotations update, name/description untouched, vanished tools

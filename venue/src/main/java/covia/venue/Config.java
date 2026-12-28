@@ -909,7 +909,9 @@ public class Config {
 		if (mcp == null) return;
 		validateUnknownFields(mcp, Set.of(
 			"enabled", "auth", "includeAdapters", "includePathPrefixes",
-			"serverInfo", "servers"), "mcp", strict);
+			"serverInfo", "servers", "toolCallTimeout", "anonymousToolCallTimeout",
+			"keepAliveInterval", "maxConcurrentToolCalls", "outboundToolCallTimeout"), "mcp", strict);
+		optionalLong(mcp, OUTBOUND_TOOL_CALL_TIMEOUT, "mcp.outboundToolCallTimeout", 1, MAX_OUTBOUND_TOOL_CALL_TIMEOUT);
 		optionalBoolean(mcp, ENABLED, "mcp.enabled", true);
 		optionalStringVector(mcp, Strings.intern("includeAdapters"),
 			"mcp.includeAdapters");
@@ -2071,6 +2073,23 @@ public class Config {
 	 */
 	public AMap<AString, ACell> getMCPConfig() {
 		return RT.ensureMap(config.get(MCP));
+	}
+
+	/** In {@code mcp}: the most the venue waits for a tool it calls on another MCP server, in milliseconds. */
+	public static final AString OUTBOUND_TOOL_CALL_TIMEOUT = Strings.intern("outboundToolCallTimeout");
+	/** What {@code mcp.outboundToolCallTimeout} is when not set: an hour, as {@code mcp.toolCallTimeout} is. */
+	public static final long DEFAULT_OUTBOUND_TOOL_CALL_TIMEOUT = 3_600_000L;
+	/** The most {@code mcp.outboundToolCallTimeout} may be: thirty days. */
+	private static final long MAX_OUTBOUND_TOOL_CALL_TIMEOUT = 30L * 24 * 3_600_000;
+
+	/**
+	 * The most the venue waits for the answer to a tool it calls on another
+	 * MCP server, in milliseconds ({@code mcp.outboundToolCallTimeout}).
+	 */
+	public long getMCPOutboundToolCallTimeout() {
+		AMap<AString, ACell> mcp = getMCPConfig();
+		return (mcp != null && mcp.get(OUTBOUND_TOOL_CALL_TIMEOUT) instanceof CVMLong ms)
+			? ms.longValue() : DEFAULT_OUTBOUND_TOOL_CALL_TIMEOUT;
 	}
 
 	private AMap<AString, ACell> getMCPAuthConfig() {

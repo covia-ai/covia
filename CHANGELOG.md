@@ -25,6 +25,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
 - `mcp:tools-list` includes each tool's `annotations` (#772).
 - A call a remote MCP server refuses for its credential fails with `errorCode` `mcp:credential-refused` and `info` `{server, httpStatus}` (#771).
+- A call to a tool on a remote MCP server that ends without an answer says whether the tool may have run: `errorCode` `mcp:not-sent` or `mcp:no-response`, with `info` `{server}`.
+- Cancelling the job of a call to a tool on a remote MCP server ends the call, and tells the server with `notifications/cancelled`.
+- `mcp.outboundToolCallTimeout`: the most a venue waits for a tool on a remote MCP server, an hour by default.
 - Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
@@ -160,6 +163,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - An admin operation refused because a capability's gate did not pass says so, with the gate's reason.
 - An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
 - `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
+- A call to a tool on a remote MCP server is no longer cut off after 10 seconds: it waits for as long as the tool runs, and an agent that made it carries on after its `toolCallTimeoutMs` and is given the outcome later, as with any tool.
+- A call to a remote MCP server that has restarted since the venue last used it fails saying the server no longer holds the session, and whether a tool call may have run, instead of as an unexplained failure of the venue.
+- `mcp.toolCallTimeout`, `anonymousToolCallTimeout`, `keepAliveInterval` and `maxConcurrentToolCalls` are no longer reported as unknown configuration fields, which `strictConfig` refused to start with.
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.
