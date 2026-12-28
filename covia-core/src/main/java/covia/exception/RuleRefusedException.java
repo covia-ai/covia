@@ -18,6 +18,11 @@ public class RuleRefusedException extends CapabilityDeniedException {
 	}
 
 	@Override
+	public RuleRefusedException withMessage(String message) {
+		return new RuleRefusedException(message, getResource(), getAbility(), getAuthority());
+	}
+
+	@Override
 	public String failureCode() {
 		return CODE;
 	}

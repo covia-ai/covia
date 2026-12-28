@@ -87,6 +87,10 @@ class CapabilityDeniedTest {
 		RuleRefusedException rule = new RuleRefusedException("no", path("w/x"), READ, alice);
 		assertEquals(RuleRefusedException.CODE, rule.failureCode());
 		assertEquals(Maps.of(Fields.RESOURCE, "w/x", Fields.ABILITY, READ), rule.failureInfo());
+		CapabilityDeniedException reworded = rule.withMessage("not here");
+		assertEquals("not here", reworded.getMessage());
+		assertEquals(rule.failureCode(), reworded.failureCode(), "still a rule's refusal, which no grant lifts");
+		assertEquals(rule.failureInfo(), reworded.failureInfo());
 	}
 
 	@Test void invokingAnOperationNamesTheOperation() {

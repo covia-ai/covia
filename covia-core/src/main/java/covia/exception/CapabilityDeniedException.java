@@ -28,6 +28,11 @@ public class CapabilityDeniedException extends AuthException {
 		this.authority = authority;
 	}
 
+	/** The same refusal in other words, for a caller that may not repeat all of this message or adds to it. */
+	public CapabilityDeniedException withMessage(String message) {
+		return new CapabilityDeniedException(message, resource, ability, authority);
+	}
+
 	/** The resource required (a capability's {@code with}), as the request resolved it; null if the check named none. */
 	public AString getResource() {
 		return resource;

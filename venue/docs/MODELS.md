@@ -551,7 +551,7 @@ it is something the caller or the operator can act on:
 | `no-api-key` | Store a key for the provider: none was given or found (`model:not-sent`) |
 | `api-key-refused` | Replace the key: the provider did not accept it |
 | `model-not-found` | Check the model id and the `url` |
-| `rate-limited` | Wait, for `retryAfter` seconds when it is given |
+| `rate-limited` | Wait, for `retryAfter` seconds when it is given. Some providers refuse a used-up account the same way, which waiting does not lift: `providerCode` tells them apart, such as OpenAI's `insufficient_quota` |
 | `context-too-large` | Send less: the request is larger than the model takes |
 
 The message is complete without them ([ERRORS.md](ERRORS.md#messages)). An agent
