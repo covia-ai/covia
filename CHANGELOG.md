@@ -198,6 +198,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
 - A structured `agent:request` to an imported A2A agent sends its `task` as text, with the whole input as data when it has other fields: an agent that reads only text got no instructions.
 - `a2a:import-agent` takes the agent's JSON-RPC interface wherever its card lists it, and refuses an agent that has none. It took the first interface, whatever its protocol.
+- **Breaking:** `a2a:import-agent` with `auth` takes an endpoint on another origin than the address given only if `auth.origin` names it, and an import from an `https` address refuses an `http` endpoint.
 - Outbound A2A requests send `A2A-Version: 1.0`, as A2A 1.0 requires.
 - An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
 - A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.

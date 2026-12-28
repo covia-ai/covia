@@ -30,7 +30,11 @@
 					"properties": {
 						"scheme": { "type": "string" },
 						"kind": { "type": "string", "enum": ["bearer"] },
-						"secret": { "type": "string" }
+						"secret": { "type": "string" },
+						"origin": {
+							"type": "string",
+							"description": "The origin of the agent's endpoint, such as https://agents.example.com, when it differs from that of url or venue. Without it, such an import is refused."
+						}
 					},
 					"required": ["secret"]
 				}

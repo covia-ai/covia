@@ -396,6 +396,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 			AMap<AString, ACell> card = (AMap<AString, ACell>) cardCell;
 			String endpoint = endpointFromCard(card);
 			endpoint = engine.outboundUrl(ctx, endpoint);
+			requireEndpointFor(normaliseAgentCardUrl(cardBase), endpoint, storedAuth);
 			// Validate the stored scheme and secret now, while importing, so a bad
 			// binding cannot become a dormant asset that fails only during a task.
 			resolveAssetAuth(storedAuth, card, ctx, endpoint);
@@ -447,8 +448,43 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		if (kind != null && !"bearer".equalsIgnoreCase(kind.toString())) {
 			throw new UnsupportedException("Unsupported direct auth kind '" + kind + "'; supported: bearer");
 		}
-		return auth;
+		ACell named = auth.get(Fields.ORIGIN);
+		return (named == null) ? auth : auth.assoc(Fields.ORIGIN, Strings.create(namedOrigin(named)));
 	}
+
+	/** The origin of the URL a caller names in {@code auth.origin}, whatever path it has. */
+	private static String namedOrigin(ACell named) {
+		try {
+			return origin(covia.utils.HTTPURLs.normalize(String.valueOf(RT.ensureString(named))).toString());
+		} catch (InvalidInputException e) {
+			throw new InvalidInputException(INVALID_AUTH_ORIGIN);
+		}
+	}
+
+	/**
+	 * Refuse an import whose endpoint is not one its caller asked for: plain
+	 * http when the card came over https, or, when the import has {@code auth},
+	 * an origin that is neither the card's nor the one named in
+	 * {@code auth.origin}. Takes normalised URLs.
+	 */
+	static void requireEndpointFor(String cardUrl, String endpoint, AMap<AString, ACell> auth) {
+		URI card = URI.create(cardUrl), target = URI.create(endpoint);
+		if ("https".equals(card.getScheme()) && !"https".equals(target.getScheme())) {
+			throw new InvalidInputException(ENDPOINT_NOT_HTTPS.formatted(remoteName(cardUrl), remoteName(endpoint)));
+		}
+		if (auth == null || HTTPAdapter.sameOrigin(card, target)) return;
+		AString named = RT.ensureString(auth.get(Fields.ORIGIN));
+		if (named != null && HTTPAdapter.sameOrigin(URI.create(named.toString()), target)) return;
+		throw new InvalidInputException(ENDPOINT_ELSEWHERE.formatted(remoteName(cardUrl), remoteName(endpoint)));
+	}
+
+	public static final String INVALID_AUTH_ORIGIN = "auth.origin must be an http or https origin, such as https://agents.example.com";
+	/** Takes the origin the card came from, then the endpoint's. */
+	public static final String ENDPOINT_NOT_HTTPS =
+		"The agent at %s takes calls at %s, which is not https; ask its operator for an https endpoint";
+	/** Takes the origin the card came from, then the endpoint's. */
+	public static final String ENDPOINT_ELSEWHERE =
+		"The agent at %s takes calls at %s; to use auth there, name that origin in auth.origin";
 
 	private static String normaliseCoviaAgentAddress(String value, RequestContext ctx) {
 		String address = value;

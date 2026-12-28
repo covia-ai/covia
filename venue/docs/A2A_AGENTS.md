@@ -256,6 +256,12 @@ An import takes the card's first JSON-RPC interface for A2A 1.0, or else its
 first JSON-RPC interface, and fails for an agent that offers neither, naming what
 it does offer. Every request says `A2A-Version: 1.0`.
 
+With `auth`, the endpoint must have the origin (scheme, host and port) of the
+`url` or `venue` given, or the one named in `auth.origin`; otherwise the import
+is refused, naming the endpoint's origin. With or without `auth`, an import from
+an `https` address refuses an `http` endpoint. The endpoint is fixed at import:
+an agent that moves is imported again, under the same checks.
+
 The Covia form accepts the local shorthand `g/<agentId>` or a complete
 `<ownerDID>/g/<agentId>` grid address, and derives the standard per-agent A2A
 endpoint described above. A local shorthand defaults to the venue's configured
