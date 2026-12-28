@@ -51,10 +51,11 @@ it; mounting a venue that is already mounted is refused
 (`CoviaApplication.ALREADY_MOUNTED`). `application.engine(venueKey)` returns a
 mounted venue's engine.
 
-The first venue to start in a process logs a warning if the JDK has a known
-fault that matters to a venue, such as CVE-2026-114938
+The first venue to start in a process logs a warning if the JDK is older than
+Java 25, which Covia recommends and is tested on, or has a known fault that
+matters to a venue, such as CVE-2026-114938
 ([deploy/README.md](../../deploy/README.md#install-java)); it starts all the
-same. Ship a JDK with the fix, or pass the option the warning names. If the
+same. Java 21 to 24 runs a venue but is not maintained. Ship a JDK with the fix, or pass the option the warning names. If the
 JDK is not yours to choose, `JdkCheck.skip()`, called before the first venue
 starts, turns these warnings off for the process.
 

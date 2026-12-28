@@ -80,6 +80,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- Java 25 (25.0.3 or later) is the recommended Java, and the one Covia is tested on. A venue on Java 21 to 24 still runs, logs a warning at startup, and is not maintained: on Java 21 to 23 a busy venue can stall.
 - **Breaking:** `maxTokens` limits the reply with every provider, not Anthropic alone. A call or agent that already sets it for another one, which ignored it, is now held to it, and with most, Mistral included, hidden reasoning counts: a low limit can end a reply (`finishReason` `length`) before it has any text. Leave `maxTokens` out for the provider's own limit, or allow for the reasoning (`venue/docs/MODELS.md` §5.3). Not yet tried with real providers (#862).
 - A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
 - A2A answers and agent cards are `application/json`, as A2A 1.0 specifies for JSON-RPC, instead of `application/a2a+json` (#953).
