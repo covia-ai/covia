@@ -9,7 +9,13 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.Maps;
+import covia.api.Fields;
 import covia.test.IntegrationTest;
+import covia.venue.Config;
 
 /**
  * A venue launched from a virtual thread starts and stops with one processor.
@@ -37,8 +43,11 @@ public class VirtualThreadLaunchTest {
 	/** Launches one venue with {@code launchAsync}, then one from a virtual thread. */
 	public static final class Child {
 		public static void main(String[] args) {
-			VenueServer.launchAsync(null).join().close();
-			CompletableFuture.runAsync(() -> VenueServer.launch(null).close(),
+			AMap<AString, ACell> config = Maps.of(
+				Config.STORE, "temp",
+				Fields.PORT, 0);
+			VenueServer.launchAsync(config).join().close();
+			CompletableFuture.runAsync(() -> VenueServer.launch(config).close(),
 				Thread.ofVirtual()::start).join();
 			System.exit(0);
 		}
