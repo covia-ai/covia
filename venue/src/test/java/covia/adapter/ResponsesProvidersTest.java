@@ -310,6 +310,19 @@ class ResponsesProvidersTest {
 		}
 	}
 
+	@Test
+	void aPictureHasItsDetailOnChatCompletions() {
+		type = "application/json";
+		answer = "{\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}";
+		run("v/ops/langchain/openai", MODEL, Maps.of("messages", JSON.parse("""
+			[{"role":"user","content":[
+				{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo=","detail":"high"}},
+				{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo="}}]}]""")));
+		assertEquals("/v1/chat/completions", askedPath);
+		assertEquals("high", member(asked, "messages", 0L, "content", 0L, "image_url", "detail"));
+		assertEquals("low", member(asked, "messages", 0L, "content", 1L, "image_url", "detail"));
+	}
+
 	// ========== A reply ==========
 
 	@Test
@@ -320,7 +333,7 @@ class ResponsesProvidersTest {
 				{"temperature":0.5,
 				 "responseFormat":{"name":"Answer","schema":{"type":"object","properties":{"a":{"type":"string"}},"required":["a"]}}}""",
 				Maps.of("role", "user", "content", JSON.parse("""
-					[{"type":"text","text":"What is it?"},{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo="}}]""")));
+					[{"type":"text","text":"What is it?"},{"type":"image","source":{"type":"base64","mediaType":"image/png","data":"iVBORw0KGgo=","detail":"high"}}]""")));
 			assertEquals("Hello", member(reply, "content"), provider.name());
 			assertEquals(CVMLong.create(15), RT.getIn(reply, "tokens", "total"), provider.name());
 			assertEquals(ProviderStop.STOP, RT.getIn(reply, Fields.FINISH_REASON), provider.name());
@@ -330,6 +343,7 @@ class ResponsesProvidersTest {
 			assertEquals("Answer", member(asked, "text", "format", "name"), provider.name());
 			assertEquals("input_image", member(asked, "input", 0L, "content", 1L, "type"), provider.name());
 			assertEquals("data:image/png;base64,iVBORw0KGgo=", member(asked, "input", 0L, "content", 1L, "image_url"), provider.name());
+			assertEquals("high", member(asked, "input", 0L, "content", 1L, "detail"), provider.name());
 		}
 	}
 

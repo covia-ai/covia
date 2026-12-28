@@ -131,6 +131,14 @@ public class LangChainAdapter extends AAdapter {
 	// Message field keys
 	static final AString K_SOURCE     = Strings.intern("source");
 	static final AString K_MEDIA_TYPE = Strings.intern("mediaType");
+	/** How closely the model is asked to look at an image: {@code low}, {@code auto} or {@code high}. */
+	static final AString K_DETAIL = Strings.intern("detail");
+	private static final Map<AString, ImageContent.DetailLevel> IMAGE_DETAILS = Map.of(
+		Strings.intern("low"), ImageContent.DetailLevel.LOW,
+		Strings.intern("auto"), ImageContent.DetailLevel.AUTO,
+		Strings.intern("high"), ImageContent.DetailLevel.HIGH);
+	/** Refusal of an image's {@code detail}, after the block it is in. */
+	public static final String IMAGE_DETAIL_INVALID = "image source.detail must be \"low\", \"auto\" or \"high\"";
 	static final AString K_DATA       = Strings.intern("data");
 	static final AString V_IMAGE      = Strings.intern("image");
 	static final AString V_BASE64     = Strings.intern("base64");
@@ -1740,7 +1748,7 @@ public class LangChainAdapter extends AAdapter {
 	 * <ul>
 	 *   <li>{@code {type: "text", text: "…"}}</li>
 	 *   <li>{@code {type: "image", source: {type: "base64", mediaType: "image/jpeg",
-	 *       data: "…"}}}</li>
+	 *       data: "…"}}}, whose source may add {@code detail}</li>
 	 * </ul>
 	 * Unknown block or source types fail loudly — a silently-dropped image is a
 	 * wrong answer, not a degraded one.
@@ -1769,7 +1777,14 @@ public class LangChainAdapter extends AAdapter {
 					throw new InvalidInputException(
 						"content[" + i + "]: image source requires 'mediaType' and 'data' (base64)");
 				}
-				contents.add(ImageContent.from(data.toString(), mediaType.toString()));
+				ACell detail = RT.getIn(block, K_SOURCE, K_DETAIL);
+				if (detail == null) {
+					contents.add(ImageContent.from(data.toString(), mediaType.toString()));
+				} else {
+					ImageContent.DetailLevel level = IMAGE_DETAILS.get(detail);
+					if (level == null) throw new InvalidInputException("content[" + i + "]: " + IMAGE_DETAIL_INVALID);
+					contents.add(ImageContent.from(data.toString(), mediaType.toString(), level));
+				}
 			} else {
 				throw new InvalidInputException(
 					"content[" + i + "]: unknown block type '" + t
@@ -1860,12 +1875,13 @@ public class LangChainAdapter extends AAdapter {
 		}
 
 		String b64 = java.util.Base64.getEncoder().encodeToString(bytes);
-		return Maps.of(
-			K_TYPE, V_IMAGE,
-			K_SOURCE, Maps.of(
-				K_TYPE, V_BASE64,
-				K_MEDIA_TYPE, Strings.create(mime),
-				K_DATA, Strings.create(b64)));
+		AMap<AString, ACell> source = Maps.of(
+			K_TYPE, V_BASE64,
+			K_MEDIA_TYPE, Strings.create(mime),
+			K_DATA, Strings.create(b64));
+		ACell detail = RT.getIn(block, K_SOURCE, K_DETAIL);
+		if (detail != null) source = source.assoc(K_DETAIL, detail);
+		return Maps.of(K_TYPE, V_IMAGE, K_SOURCE, source);
 	}
 
 
