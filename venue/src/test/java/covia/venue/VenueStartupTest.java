@@ -2,7 +2,11 @@ package covia.venue;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -13,6 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+
+import com.sun.net.httpserver.HttpServer;
 
 import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
@@ -31,6 +37,7 @@ import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.server.VenueServer;
+import io.javalin.util.JavalinBindException;
 
 /** Startup readiness, including work restored before embedder registration (#553). */
 public class VenueStartupTest {
@@ -190,8 +197,10 @@ public class VenueStartupTest {
 		StartupAdapter adapter = new StartupAdapter();
 		CompletableFuture<VenueServer> launch = null;
 		VenueServer server = null;
-		try (ServerSocket reserved = new ServerSocket(0)) {
-			AMap<AString, ACell> config = config(key, reserved.getLocalPort());
+		try {
+			int port;
+			try (ServerSocket free = new ServerSocket(0)) { port = free.getLocalPort(); }
+			AMap<AString, ACell> config = config(key, port);
 			Engine seed = TestEngine.application(store).mount(key, config).prepare();
 			try {
 				seed.registerAdapter(new StartupAdapter());
@@ -213,8 +222,8 @@ public class VenueStartupTest {
 			assertEquals(1, engine.gridScheduler().list(engine.venueContext()).count());
 			assertEquals(Status.STARTED, engine.getVenueState().users().user(engine.getDIDString())
 				.jobs().getRecord(RECOVERED_JOB).get(Fields.STATUS));
-			// The reserved port prevents accidental early HTTP publication.
-			reserved.close();
+			assertThrows(ConnectException.class, () -> new Socket(InetAddress.getLoopbackAddress(), port).close(),
+				"nothing listens before the venue is ready");
 			release.complete(null);
 			server = launch.get(10, TimeUnit.SECONDS);
 			assertTrue(server.port() > 0);
@@ -346,6 +355,84 @@ public class VenueStartupTest {
 			java.io.File file = store.getFile();
 			assertThrows(ConfigurationException.class, () -> VenueServer.launch(bad, store));
 			assertReleased(file);
+		}
+	}
+
+	/** An Error from one part of a failed launch's cleanup leaves the rest to be done, and is reported with the failure. */
+	@Test
+	public void anErrorWhileCleaningUpStillReleasesTheStore() throws Exception {
+		EtchStore store = TestTemp.etch("startup-cleanup-error");
+		java.io.File file = store.getFile();
+		IllegalStateException failure = new IllegalStateException(HOOK_FAILURE);
+		LinkageError cleanup = new LinkageError("injected");
+		StartupAdapter adapter = new StartupAdapter() {
+			@Override public void close() {
+				boolean first = closed.getCount() > 0;
+				super.close();
+				if (first) throw cleanup;
+			}
+		};
+		assertSame(failure, assertThrows(IllegalStateException.class,
+			() -> VenueServer.launch(config(AKeyPair.generate(), 0), store, List.of(), engine -> {
+				engine.registerAdapter(adapter);
+				throw failure;
+			})));
+		assertTrue(List.of(failure.getSuppressed()).contains(cleanup));
+		assertReleased(file);
+	}
+
+	/** Refused before anything resumes: the hook, which precedes recovery, never runs. */
+	@Test
+	public void aTakenPortIsRefusedBeforeWorkResumes() throws Exception {
+		EtchStore store = TestTemp.etch("startup-port-taken");
+		java.io.File file = store.getFile();
+		AtomicInteger prepared = new AtomicInteger();
+		try (ServerSocket taken = new ServerSocket(0)) {
+			assertThrows(JavalinBindException.class, () -> VenueServer.launch(
+				config(AKeyPair.generate(), taken.getLocalPort()), store, List.of(), engine -> {
+					prepared.incrementAndGet();
+					return CompletableFuture.completedFuture(null);
+				}));
+		}
+		assertEquals(0, prepared.get());
+		assertReleased(file);
+	}
+
+	/** Each server answers only once both have been asked, so contacting one after the other would fail. */
+	@Test
+	public void configuredMcpServersAreContactedTogether() throws Exception {
+		CountDownLatch asked = new CountDownLatch(2);
+		AtomicInteger together = new AtomicInteger();
+		HttpServer[] servers = {HttpServer.create(), HttpServer.create()};
+		AMap<AString, ACell> specs = Maps.empty();
+		try {
+			for (int i = 0; i < servers.length; i++) {
+				AtomicInteger requests = new AtomicInteger();
+				servers[i].bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+				servers[i].createContext("/", exchange -> {
+					if (requests.getAndIncrement() == 0) {
+						asked.countDown();
+						try {
+							if (asked.await(5, TimeUnit.SECONDS)) together.incrementAndGet();
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+						}
+					}
+					exchange.sendResponseHeaders(503, -1);
+					exchange.close();
+				});
+				servers[i].start();
+				specs = specs.assoc(Strings.create("server" + i),
+					Maps.of("url", "http://localhost:" + servers[i].getAddress().getPort()));
+			}
+			AMap<AString, ACell> cfg = config(AKeyPair.generate(), 0)
+				.assoc(Config.STORE, Strings.create("memory"))
+				.assoc(Config.ADAPTERS, Maps.of("http", Maps.of("allowedHosts", Vectors.of("localhost"))))
+				.assoc(Config.MCP, Maps.of("servers", specs));
+			VenueServer.launch(cfg).close();
+			assertEquals(servers.length, together.get());
+		} finally {
+			for (HttpServer server : servers) server.stop(0);
 		}
 	}
 

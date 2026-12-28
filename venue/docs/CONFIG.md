@@ -405,7 +405,9 @@ setup for the whole JVM, whichever venues it hosts:
 }
 ```
 
-- `port`: HTTP listen port (default `8080`).
+- `port`: HTTP listen port (default `8080`; `0` takes any free one). A venue that
+  cannot listen on it refuses to start, before it upgrades its store or resumes
+  any work.
 - `bindAddress`: network interface the HTTP connector binds to. When omitted, the venue binds **all interfaces** (`0.0.0.0`) — reachable from the LAN. Set to `"127.0.0.1"` to restrict the venue to loopback (recommended when embedding the venue as a local subprocess). This is the socket bind address and is distinct from `hostname`, which is the venue's *advertised* public host used to derive `baseUrl`/DID.
 
 ## Trusted proxies (`trustedProxies`)
