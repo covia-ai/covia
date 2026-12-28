@@ -337,32 +337,38 @@ public class A2ACodec {
 	}
 
 	/**
-	 * The text of a remote agent's reply, a Message or a Task in A2A's JSON: a
-	 * Message's text parts, or those of a Task's artifacts, which carry its
-	 * results, and of its status message when they have none. Parts are joined
-	 * by a line break. Null when the reply has no text.
+	 * What a remote agent's reply, a Message or a Task in A2A's JSON, answers:
+	 * the text of its parts joined by line breaks, or, when they have none, the
+	 * value of a single data part. A Task's parts are those of its artifacts,
+	 * which carry its results, or else of its status message. Null when the
+	 * reply answers neither way, as one that is only a file.
 	 */
-	public static AString replyText(ACell reply) {
-		StringBuilder text = new StringBuilder();
-		appendText(text, RT.getIn(reply, PARTS));
+	public static ACell replyAnswer(ACell reply) {
+		AVector<ACell> results = partsOf(reply);
 		AVector<?> artifacts = RT.ensureVector(RT.getIn(reply, ARTIFACTS));
 		if (artifacts != null) {
-			for (long i = 0; i < artifacts.count(); i++) appendText(text, RT.getIn(artifacts.get(i), PARTS));
+			for (long i = 0; i < artifacts.count(); i++) results = results.concat(partsOf(artifacts.get(i)));
 		}
-		if (text.length() == 0) appendText(text, RT.getIn(reply, Fields.STATUS, Fields.MESSAGE, PARTS));
-		return (text.length() == 0) ? null : Strings.create(text.toString());
+		ACell answer = answerOf(results);
+		return (answer != null) ? answer : answerOf(partsOf(RT.getIn(reply, Fields.STATUS, Fields.MESSAGE)));
 	}
 
-	/** Adds the text of each part that has some, whichever A2A version wrote it: all name it {@code text}. */
-	private static void appendText(StringBuilder text, ACell partsCell) {
-		AVector<?> parts = RT.ensureVector(partsCell);
-		if (parts == null) return;
+	private static AVector<ACell> partsOf(ACell holder) {
+		AVector<ACell> parts = RT.ensureVector(RT.getIn(holder, PARTS));
+		return (parts == null) ? Vectors.empty() : parts;
+	}
+
+	/** Reads parts by the fields every version of A2A gives them, {@code text} and {@code data}. */
+	private static ACell answerOf(AVector<ACell> parts) {
+		StringBuilder text = new StringBuilder();
 		for (long i = 0; i < parts.count(); i++) {
 			AString part = RT.ensureString(RT.getIn(parts.get(i), Fields.TEXT));
 			if (part == null || part.toString().isBlank()) continue;
 			if (text.length() > 0) text.append('\n');
 			text.append(part);
 		}
+		if (text.length() > 0) return Strings.create(text.toString());
+		return (parts.count() == 1) ? RT.getIn(parts.get(0), Fields.DATA) : null;
 	}
 
 	/**

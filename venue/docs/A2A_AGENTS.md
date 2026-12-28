@@ -252,6 +252,10 @@ An imported profile may point to either:
 - a standard A2A base URL (`url`); or
 - a Covia agent (`coviaAgent`) at a specified local or remote `venue`.
 
+An import takes the card's first JSON-RPC interface for A2A 1.0, or else its
+first JSON-RPC interface, and fails for an agent that offers neither, naming what
+it does offer. Every request says `A2A-Version: 1.0`.
+
 The Covia form accepts the local shorthand `g/<agentId>` or a complete
 `<ownerDID>/g/<agentId>` grid address, and derives the standard per-agent A2A
 endpoint described above. A local shorthand defaults to the venue's configured

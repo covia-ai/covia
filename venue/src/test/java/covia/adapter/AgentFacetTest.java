@@ -337,6 +337,8 @@ class AgentFacetTest {
         final com.sun.net.httpserver.HttpServer server;
         volatile AMap<AString, ACell> result;
         volatile ACell received;
+        /** The {@code A2A-Version} header of the last call. */
+        volatile String version;
         A2APeer(AMap<AString, ACell> result) throws java.io.IOException {
             this.result = result;
             ((HTTPAdapter) engine.getAdapter("http")).addAllowedHost("127.0.0.1");
@@ -344,6 +346,7 @@ class AgentFacetTest {
             server.createContext("/rpc", exchange -> {
                 ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                 received = body;
+                version = exchange.getRequestHeaders().getFirst("A2A-Version");
                 byte[] reply = convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
                     "result", this.result)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -378,7 +381,7 @@ class AgentFacetTest {
         }
     }
 
-    @Test void a2aRequestGivesATasksTextAndAReplyWithoutTextWhole() throws Exception {
+    @Test void a2aAnswerIsATasksTextOrDataOrTheWholeReply() throws Exception {
         ACell task = Maps.of("id", "remote", "contextId", "provider-context", "status", Maps.of("state", "TASK_STATE_COMPLETED"),
             "artifacts", Vectors.of(Maps.of("artifactId", "a", "parts", Vectors.of(Maps.of("text", "result")))));
         try (A2APeer peer = new A2APeer(Maps.of("task", task))) {
@@ -386,12 +389,34 @@ class AgentFacetTest {
             ACell answer = run("request", target().assoc(Fields.INPUT, Maps.of("task", "go")));
             assertEquals(Strings.create("result"), RT.getIn(answer, Fields.OUTPUT));
             assertEquals(task, RT.getIn(answer, Fields.REPLY));
-            ACell data = a2aMessage(Maps.of("data", Maps.of("n", 1)));
-            peer.result = Maps.of("message", data);
-            answer = run("chat", target().assoc(Fields.MESSAGE, Strings.create("data only")));
-            assertEquals(data, RT.getIn(answer, Fields.RESPONSE));
-            assertEquals(data, RT.getIn(answer, Fields.REPLY));
+            peer.result = Maps.of("message", a2aMessage(Maps.of("data", Maps.of("n", 1))));
+            assertEquals(Maps.of("n", 1), RT.getIn(run("chat", target().assoc(Fields.MESSAGE, Strings.create("data"))), Fields.RESPONSE));
+            ACell file = a2aMessage(Maps.of("url", "https://files.example/report.pdf"));
+            peer.result = Maps.of("message", file);
+            answer = run("chat", target().assoc(Fields.MESSAGE, Strings.create("a file")));
+            assertEquals(file, RT.getIn(answer, Fields.RESPONSE));
+            assertEquals(file, RT.getIn(answer, Fields.REPLY));
         }
+    }
+
+    /** An A2A agent that reads only text gets the instructions of a structured request, and any other gets every field. */
+    @Test void a2aAgentIsGivenARequestsInstructionsAsText() throws Exception {
+        try (A2APeer peer = new A2APeer(Maps.of("message", a2aMessage(Maps.of("text", "done"))))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            assertEquals(Vectors.of(Maps.of("text", "summarise it")), sent(peer, Maps.of("task", "summarise it")));
+            assertEquals("1.0", peer.version, "A2A 1.0 has a client name its version on every call");
+            ACell both = Maps.of("task", "summarise it", "format", "list");
+            assertEquals(Vectors.of(Maps.of("text", "summarise it"), Maps.of("data", both)), sent(peer, both));
+            for (ACell other : new ACell[] {Maps.of("format", "list"), Maps.of("task", Maps.of("n", 1))}) {
+                assertEquals(Vectors.of(Maps.of("data", other)), sent(peer, other));
+            }
+        }
+    }
+
+    /** The parts the peer receives for a request with {@code input}. */
+    private ACell sent(A2APeer peer, ACell input) throws Exception {
+        run("request", target().assoc(Fields.INPUT, input));
+        return RT.getIn(peer.received, "params", "message", "parts");
     }
 
     /**
