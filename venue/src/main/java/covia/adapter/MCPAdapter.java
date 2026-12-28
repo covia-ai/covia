@@ -1,12 +1,15 @@
 package covia.adapter;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -105,8 +108,9 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 			String function = subParts[1];
 
 			if (function.equals("call")) {
-				// Standard MCP tool call
-				return CompletableFuture.supplyAsync(() -> {
+				// Standard MCP tool call. It waits for as long as the tool runs, so
+				// cancelling its future, as cancelling its job does, ends the wait.
+				return interruptible(() -> {
 					// Remote tool name is from input if provided
 					AString remoteToolName=RT.getIn(input, Fields.TOOL_NAME);
 
@@ -160,7 +164,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 
 					// Make the MCP tool call
 					return callMCPTool(ctx, serverUrl, remoteToolName.toString(), toolArguments, accessToken);
-				}, VIRTUAL_EXECUTOR);
+				});
 
 			} else if (function.equals("list")) {
 				// List available MCP tools
@@ -223,6 +227,26 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 		} else {
 			throw new UnsupportedException("Unsupported MCP feature: " + feature);
 		}
+	}
+
+	/**
+	 * Runs {@code work} on a thread of its own. Cancelling the future this
+	 * returns interrupts that thread, which {@code CompletableFuture.supplyAsync}
+	 * would not, so work that waits on a server stops waiting.
+	 */
+	private static CompletableFuture<ACell> interruptible(Supplier<ACell> work) {
+		CompletableFuture<ACell> pending = new CompletableFuture<>();
+		Future<?> worker = VIRTUAL_EXECUTOR.submit(() -> {
+			try {
+				pending.complete(work.get());
+			} catch (Throwable t) {
+				pending.completeExceptionally(t);
+			}
+		});
+		pending.whenComplete((result, failure) -> {
+			if (pending.isCancelled()) worker.cancel(true);
+		});
+		return pending;
 	}
 
 	/**
@@ -333,7 +357,8 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 		String endpointUrl = McpClientSession.endpointUrl(serverUrl);
 		String key = endpointUrl + "|" + (accessToken != null ? accessToken : "");
 		McpClientSession session = clientSessions.compute(key, (k, pooled) -> {
-			McpClientSession s = (pooled != null) ? pooled : new McpClientSession(endpointUrl, accessToken, engine);
+			McpClientSession s = (pooled != null) ? pooled : new McpClientSession(endpointUrl, accessToken, engine,
+				Duration.ofMillis(engine.config().getMCPOutboundToolCallTimeout()));
 			s.touch();
 			return s;
 		});
@@ -412,8 +437,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 			.arguments((Map<String,Object>)JSON.json(RT.castMap(input)))
 			.build();
 
-		CallToolResult response = session.request(ctx, McpClientSession.TOOL_CALL.formatted(toolName),
-			client -> client.callTool(request));
+		CallToolResult response = session.callTool(ctx, request);
 
 		// Tool-level error: the session is healthy, the TOOL reported failure.
 		String err = errorText(response);
@@ -1065,8 +1089,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 
 	/** Lists a remote server's tools over a pooled session. */
 	private List<Tool> listRemoteTools(RequestContext ctx, AString url, String token) {
-		return getOrConnect(url.toString(), token)
-			.request(ctx, McpClientSession.TOOLS_LIST, client -> client.listTools().tools());
+		return getOrConnect(url.toString(), token).listTools(ctx);
 	}
 
 	// ---- scope / path / lattice helpers ----

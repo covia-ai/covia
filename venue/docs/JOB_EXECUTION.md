@@ -43,7 +43,7 @@ virtual thread:
 | `agent:trigger` with a wait | `AgentAdapter` | unbounded by default |
 | capability gate on its gate operation | `JobManager.evaluateGate` | 30 s |
 | messaging facade turn on a remote agent | `ConversationRouter` | unbounded |
-| MCP tool call | `MCPAdapter` | its request timeout |
+| MCP tool call on its server's answer | `MCPAdapter` | an hour by default (`mcp.outboundToolCallTimeout`); its caller cancels it |
 
 None of these uses CPU while it waits; each holds memory, and none survives a
 restart. A wait that holds a thread for days or must survive a restart, such
