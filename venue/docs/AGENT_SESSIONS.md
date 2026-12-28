@@ -90,9 +90,18 @@ than replaying the local transcript.
 **Turn and message rules.** One turn may be active per external session; a second
 chat or request for that session is rejected until it finishes. Different sessions
 remain independent. `agent:message` can continue an active task or session turn
-where the backend supports delivery (A2A and Covia task proxies). Claude run turns
+where the backend supports delivery (A2A; a Covia task proxy only when the far
+job takes messages, which a native agent's does not). Claude run turns
 reject delivery, and idle notifications are unsupported. Once a turn finishes,
 continue with another chat or request using the same Covia `sessionId`.
+
+**When the agent can't be reached.** A turn whose backend never learns whether
+the agent took it fails with the code `a2a:no-response` or
+`remoteagent:no-response`: the agent may have the message, and the venue does not
+send it again. An A2A agent that no connection could be made to has not received
+it, and the turn fails with `a2a:not-sent`. The session takes the next turn either
+way. Once the agent has accepted a turn, the venue follows it however long that
+takes, and an outage does not fail it.
 
 **When an A2A agent asks.** A Task in `TASK_STATE_INPUT_REQUIRED` ends an
 `agent:chat` with the question as `response`, and the session's next chat or

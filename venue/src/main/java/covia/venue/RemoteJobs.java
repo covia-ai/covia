@@ -185,6 +185,12 @@ public final class RemoteJobs implements AutoCloseable {
 		return (data == null || data.get(PROTOCOL) == null) ? null : data;
 	}
 
+	/** Whether this venue stopped following a job without learning whether the remote venue took it ({@link #ACCEPTANCE_UNKNOWN}). */
+	public static boolean acceptanceUnknown(Job job) {
+		AMap<AString, ACell> record = descriptor(job);
+		return record != null && record.get(NOT_FOLLOWED) != null && record.get(REMOTE_ID) == null;
+	}
+
 	/** The remote venue or endpoint a job's work was sent to, or null when it keeps none. */
 	public AString target(Job job) {
 		return RT.ensureString(RT.getIn(kept(job), TARGET));

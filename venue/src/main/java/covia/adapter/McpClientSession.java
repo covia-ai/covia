@@ -543,7 +543,7 @@ public class McpClientSession implements AutoCloseable {
 	}
 
 	/** Whether no connection was made, so the server received nothing: refused, no route, no such host, or no connect in time. */
-	private static boolean neverConnected(Throwable e) {
+	static boolean neverConnected(Throwable e) {
 		return find(e, java.net.ConnectException.class) != null
 			|| find(e, java.net.NoRouteToHostException.class) != null
 			|| find(e, java.net.UnknownHostException.class) != null

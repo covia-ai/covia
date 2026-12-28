@@ -45,6 +45,7 @@ import covia.venue.Agent;
 import covia.venue.AgentWatch;
 import covia.venue.Config;
 import covia.venue.Engine;
+import covia.venue.JobManager;
 import covia.venue.Session;
 import covia.venue.Ids;
 import covia.venue.RequestContext;
@@ -515,7 +516,9 @@ public class AgentAdapterTest {
 			var refused = assertThrows(covia.exception.RuleRefusedException.class,
 				() -> engine.jobs().deliverMessage(waiting.getID(), message, helper));
 			assertTrue(refused.getMessage().contains(covia.adapter.rule.RuleAdapter.NOT_THE_OWNER.formatted(ALICE_DID)), refused::getMessage);
-			assertDoesNotThrow(() -> engine.jobs().deliverMessage(waiting.getID(), message, alice));
+			// The owner passes the rules, to be told that a native agent's job takes no messages
+			assertEquals(JobManager.JOB_NO_MESSAGES + waiting.getID(), assertThrows(covia.exception.UnsupportedException.class,
+				() -> engine.jobs().deliverMessage(waiting.getID(), message, alice)).getMessage());
 		} finally {
 			waiting.cancel();
 		}

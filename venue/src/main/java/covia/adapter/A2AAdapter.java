@@ -245,9 +245,11 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	/**
 	 * The A2A context, with the Task when the turn ended with its question. A
 	 * turn that fails or is cancelled keeps the context and lets the Task go,
-	 * so one the remote no longer takes answers for fails one turn.
+	 * so one the remote no longer takes answers for fails one turn. One that
+	 * never reached the remote changes nothing, so the next answers its question.
 	 */
 	@Override public ACell agentSession(Job job) {
+		if (NOT_SENT_CODE.equals(job.getErrorCode())) return null;
 		ACell context = RT.getIn(job.getData(), Fields.OUTPUT, K_CONTEXT_ID);
 		if (Status.COMPLETE.equals(job.getStatus()) && asks(job)) return Maps.of(K_CONTEXT_ID, context, Fields.TASK_ID, RT.getIn(job.getData(), Fields.OUTPUT, Fields.ID));
 		return (context != null) ? context : RT.getIn(job.getData(), Fields.INPUT, Fields.MESSAGE, K_CONTEXT_ID);
@@ -748,6 +750,11 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	/** Takes the HTTP status too. */
 	public static final String CARD_REFUSED = "No Agent Card from %s: it answered HTTP %d; check the url names an A2A agent";
 	public static final String CARD_NOT_JSON = "The Agent Card from %s is not valid JSON; check the url names an A2A agent";
+	/** No connection was made for a send, so the remote received nothing. */
+	public static final String NOT_SENT = "Could not connect to the A2A agent at %s, so it did not receive the message;"
+		+ " check that it is running and retry";
+	/** The error code of a send that fails with {@link #NOT_SENT}. */
+	public static final String NOT_SENT_CODE = "a2a:not-sent";
 	/** The remote did not answer a call. */
 	public static final String RPC_UNREACHABLE = "Could not reach the A2A agent at %s, or it did not answer in time;"
 		+ " check that it is running and retry";
@@ -943,7 +950,9 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 					if (err != null) {
 						Throwable cause = (err instanceof java.util.concurrent.CompletionException && err.getCause() != null)
 								? err.getCause() : err;
-						engine.remoteJobs().submissionUnknown(job, cause);
+						if (McpClientSession.neverConnected(cause)) {
+							job.fail(new UnavailableException(NOT_SENT.formatted(remoteName(rpcUrl)), cause).recording(NOT_SENT_CODE, null));
+						} else engine.remoteJobs().submissionUnknown(job, cause);
 						return;
 					}
 					try { handleSendResponse(job, ctx, rpcUrl, auth, resp); }

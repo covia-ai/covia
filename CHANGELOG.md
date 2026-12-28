@@ -206,6 +206,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A structured `agent:request` to an imported A2A agent sends its `task` as text, with the whole input as data when it has other fields: an agent that reads only text got no instructions.
 - `a2a:import-agent` takes the agent's JSON-RPC interface wherever its card lists it, and refuses an agent that has none. It took the first interface, whatever its protocol.
 - **Breaking:** `a2a:import-agent` with `auth` takes an endpoint on another origin than the address given only if `auth.origin` names it, and an import from an `https` address refuses an `http` endpoint.
+- A chat with or request to an imported A2A agent fails when the agent can't be reached, breaks off or answers with a server error, and `errorCode` says whether it may have the message: `a2a:not-sent` or `a2a:no-response`. The job stayed open for good. The same goes for a `remoteagent` agent, with `remoteagent:no-response`.
+- `a2a:send` fails with `a2a:not-sent` when it can't connect to the agent, instead of leaving its job open.
+- `job:message` refuses a job of a native agent, which takes messages through `agent:message`. It reported success and dropped the message.
 - **Breaking:** a question from an imported A2A agent ends the `agent:chat` it answers, as its `response`, and the session's next turn continues the same task. The chat stayed open without showing the question, and only `agent:message` answered it. An `agent:request` stays open with the question as its progress.
 - Outbound A2A requests send `A2A-Version: 1.0`, as A2A 1.0 requires.
 - An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
