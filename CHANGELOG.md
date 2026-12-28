@@ -134,6 +134,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Fixed
 
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
+- A store from 0.11 or earlier holding an empty session id now upgrades.
+- A venue that fails to start always closes its store, so the same process can open it again.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.

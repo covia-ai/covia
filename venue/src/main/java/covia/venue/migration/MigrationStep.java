@@ -9,8 +9,8 @@ import convex.core.data.ACell;
  * value ({@link VenueMigrations}) or an adapter's state
  * ({@link covia.adapter.AAdapter#stateSteps()}). The steps of a schema are an
  * ordered list, and step {@code i} takes state at version {@code i} to version
- * {@code i + 1}. A schema moves at most one version per release: a release
- * whose change has several parts makes its step from them with {@link #of}.
+ * {@code i + 1}. A change with several parts makes its step from them with
+ * {@link #of}; a release can add more than one step.
  *
  * <p>A step is a pure function of its argument: no I/O, no engine calls, no
  * clock, no configuration. It may run again on a retried transaction, or have
