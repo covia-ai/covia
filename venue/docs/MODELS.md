@@ -418,7 +418,11 @@ more of them know, unless its model is one of OpenAI's reasoning models. A limit
 in `providerOptions` under any of these names a provider has is sent in place of
 `maxTokens`. Most providers count a model's hidden reasoning towards the limit,
 so a low one can end a reply before it has any text; the reply's
-`finishReason` is then `length`.
+`finishReason` is then `length`. That matters most for a model that always
+reasons, as Mistral Large 4 and the GLM 5.3 models Mistral serves do: leave
+`maxTokens` out, or allow for a few thousand tokens of reasoning beside the
+answer. Less reasoning is asked for in the provider's own terms, for Mistral
+`providerOptions: {"reasoning_effort": "low"}`.
 
 A setting a provider cannot take is never dropped in silence, unless it is only
 a hint about cost, such as `cache`. The rule is that whoever set it learns
@@ -441,7 +445,8 @@ Responses API for `anthropic` and `gemini`, and no `providerOptions` for
 `model` facet (`mayRefuse`; [OPERATIONS.md](OPERATIONS.md#the-model-facet)).
 Claude models from 5 on refuse `temperature` and `topP` values other than the
 default, and GPT-6 Astra and Sol from 6.1 on refuse the two outright, so both
-are declared there, except for Claude Haiku 4.5.
+are declared there, except for Claude Haiku 4.5. So is `temperature` for
+Mistral 5 models, which are reported to take only 1.0.
 
 A schema in `responseFormat`, or a tool's `parameters`, is sent with its
 properties in the order `required` lists them, and the others after them.
@@ -798,7 +803,7 @@ Responses API (§5.5) those that take one get an `input_file`:
 | `anthropic` | `document` | Each page's text and an image of the page |
 | `openai` | `file` | The same, on a model that takes images |
 | `gemini` | `image_url` with a PDF data URI. Google doesn't document this; its endpoint is reported to refuse a `file` | Not documented for this endpoint |
-| `mistral` | `document_url` | The text Mistral's OCR finds |
+| `mistral` | `document_url` | The text Mistral's OCR finds and, on a model that takes images, the images in it. When the OCR can't read the file, the model answers without it |
 | `openrouter` | `file` | The PDF where the model can read one; else the text of OpenRouter's parser, which may charge for each page |
 | `xai`, `deepseek`, `ollama` | Refused | xAI and DeepSeek take a file only by an upload made beforehand or, for xAI, a public URL in another API; Ollama takes images only |
 

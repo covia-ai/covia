@@ -260,6 +260,16 @@ public class ModelLimitTest {
 			Maps.of("llmOperation", "v/ops/langchain/openai", "model", "gpt-6.1-terra", "topP", 0.5)));
 	}
 
+	@Test
+	public void configuringAnAgentWarnsOfATemperatureMistral5Refuses() {
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID("limit-mistral"));
+		ACell reason = RT.getIn(profile("v/ops/langchain/mistral", "mistral-5-flash"), Models.K_MAY_REFUSE, "temperature");
+		assertEquals(Vectors.of(AgentAdapter.MODEL_SETTING_DOUBTED.formatted("temperature", reason)), warnings("v/ops/agent/create", "flash", ctx,
+			Maps.of("llmOperation", "v/models/mistral/mistral-5-flash", "temperature", 0, "maxTokens", 4000)));
+		assertEquals(Vectors.empty(), warnings("v/ops/agent/create", "large", ctx,
+			Maps.of("llmOperation", "v/ops/langchain/mistral", "model", "mistral-large-latest", "temperature", 0, "maxTokens", 4000)));
+	}
+
 	/** An own definition of a model that {@code serving} serves, on the Responses API. */
 	private static String onResponses(String serving) {
 		AMap<AString, ACell> meta = engine.resolveAsset(Strings.create(serving)).meta();

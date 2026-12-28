@@ -85,6 +85,9 @@
 		},
 		"budget": {
 			"bytes": 250000
+		},
+		"byFamily": {
+			"mistral-5-": {"mayRefuse": {"temperature": "Mistral 5 models take only 1.0, as their reasoning effort governs it; leave it out"}}
 		}
 	}
 }
