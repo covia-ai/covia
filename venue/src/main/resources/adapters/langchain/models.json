@@ -10,11 +10,11 @@
 			"type": "object",
 			"properties": {
 				"provider": { "type": "string", "description": "Optional serving-profile filter, such as openai, anthropic, gemini, deepseek, xai, mistral, openrouter or ollama" },
-				"live": { "type": "boolean", "description": "With provider: also ask that provider now for the models YOUR key can call, sending the key to the provider's own endpoint. Needs your own authority to use the key and reach the provider. Fails if the list cannot be had; there is no cached answer." }
+				"live": { "type": "boolean", "description": "With provider: also ask that provider now for the models it lists for YOUR key, sending the key to the provider's own endpoint. Needs your own authority to use the key and reach the provider. Fails if the list cannot be had; there is no cached answer." }
 			}
 		},
 		"output": {
-			"description": "{providers: [{op, provider, keySecret?, ready, default, recommended?, defaultModel, recommendations?, models:[id], entries:[{op,id,name,tags?,budget?,options?,aliases?}], installedModels?, url?, note?, availableModels?:[{id,label}]}]} — prefer configuring llmOperation to an entry op; caller model/url/apiKey values remain ordinary overrides. availableModels is present only with live: true; any id in it can be the model of a call to the provider's op, catalogued or not."
+			"description": "{providers: [{op, provider, keySecret?, ready, default, recommended?, defaultModel, recommendations?, models:[id], entries:[{op,id,name,tags?,budget?,options?,aliases?}], installedModels?, url?, note?, availableModels?:[{id,name}]}]} — prefer configuring llmOperation to an entry op; caller model/url/apiKey values remain ordinary overrides. availableModels is present only with live: true; any id in it can be the model of a call to the provider's op, catalogued or not. Models that take no chat are left out as far as Covia can tell."
 		}
 	}
 }

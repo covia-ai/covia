@@ -1106,7 +1106,7 @@ public class LangChainAdapter extends AAdapter {
 
 	/**
 	 * The models the provider of {@code entry} lists now, for the caller's own
-	 * key: {@code [{id, label}]}. Anything short of the whole list fails.
+	 * key: {@code [{id, name}]}. Anything short of the whole list fails.
 	 *
 	 * <p>The key is resolved and the request authorised under {@code ctx} as it
 	 * is: unlike {@code ready}, this sends the key, so an agent asking through a
@@ -1145,7 +1145,7 @@ public class LangChainAdapter extends AAdapter {
 		AVector<ACell> available = Vectors.empty();
 		AVector<ACell> installed = RT.ensureVector(ollamaEntry.get(K_INSTALLED_MODELS));
 		for (long i = 0; i < installed.count(); i++) {
-			available = available.conj(Maps.of(Fields.ID, installed.get(i), LiveModels.K_LABEL, installed.get(i)));
+			available = available.conj(Maps.of(Fields.ID, installed.get(i), Fields.NAME, installed.get(i)));
 		}
 		return available;
 	}

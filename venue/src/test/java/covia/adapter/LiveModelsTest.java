@@ -65,10 +65,10 @@ class LiveModelsTest {
 		return ids;
 	}
 
-	private static List<String> labels(AVector<ACell> models) {
-		List<String> labels = new ArrayList<>();
-		for (long i = 0; i < models.count(); i++) labels.add(RT.getIn(models.get(i), "label").toString());
-		return labels;
+	private static List<String> names(AVector<ACell> models) {
+		List<String> names = new ArrayList<>();
+		for (long i = 0; i < models.count(); i++) names.add(RT.getIn(models.get(i), "name").toString());
+		return names;
 	}
 
 	// ========== What each provider is asked, and how its answer is read ==========
@@ -90,19 +90,19 @@ class LiveModelsTest {
 
 			assertEquals(List.of(new Asked(URI.create(url), Map.of("Authorization", "Bearer " + KEY))), asked, provider);
 			assertEquals(List.of("model-a", "model-b"), ids(models), provider);
-			assertEquals(List.of("model-a", "model-b"), labels(models), "a model without a name is labelled by its id");
+			assertEquals(List.of("model-a", "model-b"), names(models), "a model without a name goes by its id");
 		});
 	}
 
 	@Test
-	void aLabelIsTheProvidersNameForTheModel() {
+	void aModelHasTheNameItsProviderGivesIt() {
 		// Mistral and OpenRouter give `name`; Anthropic and Google `display_name`, which wins
 		AVector<ACell> models = LiveModels.list(LangChainAdapter.provider("openrouter"), KEY, answering(new ArrayList<>(),
 			"{\"data\":[{\"id\":\"vendor/a\",\"name\":\"Vendor: A\"},"
 				+ "{\"id\":\"vendor/b\",\"name\":\"b-name\",\"display_name\":\"Vendor B\"}]}"));
 
 		assertEquals(List.of("vendor/a", "vendor/b"), ids(models));
-		assertEquals(List.of("Vendor: A", "Vendor B"), labels(models));
+		assertEquals(List.of("Vendor: A", "Vendor B"), names(models));
 	}
 
 	@Test
@@ -110,7 +110,7 @@ class LiveModelsTest {
 		AVector<ACell> models = LiveModels.list(LangChainAdapter.provider("gemini"), KEY, answering(new ArrayList<>(),
 			"{\"data\":[{\"id\":\"models/gemini-next\",\"displayName\":\"Gemini Next\"}]}"));
 
-		assertEquals(List.of("Gemini Next"), labels(models));
+		assertEquals(List.of("Gemini Next"), names(models));
 	}
 
 	@Test
@@ -131,7 +131,7 @@ class LiveModelsTest {
 			"{\"object\":\"list\",\"data\":[{\"id\":\"models/gemini-next\",\"display_name\":\"Gemini Next\"},{\"id\":\"plain\"}]}"));
 
 		assertEquals(List.of("gemini-next", "plain"), ids(models));
-		assertEquals(List.of("Gemini Next", "plain"), labels(models));
+		assertEquals(List.of("Gemini Next", "plain"), names(models));
 	}
 
 	@Test
@@ -146,7 +146,7 @@ class LiveModelsTest {
 			new Asked(URI.create("https://api.anthropic.com/v1/models?limit=1000"), headers),
 			new Asked(URI.create("https://api.anthropic.com/v1/models?limit=1000&after_id=claude+a"), headers)), asked);
 		assertEquals(List.of("claude-a", "claude-b"), ids(models));
-		assertEquals(List.of("Claude A", "Claude B"), labels(models));
+		assertEquals(List.of("Claude A", "Claude B"), names(models));
 	}
 
 	// ========== A list is whole, or it is a failure ==========

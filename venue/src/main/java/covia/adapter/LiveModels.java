@@ -18,10 +18,10 @@ import covia.api.Fields;
 import covia.exception.UnavailableException;
 
 /**
- * A provider's own list of the models a key can call (MODELS.md §6.1), asked
- * for at its {@code /models} endpoint. The providers answer in one shape, a
- * {@code data} list of objects with an {@code id}, so one reader serves them
- * all; where they differ is in {@link ChatProvider}.
+ * The models a provider lists for a key (MODELS.md §6.1), asked for at its
+ * {@code /models} endpoint. The providers answer in one shape, a {@code data}
+ * list of objects with an {@code id}, so one reader serves them all; where they
+ * differ is in {@link ChatProvider}.
  *
  * <p>This sends nothing itself: {@link Transport} does, so that whoever calls
  * decides what may be sent and where. A list is whole or it is a failure, which
@@ -30,8 +30,6 @@ import covia.exception.UnavailableException;
 final class LiveModels {
 
 	private LiveModels() {}
-
-	static final AString K_LABEL = Strings.intern("label");
 
 	static final String REFUSED = "Provider '%s' did not give its list of models: HTTP %d";
 	static final String UNREADABLE = "Provider '%s' gave a list of models that could not be read";
@@ -55,7 +53,7 @@ final class LiveModels {
 	 * Every model {@code provider} lists for {@code apiKey}, in its order, but
 	 * those its listing shows to take no chat.
 	 *
-	 * @return {@code [{id, label}]}, where {@code label} is the provider's name
+	 * @return {@code [{id, name}]}, where {@code name} is the provider's name
 	 *         for the model, or its id when it gives none
 	 * @throws UnavailableException when the provider refuses, or its answer can't be read
 	 */
@@ -115,15 +113,15 @@ final class LiveModels {
 	}
 
 	/** The fields a provider names a model in, the first it gives winning: Anthropic's, Google's own, then Mistral's and OpenRouter's. */
-	private static final List<String> LABEL_FIELDS = List.of("display_name", "displayName", "name");
+	private static final List<String> NAME_FIELDS = List.of("display_name", "displayName", "name");
 
 	private static AMap<AString, ACell> model(ChatProvider provider, ACell listed, AString id) {
 		AString callable = Strings.create(provider.listedModelId(id.toString()));
-		for (String field : LABEL_FIELDS) {
-			AString label = RT.ensureString(RT.getIn(listed, field));
-			if (label != null) return Maps.of(Fields.ID, callable, K_LABEL, label);
+		for (String field : NAME_FIELDS) {
+			AString name = RT.ensureString(RT.getIn(listed, field));
+			if (name != null) return Maps.of(Fields.ID, callable, Fields.NAME, name);
 		}
-		return Maps.of(Fields.ID, callable, K_LABEL, callable);
+		return Maps.of(Fields.ID, callable, Fields.NAME, callable);
 	}
 
 	private static UnavailableException unreadable(ChatProvider provider) {

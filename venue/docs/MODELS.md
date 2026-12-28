@@ -873,8 +873,8 @@ small boot-time snapshot.
 ### 6.1 The provider's own list
 
 The catalog holds the models the venue knows. With `live: true` and one
-`provider`, `llm:models` also asks that provider which models the caller's key
-can call now, and adds them to the provider's entry:
+`provider`, `llm:models` also asks that provider which models it lists now for
+the caller's key, and adds them to the provider's entry:
 
 ```json
 { "provider": "openai", "live": true }
@@ -882,23 +882,23 @@ can call now, and adds them to the provider's entry:
 
 ```json
 "availableModels": [
-  { "id": "gpt-6.1-terra", "label": "gpt-6.1-terra" },
-  { "id": "gpt-7-preview", "label": "gpt-7-preview" }
+  { "id": "gpt-6.1-terra", "name": "gpt-6.1-terra" },
+  { "id": "gpt-7-preview", "name": "gpt-7-preview" }
 ]
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `id` | The provider's id, as a call's `model` takes it. It need not be in the catalog: a call to the provider's `op` with this `model` runs it, with its family's options where it has one (§5.3, §5.5) |
-| `label` | The provider's name for the model (`display_name`, `displayName` or `name`, the first it gives), or the `id` when it gives none |
+| `name` | The provider's name for the model (`display_name`, `displayName` or `name`, the first it gives), or the `id` when it gives none |
 
-The list is the provider's, in its order, less the models its listing shows to
-take no chat: one Mistral marks `capabilities.completion_chat: false`, and one
-whose id holds `embed`, `whisper`, `transcribe`, `tts`, `dall-e` or
-`moderation`. Most providers list an id and little else, so a model that takes
-no chat may still be there, and fails when called. The list says nothing of a
-model's budget or tools. The rest of the answer is the catalog's, as without
-`live`.
+The list is the provider's, in its order. Covia leaves out models that take no
+chat, as far as it can tell from the listing, and what it leaves out can change.
+Most providers list an id and little else, so a model that takes no chat may
+still be there, and fails when called. Being listed is the provider's word:
+OpenRouter gives every key the same list, whatever the account allows. The list
+says nothing of a model's budget or tools. The rest of the answer is the
+catalog's, as without `live`.
 
 - **It is never stale.** Nothing is kept between calls. The operation fails
   when `live` has no `provider`, the provider is not in the catalog, the caller
@@ -919,9 +919,9 @@ model's budget or tools. The rest of the answer is the catalog's, as without
 
 | Provider | Asked | Notes |
 |---|---|---|
-| `openai`, `xai`, `mistral`, `deepseek`, `openrouter` | `GET <endpoint>/models`, the key as a bearer token | One page. `label` is the `name` Mistral and OpenRouter give |
+| `openai`, `xai`, `mistral`, `deepseek`, `openrouter` | `GET <endpoint>/models`, the key as a bearer token | One page. `name` is the one Mistral, DeepSeek and OpenRouter give |
 | `gemini` | The same, at Google's endpoint for OpenAI's format | Ids lose the list's `models/` prefix, as the catalog's have none |
-| `anthropic` | `GET /v1/models`, the key in `x-api-key` | Paged, 1000 to a page, and every page is read; more than 20 pages fails. `label` is the `display_name` |
+| `anthropic` | `GET /v1/models`, the key in `x-api-key` | Paged, 1000 to a page, and every page is read; more than 20 pages fails. `name` is the `display_name` |
 | `ollama` | Nothing more: the `installedModels` of the venue's Ollama | Fails when Ollama can't be reached |
 
 The plain catalog reads work too: `covia:list v/models` is the serving
