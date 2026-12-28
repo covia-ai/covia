@@ -187,6 +187,9 @@ public final class Abilities {
 	 *  a delegation names it as {@code <venue DID>/v/mcp}. */
 	public static final AString V_MCP = Strings.intern("v/mcp");
 
+	/** Look up the owner's private notes about a token or agent. */
+	public static final AString IDENTITY_READ = Strings.intern("identity/read");
+
 	/** Read a notification feed or inbox, manage subscriptions, clear deliveries or publish. */
 	public static final AString NOTIFY_READ = Strings.intern("notify/read");
 	public static final AString NOTIFY_SUBSCRIBE = Strings.intern("notify/subscribe");

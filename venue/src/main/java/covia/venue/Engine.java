@@ -1247,6 +1247,7 @@ public class Engine {
 			new JSONAdapter(),
 			new Orchestrator(),
 			new TokenAdapter(),
+			new covia.adapter.IdentityAdapter(),
 			new CallableAdapter(),
 			new RuleAdapter(),
 			new MCPAdapter(),

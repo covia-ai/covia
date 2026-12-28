@@ -20,6 +20,10 @@ there, so it serves only to exercise the rules with a second access point.
 
 ## Identity and authority
 
+The owner can keep a [private description and handling instructions](IDENTITY_NOTES.md)
+for a token. These are available on demand to authorised local agents.
+They are omitted from token listings and grant no authority.
+
 - **Identity.** A token is not a principal. A request through it is its
   issuer's: a user, or an agent acting in its owner's namespace. Its namespace
   is the issuer's, and jobs and records attribute its work to the issuer.

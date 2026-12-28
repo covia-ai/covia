@@ -77,6 +77,8 @@ public class Fields {
 	// Content related
 	public static final StringShort NAME =  Strings.intern("name");
 	public static final StringShort DESCRIPTION = Strings.intern("description");
+	public static final StringShort HANDLING_INSTRUCTIONS = Strings.intern("handlingInstructions");
+	public static final StringShort IDENTITY_NOTES = Strings.intern("identityNotes");
 	public static final StringShort CONTENT = Strings.intern("content");
 	/** Canonical reference field used by content descriptors and reference-addressed APIs. */
 	public static final StringShort REF = Strings.intern("ref");

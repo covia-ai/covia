@@ -136,6 +136,11 @@ public class TokenAdapter extends AAdapter {
 		return tokens(adapterState());
 	}
 
+	/** The store fenced against replacement of the account being edited. */
+	public AccessTokens tokensFor(AString owner) {
+		return tokens(adapterState(owner));
+	}
+
 	/** The access tokens in {@code state}, a map read as empty while nothing is stored. */
 	private static AccessTokens tokens(AdapterState state) {
 		return new AccessTokens(state.withDefault(Maps.empty()).cursor());
@@ -252,7 +257,7 @@ public class TokenAdapter extends AAdapter {
 	 */
 	public Issued create(RequestContext ctx, AString name, ACell issuer, ACell access, ACell caps, ACell expires, Gate gate) {
 		AString owner = owner(ctx);
-		AccessTokens store = tokens(adapterState(owner));
+		AccessTokens store = tokensFor(owner);
 		AString principal = (issuer == null) ? Engine.actingPrincipal(ctx) : issuerIn(owner, issuer);
 		if (principal == null || engine.isPublicPrincipal(principal) || engine.getDIDString().equals(principal)) {
 			throw new AuthException(ISSUER_MAY_NOT_CREATE.formatted(principal));
@@ -289,7 +294,7 @@ public class TokenAdapter extends AAdapter {
 	 */
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
-		AccessTokens store = tokens(adapterState(owner));
+		AccessTokens store = tokensFor(owner);
 		AccessToken token = store.token(owner, name).snapshot();
 		Set<AString> before = token.accessPoints();
 		AMap<AString, ACell> asked = (access == null) ? null : askedAccess(access);
@@ -361,7 +366,7 @@ public class TokenAdapter extends AAdapter {
 	 */
 	public AString delete(RequestContext ctx, AString name, Gate gate) {
 		AString owner = owner(ctx);
-		AccessTokens store = tokens(adapterState(owner));
+		AccessTokens store = tokensFor(owner);
 		AccessToken token = store.token(owner, name).snapshot();
 		Set<AString> before = token.accessPoints();
 		gate.check(ctx, name, before, Set.of());

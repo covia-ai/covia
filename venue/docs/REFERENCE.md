@@ -41,6 +41,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `vault` | Personal vault (configurable-drive DLFS wrapper) | `read`, `create`, `write`, `list`, `mkdir`, `delete`, `setMetadata` |
 | `secret` | Secret store | `set`, `list`, `delete`, `extract` (direct owner `/run` only, never the public principal) |
 | `memory` | Per-user agent memory (one vector at a path, default `w/memory`; each edit one atomic update) | `memory` (commands `recall`, `remember`, `update`, `forget`), `memory-recall` |
+| `identity` | [Private owner notes](IDENTITY_NOTES.md) for named tokens and agents, available on demand to authorised local agents | `get`, `set` |
 | `preferences` | Per-user preferences: one map per user in adapter state, read-only at `x/preferences` (`PREFERENCES.md`) | `preferences` (commands `set`, `remove`, `append`, `insert`, `merge`) |
 | `skills` | Agent skills discovery and SKILL.md import (see `SKILLS.md`) | `list`, `read`, `parse`, `import` |
 | `ucan` | Capability tokens — granting surface (COG-17) | `issue`, `verify` |

@@ -1,0 +1,61 @@
+{
+	"name": "Replace private identity notes",
+	"description": "Only the owner acting directly may replace both private fields on one token or agent. Specify agentId or token and its fingerprint. Omitted or empty fields are cleared. Leaves permissions unchanged.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "identity:set",
+		"readOnly": false,
+		"toolName": "identity_set",
+		"secretFields": [
+			"token",
+			"description",
+			"handlingInstructions"
+		],
+		"input": {
+			"type": "object",
+			"properties": {
+				"token": {
+					"type": "string",
+					"description": "Name of a token in your own account. Never supply a key."
+				},
+				"agentId": {
+					"type": "string",
+					"description": "ID of an agent in your own account."
+				},
+				"fingerprint": {
+					"type": "string",
+					"description": "For a token, required. Use the fingerprint returned by identity/get."
+				},
+				"description": {
+					"type": "string",
+					"description": "Owner's description. At most 8192 UTF-8 bytes."
+				},
+				"handlingInstructions": {
+					"type": "string",
+					"description": "Owner's guidance for handling requests. At most 8192 UTF-8 bytes. Grants no permissions."
+				}
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"owner": {
+					"type": "string"
+				},
+				"issuer": {
+					"type": "string"
+				},
+				"token": {
+					"type": "string"
+				},
+				"agentId": {
+					"type": "string"
+				},
+				"fingerprint": {
+					"type": "string"
+				}
+			}
+		}
+	}
+}

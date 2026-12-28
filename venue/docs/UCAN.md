@@ -256,6 +256,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/user/config` | - | Change any account's settings |
 | `admin/adapter/read` | - | List venue adapters and modules (`<venue>/adapters`) |
 | `admin/adapter/manage` | - | Manage venue adapters and modules (`<venue>/adapters`) |
+| `identity/read` | - | A local agent may look up [private owner notes](IDENTITY_NOTES.md) on `x/identity/token/<name>` or `x/identity/agent/<id>`. Only the owner acting directly can edit them. |
 | `notify/read` | - | Read the account feed (`x/notify/feed`, with its agents' beneath it), principal inbox (`x/notify/inbox`) or presenting token's inbox (`x/notify/client`). Each requires a grant on that resource. |
 | `notify/subscribe` | - | Change subscriptions on the selected inbox, with read access to that inbox and the source. |
 | `notify/update` | - | Mark read or archive on the selected inbox, with read access. |

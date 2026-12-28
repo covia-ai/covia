@@ -1123,7 +1123,11 @@ public class AgentAdapter extends AAdapter {
 	 * have another id stay reachable by it, so only making one checks this.
 	 */
 	private static void requireNewId(AString agentId) {
-		if (!NEW_ID.matcher(agentId.toString()).matches()) throw new InvalidInputException(BAD_NEW_ID + agentId);
+		if (!validNewId(agentId)) throw new InvalidInputException(BAD_NEW_ID + agentId);
+	}
+
+	static boolean validNewId(AString agentId) {
+		return agentId != null && NEW_ID.matcher(agentId.toString()).matches();
 	}
 
 	private void handleCreate(Job job, ACell input, RequestContext ctx) {
