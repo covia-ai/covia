@@ -9,6 +9,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -18,6 +22,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.core.util.JSON;
 import covia.adapter.LangChainAdapter.ModelTuning;
 import covia.adapter.LangChainAdapter.NormalisedMessages;
 import covia.adapter.agent.AbstractLLMAdapter;
@@ -48,14 +53,21 @@ import static covia.adapter.LangChainAdapter.ROLE_USER;
  * Anthropic's Messages API: prompt caching, late system messages, structured
  * output on the model, and the thinking blocks it wants back.
  */
-final class AnthropicProvider extends ChatProvider {
+final class AnthropicProvider extends ChatProvider implements ModelHttpClientBuilder.BodyEditor {
 
 	/** The provider {@code output_config} object, shared by structured output and effort. */
 	private static final String OUTPUT_CONFIG = "output_config";
+	private static final String MAX_TOKENS = "max_tokens";
 	// LangChain4j documents these AiMessage attribute names as stable for
 	// backward compatibility. Keep the internal mapper out of production code.
 	private static final String THINKING_SIGNATURE_ATTRIBUTE = "thinking_signature";
 	private static final String REDACTED_THINKING_ATTRIBUTE = "redacted_thinking";
+	/**
+	 * The signature of a block that stands for several. LangChain4j's message has
+	 * room for one thinking block, so more travel through it as that block's text,
+	 * in JSON, and {@link #request} puts them in its place on the way out.
+	 */
+	private static final String SEVERAL = "covia_blocks";
 	private static final AString K_THINKING = Strings.intern("thinking");
 	private static final AString K_SIGNATURE = Strings.intern("signature");
 	private static final AString K_DATA = Strings.intern("data");
@@ -86,6 +98,8 @@ final class AnthropicProvider extends ChatProvider {
 	}
 
 	// ========== The model ==========
+
+	@Override boolean takesPdf() { return true; }
 
 	@Override boolean responseFormatOnModel() { return true; }
 
@@ -144,6 +158,7 @@ final class AnthropicProvider extends ChatProvider {
 			providerOptions.put(OUTPUT_CONFIG, merged);
 			responseFormat = null;
 		}
+		call.http().editing(this);
 		AnthropicStreamingChatModel.AnthropicStreamingChatModelBuilder builder = AnthropicStreamingChatModel.builder()
 			.httpClientBuilder(call.http())
 			.apiKey(call.apiKey())
@@ -175,7 +190,15 @@ final class AnthropicProvider extends ChatProvider {
 			throw new ConfigurationException("Anthropic requires an effective maxTokens; "
 				+ "declare operation.default.maxTokens or supply maxTokens in the call");
 		}
-		builder = builder.maxTokens(tuning.maxTokens());
+		// The builder always writes max_tokens, so a caller's own is sent through
+		// it: as a custom field it would be in the request a second time
+		int maxTokens = tuning.maxTokens();
+		if (providerOptions != null && providerOptions.get(MAX_TOKENS) instanceof Number own) {
+			maxTokens = own.intValue();
+			providerOptions = new LinkedHashMap<>(providerOptions);
+			providerOptions.remove(MAX_TOKENS);
+		}
+		builder = builder.maxTokens(maxTokens);
 		if (tuning.temperature() != null) builder = builder.temperature(tuning.temperature());
 		if (tuning.topP() != null) builder = builder.topP(tuning.topP());
 		if (responseFormat != null) builder = builder.responseFormat(responseFormat);
@@ -338,9 +361,15 @@ final class AnthropicProvider extends ChatProvider {
 
 	// ========== Thinking blocks ==========
 
-	/** The thinking blocks, signed and redacted. */
+	/**
+	 * The thinking blocks, signed and redacted, as they came. LangChain4j joins
+	 * several into one, texts and signatures alike, which Anthropic would refuse
+	 * as a signature it never gave, so those are read from the raw response.
+	 */
 	@Override
 	AVector<ACell> continuation(ChatResponse response) {
+		AVector<ACell> content = RawResponse.anthropicContent(response);
+		if (content != null && !sendable(content.stream().filter(AnthropicProvider::isThinking).toList())) return leading(content);
 		AiMessage message = response.aiMessage();
 		AVector<ACell> blocks = Vectors.empty();
 		String thinking = message.thinking();
@@ -366,27 +395,77 @@ final class AnthropicProvider extends ChatProvider {
 		return blocks.isEmpty() ? null : blocks;
 	}
 
+	/**
+	 * The thinking a reply opens with. More follows only the result of a tool that
+	 * ran at the provider, which isn't sent back, so that thinking has lost its place.
+	 */
+	private static AVector<ACell> leading(AVector<ACell> content) {
+		AVector<ACell> blocks = Vectors.empty();
+		for (ACell block : content) {
+			if (!isThinking(block)) break;
+			blocks = blocks.conj(block);
+		}
+		return blocks.isEmpty() ? null : blocks;
+	}
+
+	private static boolean isThinking(ACell block) {
+		ACell type = RT.getIn(block, Fields.TYPE);
+		return V_THINKING.equals(type) || V_REDACTED_THINKING.equals(type);
+	}
+
+	/** Whether LangChain4j sends these as they are: at most one thinking block, before any redacted ones. */
+	private static boolean sendable(List<ACell> blocks) {
+		for (int i = 1; i < blocks.size(); i++) {
+			if (!V_REDACTED_THINKING.equals(RT.getIn(blocks.get(i), Fields.TYPE))) return false;
+		}
+		return true;
+	}
+
+	/** Puts blocks that travelled as one back in its place. */
+	@Override
+	public String request(String body) {
+		if (!body.contains(SEVERAL) || !(ContinuingProvider.parse(body) instanceof ObjectNode request)) return body;
+		for (JsonNode message : request.path("messages")) {
+			if (!ContinuingProvider.isAssistant(message) || !(message.get("content") instanceof ArrayNode content)) continue;
+			for (int i = 0; i < content.size(); i++) {
+				JsonNode block = content.get(i);
+				if (!SEVERAL.equals(block.path("signature").asText())) continue;
+				if (!(ContinuingProvider.parse(block.path("thinking").asText()) instanceof ArrayNode blocks)) continue;
+				content.remove(i);
+				for (JsonNode one : blocks) content.insert(i++, one);
+				break;
+			}
+		}
+		return request.toString();
+	}
+
+	@Override
+	public String response(String body) { return body; }
+
 	@Override
 	AiMessage resume(AVector<ACell> blocks, AiMessage message) {
+		if (!sendable(blocks)) {
+			for (ACell block : blocks) if (!isThinking(block)) return message;
+			Map<String, Object> attributes = new LinkedHashMap<>(message.attributes());
+			attributes.put(THINKING_SIGNATURE_ATTRIBUTE, SEVERAL);
+			return message.toBuilder().thinking(JSON.print(blocks).toString()).attributes(attributes).build();
+		}
 		String thinking = null;
 		String signature = null;
 		List<String> redacted = new ArrayList<>();
-		boolean seenRedacted = false;
 		for (long i = 0; i < blocks.count(); i++) {
 			ACell block = blocks.get(i);
 			AString type = RT.ensureString(RT.getIn(block, Fields.TYPE));
 			if (V_THINKING.equals(type)) {
-				// LangChain4j 1.23 can faithfully send one signed thinking
-				// block followed by redacted blocks. Refuse to reinterpret any wider
-				// provider shape; a later codec can add support without migrating state.
-				if (thinking != null || seenRedacted) return message;
 				AString text = RT.ensureString(RT.getIn(block, K_THINKING));
 				AString sig = RT.ensureString(RT.getIn(block, K_SIGNATURE));
 				if ((text == null || text.toString().isBlank()) && (sig == null || sig.toString().isBlank())) return message;
 				thinking = text == null ? "" : text.toString();
 				signature = (sig != null) ? sig.toString() : null;
+				// Two signatures joined, as earlier versions kept them. Anthropic refuses
+				// that, and takes a message without its thinking
+				if (signature != null && signature.contains("\n")) return message;
 			} else if (V_REDACTED_THINKING.equals(type)) {
-				seenRedacted = true;
 				AString data = RT.ensureString(RT.getIn(block, K_DATA));
 				if (data == null) return message;
 				redacted.add(data.toString());

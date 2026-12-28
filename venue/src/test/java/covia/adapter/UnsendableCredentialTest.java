@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.net.URI;
 import java.net.http.HttpRequest;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -15,6 +16,7 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
 import covia.api.Fields;
 import covia.exception.InvalidInputException;
 import covia.venue.Credentials;
@@ -46,6 +48,19 @@ public class UnsendableCredentialTest {
 			String message = assertThrows(RuntimeException.class,
 				() -> engine.jobs().invokeOperation(operation, call.getValue(), ctx).awaitResult(20_000), operation).getMessage();
 			assertEquals(Credentials.NOT_SENDABLE.formatted("'s/BROKEN'"), message, operation);
+		}
+	}
+
+	/** One that isn't text is refused, not left out of the request. */
+	@Test void operationsRefuseOneThatIsNotText(TestInfo info) {
+		Engine engine = TestServer.ENGINE;
+		RequestContext ctx = RequestContext.of(TestEngine.uniqueDID(info));
+		ACell url = Strings.create(TestServer.BASE_URL), list = Vectors.of("s/KEY");
+		for (String operation : List.of("v/ops/http/get", "v/ops/http/post", "v/ops/mcp/tools-list", "v/ops/a2a/raw/agent-card")) {
+			AMap<AString, ACell> input = Maps.of(Fields.URL, url, Fields.SERVER, url, Fields.BEARER_SECRET, list);
+			String message = assertThrows(RuntimeException.class,
+				() -> engine.jobs().invokeOperation(operation, input, ctx).awaitResult(20_000), operation).getMessage();
+			assertEquals(Credentials.NOT_TEXT.formatted(Fields.BEARER_SECRET), message, operation);
 		}
 	}
 

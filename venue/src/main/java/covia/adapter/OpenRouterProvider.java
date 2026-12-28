@@ -17,6 +17,9 @@ final class OpenRouterProvider extends OpenAiFormatProvider {
 		super("openrouter", "https://openrouter.ai/api/v1");
 	}
 
+	/** For any model: OpenRouter reads the PDF itself, at a charge, for one that can't. */
+	@Override boolean takesPdf() { return true; }
+
 	/** Some of its vendors seal their reasoning, and OpenRouter gives it to a caller that asks. */
 	@Override
 	void configure(OpenAiResponsesStreamingChatModel.Builder builder, Call call) {

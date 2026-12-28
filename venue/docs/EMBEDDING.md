@@ -120,6 +120,13 @@ Covia never runs your own migration steps: run them after Covia's, in your
 own code. The launch hook is one place: the stored state is current there, and
 recovered work starts only after the hook returns. See [MIGRATE.md](MIGRATE.md).
 
+**Going back.** Only a copy of the store and its keys from before the launch
+takes a venue back to an older version. Covia saves its migration before the
+hook runs, so a hook that fails, or an adapter registered in it that cannot
+migrate, leaves an upgraded store: keep the copy until the launch and your own
+steps have succeeded. A failed launch closes the store, so the copy can go back,
+or the store be opened again, in the same process.
+
 ## Time
 
 The venue's clock belongs to the application, and every venue mounted in it

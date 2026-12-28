@@ -11,6 +11,10 @@ final class XaiProvider extends OpenAiFormatProvider {
 		super("xai", "https://api.x.ai/v1");
 	}
 
+	/** xAI has deprecated {@code max_tokens} there too. */
+	@Override
+	String limitName(Call call) { return MAX_COMPLETION_TOKENS; }
+
 	/** xAI's documentation has a caller that keeps its own history ask for the reasoning to give back. */
 	@Override
 	void configure(OpenAiResponsesStreamingChatModel.Builder builder, Call call) {

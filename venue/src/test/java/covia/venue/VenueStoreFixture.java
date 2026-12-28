@@ -42,12 +42,18 @@ public final class VenueStoreFixture {
 	public static final String VENUE_SEED = "42".repeat(32);
 	public static final String FILE_TEXT = "Migration fixture: café, 日本語, 🌍\n".repeat(128);
 	public static final String ASSET_TEXT = "Immutable migration fixture content\n";
-	/** The published covia.jar SHA-256 of each release that wrote a fixture, one per release line. */
+	/** The key of an encrypted fixture's store. */
+	public static final String STORE_KEY = "ab".repeat(32);
+	/** In an unfinished fixture: an agent that answers a request at once, and one still on its requests. */
+	public static final String QUICK = "quick", BUSY = "busy";
+	/** The published covia.jar SHA-256 of each release that wrote a fixture. */
 	public static final Map<String, String> RELEASES = Map.of(
+		"0.9.7", "445a82c8a3deed307718a34a2618573de6f1c917cf29665be8fd33f4a567fadb",
 		"0.9.11", "c5975145ff860c2d6d893ecfa832cdb9a7e532d71929f06a4d9b335d47269530",
 		"0.10.0", "f0f4a4f369ac22482e414d1c0e5d64bd345e58eaeaa064c0f0b86118321eefc1",
 		"0.11.0", "d3ed087ab99391f1698fe6f6fba2dbe363548de4d3b2ad5a01edba8de027937d",
-		"0.12.0", "f89084332043d2d198b86e11fbcf241ed3449ec2eedd745d768c993f2ad2eea3");
+		"0.12.0", "f89084332043d2d198b86e11fbcf241ed3449ec2eedd745d768c993f2ad2eea3",
+		"0.12.1", "d12a05e2548e0fb9476fb628711bf804cb613d00fb60efa604347b8a315d1576");
 
 	public static AKeyPair key(String hexByte) {
 		return AKeyPair.create(Blob.fromHex(hexByte.repeat(32)));
@@ -59,6 +65,12 @@ public final class VenueStoreFixture {
 			"seed", VENUE_SEED, "users", Maps.of("autoCreate", true),
 			"rateLimit", Maps.of("enabled", false),
 			"auth", Maps.of("public", Maps.of("enabled", false)));
+	}
+
+	/** {@link #config} for an encrypted store, index included, as an embedder may keep it. */
+	public static AMap<AString, ACell> encrypted(Path store) {
+		return config(store).assoc(Strings.create("etch"), Maps.of("version", 3L,
+			"cipher", "aes-256-ctr", "encryptIndex", true, "key", STORE_KEY));
 	}
 
 	public static VenueHTTP client(VenueServer server, String keyByte) {
@@ -139,6 +151,56 @@ public final class VenueStoreFixture {
 			"assetRef", RT.getIn(asset, "ref"), "legacyJobHasPrev", legacyJob);
 	}
 
+	/** Starts an operation that does not finish while the fixture is written, and gives its job id once it is under way. */
+	private static AString start(VenueHTTP client, String operation, ACell input) throws Exception {
+		Job job = client.invoke(Strings.create(operation), input).get(20, TimeUnit.SECONDS);
+		String id = job.getID().toHexString();
+		for (int i = 0; i < 100; i++) {
+			String status = text(RT.getIn(client.getJobData(id).get(20, TimeUnit.SECONDS), "status"));
+			require(!status.equals("FAILED"), operation + " must be under way");
+			if (!status.equals("PENDING") || operation.startsWith("v/ops/agent/")) break;
+			Thread.sleep(20);
+		}
+		return Strings.create(id);
+	}
+
+	/**
+	 * What a venue may be in the middle of when it is stopped for an upgrade:
+	 * running, paused and queued jobs, an open question, a scheduled event, and
+	 * agents with requests they have not answered.
+	 */
+	private static AMap<AString, ACell> seedUnfinished(VenueServer server, String release) throws Exception {
+		VenueHTTP client = client(server, "11");
+		String did = VenueAuth.keyPair(key("11")).getDID();
+		run(client, "secret/set", Maps.of("name", SECRET, "value", "test-only-alice"));
+		run(client, "dlfs/create-drive", Maps.of("name", "documents"));
+		run(client, "dlfs/write", Maps.of("drive", "documents", "path", "/notes.txt", "content", FILE_TEXT));
+		AMap<AString, ACell> jobs = Maps.of(
+			"running", start(client, "v/test/ops/never", Maps.empty()),
+			"paused", start(client, "v/test/ops/pause", Maps.of("a", 1L)),
+			"question", start(client, "v/ops/hitl/request", Maps.of("title", "Go ahead?",
+				"asks", Vectors.of(Maps.of("id", "ok", "type", "approval", "prompt", "Go ahead?")))));
+		ACell event = run(client, "scheduler/schedule", Maps.of("operation", "v/test/ops/echo",
+			"input", Maps.of("event", "fired"), "after", 100L * 365 * 24 * 3600 * 1000));
+
+		run(client, "agent/create", Maps.of("agentId", QUICK, "config", Maps.of(
+			"operation", "v/test/ops/taskcomplete", "acceptTasks", true)));
+		run(client, "agent/create", Maps.of("agentId", BUSY, "config", Maps.of(
+			"operation", "v/test/ops/taskcomplete", "acceptTasks", true, "delay", 600_000L)));
+		jobs = jobs.assoc(Strings.create("request"), start(client, "v/ops/agent/request",
+			Maps.of("agentId", BUSY, "input", "unfinished work", "outputPath", "w/answer")));
+		// Releases before 0.12.0 took an empty session id, in either form, as a session's.
+		if (release.startsWith("0.9.") || release.equals("0.11.0")) {
+			run(client, "agent/request", Maps.of("agentId", QUICK, "input", "no session", "sessionId", ""));
+			jobs = jobs.assoc(Strings.create("emptySession"), start(client, "v/ops/agent/request",
+				Maps.of("agentId", BUSY, "input", "no session", "sessionId", "0x")));
+		} else {
+			jobs = jobs.assoc(Strings.create("followed"), start(client, "v/ops/remoteagent/request",
+				Maps.of("agentId", did + "/g/" + BUSY, "input", Maps.of("work", "followed"))));
+		}
+		return Maps.of("did", did, "jobs", jobs, "event", RT.getIn(event, "handle"));
+	}
+
 	/** Read through public APIs, including decryption and conversation rendering. */
 	public static void verifyUser(VenueServer server, ACell user, boolean updated) throws Exception {
 		String name = text(RT.getIn(user, "name"));
@@ -183,7 +245,7 @@ public final class VenueStoreFixture {
 	/** Seed only with the verified old release; verify opens a disposable copy with the selected jar. */
 	public static void main(String[] args) throws Exception {
 		if (args.length != 2) {
-			throw new IllegalArgumentException("Usage: VenueStoreFixture.java <seed|verify|verify-updated> <fixture directory>");
+			throw new IllegalArgumentException("Usage: VenueStoreFixture.java <seed|seed-unfinished|seed-unfinished-encrypted|verify|verify-updated> <fixture directory>");
 		}
 		if (args[0].equals("verify") || args[0].equals("verify-updated")) {
 			Path directory = Path.of(args[1]).toAbsolutePath();
@@ -200,7 +262,9 @@ public final class VenueStoreFixture {
 			System.out.println("FIXTURE VERIFIED " + directory);
 			return;
 		}
-		if (!args[0].equals("seed")) throw new IllegalArgumentException("Unknown fixture command: " + args[0]);
+		boolean encrypted = args[0].equals("seed-unfinished-encrypted");
+		boolean unfinished = encrypted || args[0].equals("seed-unfinished");
+		if (!unfinished && !args[0].equals("seed")) throw new IllegalArgumentException("Unknown fixture command: " + args[0]);
 		Path jar = Path.of(VenueServer.class.getProtectionDomain().getCodeSource().getLocation().toURI());
 		String jarSha256 = sha256(jar);
 		String release = RELEASES.entrySet().stream().filter(e -> e.getValue().equals(jarSha256))
@@ -210,6 +274,19 @@ public final class VenueStoreFixture {
 		Files.createDirectory(directory);
 		Path store = directory.resolve("venue.etch");
 		AMap<AString, ACell> manifest;
+		if (unfinished) {
+			VenueServer server = VenueServer.launch(encrypted ? encrypted(store) : config(store));
+			try {
+				manifest = seedUnfinished(server, release).merge(Maps.of("fixtureVersion", 1L, "coviaVersion", release,
+					"sourceJarSha256", jarSha256, "venueSeed", VENUE_SEED, "venueDID", server.getEngine().getDIDString(), "encrypted", encrypted));
+				server.getEngine().flush();
+			} finally {
+				server.close();
+			}
+			// Not reopened with the old release, which would carry the work on.
+			write(directory, manifest, release);
+			return;
+		}
 		VenueServer server = VenueServer.launch(config(store));
 		try {
 			ACell alice = seedUser(server, "alice", "11", release);
@@ -241,10 +318,15 @@ public final class VenueStoreFixture {
 		} finally {
 			server.close();
 		}
-		manifest = manifest.assoc(Strings.create("storeSha256"), Strings.create(sha256(store)));
+		write(directory, manifest, release);
+	}
+
+	/** Completes the manifest with the closed store's checksum, and archives both. */
+	private static void write(Path directory, AMap<AString, ACell> manifest, String release) throws Exception {
+		String storeSha256 = sha256(directory.resolve("venue.etch"));
+		manifest = manifest.assoc(Strings.create("storeSha256"), Strings.create(storeSha256));
 		Files.writeString(directory.resolve("manifest.json"), JSON.toString(manifest), StandardCharsets.UTF_8);
-		Path archive = archive(directory, release);
-		System.out.println("FIXTURE OK " + archive + " sha256=" + sha256(store));
+		System.out.println("FIXTURE OK " + archive(directory, release) + " sha256=" + storeSha256);
 	}
 
 	/** The fixture archive, {@code covia-<release>.zip}: the manifest and the store, as the tests unpack it. */

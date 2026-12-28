@@ -1,5 +1,15 @@
 package covia.adapter;
 
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
+
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -34,6 +44,12 @@ public final class ToolCallArguments {
 	/** Arguments that are JSON but not an object; the start of the value follows. */
 	static final String NOT_AN_OBJECT = "Tool arguments must be a JSON object; got: %s";
 
+	/** Arguments with a key twice in one object, where only one value could be kept; the key follows. */
+	static final String DUPLICATE_KEY = "Tool arguments give \"%s\" more than once in one object. "
+		+ "Send the call again with each key once, and put several values in an array";
+
+	private static final JsonFactory TOKENS = new JsonFactory();
+
 	private ToolCallArguments() {
 	}
 
@@ -43,7 +59,8 @@ public final class ToolCallArguments {
 	 * an empty object. One extra parse is allowed for historically
 	 * double-encoded object/array arguments.
 	 *
-	 * @throws IllegalArgumentException when a string is not valid JSON
+	 * @throws IllegalArgumentException when a string is not valid JSON, or gives a
+	 *         key twice in one object
 	 */
 	public static ACell parse(ACell rawArguments) {
 		if (rawArguments == null) return Maps.empty();
@@ -56,18 +73,39 @@ public final class ToolCallArguments {
 		} catch (Exception e) {
 			throw new IllegalArgumentException(NOT_JSON.formatted(snippet(s)));
 		}
+		requireKeysOnce(s);
 		if (parsed instanceof AString inner) {
 			String nested = inner.toString().trim();
 			if (!nested.isEmpty() && (nested.charAt(0) == '{' || nested.charAt(0) == '[')) {
+				ACell object;
 				try {
-					return JSON.parse(nested);
+					object = JSON.parse(nested);
 				} catch (Exception ignored) {
 					// Keep the once-parsed value. Operation schema validation will
 					// report a more useful shape/type error downstream.
+					return parsed;
 				}
+				requireKeysOnce(nested);
+				return object;
 			}
 		}
 		return parsed;
+	}
+
+	/** Refuses JSON text that gives a key twice in one object: a parser keeps one value and drops the other unseen. */
+	private static void requireKeysOnce(String json) {
+		Deque<Set<String>> open = new ArrayDeque<>();
+		try (JsonParser tokens = TOKENS.createParser(json)) {
+			for (JsonToken token; (token = tokens.nextToken()) != null;) {
+				if (token == JsonToken.START_OBJECT) open.push(new HashSet<>());
+				else if (token == JsonToken.END_OBJECT) open.pop();
+				else if (token == JsonToken.FIELD_NAME && !open.peek().add(tokens.currentName())) {
+					throw new IllegalArgumentException(DUPLICATE_KEY.formatted(snippet(tokens.currentName())));
+				}
+			}
+		} catch (IOException e) {
+			// The venue's own parser has read the text, and says what JSON it takes
+		}
 	}
 
 	/**

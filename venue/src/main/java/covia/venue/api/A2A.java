@@ -92,8 +92,9 @@ public class A2A extends ACoviaAPI {
 
 	public static final Logger log = LoggerFactory.getLogger(A2A.class);
 
-	/** A2A-specific response content type per spec §9 / §11. */
-	static final String A2A_JSON = "application/a2a+json; charset=utf-8";
+	/** Content type of JSON-RPC answers and agent cards (spec §9.1). {@code application/a2a+json}
+	 *  is for the HTTP+JSON/REST binding, which Covia doesn't offer. */
+	static final String JSON_TYPE = "application/json";
 
 	/** The A2A well-known Agent Card path — at the origin for the venue front-door
 	 *  agent, and relative to a per-agent base endpoint for per-agent cards. */
@@ -446,7 +447,7 @@ public class A2A extends ACoviaAPI {
 				case A2AMethods.GET_TASK_METHOD -> {
 					TaskQueryParams params = parseParams(rpc, TaskQueryParams.class);
 					TaskRecord task = agentTask(ctx, id, params == null ? null : params.id(), ref, asker);
-					if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data()));
+					if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data(), params.historyLength()));
 				}
 				case A2AMethods.CANCEL_TASK_METHOD -> {
 					CancelTaskParams params = parseParams(rpc, CancelTaskParams.class);
@@ -517,7 +518,7 @@ public class A2A extends ACoviaAPI {
 		AString asker = rctx.getUserDID();
 		recordFirstMessage(taskId, () -> engine().jobs().appendToHistory(taskId, asker, record));
 		awaitAnswer(job, params);
-		writeSent(ctx, id, A2ACodec.toTask(job.getData()));
+		writeSent(ctx, id, A2ACodec.toTask(job.getData(), historyLength(params)));
 	}
 
 	/** Continue one exact non-terminal {@code agent:request} Job of this agent. */
@@ -561,7 +562,7 @@ public class A2A extends ACoviaAPI {
 
 		awaitAnswer(engine().jobs().getJob(taskId), params);
 		AMap<AString, ACell> after = engine().jobs().getJobData(taskId, rctx);
-		writeSent(ctx, id, A2ACodec.toTask(after != null ? after : taskData));
+		writeSent(ctx, id, A2ACodec.toTask(after != null ? after : taskData, historyLength(params)));
 	}
 
 	private static boolean isTerminalTaskStatus(AString status) {
@@ -673,6 +674,11 @@ public class A2A extends ACoviaAPI {
 
 	// ==================== Method handlers ====================
 
+	/** How much of the task's history the sender wants back, or null for all. */
+	private static Integer historyLength(MessageSendParams params) {
+		return (params.configuration() == null) ? null : params.configuration().historyLength();
+	}
+
 	private void doSendMessage(Context ctx, Object id, MessageSendParams params) {
 		if (params == null || params.message() == null) {
 			writeError(ctx, id, A2AErrorCodes.INVALID_PARAMS, MESSAGE_REQUIRED);
@@ -685,13 +691,14 @@ public class A2A extends ACoviaAPI {
 			Job started = startChatTask(ctx, id, record, rctx);
 			if (started == null) return;
 			awaitAnswer(started, params);
-			writeSent(ctx, id, A2ACodec.toTask(started.getData()));
+			writeSent(ctx, id, A2ACodec.toTask(started.getData(), historyLength(params)));
 			return;
 		}
 		Blob taskId = deliverToTask(ctx, id, incoming.taskId(), record, rctx);
 		if (taskId == null) return;
 		awaitAnswer(engine().jobs().getJob(taskId), params);
-		writeSent(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx))));
+		writeSent(ctx, id, A2ACodec.toTask(engine().jobs().getJobData(taskId, rctx, CoviaAPI.jobOwner(ctx)),
+			historyLength(params)));
 	}
 
 	/**
@@ -833,7 +840,7 @@ public class A2A extends ACoviaAPI {
 	/** Front-door {@code GetTask}: one of the caller's own jobs. */
 	private void doGetTask(Context ctx, Object id, TaskQueryParams params, RequestContext rctx) {
 		TaskRecord task = callerTask(ctx, id, params == null ? null : params.id(), rctx);
-		if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data()));
+		if (task != null) writeResult(ctx, id, A2ACodec.toTask(task.data(), params.historyLength()));
 	}
 
 	/** Front-door {@code CancelTask}: one of the caller's own jobs. */
@@ -926,7 +933,7 @@ public class A2A extends ACoviaAPI {
 			Job started = startChatTask(ctx, id, record, rctx);
 			taskId = started == null ? null : started.getID();
 		} else taskId = deliverToTask(ctx, id, incoming.taskId(), record, rctx);
-		if (taskId != null) openSseStream(ctx, id, taskId, rctx);
+		if (taskId != null) openSseStream(ctx, id, taskId, rctx, historyLength(params));
 	}
 
 	/** Front-door {@code SubscribeToTask}: one of the caller's own jobs. */
@@ -945,7 +952,7 @@ public class A2A extends ACoviaAPI {
 			writeError(ctx, id, A2AErrorCodes.UNSUPPORTED_OPERATION, NO_FURTHER_UPDATES);
 			return;
 		}
-		openSseStream(ctx, id, task.id(), rctx);
+		openSseStream(ctx, id, task.id(), rctx, null);
 	}
 
 	/**
@@ -955,10 +962,12 @@ public class A2A extends ACoviaAPI {
 	 * POST response becomes {@code text/event-stream}; no JSON-RPC envelope
 	 * is written at the top level — each SSE frame is its own envelope.
 	 */
-	private void openSseStream(Context ctx, Object rpcId, Blob taskId, RequestContext rctx) {
+	private void openSseStream(Context ctx, Object rpcId, Blob taskId, RequestContext rctx,
+			Integer historyLength) {
 		Engine engine = engine();
 		new SseHandler(sseClient -> {
-			A2ASseSession session = new A2ASseSession(sseClient, engine, taskId, rpcId, rctx, CoviaAPI.jobOwner(ctx));
+			A2ASseSession session = new A2ASseSession(sseClient, engine, taskId, rpcId, rctx,
+				CoviaAPI.jobOwner(ctx), historyLength);
 			session.start();
 		}).handle(ctx);
 	}
@@ -1082,7 +1091,7 @@ public class A2A extends ACoviaAPI {
 
 	private void writeJson(Context ctx, int status, Object payload) {
 		ctx.status(status);
-		ctx.header("Content-Type", A2A_JSON);
+		ctx.header("Content-Type", JSON_TYPE);
 		ctx.result(JsonUtil.OBJECT_MAPPER.toJson(payload).getBytes(StandardCharsets.UTF_8));
 	}
 

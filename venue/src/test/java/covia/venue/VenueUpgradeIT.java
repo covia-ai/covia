@@ -52,7 +52,12 @@ class VenueUpgradeIT {
 
 	/** Every release fixture, oldest release first: covia-0.9.11.zip before covia-0.10.0.zip. */
 	static List<String> fixtures() throws Exception {
-		Path dir = Path.of(VenueUpgradeIT.class.getResource("/migrations").toURI());
+		return fixtures("");
+	}
+
+	/** The fixtures in a directory below {@code migrations}, named by its path with a trailing slash. */
+	static List<String> fixtures(String directory) throws Exception {
+		Path dir = Path.of(VenueUpgradeIT.class.getResource("/migrations/" + directory).toURI());
 		try (Stream<Path> files = Files.list(dir)) {
 			List<String> names = files.map(p -> p.getFileName().toString())
 				.filter(n -> n.endsWith(".zip")).sorted(BY_RELEASE).toList();
@@ -198,7 +203,7 @@ class VenueUpgradeIT {
 		return GoalTreeContext.archivedConversation(rootFrame(user, sid));
 	}
 
-	private static AMap<AString, ACell> unpack(String fixture, Path dir) throws Exception {
+	static AMap<AString, ACell> unpack(String fixture, Path dir) throws Exception {
 		try (var input = VenueUpgradeIT.class.getResourceAsStream("/migrations/" + fixture);
 				var archive = new ZipInputStream(input)) {
 			for (var entry = archive.getNextEntry(); entry != null; entry = archive.getNextEntry()) {

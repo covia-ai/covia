@@ -159,6 +159,19 @@ public class AbstractLLMAdapterTest {
 			() -> AbstractLLMAdapter.parseToolArguments(Strings.create("{broken")));
 	}
 
+	@Test
+	public void testParseToolArgumentsRefusesAKeyGivenTwice() {
+		for (String json : new String[] {
+				"{\"a\":1,\"b\":2,\"a\":3}", "{\"x\":[{\"a\":1,\"\\u0061\":1}]}",
+				"\"{\\\"a\\\":1,\\\"a\\\":2}\""}) {
+			String message = assertThrows(InvalidInputException.class,
+				() -> AbstractLLMAdapter.parseToolArguments(Strings.create(json)), json).getMessage();
+			assertTrue(message.contains("\"a\""), message);
+		}
+		// The same key in different objects is ordinary
+		AbstractLLMAdapter.parseToolArguments(Strings.create("{\"a\":{\"a\":[{\"a\":1},{\"a\":2}]},\"b\":\"{a a}\"}"));
+	}
+
 	// ========== toolResultMessage ==========
 
 	@Test

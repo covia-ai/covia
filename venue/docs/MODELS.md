@@ -402,6 +402,64 @@ These are distinct from `config.modelProfile`, which controls context assembly.
 Catalog options are also published under the serving provider's `byModel`, so
 provider-plus-id calls and model overrides select the same defaults as presets.
 
+#### Settings every provider shares
+
+A setting that several providers have goes by one Covia name, and each
+provider's class sends it in that provider's terms. `providerOptions` is for
+what one provider alone has.
+
+| Setting | Sent as |
+|---------|---------|
+| `maxTokens` | `max_tokens`; `max_completion_tokens` to OpenAI and xAI, which have deprecated the other; `num_predict` to Ollama; `max_output_tokens` on the Responses API (§5.5) |
+| `temperature`, `topP` | The provider's `temperature` and `top_p` |
+
+An `openai` call whose `url` names another endpoint sends `max_tokens`, which
+more of them know, unless its model is one of OpenAI's reasoning models. A limit given
+in `providerOptions` under any of these names a provider has is sent in place of
+`maxTokens`. Most providers count a model's hidden reasoning towards the limit,
+so a low one can end a reply before it has any text; the reply's
+`finishReason` is then `length`. That matters most for a model that always
+reasons, as Mistral Large 4 and the GLM models Mistral serves do: leave
+`maxTokens` out, or allow for a few thousand tokens of reasoning beside the
+answer. Less reasoning is asked for in the provider's own terms, for Mistral
+`providerOptions: {"reasoning_effort": "low"}`.
+
+A setting a provider cannot take is never dropped in silence, unless it is only
+a hint about cost, such as `cache`. The rule is that whoever set it learns
+why, as early as that can be known:
+
+1. When an agent is configured. `agent:create`, `agent:update` and
+   `agent:updateSession` run the checks a call makes and give the reason among
+   their `warnings`. The change is still made, since the model may be changed next.
+   A config that names no `llmOperation` is not checked.
+2. When a call is made. It fails with the reason before a key is looked up or
+   anything is sent. In an agent the work that made the call fails with it, and
+   once the config is corrected the next goes ahead. A value that is wrong for
+   every model, such as a negative `maxTokens`, also suspends the agent, which
+   `agent:resume` starts again ([AGENT_LOOP.md §3.4](AGENT_LOOP.md)).
+3. When only the provider can tell, its refusal fails the call.
+
+What a provider cannot take is part of what Covia knows of that provider: no
+Responses API for `anthropic` and `gemini`, and no `providerOptions` for
+`ollama` on its own API. What a model refuses for some values is declared on its
+`model` facet (`mayRefuse`; [OPERATIONS.md](OPERATIONS.md#the-model-facet)).
+Claude models from 5 on refuse `temperature` and `topP` values other than the
+default, and GPT-6 Astra and Sol from 6.1 on refuse the two outright, so both
+are declared there, except for Claude Haiku 4.5. So is `temperature` for
+Mistral 5 models, which are reported to take only 1.0.
+
+A schema in `responseFormat`, or a tool's `parameters`, is sent with its
+properties in the order `required` lists them, and the others after them.
+Models write their answer in the schema's order, so a caller who wants the
+reasoning before the verdict lists it first in `required`; the order written in
+`properties` is not kept, as a map has none.
+
+The options below other than `emptyResponse` are Anthropic's, and other
+providers ignore them, except that `cacheTtl` also applies to Claude through
+OpenRouter.
+
+#### Options
+
 The Anthropic adapter maps these options onto LangChain4j. LangChain4j
 owns HTTP, request serialization and response message conversion.
 
@@ -533,8 +591,13 @@ The binding policy uses LangChain4j's public beta-header and custom-parameter
 facilities. It merges `thinking.block_binding` with `providerOptions`, with the
 explicit model option taking precedence; existing effort settings remain intact.
 The adapter exposes `inputTransformations` from the SDK's raw response metadata
-for diagnostics. Supported single-block thinking replays on both tool-use and final-answer turns,
-including blocks with an empty thinking string and a nonempty signature.
+for diagnostics. Thinking replays on both tool-use and final-answer turns,
+including blocks with an empty thinking string and a nonempty signature. A reply
+may open with several blocks in a row, and each goes back as it came, in order.
+Thinking that follows the result of a tool Anthropic itself ran is left out, as
+that result is. A message stored by an earlier version with two blocks joined
+into one goes back without its thinking, since Anthropic refuses the joined
+signature.
 
 `thinkingPrefixMismatch` applies only with adaptive thinking. Explicit
 `providerOptions.thinking` modes such as Sonnet 5.5's `between_tools` and
@@ -567,8 +630,9 @@ replay of arbitrary signed block sequences.
 
 [Upstream fix #7187](https://github.com/langchain4j/langchain4j/pull/7187) proposes
 ordered assistant-block retention for synchronous, streaming and batch responses.
-Covia still uses the released SDK's supported single-thinking-block codec;
-the reserved `preserveThinking` option remains disabled pending upstream support.
+Until it is released Covia reads several blocks from the raw response, and puts
+them into the request itself. The reserved `preserveThinking` option remains
+disabled pending upstream support.
 
 The SDK also ignores cache attributes on native mid-conversation system
 messages; [upstream fix #7186](https://github.com/langchain4j/langchain4j/pull/7186)
@@ -616,6 +680,10 @@ Some gaps in LangChain4j 1.23.0 affect how a response is read:
    which does both.
 5. Its OpenAI-format model always sends `stream_options`, which Mistral's API
    does not define. Covia leaves it out of requests to Mistral.
+   Two more rules of Mistral's are kept for it. A system message can't follow a
+   tool's result, so its serving operation declares `systemMessages: "single"`.
+   Some of its models take only tool-call ids of nine letters and digits, so an
+   id of another form, which the venue or another model made, goes out as one.
 6. That model reads a message's `content` only as a string, so Mistral's list
    fails it; it drops the members of a tool call it doesn't know, Gemini's
    `extra_content` among them; and it sends no empty `reasoning_content`, which
@@ -719,6 +787,46 @@ GPT-5 and GPT-6 take `temperature` and `topP` only without reasoning, so on the
 Responses API a call that sets either runs with its reasoning off, unless its
 `providerOptions` set the effort. GPT-6 Astra, and Sol from 6.1 on, can't turn
 their reasoning off, so OpenAI refuses such a call to them.
+
+### 5.6 Images and PDFs in a message
+
+A user message's `content` is a string or a list of blocks:
+
+| Block | Form |
+|---|---|
+| Text | `{type: "text", text}` |
+| Image | `{type: "image", source}` |
+| PDF | `{type: "document", source}` |
+
+`source` is `{type: "asset", ref, mediaType?}`, naming stored content (an asset
+hash, a workspace, file or DLFS path, or a DID URL) that is read when the call
+is made, under the caller's authority; or `{type: "base64", mediaType, data}`,
+holding it. A reference is preferred: the job record keeps the input, and an
+inline file with it. A `document` is a PDF and nothing else.
+
+An image's `source`, of either kind, may add `detail`, which says how closely
+the model looks at that image: `low`, `auto` or `high`, anything else being
+refused. Without it the request says `low`, the cheapest, which can be too
+coarse for small print. It is sent as the image's `detail` in OpenAI's formats,
+both Chat Completions and Responses, and what the provider makes of it is the
+provider's affair. Anthropic's API and Ollama's own have no such setting: there a
+valid `detail` changes nothing.
+
+Each provider gets a PDF in its own form, or the call fails before anything is
+sent. The forms below are for Chat Completions or a provider's own API; on the
+Responses API (§5.5) those that take one get an `input_file`:
+
+| Provider | PDF | What its model reads |
+|---|---|---|
+| `anthropic` | `document` | Each page's text and an image of the page |
+| `openai` | `file` | The same, on a model that takes images |
+| `gemini` | `image_url` with a PDF data URI. Google doesn't document this; its endpoint is reported to refuse a `file` | Not documented for this endpoint |
+| `mistral` | `document_url` | The text Mistral's OCR finds and, on a model that takes images, the images in it. When the OCR can't read the file, the model answers without it |
+| `openrouter` | `file` | The PDF where the model can read one; else the text of OpenRouter's parser, which may charge for each page |
+| `xai`, `deepseek`, `ollama` | Refused | xAI and DeepSeek take a file only by an upload made beforehand or, for xAI, a public URL in another API; Ollama takes images only |
+
+Limits on size and pages are the provider's own. These forms have been tested
+against local servers, not yet the providers themselves.
 
 ## 6. Discovery
 

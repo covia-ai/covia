@@ -773,6 +773,18 @@ declares what *differs*.
 | `labels` | `"bracket"` (default), `"xml"` or `"header"`: the dialect in which context elements are labelled — `[Label …]` lines, XML-style elements with explicit closing tags, or markdown headings. One renderer applies it; see [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §1.2. |
 | `lateToolResults` | `"message"` (default) or `"tool"`: how the outcome of a tool call that outlasted `toolCallTimeoutMs` is shown when it arrives — a user message from the agent that made the call, or a `tool_call_outcome` tool result. Anything else is the default. See [AGENT_CONTEXT.md](./AGENT_CONTEXT.md) §5.7. |
 
+### `mayRefuse`: inputs a model may refuse
+
+Maps an input of the operation to the reason its provider refuses it for some
+values, worded for whoever set it. A call that gives the input is still sent, and
+the provider answers. Configuring an agent with it gives a warning
+([MODELS.md §5.3](MODELS.md#settings-every-provider-shares)). A `null` reason in
+a narrower layer takes back what a wider one says.
+
+```json
+"mayRefuse": { "temperature": "Claude models from 5 on refuse any value but the default; leave it out" }
+```
+
 ### `budget` — context size
 
 `budget.bytes` is an **estimate of the context size appropriate for the model,

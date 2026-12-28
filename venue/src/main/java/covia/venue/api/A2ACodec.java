@@ -234,6 +234,16 @@ public class A2ACodec {
 	 * Artifact with a single Part. History = persisted message log.</p>
 	 */
 	public static Task toTask(AMap<AString, ACell> jobData) {
+		return toTask(jobData, null);
+	}
+
+	/**
+	 * As {@link #toTask(AMap)}, with no more of the history than a caller asks
+	 * for (A2A 1.0 §3.2.4).
+	 *
+	 * @param historyLength how many of the most recent messages to carry, or null for all
+	 */
+	public static Task toTask(AMap<AString, ACell> jobData, Integer historyLength) {
 		if (jobData == null) throw new IllegalArgumentException("jobData must not be null");
 
 		Blob jobId = extractJobId(jobData);
@@ -242,6 +252,9 @@ public class A2ACodec {
 		TaskStatus status = toTaskStatus(jobData);
 		List<Artifact> artifacts = toArtifacts(jobData);
 		List<Message> history = toHistory(jobData, contextId, id);
+		if (historyLength != null && historyLength < history.size()) {
+			history = history.subList(history.size() - historyLength, history.size());
+		}
 
 		return new Task(id, contextId, status, artifacts, history, null);
 	}

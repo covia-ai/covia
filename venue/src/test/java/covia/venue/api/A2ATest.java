@@ -25,6 +25,7 @@ import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.Message;
+import org.a2aproject.sdk.spec.MessageSendConfiguration;
 import org.a2aproject.sdk.spec.MessageSendParams;
 import org.a2aproject.sdk.spec.Part;
 import org.a2aproject.sdk.spec.Task;
@@ -74,8 +75,7 @@ public class A2ATest {
 	public void agentCard_returns200WithSpecShape() throws Exception {
 		HttpResponse<String> resp = get("/.well-known/agent-card.json");
 		assertEquals(200, resp.statusCode());
-		assertTrue(resp.headers().firstValue("Content-Type").orElse("").contains("a2a+json")
-				|| resp.headers().firstValue("Content-Type").orElse("").contains("json"));
+		assertEquals("application/json", resp.headers().firstValue("Content-Type").orElse(null));
 
 		AgentCard card = JsonUtil.OBJECT_MAPPER.fromJson(resp.body(), AgentCard.class);
 		assertNotNull(card);
@@ -182,6 +182,48 @@ public class A2ATest {
 		assertNotNull(fetched);
 		assertEquals(created.id(), fetched.id());
 		assertEquals(created.contextId(), fetched.contextId());
+	}
+
+	/** A2A 1.0 §3.2.4: a caller says how many of the most recent messages it wants back. */
+	@Test
+	public void historyLengthLimitsTheMessagesReturned() throws Exception {
+		Task sent = sentTask(rpcCall("hl-1", "SendMessage",
+			new MessageSendParams(userMessage("first"), keep(0), null)));
+		assertEquals(List.of(), sent.history());
+
+		Message more = Message.builder(userMessage("second")).taskId(sent.id()).build();
+		assertEquals(List.of("second"), texts(sentTask(rpcCall("hl-2", "SendMessage",
+			new MessageSendParams(more, keep(1), null)))));
+
+		assertEquals(List.of("first", "second"), texts(history(sent.id(), null)), "the task keeps them all");
+		assertEquals(List.of("first", "second"), texts(history(sent.id(), 5)));
+		assertEquals(List.of("second"), texts(history(sent.id(), 1)));
+		assertEquals(List.of(), texts(history(sent.id(), 0)));
+	}
+
+	@Test
+	public void aNegativeHistoryLengthIsRefused() throws Exception {
+		Map<String, Object> message = cast(JsonUtil.OBJECT_MAPPER.fromJson(
+			JsonUtil.OBJECT_MAPPER.toJson(userMessage("hi")), Map.class));
+		for (Map<String, Object> resp : List.of(
+				rpcCall("hl-3", "GetTask", Map.of("id", "00000000000000000000000000000001", "historyLength", -1)),
+				rpcCall("hl-4", "SendMessage", Map.of("message", message, "configuration", Map.of("historyLength", -1))))) {
+			Map<String, Object> err = cast(resp.get("error"));
+			assertNotNull(err, "Expected error, got: " + resp);
+			assertEquals(-32602.0, toDouble(err.get("code")), 0.001);
+		}
+	}
+
+	private static MessageSendConfiguration keep(int messages) {
+		return new MessageSendConfiguration(null, messages, null, true);
+	}
+
+	private Task history(String taskId, Integer length) throws Exception {
+		return extractTask(rpcCall("hl-get", "GetTask", new TaskQueryParams(taskId, length)));
+	}
+
+	private static List<String> texts(Task task) {
+		return task.history().stream().map(m -> ((TextPart) m.parts().get(0)).text()).toList();
 	}
 
 	@Test
@@ -348,6 +390,8 @@ public class A2ATest {
 	private Map<String, Object> rpcCall(String id, String method, Object params) throws Exception {
 		HttpResponse<String> resp = post("/a2a", rpcEnvelope(id, method, params));
 		assertEquals(200, resp.statusCode(), "HTTP status: " + resp.statusCode() + " body: " + resp.body());
+		// Results and errors alike (A2A 1.0 §9.1)
+		assertEquals("application/json", resp.headers().firstValue("Content-Type").orElse(null));
 		return parseMap(resp.body());
 	}
 

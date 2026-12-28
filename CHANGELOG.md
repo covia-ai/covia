@@ -14,6 +14,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
+- Bundled model catalogue adds GLM as Mistral serves it, `zai-glm-5-4`, `zai-glm-5-3` and `zai-glm-5-3-flash`.
+- An image in a message to a model takes `detail` (`low`, `auto` or `high`) in its `source`, for providers with OpenAI's API (#930).
 - `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
 - `langchain:models` with `live: true` and a `provider` asks that provider which models the caller's key can call, as `availableModels: [{id, label}]`, and fails when it can't (`venue/docs/MODELS.md` §6.1).
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
@@ -35,6 +38,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
 - A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
+- A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.6). Not yet tried with real providers (#860).
+- A response or tool schema reaches the model with its properties in the order `required` lists them (#861).
 - Model operations take `stream: true` to publish the reply as job progress while it is written (#651).
 - A reply that breaks off, or that someone stops, stays in the session as far as it got, marked `interrupted`, and the model is told (#651).
 - Model streams recognise the optional `Covia-Relay-Probe: v1` header so relay disconnect checks cannot keep a stalled provider active (#651).
@@ -75,6 +80,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- **Breaking:** `maxTokens` limits the reply with every provider, not Anthropic alone. A call or agent that already sets it for another one, which ignored it, is now held to it, and with most, Mistral included, hidden reasoning counts: a low limit can end a reply (`finishReason` `length`) before it has any text. Leave `maxTokens` out for the provider's own limit, or allow for the reasoning (`venue/docs/MODELS.md` §5.3). Not yet tried with real providers (#862).
+- A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
+- A2A answers and agent cards are `application/json`, as A2A 1.0 specifies for JSON-RPC, instead of `application/a2a+json` (#953).
 - A2A agent cards say how to sign in, and whether a caller has to, and no longer carry `preferredTransport`, which A2A 1.0 removed (#947).
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
@@ -133,6 +141,13 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
+- `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
+- An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.
+- A tool call whose arguments give a key twice in one object goes back to the model to correct. The last value won and the others were lost.
+- Several thinking blocks in one Claude reply go back to Claude as they came. They were joined into one, which Anthropic refuses (#826).
+- A store from 0.11 or earlier holding an empty session id now upgrades.
+- A venue that fails to start always closes its store, so the same process can open it again.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.

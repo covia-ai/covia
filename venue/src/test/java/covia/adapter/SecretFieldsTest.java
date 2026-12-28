@@ -58,6 +58,8 @@ public class SecretFieldsTest {
 	private static final Set<String> NOT_SECRET = Set.of(
 		// Counts, and listings that show none
 		"agent:summarise tokens", "goaltree:chat tokens", "llmagent:chat tokens", "langchain:anthropic maxTokens",
+		"langchain:openai maxTokens", "langchain:gemini maxTokens", "langchain:xai maxTokens", "langchain:deepseek maxTokens",
+		"langchain:mistral maxTokens", "langchain:openrouter maxTokens", "langchain:ollama maxTokens",
 		"langchain:anthropic tokens", "token:list tokens", "mcp:token:list tokens", "crypto:list-keys mnemonics",
 		"user:export secrets",
 		// Data of any kind
