@@ -145,7 +145,17 @@ Resources are **DID URLs** — the DID identifies the authority (user/owner), th
 
 **Attenuation rule:** A resource URI is a valid attenuation of a parent if it is equal to or a sub-path of the parent. `did:.../w/projects/foo` attenuates `did:.../w/`.
 
-**DLFS is a DID-scoped namespace.** A DLFS drive is addressed as `<ownerDID>/dlfs/<drive>[/<path>]` — a plain DID-URL path where `/dlfs/` is a namespace segment alongside `/w/` and `/j/` (the CAD038 DID-scoped path profile; `RootAuthorityPolicy.ownerDID` derives the owner with no special cases). A caller reaches another user's drive by naming it as a DID-URL `drive` reference (`did:key:zAlice.../docs`); the venue authorises the op against this resource for the ability it needs (`crud/read` for reads, `crud/write` for writes, `crud/delete` for deletes) via the presented proofs (the same `proofsCover` gate as `/w/`). Reads, writes and deletes are all permitted when the proof authorises them; a mutation lands on the owner's drive under the owner's key (custodial), with the caller's identity recorded on the job. An agent's *own* drive is the bare `dlfs/<drive>/<path>` shorthand, canonicalised to `<callerDID>/dlfs/…` like any bare lattice path — so own-drive caps and cross-user grants never alias. The legacy scheme form `dlfs://<drive>/<path>` remains accepted as an own-drive shorthand (normalised to the path form at enforcement); cross-user grants use the path form only. A caller-supplied `asset` reference in a cross-user write resolves under the *caller's* authority, never the drive owner's.
+**DLFS is a DID-scoped namespace.** A grant names
+`<ownerDID>/dlfs/<drive>[/<path>]`. In a DLFS operation, `drive` can be
+`<ownerDID>/<drive>` with the entry named separately in `path`. Bare
+`dlfs/<drive>/<path>` and the legacy `dlfs://<drive>/<path>` refer to the
+request's own user namespace. Use the full DID-scoped path for a cross-user grant.
+
+Covia checks the caller's authority for the requested action. On a delegated
+write, the job records the caller and the venue signs the registry with the
+owner's custodial DLFS key. The caller must independently be allowed to read
+any supplied `contentRef` or `asset`. See the [filesystem authority boundary](DLFS_ADAPTER.md#authority-boundary)
+for the required abilities, creation checks and limits of direct storage access.
 
 This aligns with `DIDURL` from convex-core — the DID is the authority, the path is the namespace scope.
 
@@ -253,6 +263,11 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |
 | `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`) |
 | `p2p/manage` | - | Connect the venue's P2P node (`<venue>/p2p`) |
+| `p2p/saved/read` | - | List the acting principal's saved nodes and labels (`<account DID>/x/p2p`) |
+| `p2p/saved/save` | - | Save a node and replace or clear its local name (`<account DID>/x/p2p`) |
+| `p2p/saved/forget` | - | Remove a saved node and its local name (`<account DID>/x/p2p`) |
+| `convex-peer/read` | - | Inspect the embedded consensus peer (`<venue>/convex-peer`) |
+| `convex-peer/manage` | - | Start or stop the configured temporary network, including discarding its ledger (`<venue>/convex-peer`) |
 | `tailscale/read` | - | Read the venue host's Tailscale daemon (`<venue>/tailscale`) |
 | `grant/<ability>` | Narrower grants within that ability | Issue a grant at a granting surface; distinct from exercising the ability (COG-17) |
 
@@ -971,6 +986,7 @@ record is an entry no grant of theirs covers.
 | `dlfs:createDrive` | `{ with: "dlfs", can: "crud/write" }` |
 | `dlfs:delete` | `{ with: "dlfs/<drive>/<path>", can: "crud/delete" }` |
 | `dlfs:deleteDrive` | `{ with: "dlfs/<drive>", can: "crud/delete" }` |
+| `dlfs:renameDrive` | `crud/read` and `crud/delete` on `dlfs/<drive>`, `crud/write` on `dlfs/<to>` and on `dlfs` |
 | `secret:list` | `{ with: "s/", can: "crud/read" }` (names only) |
 | `secret:set` | `secret/write` on `s/<name>` |
 | `hitl:list` | `{ with: "h/", can: "crud/read" }` |
@@ -1007,7 +1023,7 @@ record is an entry no grant of theirs covers.
 | `asset:list` | `{ with: "", can: "asset/read" }` (unscoped in local caps) |
 | `asset:pin`, archive output stored as an asset, A2A import asset | `asset/store` on `a/`, plus source reads and any binding write |
 | Grid / REST generic operation invocation | `invoke` on the supplied operation reference (for example `v/ops/http/get`, `v/models/<provider>/<id>` or `o/<op>`), plus the action's resource checks |
-| Rule management | `rule/manage` on `<owner>/x/rule/<name>`, and the account's `rules` rule, which starts as the owner acting directly alone; listing uses `crud/read` on `x/rule` ([RULES.md](RULES.md)) |
+| Rule management | `rule/manage` on `<owner>/x/rule/<name>`, and the owner acting directly; listing uses `crud/read` on `x/rule` ([RULES.md](RULES.md)) |
 | `scheduler:list` / cancel / trigger | `crud/read` / `schedule/manage` on `<owner>/x/schedule/<id>`; scheduling gives no continuing control right, and the deferred invocation is checked when it fires ([GRID_SCHEDULER.md](GRID_SCHEDULER.md)) |
 | `preferences:preferences` | `crud/write` on `x/preferences/<path>` (the root when no path is supplied); read through its view with `crud/read` ([PREFERENCES.md](PREFERENCES.md)) |
 | Memory operations | Read/write the configured workspace path with CRUD, including the parent check when creating it |
@@ -1057,7 +1073,7 @@ naturally:
 
 | Grant | Covers |
 |-------|--------|
-| `file://` | every configured file root |
+| `file://` | root discovery and all host and temporary roots |
 | `file://scratch/` | every path inside the `scratch` root |
 | `file://scratch/agent-output/` | one subtree of one root |
 | `dlfs/` | every drive of the owner |

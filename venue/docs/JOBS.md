@@ -295,7 +295,10 @@ It also supplies `agent:suspended` for a request or chat to a suspended agent
 model's provider declined to answer, and `model:not-sent`, `model:no-response`
 or `model:provider-error` when the call failed
 ([MODELS.md §5.3](./MODELS.md#53-inference-options-and-upstream-support)), and
-so do the agent task, chat, query or summary that made the call. Other agent
+so do the agent task, chat, query or summary that made the call. An MCP
+operation, bridged ones included, supplies `mcp:credential-refused`, with
+`info: {server, httpStatus}`, when the remote server refused the credential it
+was sent; `server` is the server's origin. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that
 basis.
 
@@ -421,7 +424,10 @@ in it is reached by path ([Scratch](#scratch)). Each entry holds:
 - **`owner`**: the account whose `j/` holds the record.
 - **`rules`**: what the job's operation declared about its data when the job
   was admitted (`OutputRules`): its `secretFields`, hidden in the job's input
-  and output on every write, and its output schema, checked when the job
+  and output on every write, and its `secretRefs`, of which only references are
+  kept there, with those of any operation it runs for its caller
+  ([Persistence, redaction, validation](#persistence-redaction-validation)),
+  and its output schema, checked when the job
   completes if the operator turns `outputValidation` on. A catalog change
   while the job runs changes neither. Absent when the operation declares
   neither.
@@ -677,7 +683,34 @@ current state, refuses one with 409 (COG-21) where that model would hold it.
   with its entry ([The venue's job entries](#the-venues-job-entries)).
   Runtime mutations edit the existing record and hide the job's
   `secretFields` inside the same atomic update, before storage. Both `input`
-  and `output` are redacted.
+  and `output` are redacted. A field in its `secretRefs` keeps a reference to a
+  secret and hides anything else
+  ([ADAPTERS.md](ADAPTERS.md#writing-an-adapter)). Only a caller given the
+  result directly gets an output as it is: `POST /api/v1/run`, a tool call
+  answered within its time limit, or another operation of the same venue.
+  Whoever reads the job gets what the record holds: `POST /api/v1/invoke`, with
+  `wait` too, and `grid:run` with another venue. So does a caller whose tool
+  call outlasts its limit, whether the outcome is delivered to it
+  (AGENT_LOOP.md §3.4.2) or it reads the job it was pointed at. `job:result`
+  gives the output as it is only to a caller already waiting when the job ends.
+  A hidden value cannot be read back: a caller that needs one allows the call
+  long enough to finish.
+- An operation that runs another its caller names (`grid:run`, `grid:invoke`,
+  `user:sudo`, `callable:call`, `scheduler:schedule`, `websocket:connect`)
+  hides in its own record what the other declares in `secretFields` and `secretRefs`: in the
+  input it passes on, and in its output where that is the other's. Operations
+  within operations are followed too. When the other operation is not known
+  here when the job is admitted, everything passed on is hidden, and the rest
+  of the input is kept. That is so when another venue runs it, or its reference
+  does not resolve yet: it doesn't exist, a capability gate has still to admit
+  the caller, or its definition is held by another venue. If this venue then
+  runs it, its output is hidden whole in the wrapping operation's record, and as
+  its declarations say in its own. An output from another venue is recorded as
+  it arrives: that venue's record hides what its operation declares.
+- An operation that waits for a job and returns its output (`job:result`,
+  `grid:job-result`) hides in its own record what that job's record hides.
+- An orchestration's steps have jobs of their own, which hide their secret
+  fields. The orchestration names its own in its `secretFields` and `secretRefs`.
 - A read changes nothing: not the record, its timestamps or the user's
   activity.
 - History appends use one component operation for both active and completed
@@ -855,7 +888,9 @@ trying either way. The failure's type is kept as `observationErrorType` and,
 for an expected failure, its reason as `observationError`; both clear when
 observation is healthy again. None of this reaches the record. Requests are bounded and
 back off with jitter (including HTTP Retry-After), with at most 32 requests
-globally and four per target. There is no job lifetime deadline. Interrupted
+globally and four per target. A `remoteagent` call to an agent on this venue
+makes no such requests while its caller can read the agent's task: it follows
+the task's updates as they are made. There is no job lifetime deadline. Interrupted
 A2A tasks remain observed, including when resumed directly at the remote peer.
 
 An interrupted A2A mirror is waiting on its caller. A message delivered to the

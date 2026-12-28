@@ -26,6 +26,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.venue.api.CardSkills;
 
 /**
  * Venue configuration instance wrapping an immutable config map.
@@ -164,10 +165,11 @@ public class Config {
 	 *  {@code venue/docs/GRID_SCHEDULER.md}. */
 	public static final AString SCHEDULER = Strings.intern("scheduler");
 	public static final AString SHUTDOWN = Strings.intern("shutdown");
-	/** Per-venue logging of normal operational events: {@code {audit, access}}, both off by default (covia#538). */
+	/** Per-venue logging of normal operational events: {@code {audit, access, jobs}}, all off by default (covia#538, covia#754). */
 	public static final AString LOGGING = Strings.intern("logging");
 	public static final AString AUDIT = Strings.intern("audit");
 	public static final AString ACCESS = Strings.intern("access");
+	public static final AString JOB_LOGGING = Strings.intern("jobs");
 	/** Process-level logging controls at the server-document root: {@code log-config-file}, {@code log-format}. */
 	public static final AString OPERATIONS = Strings.intern("operations");
 	public static final AString LOG_CONFIG_FILE = Strings.intern("log-config-file");
@@ -699,9 +701,10 @@ public class Config {
 	private void validateLogging(boolean strict) {
 		AMap<AString, ACell> logging = optionalMap(config, LOGGING, "logging");
 		if (logging == null) return;
-		validateUnknownFields(logging, Set.of("audit", "access"), "logging", strict);
+		validateUnknownFields(logging, Set.of("audit", "access", "jobs"), "logging", strict);
 		optionalBoolean(logging, AUDIT, "logging.audit", false);
 		optionalBoolean(logging, ACCESS, "logging.access", false);
+		optionalBoolean(logging, JOB_LOGGING, "logging.jobs", false);
 	}
 
 	/** The server document's {@code operations} block: process-wide controls shared by every venue it hosts. */
@@ -735,6 +738,11 @@ public class Config {
 	/** Whether this venue logs one line per HTTP request ({@code logging.access}, default off) on the {@code ACCESS} logger. */
 	public boolean isAccessLogging() {
 		return loggingFlag(ACCESS);
+	}
+
+	/** Whether this venue logs each status transition of a recorded Job ({@code logging.jobs}, default off) on the {@code JOBS} logger. */
+	public boolean isJobLogging() {
+		return loggingFlag(JOB_LOGGING);
 	}
 
 	private void validateTrustedProxies() {
@@ -924,11 +932,22 @@ public class Config {
 			a2a, Strings.intern("agentInfo"), "a2a.agentInfo");
 		if (info == null) return;
 		validateUnknownFields(info,
-			Set.of("name", "description", "version", "organization", "providerUrl"),
+			Set.of("name", "description", "version", "organization", "providerUrl", "skills"),
 			"a2a.agentInfo", strict);
 		for (String field :
 			List.of("name", "description", "version", "organization", "providerUrl")) {
 			optionalString(info, Strings.intern(field), "a2a.agentInfo." + field);
+		}
+		ACell skills = info.get(CardSkills.SKILLS);
+		String problem = CardSkills.problem(skills);
+		if (problem != null) {
+			throw new ConfigurationException("Invalid configuration: a2a.agentInfo.skills" + problem);
+		}
+		if (skills != null) {
+			AVector<AMap<AString, ACell>> entries = RT.ensureVector(skills);
+			for (long i = 0; i < entries.count(); i++) {
+				validateUnknownFields(entries.get(i), CardSkills.SKILL_FIELDS, "a2a.agentInfo.skills[" + i + "]", strict);
+			}
 		}
 	}
 

@@ -62,7 +62,7 @@ public class SecretStore extends MapComponent<AString, ACell> implements Transac
 	 */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-		if (end - start != 1) return CoviaValue.within(this, segments, start, end);
+		if (end - start != 1) return CoviaValue.within(this, cursor(), segments, start, end);
 		return new Record(this, segments[start]);
 	}
 
@@ -238,7 +238,7 @@ public class SecretStore extends MapComponent<AString, ACell> implements Transac
 	public void store(AString name, AString plaintext, Keys keys) {
 		Blob encryptedBlob = encrypt(plaintext, keys);
 		CVMLong timestamp = getContext().currentTimestamp();
-		path(name).updateAndGet(current ->
+		entry(name).updateAndGet(current ->
 			record(encryptedBlob, Covia.ratchet(RT.getIn(current, UPDATED_KEY), timestamp)));
 	}
 
@@ -256,7 +256,7 @@ public class SecretStore extends MapComponent<AString, ACell> implements Transac
 	public boolean storeIfAbsent(AString name, AString plaintext, Keys keys) {
 		AMap<AString, ACell> record = record(encrypt(plaintext, keys),
 			getContext().currentTimestamp());
-		return path(name).getAndUpdate(current -> (current == null) ? record : current) == null;
+		return entry(name).getAndUpdate(current -> (current == null) ? record : current) == null;
 	}
 
 	/**

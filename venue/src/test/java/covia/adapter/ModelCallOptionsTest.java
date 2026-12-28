@@ -78,7 +78,8 @@ class ModelCallOptionsTest {
 		var context = engine.venueContext();
 		var preset = engine.resolveAsset(Strings.create("v/models/anthropic/claude-sonnet-5-5"), context);
 		var provider = engine.resolveAsset(Strings.create("v/ops/langchain/anthropic"), context);
-		for (var asset : List.of(preset, provider)) for (String model : List.of("claude-haiku-5-5", "claude-sonnet-5-6")) {
+		for (var asset : List.of(preset, provider)) for (String model : List.of("claude-haiku-5-5", "claude-sonnet-5-6",
+				"claude-opus-5-6", "claude-opus-5-99" /* not in the catalogue */)) {
 			var selected = AbstractLLMAdapter.resolveModel(engine, asset, Strings.create(model), null, context);
 			var options = ModelCallOptions.resolve(selected.executionProfile(), Maps.empty());
 			assertTrue(options.nativeSystemMessages());

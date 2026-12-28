@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.AgentCard;
+import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
@@ -61,6 +62,7 @@ import covia.venue.Admission;
 import covia.venue.Agent;
 import covia.venue.RequestContext;
 import covia.venue.TestServer;
+import covia.venue.TestSignal;
 
 /**
  * #183 — per-agent Agent Card over A2A (COG-14): {@code GET /a2a/<ownerDID>/g/<agentId>}.
@@ -156,7 +158,7 @@ public class A2AAgentCardTest {
 		assertEquals(200, ok.statusCode(), ok.body());
 		Map<String, Object> parsed = JsonUtil.OBJECT_MAPPER.fromJson(ok.body(), Map.class);
 		assertNull(parsed.get("error"), "unexpected error: " + parsed.get("error"));
-		Task task = extractTask(parsed);
+		Task task = sentTask(parsed);
 		assertNotNull(task);
 		assertNotNull(task.id(), "Task.id must be set");
 		assertNotNull(task.status());
@@ -252,7 +254,7 @@ public class A2AAgentCardTest {
 		assertEquals(200, anon.statusCode(), anon.body());
 		Map<String, Object> parsed = JsonUtil.OBJECT_MAPPER.fromJson(anon.body(), Map.class);
 		assertNull(parsed.get("error"), "unexpected error: " + parsed.get("error"));
-		Task anonTask = extractTask(parsed);
+		Task anonTask = sentTask(parsed);
 		assertNotNull(anonTask);
 
 		// The anonymous asker polls its own task by id on the same endpoint;
@@ -273,6 +275,12 @@ public class A2AAgentCardTest {
 		assertEquals(Status.COMPLETE, cardOnly.getStatus());
 		assertEquals(404, post("/a2a/" + ownerDid + "/g/PubNoCaps", env, null).statusCode());
 
+		// Each card says whether a caller has to sign in, and how.
+		assertNull(cardOf(ownerDid, "PubChat").securityRequirements());
+		AgentCard signIn = cardOf(ownerDid, "PubNoCaps");
+		assertEquals(1, signIn.securityRequirements().size());
+		assertEquals(signIn.securitySchemes().keySet(), signIn.securityRequirements().get(0).schemes().keySet());
+
 		// The older shape, a public agent with a2a.caps, reads as accepts "anyone".
 		Job legacy = client.invokeAndWait(Strings.create("v/ops/agent/create"), Maps.of(
 				Strings.create("agentId"), Strings.create("PubLegacy"),
@@ -286,6 +294,45 @@ public class A2AAgentCardTest {
 		HttpResponse<String> legacyAsk = post("/a2a/" + ownerDid + "/g/PubLegacy", env, null);
 		assertEquals(200, legacyAsk.statusCode(), legacyAsk.body());
 		assertNull(parse(legacyAsk).get("error"), legacyAsk.body());
+	}
+
+	/** A card lists the skills in {@code a2a.skills}; without them, the agent as one skill. */
+	@Test
+	public void cardListsConfiguredSkills_orTheAgentAsOne() throws Exception {
+		AKeyPair kp = AKeyPair.generate();
+		AString ownerDid = didOf(kp);
+		VenueHTTP client = VenueHTTP.create(URI.create(BASE_URL), VenueAuth.bearer(bearerFor(kp)));
+		client.setTimeout(5000);
+		AMap<AString, ACell> plain = Maps.of(
+			Fields.NAME, "Plain agent", Fields.DESCRIPTION, "Does things",
+			Fields.OPERATION, "v/test/ops/echo", Fields.A2A, Maps.of("public", CVMBool.TRUE));
+		AMap<AString, ACell> skill = Maps.of("id", "quote", "name", "Quotes", "description", "Prices a job");
+		Job created = client.invokeAndWait(Strings.create("v/ops/agent/create"),
+			Maps.of(Fields.AGENT_ID, "Skilled", Fields.CONFIG, plain));
+		assertEquals(Status.COMPLETE, created.getStatus(), created.getErrorMessage());
+
+		assertEquals(List.of(A2ACodec.agentSkill(ownerDid + "/g/Skilled", "Plain agent", "Does things")),
+			cardOf(ownerDid, "Skilled").skills());
+
+		Job updated = client.invokeAndWait(Strings.create("v/ops/agent/update"), Maps.of(Fields.AGENT_ID, "Skilled",
+			Fields.CONFIG, Maps.of(Fields.A2A, Maps.of(CardSkills.SKILLS, Vectors.of(skill)))));
+		assertEquals(Status.COMPLETE, updated.getStatus(), updated.getErrorMessage());
+		List<AgentSkill> skills = cardOf(ownerDid, "Skilled").skills();
+		assertEquals(1, skills.size());
+		assertEquals("quote", skills.get(0).id());
+
+		Job refused = client.invokeAndWait(Strings.create("v/ops/agent/update"), Maps.of(Fields.AGENT_ID, "Skilled",
+			Fields.CONFIG, Maps.of(Fields.A2A, Maps.of(CardSkills.SKILLS, Vectors.of(skill, skill)))));
+		assertEquals(Status.FAILED, refused.getStatus());
+		assertTrue(refused.getErrorMessage().contains(CardSkills.REPEATED_ID.formatted(1, "quote")), refused.getErrorMessage());
+		assertEquals(skills, cardOf(ownerDid, "Skilled").skills(), "a refused update changes nothing");
+	}
+
+	/** An agent's card, as a caller who has not signed in reads it. */
+	private AgentCard cardOf(AString ownerDid, String agentId) throws Exception {
+		HttpResponse<String> response = get("/a2a/" + ownerDid + "/g/" + agentId + "/.well-known/agent-card.json", null);
+		assertEquals(200, response.statusCode(), response.body());
+		return JsonUtil.OBJECT_MAPPER.fromJson(response.body(), AgentCard.class);
 	}
 
 	/**
@@ -311,16 +358,16 @@ public class A2AAgentCardTest {
 					"model", Strings.create("park-task-test"), "acceptTasks", CVMBool.TRUE))).getStatus());
 
 		String replier = "/a2a/" + ownerDid + "/g/Replier";
-		Task replied = extractTask(parse(post(replier, rpcEnvelope("reply", "SendMessage",
+		Task replied = sentTask(parse(post(replier, rpcEnvelope("reply", "SendMessage",
 				new MessageSendParams(userMessage("hello"), null, null)), jwt)));
 		assertNotNull(replied);
-		awaitTask(replier, replied.id(), jwt, TaskState.TASK_STATE_COMPLETED);
+		assertEquals(TaskState.TASK_STATE_COMPLETED, replied.status().state(), "the send waits for the reply");
 
 		String parker = "/a2a/" + ownerDid + "/g/Parker";
 		Task sent;
 		try (covia.venue.AgentWatch watch = covia.venue.AgentWatch.open(TestServer.ENGINE, ownerDid, "Parker")) {
-			sent = extractTask(parse(post(parker, rpcEnvelope("park", "SendMessage",
-					new MessageSendParams(userMessage("write the report"), null, null)), jwt)));
+			sent = sentTask(parse(post(parker, rpcEnvelope("park", "SendMessage",
+					new MessageSendParams(userMessage("write the report"), IMMEDIATELY, null)), jwt)));
 			assertNotNull(sent);
 			watch.awaitRest(1);
 		}
@@ -352,7 +399,7 @@ public class A2AAgentCardTest {
 		assertEquals(Status.COMPLETE, created.getStatus(), "create: " + created.getErrorMessage());
 
 		String endpoint = "/a2a/" + ownerDid + "/g/" + agentId;
-		Task sent = extractTask(parse(post(endpoint, rpcEnvelope("lend", "SendMessage",
+		Task sent = sentTask(parse(post(endpoint, rpcEnvelope("lend", "SendMessage",
 				new MessageSendParams(userMessage("what is in your notes?"), null, null)), null)));
 		assertNotNull(sent);
 		awaitTask(endpoint, sent.id(), null, TaskState.TASK_STATE_COMPLETED);
@@ -390,7 +437,7 @@ public class A2AAgentCardTest {
 		Map<String, Object> asked = parse(post(endpoint, rpcEnvelope("bob", "SendMessage",
 				new MessageSendParams(userMessage("hello desk"), null, null)), bobJwt));
 		assertNull(asked.get("error"), "Bob is admitted: " + asked);
-		Task task = extractTask(asked);
+		Task task = sentTask(asked);
 		assertEquals(bobDid, TestServer.ENGINE.jobs()
 				.getJobData(Blob.fromHex(task.id()), covia.venue.RequestContext.of(bobDid)).get(Fields.CALLER),
 				"the request is Bob's own");
@@ -418,7 +465,7 @@ public class A2AAgentCardTest {
 		Map<String, Object> joined = parse(post(endpoint, rpcEnvelope("carol-joins", "SendMessage",
 				new MessageSendParams(inSession, null, null)), carolJwt));
 		assertNull(joined.get("error"), "Carol is admitted to the session: " + joined);
-		Task carols = extractTask(joined);
+		Task carols = sentTask(joined);
 		assertEquals(task.contextId(), carols.contextId());
 		assertNull(parse(post(endpoint, rpcEnvelope("carol-get", "GetTask",
 				new TaskQueryParams(carols.id(), null)), carolJwt)).get("error"), "Carol follows her own task there");
@@ -475,7 +522,7 @@ public class A2AAgentCardTest {
 		Map<String, Object> parsed = parse(asked);
 		assertNull(parsed.get("error"), "the delegate is admitted: " + parsed);
 		assertEquals(carolDid, TestServer.ENGINE.jobs()
-				.getJobData(Blob.fromHex(extractTask(parsed).id()), covia.venue.RequestContext.of(carolDid))
+				.getJobData(Blob.fromHex(sentTask(parsed).id()), covia.venue.RequestContext.of(carolDid))
 				.get(Fields.CALLER), "the request is the delegate's own");
 	}
 
@@ -606,8 +653,8 @@ public class A2AAgentCardTest {
 			String endpoint = "/a2a/" + ownerDid + "/g/Continuer";
 			Map<String, Object> initialResponse = parse(post(endpoint,
 				rpcEnvelope("start", "SendMessage",
-					new MessageSendParams(userMessage("first"), null, null)), jwt));
-			Task initial = extractTask(initialResponse);
+					new MessageSendParams(userMessage("first"), IMMEDIATELY, null)), jwt));
+			Task initial = sentTask(initialResponse);
 			assertNotNull(initial);
 			assertTrue(gate.awaitEntered(5, TimeUnit.SECONDS),
 				"initial task did not reach the transition gate");
@@ -620,7 +667,7 @@ public class A2AAgentCardTest {
 				.taskId(initial.id())
 				.build();
 			Object continuationRpc = rpcEnvelope("continue", "SendMessage",
-				new MessageSendParams(continuation, null, null));
+				new MessageSendParams(continuation, IMMEDIATELY, null));
 			Message otherContinuation = Message.builder()
 				.role(Message.Role.ROLE_USER)
 				.parts(List.<Part<?>>of(new TextPart("third", null)))
@@ -629,7 +676,7 @@ public class A2AAgentCardTest {
 				.taskId(initial.id())
 				.build();
 			Object otherContinuationRpc = rpcEnvelope("continue-other", "SendMessage",
-				new MessageSendParams(otherContinuation, null, null));
+				new MessageSendParams(otherContinuation, IMMEDIATELY, null));
 			CompletableFuture<HttpResponse<String>> one = CompletableFuture.supplyAsync(
 				() -> postUnchecked(endpoint, continuationRpc, jwt));
 			CompletableFuture<HttpResponse<String>> two = CompletableFuture.supplyAsync(
@@ -704,8 +751,8 @@ public class A2AAgentCardTest {
 				.messageId("context-followup")
 				.contextId(initial.contextId())
 				.build();
-			Task next = extractTask(parse(post(endpoint,
-				rpcEnvelope("next", "SendMessage", new MessageSendParams(nextTurn, null, null)), jwt)));
+			Task next = sentTask(parse(post(endpoint,
+				rpcEnvelope("next", "SendMessage", new MessageSendParams(nextTurn, IMMEDIATELY, null)), jwt)));
 			assertNotNull(next);
 			assertNotEquals(initial.id(), next.id());
 			assertEquals(initial.contextId(), next.contextId());
@@ -726,12 +773,12 @@ public class A2AAgentCardTest {
 				Message sixthTurn = Message.builder().role(Message.Role.ROLE_USER)
 					.parts(List.<Part<?>>of(new TextPart("sixth", null))).messageId("context-sixth")
 					.contextId(initial.contextId()).build();
-				Task fifth = extractTask(parse(post(endpoint,
-					rpcEnvelope("fifth", "SendMessage", new MessageSendParams(fifthTurn, null, null)), jwt)));
+				Task fifth = sentTask(parse(post(endpoint,
+					rpcEnvelope("fifth", "SendMessage", new MessageSendParams(fifthTurn, IMMEDIATELY, null)), jwt)));
 				assertTrue(queuedGate.awaitEntered(5, TimeUnit.SECONDS),
 					"first queued task did not reach the transition gate");
-				Task sixth = extractTask(parse(post(endpoint,
-					rpcEnvelope("sixth", "SendMessage", new MessageSendParams(sixthTurn, null, null)), jwt)));
+				Task sixth = sentTask(parse(post(endpoint,
+					rpcEnvelope("sixth", "SendMessage", new MessageSendParams(sixthTurn, IMMEDIATELY, null)), jwt)));
 				assertNotEquals(fifth.id(), sixth.id());
 				assertEquals(initial.contextId(), fifth.contextId());
 				assertEquals(initial.contextId(), sixth.contextId());
@@ -745,8 +792,58 @@ public class A2AAgentCardTest {
 	}
 
 	/**
+	 * A2A 1.0 §3.2.2: a {@code SendMessage} waits for the task's answer, a new
+	 * task's or a continued one's, unless told to return immediately.
+	 */
+	@Test
+	public void sendMessageWaitsForTheAnswer() throws Exception {
+		AKeyPair kp = AKeyPair.generate();
+		AString ownerDid = didOf(kp);
+		String jwt = bearerFor(kp);
+		String agentId = "Waited" + Long.toUnsignedString(System.nanoTime());
+		VenueHTTP client = VenueHTTP.create(URI.create(BASE_URL), VenueAuth.bearer(jwt));
+		client.setTimeout(5000);
+
+		try (TestAdapter.TestGate gate = TestAdapter.createGate(agentId)) {
+			Job created = client.invokeAndWait(Strings.create("v/ops/agent/create"), Maps.of(
+				Fields.AGENT_ID, Strings.create(agentId),
+				Fields.CONFIG, Maps.of(
+					Fields.OPERATION, Strings.create("v/test/ops/taskcomplete"),
+					"testGate", Strings.create(agentId), "acceptTasks", CVMBool.TRUE)));
+			assertEquals(Status.COMPLETE, created.getStatus(), created.getErrorMessage());
+			String endpoint = "/a2a/" + ownerDid + "/g/" + agentId;
+
+			CompletableFuture<HttpResponse<String>> sent = CompletableFuture.supplyAsync(() -> postUnchecked(endpoint,
+				rpcEnvelope("waits", "SendMessage", new MessageSendParams(userMessage("first"), null, null)), jwt));
+			assertTrue(gate.awaitEntered(10, TimeUnit.SECONDS), "the task did not reach the gate");
+			// A second task, held behind the first, to continue
+			Task queued = sentTask(parse(post(endpoint, rpcEnvelope("queued", "SendMessage",
+				new MessageSendParams(userMessage("second"), IMMEDIATELY, null)), jwt)));
+			Message more = Message.builder().role(Message.Role.ROLE_USER)
+				.parts(List.<Part<?>>of(new TextPart("more", null))).messageId("more").taskId(queued.id()).build();
+			Job held = TestServer.ENGINE.jobs().getJob(Blob.fromHex(queued.id()));
+			TestSignal updated = new TestSignal();
+			held.subscribe(job -> updated.signal());
+			CompletableFuture<HttpResponse<String>> continued = CompletableFuture.supplyAsync(() -> postUnchecked(endpoint,
+				rpcEnvelope("continues", "SendMessage", new MessageSendParams(more, null, null)), jwt));
+			// The gate stays shut until the task has taken the message: a finished one refuses it
+			updated.await("the continuing message", () -> A2ACodec.toTask(held.getData()).history().size() == 2);
+			assertFalse(sent.isDone(), "answered before the task had an answer");
+			assertFalse(continued.isDone(), "answered before the continued task had an answer");
+			gate.release();
+
+			Task answered = sentTask(parse(sent.join()));
+			assertEquals(TaskState.TASK_STATE_COMPLETED, answered.status().state());
+			assertFalse(answered.artifacts().isEmpty(), "the answer carries the task's artifacts");
+			Task answeredLater = sentTask(parse(continued.join()));
+			assertEquals(queued.id(), answeredLater.id());
+			assertEquals(TaskState.TASK_STATE_COMPLETED, answeredLater.status().state());
+		}
+	}
+
+	/**
 	 * #305 — an A2A turn has no synchronous completion deadline. SendMessage
-	 * returns the ordinary durable task Job immediately; the same id can be
+	 * with returnImmediately returns the ordinary durable task Job at once; the same id can be
 	 * reattached through polling or SSE, and both views converge on one final
 	 * state. The deterministic transition gate keeps the task live while the
 	 * client disconnects from SendMessage and opens a fresh subscription.
@@ -769,14 +866,14 @@ public class A2AAgentCardTest {
 			assertEquals(Status.COMPLETE, created.getStatus(), created.getErrorMessage());
 
 			String endpoint = "/a2a/" + ownerDid + "/g/" + agentId;
-			Task submitted = extractTask(parse(post(endpoint,
+			Task submitted = sentTask(parse(post(endpoint,
 				rpcEnvelope("long-send", "SendMessage",
-					new MessageSendParams(userMessage("long turn"), null, null)), jwt)));
+					new MessageSendParams(userMessage("long turn"), IMMEDIATELY, null)), jwt)));
 			assertNotNull(submitted);
 			assertNotNull(submitted.id(), "SendMessage must return the durable Job id");
 			assertNotNull(submitted.contextId(), "SendMessage must return the session id");
 			assertTrue(!submitted.status().state().isFinal(),
-				"SendMessage must not wait for or manufacture a terminal timeout");
+				"SendMessage must not wait when asked to return immediately, or manufacture a terminal timeout");
 			assertTrue(gate.awaitEntered(5, TimeUnit.SECONDS),
 				"agent transition did not reach its deterministic blocking point");
 
@@ -827,6 +924,15 @@ public class A2AAgentCardTest {
 		return e;
 	}
 
+	/** The task a {@code SendMessage} answers with: its result holds it under {@code task}, and nothing else. */
+	@SuppressWarnings("unchecked")
+	private static Task sentTask(Map<String, Object> rpcResp) {
+		Map<String, Object> result = (Map<String, Object>) rpcResp.get("result");
+		if (result == null) return null;
+		assertEquals(java.util.Set.of("task"), result.keySet());
+		return JsonUtil.OBJECT_MAPPER.fromJson(JsonUtil.OBJECT_MAPPER.toJson(result.get("task")), Task.class);
+	}
+
 	private static Task extractTask(Map<String, Object> rpcResp) {
 		Object result = rpcResp.get("result");
 		if (result == null) return null;
@@ -853,12 +959,16 @@ public class A2AAgentCardTest {
 		assertEquals(A2A.AGENT_TASK_NOT_FOUND, errorMessage(rpc));
 	}
 
+	/** Has {@code SendMessage} answer with the task as it starts, not once it has an answer. */
+	private static final org.a2aproject.sdk.spec.MessageSendConfiguration IMMEDIATELY =
+		new org.a2aproject.sdk.spec.MessageSendConfiguration(null, null, null, true);
+
 	/** An anonymous SendMessage on a per-agent endpoint; the task it created. */
 	private Task publicSend(String endpoint, String text) throws Exception {
 		Map<String, Object> sent = parse(post(endpoint, rpcEnvelope("send-" + text, "SendMessage",
-			new MessageSendParams(userMessage(text), null, null)), null));
+			new MessageSendParams(userMessage(text), IMMEDIATELY, null)), null));
 		assertNull(sent.get("error"), "public send: " + sent.get("error"));
-		Task task = extractTask(sent);
+		Task task = sentTask(sent);
 		assertNotNull(task);
 		return task;
 	}

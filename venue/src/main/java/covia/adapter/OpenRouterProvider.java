@@ -1,9 +1,11 @@
 package covia.adapter;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import covia.adapter.LangChainAdapter.ModelTuning;
+import dev.langchain4j.model.openai.OpenAiResponsesStreamingChatModel;
 
 /**
  * OpenRouter, which fronts many vendors: model ids are vendor-prefixed, and
@@ -17,6 +19,12 @@ final class OpenRouterProvider extends OpenAiFormatProvider {
 
 	/** For any model: OpenRouter reads the PDF itself, at a charge, for one that can't. */
 	@Override boolean takesPdf() { return true; }
+
+	/** Some of its vendors seal their reasoning, and OpenRouter gives it to a caller that asks. */
+	@Override
+	void configure(OpenAiResponsesStreamingChatModel.Builder builder, Call call) {
+		builder.include(List.of(OpenAiResponsesItems.ENCRYPTED_REASONING));
+	}
 
 	/** OpenRouter's prefix on the ids of Anthropic's models. */
 	private static final String ANTHROPIC_MODELS = "anthropic/";

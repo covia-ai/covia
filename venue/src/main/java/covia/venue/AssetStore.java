@@ -33,7 +33,7 @@ public class AssetStore extends IndexComponent<ABlob, AVector<ACell>> implements
 	/** An asset's hash and the positions below it name data in its record, read-only. */
 	@Override
 	public ALatticeComponent<?> resolve(AString[] segments, int start, int end) {
-		return CoviaValue.within(this, segments, start, end);
+		return CoviaValue.within(this, cursor(), segments, start, end);
 	}
 
 

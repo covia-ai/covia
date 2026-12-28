@@ -9,9 +9,10 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `grid` | Invoke operations locally or across venues | `run`, `invoke`; compatibility queries `jobStatus`, `jobResult` (prefer `job`) |
 | `job` | Universal Job inspection and control, local or remote; Grid Job reads remain compatibility entry points | `status`, `result`, `cancel`, `pause`, `resume`, `message` |
 | `remoteagent` | Covia agent proxy on a local or remote venue; selected by `g/<id>/agent.adapter`, used through `agent:chat` / `agent:request` | internal transport |
-| `p2p` | The venue's Convex P2P node (`convex-p2p`), off unless `adapters.p2p.join`; peer list plus in-process change events, venue-owned (`CONFIG.md#p2p-network-adaptersp2p`) | `peers`, `connect` |
+| `p2p` | The venue's [Convex P2P node](CONFIG.md#p2p-network-adaptersp2p), off unless `adapters.p2p.join`, and [private saved peers](CONFIG.md#private-saved-peers) available offline | `peers`, `connect`, `saved`, `save`, `forget` |
 | `tailscale` | The Tailscale daemon on the venue's host, read through its LocalAPI socket; venue-owned (`adapters/TAILSCALE.md`) | `status`, `peers`, `whois` |
 | `convex` | Convex blockchain, CAD3 conversion, and secret-backed Ed25519 keys | `query`, `transact`, `generate-key`, `sign`, `decode-cad3`, `encode-cad3` |
+| `convex-peer` | [Embedded Convex test network](CONFIG.md#embedded-convex-peer-adaptersconvex-peer), off by default. In-memory consensus and optional loopback TCP | `status`, `start`, `stop` |
 | `crypto` | Local cryptography in Convex formats; secret-backed and held keys, JWTs and BIP39 phrases (see `CONFIG.md#cryptography-crypto`) | `hash`, `generate-key`, `public-key`, `sign`, `verify`, `encrypt`, `decrypt`, `generate-mnemonic`, `validate-mnemonic`, `derive-key`, `jwt-sign`, `jwt-verify`, `jwt-decode`, `add-key`, `remove-key`, `list-keys` |
 | `mcp` | Model Context Protocol client, bridging, and the MCP access point for access tokens, with MCP token operations (`ACCESS_TOKENS.md`) | `tools-list`, `tools-call`, `add-server`, `add-tool`, `remove-server`, `refresh`, `create-token`, `update-token`, `delete-token`, `list-tokens`, `get-token` |
 | `token` | Access tokens: scoped bearers acting with their issuer's authority within caps, accepted at the access points they name; the store other adapters build on, with a read-only user view at `x/token` (`ACCESS_TOKENS.md`) | `create`, `update`, `delete`, `list`, `get` |
@@ -29,14 +30,14 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `json` | JSON value utilities | `merge`, `cond`, `assoc`, `select` |
 | `orchestrator` | Multi-step workflows | Custom orchestration |
 | `covia` | Lattice CRUD | `read`, `write`, `copy`, `delete`, `append`, `slice`, `list`, `inspect`, `aggregate` |
-| `asset` | Content-addressed assets | `store`, `get`, `content`, `getContent`, `list`, `pin` |
+| `asset` | Content-addressed assets | `store`, `get`, `content`, `list`, `pin` |
 | `agent` | Agent lifecycle, conversations, sessions and tasks | `create`, `fromSkills`, `fork`, `update`, `delete`, `suspend`, `resume`, `list`, `info`, `query`; `chat`, `request`, `message`, `trigger`; `sessions`, `history`, `updateSession`, `renameSession`, `compactSession`, `summarise`, `reloadContext`, `deleteSession`; `cancelTurn`, `cancelTask`, `parkTask`, `completeTask`, `failTask`; `context` and `step` for inspecting what a model would see; legacy `sessionRead` (use `history`) |
 | `llmagent` | LLM agent transitions | `chat` |
 | `goaltree` | Goal-tree agent planning | `chat` |
 | `hitl` | Human-in-the-Loop (COG-16) | `request`, `respond`, `list` over the per-user `h/` inbox; `expire` (venue-only, fired by a request's scheduled timeout) |
 | `notify` | [Durable notifications](AGENT_NOTIFICATIONS.md) with shared history and independent active entries | `send` (an agent to its owner), `withdraw`, `publish`, `subscribe`, `unsubscribe`, `subscriptions`, `poll`, `get`, `digest`, `mark-read`, `archive`, `history`, `prune` |
 | `project` | Projects as a work breakdown tree at `w/projects/<pid>` (`PROJECT.md`); publishes the `projects` skill family | none yet — skills only |
-| `dlfs` | Decentralised file system; entries carry application metadata (`DLFS_ADAPTER.md`) | `listDrives`, `createDrive`, `deleteDrive`, `list`, `tree`, `read`, `create`, `write`, `append`, `mkdir`, `delete`, `stat`, `setMetadata` |
+| `dlfs` | Decentralised file system; entries carry application metadata (`DLFS_ADAPTER.md`) | `listDrives`, `createDrive`, `deleteDrive`, `renameDrive`, `list`, `tree`, `read`, `create`, `write`, `append`, `mkdir`, `delete`, `stat`, `setMetadata` |
 | `vault` | Personal vault (configurable-drive DLFS wrapper) | `read`, `create`, `write`, `list`, `mkdir`, `delete`, `setMetadata` |
 | `secret` | Secret store | `set`, `list`, `delete`, `extract` (direct owner `/run` only, never the public principal) |
 | `memory` | Per-user agent memory (one vector at a path, default `w/memory`; each edit one atomic update) | `memory` (commands `recall`, `remember`, `update`, `forget`), `memory-recall` |

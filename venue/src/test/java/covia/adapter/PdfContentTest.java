@@ -32,7 +32,7 @@ import covia.venue.TestEngine;
 /**
  * A PDF in a user message reaches each provider that takes one in that
  * provider's own form, and is refused before anything is sent to one that
- * doesn't (MODELS.md §5.5).
+ * doesn't (MODELS.md §5.6).
  */
 public class PdfContentTest {
 
@@ -61,9 +61,12 @@ public class PdfContentTest {
 		return Maps.of("type", "document", "source", Maps.of("type", "base64", "mediaType", mediaType, "data", DATA));
 	}
 
-	private RuntimeException ask(String provider, ACell... blocks) {
+	private RuntimeException ask(String provider, ACell... blocks) { return ask(provider, false, blocks); }
+
+	private RuntimeException ask(String provider, boolean responsesApi, ACell... blocks) {
 		StreamedChatModel model = ProviderModels.model(provider, "key", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1",
-			"m", Duration.ofSeconds(5), LangChainAdapter.extractTuning(Maps.of("maxTokens", 100)), null);
+			"m", Duration.ofSeconds(5), LangChainAdapter.extractTuning(Maps.of("maxTokens", 100),
+				Maps.of("options", Maps.of("responsesApi", responsesApi))), null);
 		return assertThrows(RuntimeException.class, () -> LangChainAdapter.callModel(provider, "m", model,
 			Vectors.of((ACell) Maps.of("role", "user", "content", Vectors.of(blocks))), null, null, Set.of()));
 	}
@@ -92,11 +95,26 @@ public class PdfContentTest {
 	}
 
 	@Test
+	public void theResponsesApiHasOneFormForAll() {
+		for (String provider : List.of("openai", "openrouter", "mistral")) {
+			requests.clear();
+			ask(provider, true, document("application/pdf"), QUESTION);
+			assertEquals(1, requests.size(), provider);
+			ACell content = RT.getIn(JSON.parse(requests.get(0)), "input", 0L, "content");
+			assertEquals("input_file", RT.getIn(content, 0L, "type").toString(), provider);
+			assertEquals(URI, RT.getIn(content, 0L, "file_data").toString(), provider);
+			assertEquals("input_text", RT.getIn(content, 1L, "type").toString(), provider);
+		}
+	}
+
+	@Test
 	public void aProviderThatTakesNoneIsNotAsked() {
 		for (String provider : List.of("xai", "deepseek", "ollama")) {
-			RuntimeException e = ask(provider, document("application/pdf"), QUESTION);
-			assertEquals(UnsupportedException.class, e.getClass(), provider);
-			assertTrue(e.getMessage().contains(LangChainAdapter.NO_PDF.formatted(provider)), e.getMessage());
+			for (boolean responsesApi : new boolean[] {false, true}) {
+				RuntimeException e = ask(provider, responsesApi, document("application/pdf"), QUESTION);
+				assertEquals(UnsupportedException.class, e.getClass(), provider);
+				assertTrue(e.getMessage().contains(LangChainAdapter.NO_PDF.formatted(provider)), e.getMessage());
+			}
 		}
 		assertTrue(requests.isEmpty());
 	}

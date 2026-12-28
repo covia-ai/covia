@@ -35,6 +35,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -226,8 +227,7 @@ public class TailscaleAdapterTest {
 
 		ConfigurationException unknown = assertThrows(ConfigurationException.class,
 			() -> TailscaleAdapter.socket(Maps.of("sockett", "/run/ts.sock"), true));
-		assertEquals(TailscaleAdapter.UNKNOWN_SETTING.formatted("sockett",
-			NearestNames.hint("sockett", List.of("enabled", "socket"))), unknown.getMessage());
+		assertEquals("adapters.tailscale: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", NearestNames.DID_YOU_MEAN.formatted("socket"), "enabled, socket"), unknown.getMessage());
 		assertEquals(LocalApi.defaultAddress(), TailscaleAdapter.socket(Maps.of("sockett", "/x"), false),
 			"unknown settings are ignored unless strict");
 

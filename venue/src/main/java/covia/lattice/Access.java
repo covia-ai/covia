@@ -93,7 +93,7 @@ public final class Access {
 	 */
 	public ACell read() {
 		require(Capability.CRUD_READ);
-		return valid().cursor().getOrDefault(null);
+		return CoviaValue.read(valid());
 	}
 
 	/** Whether a value is here now, once the request may read it; a stored null counts. */

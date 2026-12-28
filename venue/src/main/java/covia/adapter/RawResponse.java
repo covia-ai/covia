@@ -17,6 +17,7 @@ import dev.langchain4j.http.client.sse.ServerSentEvent;
 import dev.langchain4j.model.anthropic.AnthropicChatResponseMetadata;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.openai.OpenAiChatResponseMetadata;
+import dev.langchain4j.model.openai.OpenAiResponsesChatResponseMetadata;
 
 /**
  * What a provider said beside its message, in the shape of its unstreamed
@@ -30,6 +31,7 @@ final class RawResponse {
 	private static final AString K_DELTA = Strings.intern("delta");
 	private static final AString K_USAGE = Strings.intern("usage");
 	private static final AString K_CHOICES = Strings.intern("choices");
+	private static final AString K_RESPONSE = Strings.intern("response");
 	private static final AString K_FINISH_REASON = Strings.intern("finish_reason");
 	/** Anthropic's events about the message as a whole; the rest carry its content. */
 	private static final String MESSAGE_START = "message_start";
@@ -46,6 +48,10 @@ final class RawResponse {
 		if (response.metadata() instanceof OpenAiChatResponseMetadata openAi) {
 			ACell body = body(openAi.rawHttpResponse());
 			return (body != null) ? body : openAiEvents(openAi.rawServerSentEvents());
+		}
+		if (response.metadata() instanceof OpenAiResponsesChatResponseMetadata responses) {
+			ACell body = body(responses.rawHttpResponse());
+			return (body != null) ? body : responsesEvents(responses.rawServerSentEvents());
 		}
 		return null;
 	}
@@ -113,6 +119,17 @@ final class RawResponse {
 			AVector<ACell> choices = RT.ensureVector(RT.getIn(JSON.parse(events.get(i).data()), K_CHOICES));
 			ACell reason = (choices == null || choices.isEmpty()) ? null : RT.getIn(choices.get(0), K_FINISH_REASON);
 			if (reason != null) return Maps.of(K_CHOICES, Vectors.of(Maps.of(K_FINISH_REASON, reason)));
+		}
+		return null;
+	}
+
+	/** The whole response, which the last event of the Responses API that has one holds. */
+	private static ACell responsesEvents(List<ServerSentEvent> events) {
+		if (events == null) return null;
+		for (int i = events.size() - 1; i >= 0; i--) {
+			String data = events.get(i).data();
+			ACell response = ModelStream.DONE.equals(data) ? null : RT.getIn(JSON.parse(data), K_RESPONSE);
+			if (response != null) return response;
 		}
 		return null;
 	}

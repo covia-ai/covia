@@ -34,6 +34,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import convex.core.util.ThreadUtils;
 import covia.api.Fields;
 import covia.exception.InvalidStateException;
 import covia.exception.NotFoundException;
@@ -69,7 +70,7 @@ public class VenueHTTP extends Venue {
 	 * all applied per request. One pool serves every caller, reusing
 	 * connections instead of accumulating them.</p>
 	 */
-	private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+	private static final HttpClient HTTP_CLIENT = HttpClients.newBuilder()
 		.connectTimeout(Duration.ofSeconds(10))
 		.build();
 
@@ -316,9 +317,9 @@ public class VenueHTTP extends Venue {
 		long deadline = clock.getAsLong() + retryPolicy.maxTotalWaitMs();
 		Semaphore p = requestPermits;
 		if (p == null) return dispatchAttempt(req, handler, 1, deadline);
-		// Client-side concurrency limit: acquire off the caller thread, hold the
+		// Client-side concurrency limit: acquire on a thread that may block, hold the
 		// permit across this request's retries, release when it finally settles.
-		return CompletableFuture.runAsync(p::acquireUninterruptibly)
+		return CompletableFuture.runAsync(p::acquireUninterruptibly, ThreadUtils.getVirtualExecutor())
 			.thenCompose(x -> dispatchAttempt(req, handler, 1, deadline))
 			.whenComplete((r, e) -> p.release());
 	}
@@ -351,7 +352,7 @@ public class VenueHTTP extends Venue {
 				resp.headers().firstValue("Retry-After").orElse(null), now);
 			long delay = retryPolicy.retryDelayMs(attempt, retryAfterMs, deadline - now, rng.getAsDouble());
 			if (delay < 0) return CompletableFuture.failedFuture(rateLimited(retryAfterMs));
-			Executor delayed = CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS);
+			Executor delayed = CompletableFuture.delayedExecutor(delay, TimeUnit.MILLISECONDS, ThreadUtils.getVirtualExecutor());
 			return CompletableFuture.supplyAsync(() -> null, delayed)
 				.thenCompose(x -> dispatchAttempt(req, handler, attempt + 1, deadline));
 		});
@@ -415,7 +416,7 @@ public class VenueHTTP extends Venue {
 			.POST(HttpRequest.BodyPublishers.ofString(JSON.printPretty(meta).toString()))
 			.build();
 		
-		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response -> {
+		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
 			if (response.statusCode() != 201) {
 				throw new ResponseException("Failed to add asset: HTTP " + response.statusCode(), response);
 			}
@@ -466,7 +467,7 @@ public class VenueHTTP extends Venue {
 			.GET()
 			.build();
 		
-		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response-> {
+		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApply(response-> {
 			if (response.statusCode()!=200) return null;
 			return response.body();
 		});
@@ -482,7 +483,7 @@ public class VenueHTTP extends Venue {
 			.GET()
 			.build();
 		
-		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response-> {
+		return dispatch(request, HttpResponse.BodyHandlers.ofString()).thenApply(response-> {
 			int code=response.statusCode();
 			if (code!=200) {
 				throw new ResponseException("getStatus returned code: "+code,response);
@@ -976,7 +977,7 @@ public class VenueHTTP extends Venue {
 			.PUT(contentBody(content))
 			.build();
 		
-		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApplyAsync(response -> {
+		return dispatch(req, HttpResponse.BodyHandlers.ofString()).thenApply(response -> {
 			if (response.statusCode() == 200 || response.statusCode() == 201) {
 				ACell json=JSON.parse(response.body());
 				if (json instanceof AString hashString) {

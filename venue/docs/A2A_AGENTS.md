@@ -33,7 +33,7 @@ The correspondence:
 | A2A concept | Covia entity |
 | --- | --- |
 | Agent | an `AgentAdapter` agent at `<ownerDID>/g/<agentId>` |
-| Agent Card | the agent's config (name/description) + skills derived from its offered operations |
+| Agent Card | the agent's config (`name`, `description`, `a2a.skills`) |
 | Agent endpoint | a per-agent route encoding the agent's address |
 | Context | the agent **session** |
 | Task | a **task** (unit of work) within a session |
@@ -127,8 +127,8 @@ Three surfaces, each scoped by who is asking:
   404 (already the behaviour when no `a2a` block is configured).
 - **Authenticated catalogue** — the caller's own agents by default. This is A2A's
   authenticated / extended-card discovery path (`GetExtendedAgentCard` in the 1.0
-  binding), implemented in #187: the front-door extended card carries one skill
-  per agent the caller owns, with the skill id = the agent's grid address (which
+  binding), implemented in #187: the front-door extended card carries, after
+  the venue's own skills, one per agent the caller owns, with the skill id = the agent's grid address (which
   is also its endpoint path under `/a2a/`). An anonymous caller gets the plain
   front-door card, no catalogue. Backed by the job-free agent list read (#180)
   — discovery mints no jobs.
@@ -146,12 +146,13 @@ task status to A2A task-lifecycle states; extending it from Job-backed tasks to
 session/task-backed interactions is a mapping change, not a new state machine.
 
 Concretely, a per-agent `SendMessage` (fresh) is submitted to the agent as an
-`agent:request` **task**, which mints the session and returns immediately with a
-non-terminal Task the client polls — `agent:request`'s own capability check is
+`agent:request` **task**, which mints the session and starts at once — `agent:request`'s own capability check is
 the ownership enforcement (facade over the capability layer), so no A2A-specific
 trust branch exists. Only an agent whose config sets `acceptTasks: true` takes
 the task; any other refuses the request ([AGENT_TASKS.md](AGENT_TASKS.md) §2),
-as a suspended agent does. The task Job records its session under `SESSION_ID` (which
+as a suspended agent does. The result of a `SendMessage`, here and on the front
+door, is `{"task": {...}}`, A2A's `SendMessageResponse`; that of `GetTask` and
+`CancelTask` is the Task itself. The task Job records its session under `SESSION_ID` (which
 `Job.completeWith` preserves across completion), so `A2ACodec` surfaces
 `contextId = session` for the task's whole lifecycle — the same on `SendMessage`
 and on a later `GetTask`. The per-agent by-id methods — `GetTask`,
@@ -164,9 +165,10 @@ to live and retained Jobs alike; an `owner` lookup hint cannot widen it, even
 when the caller could read the other account's Job through the general Job API.
 The owner's other jobs are
 addressed on the front door. `SubscribeToTask`
-attaches SSE updates directly to that same Job. A fresh `SendMessage` returns
-immediately with its Task and session identifiers; it never imposes a
-synchronous turn deadline. Polling and SSE therefore observe one state machine
+attaches SSE updates directly to that same Job. A `SendMessage` waits for
+the Task's answer, or for 120 seconds, unless its `configuration` sets
+`returnImmediately` ([CONFIG.md](CONFIG.md#a2a-protocol)); the limit ends the
+wait, never the turn. Polling and SSE therefore observe one state machine
 and converge on the same final Task.
 
 A `SendMessage` carrying a `contextId` but no `taskId` is likewise an

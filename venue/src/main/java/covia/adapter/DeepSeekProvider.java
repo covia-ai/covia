@@ -11,6 +11,8 @@ import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
+import covia.api.Fields;
+import covia.venue.Models;
 
 /**
  * DeepSeek, whose models think unless told not to and write it, as text, in
@@ -23,6 +25,13 @@ final class DeepSeekProvider extends ContinuingProvider {
 
 	private static final String REASONING = "reasoning_content";
 	private static final AString K_REASONING = Strings.intern(REASONING);
+
+	private static final AString K_THINKING = Strings.intern("thinking");
+	private static final AString V_DISABLED = Strings.intern("disabled");
+	/** Where the Responses API takes the effort. */
+	private static final AString K_SETTINGS = Strings.intern("reasoning");
+	private static final AString K_EFFORT = Strings.intern("effort");
+	private static final AString V_NONE = Strings.intern("none");
 
 	DeepSeekProvider() {
 		super("deepseek", "https://api.deepseek.com/v1");
@@ -42,6 +51,26 @@ final class DeepSeekProvider extends ContinuingProvider {
 	void putBack(ObjectNode message, ObjectNode kept) {
 		message.setAll(kept);
 	}
+
+	// ========== The Responses API ==========
+
+	/** DeepSeek documents its Responses API without the {@code /v1} that its Chat Completions also answers under. */
+	@Override
+	String responsesUrl(Call call) {
+		return baseUrl.equals(call.baseUrl()) ? "https://api.deepseek.com" : call.baseUrl();
+	}
+
+	/** Chat Completions' {@code thinking}, when off, is an effort of none here, unless the call names an effort itself. */
+	@Override
+	AMap<AString, ACell> responsesRequest(AMap<AString, ACell> request) {
+		AMap<AString, ACell> changed = super.responsesRequest(request);
+		ACell thinking = changed.get(K_THINKING);
+		changed = changed.dissoc(K_THINKING);
+		boolean off = V_DISABLED.equals(RT.getIn(thinking, Fields.TYPE)) && RT.getIn(changed, K_SETTINGS, K_EFFORT) == null;
+		return off ? Models.layer(changed, Maps.of(K_SETTINGS, Maps.of(K_EFFORT, V_NONE))) : changed;
+	}
+
+	// ========== Chat Completions ==========
 
 	@Override
 	void complete(ObjectNode request) {

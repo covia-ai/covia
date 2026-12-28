@@ -5,6 +5,7 @@ import static covia.venue.migration.Records.mapValues;
 
 import java.util.function.UnaryOperator;
 
+import convex.core.data.ABlob;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -28,8 +29,9 @@ import covia.venue.migration.MigrationStep;
  * which held whatever the owner wrote there. {@code inbox} holds delivery
  * receipts by bot, binding and event: {@code inbox/<bot>/<binding>/<event>}
  * for a user's bot, {@code inbox/<binding>/<event>} for one from
- * configuration. Nothing else changes. A receipt's id, which only the venue
- * wrote, is refused when it is neither a Blob nor hex text.</p>
+ * configuration. Nothing else changes. A receipt's id is refused when it is
+ * neither a Blob nor hex text; empty text is the empty id, which a mapping its
+ * owner wrote could lead a venue before 0.12.0 to record.</p>
  */
 public final class BlobSessionIds implements MigrationStep {
 
@@ -76,9 +78,10 @@ public final class BlobSessionIds implements MigrationStep {
 		return value -> (value instanceof AMap<?, ?> map) ? mapValues(map, convert) : value;
 	}
 
-	/** An id as a Blob: the same cell when it is one. */
+	/** An id as a Blob: the same cell when it is one, and the empty id for empty text. */
 	static ACell id(ACell cell) {
-		Blob id = HexId.parse(cell);
+		if (cell instanceof ABlob) return cell;
+		Blob id = (cell instanceof AString text) ? Blob.parse(text) : null;
 		if (id == null) throw new IllegalStateException(NOT_AN_ID + cell);
 		return id;
 	}

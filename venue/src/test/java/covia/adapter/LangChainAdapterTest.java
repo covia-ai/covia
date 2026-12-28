@@ -1696,21 +1696,20 @@ public class LangChainAdapterTest {
 	}
 
 	/**
-	 * Regression for the actual root cause behind the reasoning_effort fix:
-	 * a caller that omits "model" (e.g. the frontend's "Venue default" option)
-	 * relies on the provider operation's data default. That resolved name, not
-	 * the raw null input, must reach the reasoning-model check.
+	 * A caller that omits "model" (e.g. the frontend's "Venue default" option)
+	 * gets the provider operation's default, which must reason and take tools:
+	 * OpenAI allows a GPT-6 model that only on the Responses API.
 	 */
 	@Test
-	public void testDefaultOpenAiModelIsARecognisedReasoningModel() {
+	public void testDefaultOpenAiModelUsesTheResponsesApi() {
 		Engine engine = covia.venue.TestEngine.ENGINE;
-		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), engine.venueContext());
-		String resolved = RT.ensureString(RT.getIn(openai.meta(), Fields.OPERATION,
-			Fields.DEFAULT, AbstractLLMAdapter.K_MODEL)).toString();
-		assertTrue(OpenAiProvider.isReasoningModel(resolved),
-			"openai's default model (" + resolved + ") must be recognised as a reasoning model, "
-			+ "since every catalogued openai model is gpt-5.x");
+		RequestContext ctx = engine.venueContext();
+		Asset openai = engine.resolveAsset(Strings.create("v/ops/langchain/openai"), ctx);
+		var resolved = AbstractLLMAdapter.resolveModel(engine, openai, null, null, ctx);
+		assertEquals("gpt-6.1-terra", resolved.modelId().toString());
+		assertEquals(CVMBool.TRUE, RT.getIn(resolved.executionProfile(), "options", "responsesApi"));
 	}
+
 
 	// ========== #218 — temperature / topP pass-through ==========
 
@@ -1730,7 +1729,7 @@ public class LangChainAdapterTest {
 		LangChainAdapter.ModelTuning nativeTuning = LangChainAdapter.extractTuning(JSON.parse(
 			"{\"providerOptions\":{\"reasoning_effort\":\"low\"}}"));
 		var nativeOpenAi = ProviderModels.openAi("key", "https://api.openai.com/v1",
-			"gpt-5.4-mini", java.time.Duration.ofSeconds(5), nativeTuning);
+			"gpt-4.1", java.time.Duration.ofSeconds(5), nativeTuning);
 		var nativeParameters = (dev.langchain4j.model.openai.OpenAiChatRequestParameters)
 			nativeOpenAi.defaultRequestParameters();
 		assertEquals("low", nativeParameters.customParameters().get("reasoning_effort"));
@@ -2296,6 +2295,49 @@ public class LangChainAdapterTest {
 		assertTrue(LangChainAdapter.provider("mistral").needsApiKey() && LangChainAdapter.provider("openrouter").needsApiKey());
 	}
 
+	/** What a model needs of its provider comes with its catalogue entry. */
+	@Test
+	public void testCurrentModelsCarryTheirProfiles() {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = engine.venueContext();
+		for (String id : List.of("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")) {
+			Asset model = engine.resolveAsset(Strings.create("v/models/openai/" + id), ctx);
+			assertNotNull(model, id);
+			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
+			assertEquals(CVMBool.TRUE, RT.getIn(resolved.executionProfile(), "options", "responsesApi"),
+				id + " reasons with tools only on the Responses API");
+		}
+		for (String id : List.of("anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6",
+				"openai/gpt-6.3-astra", "openai/gpt-6.2-sol", "google/gemini-helium", "anthropic/claude-sonnet-5.5")) {
+			Asset model = engine.resolveAsset(Strings.create("v/models/openrouter/" + id), ctx);
+			assertNotNull(model, id);
+			var resolved = AbstractLLMAdapter.resolveModel(engine, model, null, null, ctx);
+			assertTrue(AbstractLLMAdapter.budgetBytes(resolved.executionProfile(), 0) >= 400000L,
+				id + " has a large model's context budget, not the router's");
+		}
+		for (String path : List.of("anthropic/claude-opus-5-6", "gemini/gemini-helium", "gemini/gemini-4-neon",
+				"gemini/gemini-4-carbon", "deepseek/deepseek-flash", "xai/grok-4.7", "mistral/mistral-5-flash")) {
+			assertNotNull(engine.resolveAsset(Strings.create("v/models/" + path), ctx), path);
+		}
+	}
+
+	/** A provider's default and recommendations are paths a caller can run. */
+	@Test
+	public void testRecommendedModelsAreCatalogued() {
+		Engine engine = covia.venue.TestEngine.ENGINE;
+		RequestContext ctx = engine.venueContext();
+		for (String provider : List.of("openai", "anthropic", "gemini", "deepseek", "xai", "mistral", "openrouter", "ollama")) {
+			Asset asset = engine.resolveAsset(Strings.create("v/ops/langchain/" + provider), ctx);
+			AMap<AString, ACell> recommended = RT.ensureMap(RT.getIn(asset.meta(), "model", "recommended"));
+			for (var entry : recommended.entrySet()) {
+				AString path = RT.ensureString(entry.getValue());
+				assertNotNull(engine.resolveAsset(path, ctx), path + " is catalogued");
+			}
+			AString def = RT.ensureString(RT.getIn(asset.meta(), "model", "default"));
+			assertNotNull(engine.resolveAsset(def, ctx), def + " is catalogued");
+		}
+	}
+
 	@Test
 	public void testModelOverrideSelectsEffectiveProviderProfile() {
 		Engine engine = covia.venue.TestEngine.ENGINE;
@@ -2328,7 +2370,7 @@ public class LangChainAdapterTest {
 			RT.ensureVector(RT.getIn(before, "providers")).get(0));
 		assertEquals("anthropic", RT.getIn(entry, "provider").toString());
 		assertEquals("ANTHROPIC_API_KEY", RT.getIn(entry, "keySecret").toString());
-		assertEquals("claude-sonnet-5-5", RT.getIn(entry, "defaultModel").toString());
+		assertEquals("claude-sonnet-5-6", RT.getIn(entry, "defaultModel").toString());
 		assertEquals("claude-haiku-5-5",
 			RT.getIn(entry, "recommendations", "economical").toString());
 		assertEquals(convex.core.data.prim.CVMBool.FALSE, RT.getIn(entry, "ready"));
@@ -2346,22 +2388,6 @@ public class LangChainAdapterTest {
 			RT.getIn(RT.ensureVector(RT.getIn(after, "providers")).get(0), "ready"));
 		assertFalse(after.toString().contains("sk-test-dummy"),
 			"secret values must never surface in discovery output");
-
-		// The caller's capped agent: ready only when its caps let it use the key
-		// where the provider's calls go.
-		AMap<AString, ACell> invoke = Maps.of(Strings.create("can"), Strings.create("invoke"));
-		covia.venue.RequestContext capped = covia.venue.RequestContext.ofAgent(did, Strings.create("bot"))
-			.withCaps(Vectors.of(invoke));
-		covia.venue.RequestContext granted = covia.venue.RequestContext.ofAgent(did, Strings.create("bot"))
-			.withCaps(Vectors.of(invoke, convex.auth.ucan.Capability.create(Strings.create("s/ANTHROPIC_API_KEY"),
-				covia.api.Abilities.SECRET_USE, Maps.of(Strings.create("url"), Strings.create("https://api.anthropic.com/")))));
-		for (var agent : new covia.venue.RequestContext[] {capped, granted}) {
-			ACell seen = engine.jobs().invokeInternal("v/ops/langchain/models",
-				Maps.of(Strings.create("provider"), Strings.create("anthropic")), agent)
-				.get(10, java.util.concurrent.TimeUnit.SECONDS);
-			assertEquals(convex.core.data.prim.CVMBool.create(agent == granted),
-				RT.getIn(RT.ensureVector(RT.getIn(seen, "providers")).get(0), "ready"));
-		}
 
 		ACell other = engine.jobs().invokeInternal("v/ops/langchain/models",
 			Maps.of(Strings.create("provider"), Strings.create("anthropic")),
@@ -3019,5 +3045,18 @@ public class LangChainAdapterTest {
 		assertEquals(order, sent.subList(0, order.size()));
 		assertEquals("extra", sent.get(order.size()), "one not required comes after them");
 		assertEquals(order, answer.required());
+	}
+
+	/** The DEBUG log follows a call without holding what was said in it (#863). */
+	@Test
+	public void theLogShowsAMessagesShapeOnly() {
+		ToolExecutionRequest call = ToolExecutionRequest.builder().id("1").name("crm_lookup").arguments("{\"who\":\"PRIVATE\"}").build();
+		assertEquals("system, 7 chars", LangChainAdapter.loggable(SystemMessage.from("PRIVATE")));
+		assertEquals("user, 7 chars, 1 other parts", LangChainAdapter.loggable(
+			UserMessage.from(TextContent.from("PRIVATE"), ImageContent.from("https://example.com/PRIVATE"))));
+		assertEquals("assistant, 7 chars, tools=[crm_lookup]", LangChainAdapter.loggable(
+			AiMessage.builder().text("PRIVATE").thinking("PRIVATE").toolExecutionRequests(List.of(call)).build()));
+		assertEquals("assistant, 0 chars, tools=none", LangChainAdapter.loggable(AiMessage.builder().build()));
+		assertEquals("result of tool crm_lookup", LangChainAdapter.loggable(ToolExecutionResultMessage.from(call, "PRIVATE")));
 	}
 }

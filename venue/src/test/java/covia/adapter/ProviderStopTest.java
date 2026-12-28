@@ -39,6 +39,7 @@ class ProviderStopTest {
 	private static final String FREE_TEXT = "PROVIDER_FREE_TEXT";
 
 	private HttpServer server;
+	private volatile String type = "application/json";
 	private final AtomicReference<String> response = new AtomicReference<>();
 
 	@BeforeEach
@@ -48,7 +49,7 @@ class ProviderStopTest {
 			server.createContext(path, exchange -> {
 				exchange.getRequestBody().readAllBytes();
 				byte[] body = response.get().getBytes(StandardCharsets.UTF_8);
-				exchange.getResponseHeaders().set("content-type", "application/json");
+				exchange.getResponseHeaders().set("content-type", type);
 				exchange.sendResponseHeaders(200, body.length);
 				try (var out = exchange.getResponseBody()) { out.write(body); }
 			});
@@ -151,6 +152,37 @@ class ProviderStopTest {
 		assertFalse(filtered.getData().toString().contains(FREE_TEXT), "the job holds the provider's free text");
 		assertEquals(ProviderStop.NO_ANSWER.formatted("openai", GPT, " (error)"),
 			failure("openai", GPT, openAi("null", "error"), null));
+	}
+
+	/** Claude 5.6 ends so when its output never matched the schema; what it holds may be cut short. */
+	@Test
+	void outputThatNeverMatchedItsSchemaIsNoAnswer() {
+		String model = "claude-sonnet-5-6";
+		String noAnswer = ProviderStop.NO_ANSWER.formatted("anthropic", model, " (schema_enforcement_failed)");
+		for (String content : new String[] {
+				"[{\"type\":\"text\",\"text\":\"{\\\"total\\\": 12\"}]",
+				"[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"lookup\",\"input\":{}}]",
+				"[]"}) {
+			assertEquals(noAnswer, failure("anthropic", model, anthropic(content, "schema_enforcement_failed", ""), null), content);
+		}
+	}
+
+	/** OpenAI ends a refusal with {@code stop}, whole or streamed. */
+	@Test
+	void openAisRefusalIsNoSilentReply() {
+		String declined = ProviderStop.DECLINED.formatted("openai", GPT, " (refusal)");
+		String part = "{\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"" + FREE_TEXT + "\"},\"finish_reason\":null}]}";
+		String end = "{\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}";
+		type = "text/event-stream";
+		response.set("data: " + part + "\n\ndata: " + end + "\n\ndata: [DONE]\n\n");
+		Job streamed = call("openai", GPT, null);
+		assertEquals(declined, streamed.getErrorMessage());
+		assertEquals(ModelDeclinedException.CODE, streamed.getErrorCode());
+		assertFalse(streamed.getData().toString().contains(FREE_TEXT), "the job holds the provider's free text");
+
+		type = "application/json";
+		response.set(openAi("null", "stop").replace("\"content\":null", "\"content\":null,\"refusal\":\"" + FREE_TEXT + "\""));
+		assertEquals(ModelDeclinedException.CODE, call("openai", GPT, null).getErrorCode());
 	}
 
 	@Test

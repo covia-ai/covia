@@ -1,0 +1,58 @@
+{
+  "name": "Embedded Convex peer status",
+  "description": "Inspect the venue's embedded Convex consensus peer, including its network ID, public peer key, ledger progress and inbound TCP connections. The temporary ledger is independent of Protonet. Requires convex-peer/read on <venue DID>/convex-peer.",
+  "operation": {
+    "adapter": "convex-peer:status",
+    "toolName": "convex_peer_status",
+    "readOnly": true,
+    "activityLabel": "Checking embedded Convex peer",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "networkId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "peerKey": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "statePosition": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "finalityPoint": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stateTime": {
+          "type": "integer",
+          "description": "Consensus state timestamp in epoch milliseconds"
+        },
+        "inboundConnections": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "port": {
+          "type": "integer",
+          "description": "Loopback TCP port when listening"
+        }
+      },
+      "required": [
+        "configured",
+        "running"
+      ]
+    }
+  }
+}

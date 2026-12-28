@@ -83,7 +83,7 @@ public abstract class AWebhookMessagingAdapter<S extends WebhookBotSpec>
 
 	@Override public final synchronized void configure(AMap<AString, ACell> settings, boolean strict) {
 		if (settings == null) settings = Maps.empty();
-		if (settings.containsKey(MessagingSettings.key("statePath"))) throw new ConfigurationException(MessagingSettings.UNKNOWN.formatted("statePath", ""));
+		if (settings.containsKey(MessagingSettings.key("statePath"))) throw new ConfigurationException(settingsPath() + "." + MessagingSettings.STATE_PATH_FIXED);
 		String endpoint;
 		var parsed = new LinkedHashMap<String, S>();
 		try {
@@ -91,13 +91,20 @@ public abstract class AWebhookMessagingAdapter<S extends WebhookBotSpec>
 			endpoint = MessagingSettings.optional(settings, "apiUrl");
 			endpoint = MessagingHttp.endpoint(endpoint == null ? defaultApiUrl() : endpoint);
 			ACell bots = settings.get(K_BOTS);
-			if (bots != null) for (var entry : MessagingSettings.object(bots).entrySet()) {
-				if (!(entry.getKey() instanceof AString name)) throw new ConfigurationException(MessagingSettings.INVALID_NAME);
-				parsed.put(name.toString(), parseBot(name.toString(), entry.getValue(), strict));
+			if (bots != null) {
+				var named = MessagingSettings.object(bots);
+				for (var entry : named.entrySet()) {
+					String name = String.valueOf(entry.getKey());
+					try {
+						parsed.put(name, parseBot(name, entry.getValue(), strict));
+					} catch (IllegalArgumentException e) {
+						throw new ConfigurationException(botPath(named.keySet(), name) + ": " + e.getMessage(), e);
+					}
+				}
 			}
 		} catch (IllegalArgumentException e) {
 			// The settings parsers also read a create call's input; here they read the settings
-			throw new ConfigurationException(e.getMessage(), e);
+			throw new ConfigurationException(settingsPath() + ": " + e.getMessage(), e);
 		}
 		apiUrl = endpoint;
 		configureBots(parsed);

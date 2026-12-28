@@ -22,6 +22,7 @@ import covia.adapter.webhook.WebhookResponse;
 import covia.adapter.webhook.WebhookSignatures;
 import covia.exception.AuthException;
 import covia.exception.ResponseException;
+import covia.venue.Credentials;
 
 /** Optional Slack Events API and Socket Mode module for DMs and explicitly admitted channel mentions. */
 public final class SlackAdapter extends AWebhookMessagingAdapter<BotSpec> {
@@ -108,7 +109,8 @@ public final class SlackAdapter extends AWebhookMessagingAdapter<BotSpec> {
 	 * single-use URL authorised by that token.
 	 */
 	@Override protected MessagingConnection openConnection(WebhookBot<BotSpec> bot) throws Exception {
-		return sockets.lease(bot, bot.credential(BotSpec.APP_TOKEN), (token, members) -> {
+		String appToken = Credentials.sendable(bot.credential(BotSpec.APP_TOKEN), MessagingSettings.required(bot.spec().settings(), BotSpec.APP_TOKEN));
+		return sockets.lease(bot, appToken, (token, members) -> {
 			requireOutboundHttp(bot, "POST", apiUrl() + "/apps.connections.open");
 			ACell opened = MessagingHttp.post(apiUrl() + "/apps.connections.open", token, Maps.empty());
 			AString url = RT.ensureString(RT.getIn(opened, MessagingSettings.key("url")));

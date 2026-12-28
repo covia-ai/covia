@@ -11,7 +11,7 @@
 			"properties": {
 				"peer": {
 					"type": "string",
-					"description": "Convex peer endpoint (host:port, tcp:// or tls://). Omit it to use the venue's peer; another peer works only where the operator allows relaying."
+					"description": "Omit to use the venue's peer. Use local only when the operator selected the embedded peer. A different endpoint (host:port, tcp:// or tls://) requires operator permission to relay."
 				},
 				"address": {
 					"type": "string",

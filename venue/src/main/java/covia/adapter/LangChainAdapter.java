@@ -105,6 +105,9 @@ public class LangChainAdapter extends AAdapter {
 	 *  venue sets no limit: how long to wait for a reply is the caller's to say. */
 	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
 
+	/** A model definition that asks for an API its provider doesn't have. */
+	public static final String NO_RESPONSES_API = "Model provider %s has no Responses API, which the model's responsesApi option asks for";
+
 	/** What a person reads of a model call at work: the job's progress line. */
 	public static final String MODEL_WORKING = "The model is working on its reply";
 
@@ -443,8 +446,6 @@ public class LangChainAdapter extends AAdapter {
 			? resolvedModel.modelId().toString() : null;
 
 		// Settings that cannot be met fail the call first, before a key or an endpoint is looked at
-		String unsupported = Models.unsupported(resolvedModel.executionProfile(), input);
-		if (unsupported != null) return CompletableFuture.failedFuture(new UnsupportedException(unsupported));
 		// Sampling and length settings, which each provider's class sends in its own terms (#218, #862)
 		final ModelTuning tuning;
 		try {
@@ -452,6 +453,8 @@ public class LangChainAdapter extends AAdapter {
 		} catch (CoviaException e) {
 			return CompletableFuture.failedFuture(e);
 		}
+		String unsupported = chatProvider.unsupported(tuning);
+		if (unsupported != null) return CompletableFuture.failedFuture(new UnsupportedException(unsupported));
 
 		// Resolve the API key for the endpoint it is going to: the url the caller
 		// named, else the provider's own. A granted key's url caveat is checked
@@ -643,6 +646,23 @@ public class LangChainAdapter extends AAdapter {
 		Map<String, Object> nativeOptions() {
 			return providerOptions == null || providerOptions.isEmpty()
 				? null : JSON.jsonMap(providerOptions);
+		}
+	}
+
+	/**
+	 * Why every call of a model operation would fail with the settings in an
+	 * agent's config, by the checks a call itself makes, or null when none does.
+	 *
+	 * @param adapterOp the operation's adapter reference, e.g. {@code langchain:openai}
+	 */
+	static String refusedSettings(String adapterOp, AMap<AString, ACell> profile, AMap<AString, ACell> config) {
+		String[] parts = adapterOp.split(":");
+		ChatProvider provider = (parts.length > 1 && "langchain".equals(parts[0])) ? provider(parts[1]) : null;
+		if (provider == null) return null;
+		try {
+			return provider.unsupported(extractTuning(config, profile));
+		} catch (CoviaException e) {
+			return e.getMessage();
 		}
 	}
 
@@ -1152,7 +1172,11 @@ public class LangChainAdapter extends AAdapter {
 		boolean ready = keySecret == null;
 		if (keySecret != null) {
 			try {
-				ready = engine.resolveSecret(keyReference(providerMeta), ctx, keyDestination(providerMeta)) != null;
+				// An agent's model calls are its harness's, not bound by the caps on its tool calls (UCAN.md §5.4)
+				AString agentId = (ctx.getCallable() == null && engine.holdsAuthorityOf(ctx, ctx.getAuthorityDID()))
+					? Engine.agentIdIn(ctx.getUserDID(), ctx.getAuthorityDID()) : null;
+				RequestContext modelCalls = (agentId != null) ? engine.harnessContext(ctx.getUserDID(), agentId) : ctx;
+				ready = engine.resolveSecret(keyReference(providerMeta), modelCalls, keyDestination(providerMeta)) != null;
 			} catch (RuntimeException e) {
 				ready = false;
 			}
@@ -1394,10 +1418,9 @@ public class LangChainAdapter extends AAdapter {
 			response = answer(provider, modelName, () -> model.chat(chatMessages));
 		}
 
-		log.debug("LLM response: text='{}', toolCalls={}",
-			response.aiMessage().text(),
-			response.aiMessage().hasToolExecutionRequests()
-				? response.aiMessage().toolExecutionRequests() : "none");
+		if (log.isDebugEnabled()) {
+			log.debug("LLM response: {}, finish={}", loggable(response.aiMessage()), response.finishReason());
+		}
 
 		ProviderStop stop = ProviderStop.of(response);
 		ACell reply = toAssistantMessage(response, provider, modelName, stop);
@@ -1406,10 +1429,33 @@ public class LangChainAdapter extends AAdapter {
 		return reply;
 	}
 
-	/** A message as the log shows it: without what its provider gave to be handed back, such as its reasoning. */
-	private static Object loggable(ChatMessage message) {
-		if (!(message instanceof AiMessage ai)) return message;
-		return AiMessage.builder().text(ai.text()).toolExecutionRequests(ai.toolExecutionRequests()).build();
+	/**
+	 * A message as the log shows it: its role, how long its text is, and the
+	 * tools it names. Never what was said, the arguments of a call or a tool's
+	 * result, any of which may be personal or confidential (#863).
+	 */
+	static String loggable(ChatMessage message) {
+		return switch (message) {
+			case SystemMessage m -> "system, " + chars(m.text());
+			case UserMessage m -> {
+				long text = 0;
+				int other = 0;
+				for (Content part : m.contents()) {
+					if (part instanceof TextContent t) text += t.text().length();
+					else other++;
+				}
+				yield "user, " + text + " chars" + ((other == 0) ? "" : ", " + other + " other parts");
+			}
+			case AiMessage m -> "assistant, " + chars(m.text()) + ", tools="
+				+ (m.hasToolExecutionRequests()
+					? m.toolExecutionRequests().stream().map(ToolExecutionRequest::name).toList() : "none");
+			case ToolExecutionResultMessage m -> "result of tool " + m.toolName();
+			default -> String.valueOf(message.type());
+		};
+	}
+
+	private static String chars(String text) {
+		return ((text == null) ? 0 : text.length()) + " chars";
 	}
 
 	// ========== Response conversion ==========
@@ -1712,7 +1758,7 @@ public class LangChainAdapter extends AAdapter {
 
 	/**
 	 * Converts a user message's content-block array to LangChain4j contents
-	 * (MODELS.md §5.5). Recognised blocks:
+	 * (MODELS.md §5.6). Recognised blocks:
 	 * <ul>
 	 *   <li>{@code {type: "text", text: "…"}}</li>
 	 *   <li>{@code {type: "image", source: {type: "base64", mediaType: "image/jpeg",

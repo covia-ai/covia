@@ -140,7 +140,7 @@ Venue operations → Azure OpenAI · PostgreSQL Flexible (covia-sql) · Content 
 | Service | Name | Job |
 |---|---|---|
 | Container Apps | `covia-ref-env` / `covia-ref-venue` | Runs the venue: 0.5 vCPU, 1 GiB, one replica (the Etch store has a single writer) |
-| Container Registry (Basic) | `coviaref` | Holds `covia-ref:<commit>`, the published image plus the covia-sql module, a PostgreSQL JDBC driver and the Application Insights agent ([Dockerfile](container-apps/Dockerfile)). `setup.sh` builds it with ACR Tasks; the Deploy to Azure workflow pushes each qa build |
+| Container Registry (Basic) | `coviaref` | Holds `covia-ref:<commit>-<base-image>`, the published image plus the covia-sql module, a PostgreSQL JDBC driver and the Application Insights agent ([Dockerfile](container-apps/Dockerfile)). `setup.sh` builds it with ACR Tasks; the Deploy to Azure workflow pushes each qa build |
 | Key Vault | `covia-ref-kv` | The venue config with its seed, the store key, the PostgreSQL password and the provider keys. The app reads them through the managed identity `covia-ref-id` |
 | Storage (Azure Files) | `coviarefdata` / `venue-data` | The venue's encrypted Etch store at `/data` |
 | Azure OpenAI | `covia-aoai` (South India) | Model operations through `langchain:openai` ([covia#749](https://github.com/covia-ai/covia/issues/749)), deployment `gpt-5.4-mini` |
@@ -170,7 +170,7 @@ The script is idempotent. It resolves `ghcr.io/covia-ai/covia:latest` (the qa
 tier, as venue-4) to a digest, takes the covia-sql module from the release
 built from the same commit (`latest-snapshot` by default; it stops if the
 commits differ; [`resolve-image.py`](container-apps/resolve-image.py)), builds
-`covia-ref:<commit>` in ACR if it is new and rolls the app onto it. Override
+`covia-ref:<commit>-<base-image>` in ACR if it is new and rolls the app onto it. Override
 `IMAGE_TAG` and `MODULE_RELEASE` together to run another tier.
 
 Azure closes Burstable PostgreSQL to new servers in regions that are short of
@@ -190,7 +190,7 @@ app, stop and start its revisions). Set `DEPLOY_IDENTITY=` to skip it.
 
 Every qa image publish updates the venue: the `container-apps` job in
 [Deploy to Azure](../../.github/workflows/deploy-azure.yml) builds
-`covia-ref:<commit>` from the published image, waits up to 20 minutes for the
+`covia-ref:<commit>-<base-image>` from the published image, waits up to 20 minutes for the
 snapshot release of the same commit (for the SQL module), pushes the image to
 the ACR and runs [`rollout.sh`](container-apps/rollout.sh). It is independent
 of the venue-4 job.
@@ -199,7 +199,9 @@ of the venue-4 job.
 otherwise starts the new replica first, and the venue's Etch store, locked by
 the running replica on the shared Azure Files volume, would never open
 (`File lock failed on /data/venue.etch`). Each update or restart therefore
-takes about a minute of downtime. To restart by hand (for example after
+takes about a minute of downtime. An update can also start the old revision
+again beside the new one, so the script stops it again, and reports success only
+once the new revision's own replica is ready. To restart by hand (for example after
 changing a Key Vault secret, which a revision reads when it starts):
 
 ```bash

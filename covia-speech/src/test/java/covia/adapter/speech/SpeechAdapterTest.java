@@ -1,5 +1,7 @@
 package covia.adapter.speech;
 
+import static covia.adapter.SettingRefusals.assertNothingTyped;
+import static covia.adapter.SettingRefusals.TYPED;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.ByteArrayInputStream;
@@ -23,9 +25,11 @@ import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.utils.SettingPaths;
 import covia.adapter.messaging.MessagingMedia;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
+import covia.venue.Credentials;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -81,6 +85,16 @@ class SpeechAdapterTest {
 			RequestContext.of(owner)).awaitResult(10_000);
 		assertTrue(engine.createContent(Strings.create(ref), new ByteArrayInputStream(bytes), type, RequestContext.of(owner)));
 		return ref;
+	}
+
+	@Test
+	void aRefusalNeverRepeatsWhatWasTyped() {
+		assertNothingTyped(SpeechAdapter::new, Maps.of(TYPED, TYPED), Maps.of("baseUrl", "ftp://" + TYPED), Maps.of("baseUrl", TYPED + " x"),
+			Maps.of("engine", TYPED), Maps.of("speakEngine", TYPED), Maps.of("engine", "local", "local", TYPED));
+		for (ACell local : new ACell[] {Maps.of(TYPED, TYPED), Maps.of("nativePath", TYPED + "\0"), Maps.of("transcribeModel", TYPED),
+				Maps.of("speakModel", TYPED), Maps.of("prefetch", TYPED), Maps.of("threads", TYPED)}) {
+			assertNothingTyped(SpeechAdapter::new, Maps.of("engine", "local", "speakEngine", "local", "local", local));
+		}
 	}
 
 	@Test void aVoiceNoteIsTranscribedWithTheCallersOwnKeyAndAuthority() throws Exception {
@@ -281,6 +295,10 @@ class SpeechAdapterTest {
 			.contains(OpenAiSpeechEngine.KEY_REJECTED.formatted(401, SpeechAdapter.DEFAULT_KEY_NAME)));
 		assertTrue(failure(() -> run(owner, "transcribe", Maps.of("ref", ref, "apiKey", "s/MISSING")))
 			.contains(SpeechAdapter.KEY_UNRESOLVED.formatted("s/MISSING")));
+		engine.jobs().invokeOperation("v/ops/secret/set", Maps.of("name", "BROKEN", "value", "two\nlines"),
+			RequestContext.of(owner)).awaitResult(10_000);
+		assertTrue(failure(() -> run(owner, "transcribe", Maps.of("ref", ref, "apiKey", "s/BROKEN")))
+			.contains(Credentials.NOT_SENDABLE.formatted("'s/BROKEN'")));
 
 		engine.jobs().invokeOperation("v/ops/secret/set", Maps.of("name", "SPEECH_KEY", "value", "operator-key"),
 			engine.venueContext()).awaitResult(10_000);
@@ -335,9 +353,10 @@ class SpeechAdapterTest {
 			AMap<AString, ACell> config = RT.castMap((ACell) bad[0]);
 			assertEquals(bad[1], assertThrows(ConfigurationException.class, () -> new SpeechAdapter().configure(config, true)).getMessage());
 		}
-		assertTrue(assertThrows(ConfigurationException.class, () -> new SpeechAdapter().configure(
-			RT.castMap(Maps.of("engine", "local", "local", Maps.of("mystery", 1))), true)).getMessage().contains("mystery"));
-		assertEquals(SpeechAdapter.INVALID_NATIVE_PATH.formatted("bad\0path"), assertThrows(ConfigurationException.class,
+		assertEquals("adapters.speech.local: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "cacheDir, fetchNatives, nativePath, prefetch, speakModel, threads, transcribeModel, voice"),
+			assertThrows(ConfigurationException.class, () -> new SpeechAdapter().configure(
+			RT.castMap(Maps.of("engine", "local", "local", Maps.of("mystery", 1))), true)).getMessage());
+		assertEquals(SpeechAdapter.INVALID_NATIVE_PATH, assertThrows(ConfigurationException.class,
 			() -> new SpeechAdapter().configure(RT.castMap(Maps.of("engine", "local", "local",
 				Maps.of("nativePath", "bad\0path"))), true)).getMessage());
 	}
@@ -352,8 +371,7 @@ class SpeechAdapterTest {
 			AMap<AString, ACell> config = RT.castMap((ACell) bad[0]);
 			assertEquals(bad[1], assertThrows(ConfigurationException.class, () -> new SpeechAdapter().configure(config, true)).getMessage());
 		}
-		assertTrue(assertThrows(ConfigurationException.class, () -> new SpeechAdapter().configure(
-			RT.castMap(Maps.of("mystery", 1)), true)).getMessage().contains("mystery"));
+		assertThrows(ConfigurationException.class, () -> new SpeechAdapter().configure(RT.castMap(Maps.of("mystery", 1)), true));
 		assertDoesNotThrow(() -> new SpeechAdapter().configure(RT.castMap(Maps.of("baseUrl", "http://localhost:8000/v1/")), true),
 			"a local server over plain HTTP is fine");
 	}

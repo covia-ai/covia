@@ -32,6 +32,7 @@ import convex.lattice.cursor.Cursors;
 import covia.adapter.AAdapter;
 import covia.adapter.AgentAdapter;
 import covia.adapter.OutboundCredentials;
+import covia.adapter.PassedInput;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -42,9 +43,10 @@ import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.grid.Principals;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.AdapterState;
 import covia.venue.Agent;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.Ids;
 import covia.venue.RequestContext;
@@ -97,8 +99,6 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 
 	private static final Pattern SOCKET_NAME = Pattern.compile("[a-z0-9-]{1,64}");
 	private static final Pattern HEADER_NAME = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]+");
-	/** Headers that carry credentials, which a socket keeps only as references. */
-	private static final Set<String> CREDENTIAL_HEADERS = Set.of("authorization", "cookie", "proxy-authorization");
 
 	public static final String AUTHENTICATION_REQUIRED = "WebSockets belong to an authenticated user";
 	public static final String NAME_INVALID = "name is required and must match [a-z0-9-]{1,64}, other than 'g'";
@@ -110,15 +110,14 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_RUNNING = "The websocket adapter is not running";
 	public static final String BAD_FIELD = "%s must be %s";
 	public static final String BAD_HEADER = "'%s' is not a header name";
+	public static final String BAD_VALUE = "The value of header %s holds a line break or another character no header can";
 	public static final String CREDENTIAL_HEADER = "Header %s carries a credential: name a stored secret in bearerSecret or secretHeaders";
 	public static final String TWO_HEADERS = "Header %s is given twice";
 	public static final String NOTIFY_NEEDS_SESSION = "notify needs an agent session: only an agent can ask for messages in its conversation";
 	public static final String NOTIFY_OR_OPERATION = "Give either notify or operation, not both";
 	public static final String SESSION_BUSY = "The session that opened the WebSocket has %d messages waiting, so this one was not added: it can still be read with receive";
 	public static final String SESSION_GONE = "The session that opened the WebSocket no longer takes messages: they can still be read with receive";
-	/** A setting not known here: the setting, then {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "adapters.websocket: unknown setting '%s'%s";
-	public static final String BAD_LIMIT = "adapters.websocket.maxPerUser must be a positive integer, got: %s";
+	public static final String BAD_LIMIT = "adapters.websocket.maxPerUser must be a positive integer";
 
 	private record Key(AString owner, AString name) {}
 
@@ -156,15 +155,13 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 	public void configure(AMap<AString, ACell> config, boolean strict) {
 		long limit = DEFAULT_MAX_PER_USER;
 		if (config != null) {
-			if (strict) for (var entry : config.entrySet()) {
-				if (!K_MAX_PER_USER.equals(entry.getKey())) {
-					String key = String.valueOf(entry.getKey());
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(key, NearestNames.hint(key, List.of(K_MAX_PER_USER.toString()))));
-				}
+			if (strict) {
+				String unknown = SettingPaths.unknown("adapters.websocket", config, List.of(K_MAX_PER_USER));
+				if (unknown != null) throw new ConfigurationException(unknown);
 			}
 			ACell given = config.get(K_MAX_PER_USER);
 			if (given != null) {
-				if (!(given instanceof CVMLong l) || l.longValue() < 1) throw new ConfigurationException(BAD_LIMIT.formatted(given));
+				if (!(given instanceof CVMLong l) || l.longValue() < 1) throw new ConfigurationException(BAD_LIMIT);
 				limit = l.longValue();
 			}
 		}
@@ -263,6 +260,13 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 				default -> throw new UnsupportedException("Unsupported websocket operation: " + op);
 			};
 		}, VIRTUAL_EXECUTOR).thenCompose(result -> result);
+	}
+
+	/** A connect passes on its {@code input}, which the socket keeps for each message it hands its operation. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		if (!"connect".equals(getSubOperation(meta))) return null;
+		return new PassedInput(Fields.INPUT, RT.ensureString(RT.getIn(input, Fields.OPERATION)), ctx, false);
 	}
 
 	private CompletableFuture<ACell> connect(RequestContext ctx, ACell input) {
@@ -367,7 +371,7 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		Map<String, String> headers = new LinkedHashMap<>();
 		for (var entry : map(record.get(Fields.HEADERS)).entrySet()) headers.put(entry.getKey().toString(), entry.getValue().toString());
 		for (var entry : map(record.get(Fields.SECRET_HEADERS)).entrySet()) {
-			headers.put(entry.getKey().toString(), OutboundCredentials.secret(engine, ctx, entry.getValue().toString(),
+			headers.put(entry.getKey().toString(), OutboundCredentials.header(engine, ctx, entry.getValue().toString(),
 				Fields.SECRET_HEADERS.toString(), uri.toString()));
 		}
 		AString bearer = RT.ensureString(record.get(Fields.BEARER_SECRET));
@@ -496,7 +500,8 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		for (var entry : secretHeaders.entrySet()) addHeader(names, entry.getKey());
 		for (var entry : headers.entrySet()) {
 			addHeader(names, entry.getKey());
-			if (CREDENTIAL_HEADERS.contains(lower(entry.getKey()))) throw new InvalidInputException(CREDENTIAL_HEADER.formatted(entry.getKey()));
+			// A socket keeps credentials only as references
+			if (Credentials.HEADERS.contains(lower(entry.getKey()))) throw new InvalidInputException(CREDENTIAL_HEADER.formatted(entry.getKey()));
 		}
 		if (!headers.isEmpty()) kept = kept.assoc(Fields.HEADERS, headers);
 		if (!secretHeaders.isEmpty()) kept = kept.assoc(Fields.SECRET_HEADERS, secretHeaders);
@@ -538,7 +543,8 @@ public class WebSocketAdapter extends AAdapter implements AutoCloseable {
 		if (!(given instanceof AMap)) throw badField(field, "an object of header names and text");
 		AMap<AString, ACell> headers = RT.ensureMap(given);
 		for (var entry : headers.entrySet()) {
-			if (!(entry.getValue() instanceof AString)) throw badField(field, "an object of header names and text");
+			if (!(entry.getValue() instanceof AString value)) throw badField(field, "an object of header names and text");
+			if (!Credentials.isHeaderValue(value.toString())) throw new InvalidInputException(BAD_VALUE.formatted(entry.getKey()));
 		}
 		return headers;
 	}

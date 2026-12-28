@@ -149,11 +149,18 @@ earliest next event across the venues is due. A `DrivenClock`, as a unit test's
 engine has, wakes nothing: whoever moves the clock calls the update
 ([EMBEDDING.md](./EMBEDDING.md#time)).
 
-**One lock per venue** covers every index mutation — `schedule`, `cancel`,
-`trigger`, claims by an update, agent wakes, user and caller cancellation —
-each run on its caller's thread. There is no cross-thread race on the index and
-no claim flag: a claim reads the head and removes it under the lock. All
-ordering lives in the lattice index; nothing scans sleeping events.
+**One lock per venue** covers every index mutation the scheduler makes —
+`schedule`, `cancel`, `trigger`, claims by an update, agent wakes, user and
+caller cancellation — each run on its caller's thread. There is no claim flag:
+a claim reads the head and removes it under the lock. All ordering lives in the
+lattice index; nothing scans sleeping events.
+
+A venue transaction can also change the schedule through
+`VenueState.schedule()`, without that lock: a HITL answer cancels its expiry
+event this way, and so may an embedder. So the transaction that commits a claim
+first checks that the event is still as the claim read it. One cancelled or
+changed since does not fire and is not put back; `trigger` fails with a
+`ConflictException`.
 
 **Next due query.** `CoviaApplication.nextDue()` reports the earliest queued
 timestamp across started, non-closing mounted venues as a `CVMLong`, or `null`
@@ -187,7 +194,7 @@ nothing due holds no thread.
    **not** started yet. So an event is never consumed without its Job, nor a
    Job recorded for an event left due. A crash after the commit leaves an
    unstarted PENDING Job, which recovery fails as interrupted; the fire is
-   not repeated. Because the claim and every other mutation hold the lock, a
+   not repeated. Because every claim holds the lock, a
    `trigger` of the same event either already ran (the drain finds it gone)
    or runs after. This gives **at-most-once** firing.
 3. Starts each claimed event's Job (§7) on a fresh virtual thread,
@@ -331,7 +338,8 @@ operations, described by intent:
   `created`, `repeat`, `lastFired` and `lastJob` where present. `track` is the effective
   tracking the next fire will use, after venue policy. `input` is shown as a
   job record would hold it: the fields the operation declares in
-  `secretFields` are hidden, resolved as a job record's `op` is, and `input`
+  `secretFields` and `secretRefs`, and those of an operation it runs in turn, are hidden,
+  resolved as a job record's `op` is, and `input`
   is withheld when the operation no longer resolves, since its secret fields
   are then unknown. The stored input is untouched, because firing replays it.
   Its `context` is authority, not description, and is never listed.

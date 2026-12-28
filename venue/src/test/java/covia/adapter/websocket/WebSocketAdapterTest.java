@@ -3,6 +3,7 @@ package covia.adapter.websocket;
 import static covia.venue.socket.TestPeers.take;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -100,13 +101,14 @@ class WebSocketAdapterTest {
 		return engine.jobs().invokeOperation("v/ops/" + op, input, ctx).awaitResult(10_000);
 	}
 
-	private static <T extends Throwable> void refused(Class<T> type, String op, ACell input, RequestContext ctx) {
+	private static <T extends Throwable> JobFailedException refused(Class<T> type, String op, ACell input, RequestContext ctx) {
 		JobFailedException failure = assertThrows(JobFailedException.class, () -> run("websocket/" + op, input, ctx));
 		assertNotNull(failure.getMessage());
 		assertThrows(type, () -> {
 			try { adapter.invokeFuture(ctx, Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, "websocket:" + op)), input).join(); }
 			catch (java.util.concurrent.CompletionException e) { throw e.getCause(); }
 		});
+		return failure;
 	}
 
 	private static String url(TestPeers.Server server) { return server.target("/link").uri().toString(); }
@@ -373,12 +375,11 @@ class WebSocketAdapterTest {
 			assertFalse(opened.toString().contains("s/FEED"), opened.toString());
 			assertFalse(adapter.stored(owner.getUserDID()).toString().contains("t0p-secret"));
 
-			ACell broken = run("websocket/connect", connect(url(server)).assoc(Fields.NAME, Strings.create("broken"))
-				.assoc(Fields.BEARER_SECRET, Strings.create("s/BROKEN")), owner);
-			assertNotEquals("connected", state(broken).toString());
-			assertNotNull(RT.getIn(broken, Fields.ERROR));
-			assertFalse(RT.getIn(broken, Fields.ERROR).toString().contains("value\""), broken.toString());
-			assertFalse(broken.toString().contains("bad"), broken.toString());
+			for (AMap<AString, ACell> broken : List.<AMap<AString, ACell>>of(Maps.of(Fields.BEARER_SECRET, "s/BROKEN"),
+					Maps.of(Fields.SECRET_HEADERS, Maps.of("X-Key", "s/BROKEN")), Maps.of(Fields.HEADERS, Maps.of("X-Plain", "bad\nvalue")))) {
+				String refusal = refused(InvalidInputException.class, "connect", connect(url(server)).merge(broken), owner).getMessage();
+				assertFalse(refusal.contains("bad"), refusal);
+			}
 		}
 	}
 

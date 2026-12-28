@@ -95,6 +95,13 @@ public class SchedulerAdapter extends AAdapter {
 		}
 	}
 
+	/** A schedule passes on its {@code input}, which the event keeps for each fire. */
+	@Override
+	public PassedInput passesOn(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		if (!"schedule".equals(getSubOperation(meta))) return null;
+		return new PassedInput(INPUT, RT.ensureString(RT.getIn(input, OPERATION)), ctx, false);
+	}
+
 	private ACell handleSchedule(RequestContext ctx, ACell input) {
 		AString opRef = RT.ensureString(RT.getIn(input, OPERATION));
 		if (opRef == null) {

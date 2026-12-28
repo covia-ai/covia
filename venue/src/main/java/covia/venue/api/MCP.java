@@ -1217,7 +1217,7 @@ public class MCP extends McpServer {
 
 	@SuppressWarnings("unchecked")
 	private static AMap<AString, ACell> stripKeys(AMap<AString, ACell> schema) {
-		schema = schema.dissoc(SECRET_KEY).dissoc(Fields.SECRET_FIELDS);
+		schema = schema.dissoc(SECRET_KEY).dissoc(Fields.SECRET_FIELDS).dissoc(Fields.SECRET_REFS);
 		ACell propsCell = schema.get(Fields.PROPERTIES);
 		if (propsCell instanceof AMap<?,?> props) {
 			AMap<AString, ACell> cleanProps = (AMap<AString, ACell>) props;

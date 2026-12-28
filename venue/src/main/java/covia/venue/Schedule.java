@@ -155,7 +155,21 @@ public final class Schedule extends ALatticeComponent<ACell>
 		});
 	}
 
-	/** Complete a fire's schedule changes; job preparation remains outside this component. */
+	/**
+	 * Whether {@code entry} is still in the schedule exactly as it was read. A
+	 * fire is worked out from an entry read before its transaction, so the
+	 * transaction checks this first: an event cancelled or changed since must
+	 * not fire, nor be put back.
+	 */
+	boolean holds(Entry entry) {
+		return entry.rec().equals(events().get(entry.key()));
+	}
+
+	/**
+	 * Complete a fire's schedule changes; job preparation remains outside this
+	 * component. The caller has checked, on the same draft, that the schedule
+	 * {@link #holds} {@code entry}.
+	 */
 	void recordFire(Entry entry, long now, boolean advance, Blob jobId) {
 		var rec = entry.rec();
 		var repeat = repeatOf(rec);

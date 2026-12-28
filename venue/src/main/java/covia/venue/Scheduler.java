@@ -29,6 +29,7 @@ import convex.core.lang.RT;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConflictException;
 import covia.exception.NotFoundException;
 import covia.exception.ShuttingDownException;
 import covia.grid.Asset;
@@ -115,6 +116,8 @@ public class Scheduler {
 	public static final String NOT_ITS_ACCOUNT = "%s acts in %s, not the account its DID names, so it cannot schedule";
 	/** Why an event did not fire: the agent that scheduled it has been deleted, so it was dropped. */
 	public static final String AGENT_GONE = "%s no longer exists, so its scheduled event was dropped";
+	/** Why an event did not fire: it was cancelled or changed while its fire was being prepared. */
+	public static final String EVENT_CHANGED = "The scheduled event was cancelled or changed before it could fire";
 	/** Refusal for work reaching a scheduler the venue has shut down. */
 	public static final String SHUT_DOWN = "Scheduler is shut down";
 
@@ -322,18 +325,19 @@ public class Scheduler {
 
 	/**
 	 * An event's input as a job record for its operation would hold it: the
-	 * fields the operation declares in {@code secretFields} are hidden, by the
-	 * same code and the same resolution of the recorded {@code op} that job
-	 * records use (#228, #499). The stored input is untouched, since firing
-	 * replays it. Null when there is no input, or when the operation does not
-	 * resolve: its secret fields are then unknown, so nothing is shown rather
-	 * than everything.
+	 * fields the operation declares in {@code secretFields}, and those declared
+	 * by an operation it passes its input on to, are hidden, by the same code
+	 * and the same resolution of the recorded {@code op} that job records use
+	 * (#228, #499). The stored input is untouched, since firing replays it.
+	 * Null when there is no input, or when the operation does not resolve: its
+	 * secret fields are then unknown, so nothing is shown rather than everything.
 	 */
 	private ACell listedInput(AMap<AString, ACell> rec) {
 		ACell input = rec.get(K_INPUT);
 		if (input == null) return null;
-		Asset op = engine.jobs().resolveRecordedOp(RT.ensureString(rec.get(K_OP)), accountOf(rec));
-		return (op == null) ? null : OutputRules.of(op.meta()).redact(input);
+		AString account = accountOf(rec);
+		Asset op = engine.jobs().resolveRecordedOp(RT.ensureString(rec.get(K_OP)), account);
+		return (op == null) ? null : OutputRules.of(engine, op.meta(), input, RequestContext.of(account)).redactInput(input);
 	}
 
 	/**
@@ -620,7 +624,9 @@ public class Scheduler {
 	 * account is deleted, it gets none, and the error travels with the claim for
 	 * the caller to see. An event whose scheduling agent no longer exists is
 	 * removed, recurring or not, and fails the same way: nothing fires as a
-	 * deleted agent.
+	 * deleted agent. An event cancelled or changed since {@code rec} was read,
+	 * by a venue transaction outside this scheduler, is left as that
+	 * transaction made it and does not fire.
 	 */
 	private Claimed claim(Blob key, AMap<AString, ACell> rec, long now, boolean advance) {
 		AString gone = goneAgent(rec);
@@ -656,6 +662,7 @@ public class Scheduler {
 		RuntimeException refused;
 		try {
 			refused = engine.getVenueState().transact(draft -> {
+				if (!draft.schedule().holds(entry)) return new ConflictException(EVENT_CHANGED);
 				Blob jobId = null;
 				RuntimeException failure = null;
 				if (job != null) {
@@ -673,7 +680,7 @@ public class Scheduler {
 			if (job != null) job.abandon();
 			throw e;
 		}
-		if (job == null) return new Claimed(rec, null, error);
+		if (job == null) return new Claimed(rec, null, (refused != null) ? refused : error);
 		if (refused != null) {
 			job.abandon();
 			return new Claimed(rec, null, refused);

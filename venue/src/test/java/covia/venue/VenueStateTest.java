@@ -146,11 +146,11 @@ public class VenueStateTest {
 		CoviaApplication application = TestEngine.application(kp);
 		VenueState venue = application.venue(kp.getAccountKey());
 		venue.assets().store(Strings.create("{\"name\":\"Published\"}"), null);
-		assertNull(RT.getIn(application.cursor().get(), Covia.GRID, Covia.VENUES, kp.getAccountKey()),
+		assertNull(RT.getIn(application.value(), Covia.GRID, Covia.VENUES, kp.getAccountKey()),
 			"an edit stays in the venue's copy until the application syncs");
 
 		application.sync();
-		ACell record = RT.getIn(application.cursor().get(), Covia.GRID, Covia.VENUES, kp.getAccountKey());
+		ACell record = RT.getIn(application.value(), Covia.GRID, Covia.VENUES, kp.getAccountKey());
 		assertInstanceOf(SignedData.class, record);
 		assertEquals(venue.get(), ((SignedData<?>) record).getValue());
 		assertTrue(((SignedData<?>) record).checkSignature(), "the record is signed by the venue's key");
@@ -173,7 +173,7 @@ public class VenueStateTest {
 			application.sync();
 			assertNull(store.getRootData(), "application sync does not publish the host");
 			root.sync();
-			assertEquals(application.cursor().get(), store.getRootData(),
+			assertEquals(application.value(), store.getRootData(),
 				"host sync must publish the complete hosted root");
 		}
 	}

@@ -310,6 +310,7 @@ public class AuthMiddleware {
 		if (!token.accepts(point) || TokenAdapter.accessPoint(engine, point) == null) {
 			throw new AuthException(TOKEN_NOT_ACCEPTED.formatted(point));
 		}
+		tokens.used(token, engine.currentTimestamp().longValue());
 		ctx.attribute(TOKEN_ATTR, reference);
 		setRequestIdentity(ctx, token.issuer(), token.owner());
 		return token.owner();

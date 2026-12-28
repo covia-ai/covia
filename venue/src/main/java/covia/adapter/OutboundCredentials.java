@@ -5,6 +5,7 @@ import java.io.IOException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.venue.Credentials;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 
@@ -22,17 +23,22 @@ public final class OutboundCredentials {
 	public static String secret(Engine engine, RequestContext ctx, String reference, String field, String destination) {
 		String resolved = engine.resolveSecret(reference, ctx, destination);
 		if (resolved == null) {
-			throw new NotFoundException("Cannot resolve " + field + " reference '"
-				+ reference + "'; store it with secret:set or pass an existing s/<name> reference", reference);
+			throw new NotFoundException("Cannot resolve " + field + " reference "
+				+ Credentials.shown(reference) + "; store it with secret:set or pass an existing s/<name> reference", reference);
 		}
 		return resolved;
+	}
+
+	/** As {@link #secret}, for a header's value. */
+	public static String header(Engine engine, RequestContext ctx, String reference, String field, String destination) {
+		return Credentials.sendable(secret(engine, ctx, reference, field, destination), reference);
 	}
 
 	/** The {@code Authorization} value for a {@code bearerSecret}: a secret, or a fresh token of the caller's connected account. */
 	public static String bearer(Engine engine, RequestContext ctx, String reference, String destination) {
 		return "Bearer " + (reference.startsWith(TokenSource.PREFIX)
 			? connectionToken(engine, ctx, reference.substring(TokenSource.PREFIX.length()), destination)
-			: secret(engine, ctx, reference, "bearerSecret", destination));
+			: header(engine, ctx, reference, "bearerSecret", destination));
 	}
 
 	private static String connectionToken(Engine engine, RequestContext ctx, String provider, String destination) {

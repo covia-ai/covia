@@ -1,6 +1,6 @@
 {
   "name": "Read File",
-  "description": "Read a file from a configured filesystem root or an authorised DLFS path. The mode controls decoding: auto (default), text, bytes, or json. Binary auto reads return a WebDAV URL when one is available, otherwise inline base64.",
+  "description": "Read a file from a configured filesystem root or an authorised DLFS path. The mode controls decoding: auto (default), text, bytes, or json. A binary auto read of a file in your own DLFS drive returns a content reference in 'ref' instead of the bytes, to pass to an operation that takes one; any other returns inline base64.",
   "creator": "Covia",
   "operation": {
     "adapter": "file:read",
@@ -25,7 +25,8 @@
         "encoding": { "type": "string", "description": "'utf-8', 'base64', or 'binary' (absent for mode=json)" },
         "size": { "type": "integer", "description": "File size in bytes" },
         "mime": { "type": "string", "description": "Best-guess MIME type from extension and content sniffing" },
-        "url": { "type": "string", "description": "WebDAV URL when auto mode returns a binary reference" }
+        "ref": { "type": "string", "description": "Content reference to the file, dlfs/<drive>/<path> (present when encoding=binary)" },
+        "url": { "type": "string", "description": "WebDAV URL of the file, beside 'ref' where the venue's WebDAV serves this drive: only for the venue's public identity" }
       }
     }
   }

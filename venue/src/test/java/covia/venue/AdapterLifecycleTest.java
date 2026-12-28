@@ -18,6 +18,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.auth.ucan.UCAN;
+import covia.api.Fields;
 import covia.adapter.AAdapter;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
@@ -552,6 +553,17 @@ public class AdapterLifecycleTest {
 				Strings.create("config"), Maps.of(Strings.create("other"), Strings.create("y"))));
 			assertEquals(Strings.create("http://ollama:11434"), RT.getIn(merged, "config", "ollamaUrl"));
 			assertEquals(Strings.create("y"), RT.getIn(merged, "config", "other"));
+
+			// The caller is told the configuration; the record never shows it, applied or refused
+			for (ACell config : new ACell[] {Maps.of("ollamaUrl", "http://ollama:11434"), Strings.create("not an object")}) {
+				Job job = engine.jobs().invokeOperation("v/ops/venue/adapter/configure",
+					Maps.of("name", "langchain", "config", config), engine.venueContext());
+				TestEngine.awaitJob(job, Job::isFinished, 10000, () -> "never finished");
+				AMap<AString, ACell> record = engine.jobs().getJobData(job.getID(), engine.venueContext());
+				assertEquals(Fields.HIDDEN, RT.getIn(record, Fields.INPUT, "config"));
+				assertEquals(Strings.create("langchain"), RT.getIn(record, Fields.INPUT, "name"));
+				if (Status.COMPLETE.equals(job.getStatus())) assertEquals(Fields.HIDDEN, RT.getIn(record, Fields.OUTPUT, "config"));
+			}
 
 			// The kernel marker is informational; venue authority may still disable it.
 			ACell kernel = asVenue(engine, "v/ops/venue/adapter/disable",

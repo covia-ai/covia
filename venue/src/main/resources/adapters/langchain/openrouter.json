@@ -61,7 +61,7 @@
 				},
 				"providerOptions": {
 					"type": "object",
-					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here; a length limit given here replaces maxTokens."
+					"description": "Provider-native request body fields forwarded unchanged; omitted fields retain provider defaults. Do not repeat the shared model/messages/tools/temperature/top_p envelope here; a length limit given here replaces maxTokens. A model whose definition sets responsesApi takes the Responses API's names, such as reasoning.effort; older names with a counterpart there are translated."
 				},
 				"cache": {
 					"type": "boolean",
@@ -95,6 +95,46 @@
 			"bytes": 128000
 		},
 		"byModel": {
+			"google/gemini-helium": {
+				"budget": {
+					"bytes": 1000000
+				}
+			},
+			"deepseek/deepseek-v4.1-flash": {
+				"budget": {
+					"bytes": 250000
+				}
+			},
+			"mistralai/mistral-large-4-0": {
+				"budget": {
+					"bytes": 250000
+				}
+			},
+			"anthropic/claude-opus-5.6": {
+				"budget": {
+					"bytes": 400000
+				}
+			},
+			"anthropic/claude-sonnet-5.5": {
+				"budget": {
+					"bytes": 400000
+				}
+			},
+			"anthropic/claude-sonnet-5.6": {
+				"budget": {
+					"bytes": 400000
+				}
+			},
+			"openai/gpt-6.3-astra": {
+				"budget": {
+					"bytes": 500000
+				}
+			},
+			"openai/gpt-6.2-sol": {
+				"budget": {
+					"bytes": 500000
+				}
+			},
 			"anthropic/claude-sonnet-5": {
 				"budget": {
 					"bytes": 400000

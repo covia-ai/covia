@@ -1,5 +1,7 @@
 package covia.adapter.python;
 
+import static covia.adapter.SettingRefusals.assertNothingTyped;
+import static covia.adapter.SettingRefusals.TYPED;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,6 +36,7 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -51,6 +54,16 @@ import covia.venue.TestEngine;
 
 class PythonAdapterTest {
 	@TempDir Path temp;
+
+	@Test
+	void aRefusalNeverRepeatsWhatWasTyped() {
+		assertNothingTyped(PythonAdapter::new, Maps.of(TYPED, TYPED), Maps.of("library", Maps.of(TYPED, 1)), Maps.of("operations", TYPED),
+			Maps.of("operations", Maps.of(TYPED + " x", Maps.empty())));
+		for (ACell operation : new ACell[] {Strings.create(TYPED), Maps.of(TYPED, TYPED), Maps.of("script", "/" + TYPED),
+				Maps.of("script", TYPED + "\0"), Maps.of("script", "x.py", "principals", TYPED), Maps.of("script", "x.py", "input", TYPED)}) {
+			assertNothingTyped(PythonAdapter::new, Maps.of("operations", Maps.of(TYPED, operation)));
+		}
+	}
 
 	@Test
 	void aLibraryThatCannotLoadLeavesNothingRegistered() throws Exception {
@@ -93,22 +106,22 @@ class PythonAdapterTest {
 		assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("operations", Maps.of(
 				"valid", Maps.of("function", "main"))), false));
-		assertEquals(PythonAdapter.UNKNOWN_SETTING.formatted("python", "typo", ""),
+		assertEquals("adapters.python: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "enabled, library, operations"),
 			assertThrows(ConfigurationException.class,
 				() -> adapter.configure(Maps.of("typo", true), true)).getMessage());
-		assertEquals(PythonAdapter.UNKNOWN_SETTING.formatted("python", "operation", NearestNames.DID_YOU_MEAN.formatted("operations")),
+		assertEquals("adapters.python: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", NearestNames.DID_YOU_MEAN.formatted("operations"), "enabled, library, operations"),
 			assertThrows(ConfigurationException.class,
 				() -> adapter.configure(Maps.of("operation", Maps.empty()), true)).getMessage(),
 			"a near miss names the setting meant");
 		Path missing = temp.resolve("missing.py").toAbsolutePath().normalize();
-		assertEquals(PythonAdapter.SCRIPT_NOT_FOUND.formatted("operations.double.script", missing),
+		assertEquals(PythonAdapter.SCRIPT_NOT_FOUND.formatted("operations[1 of 1 by name].script"),
 			assertThrows(ConfigurationException.class,
 				() -> adapter.configure(pythonConfig(missing.toString(), null), false)).getMessage(),
 			"a script that is not there is refused before anything is published");
 		assertTrue(assertThrows(ConfigurationException.class,
 				() -> adapter.configure(Maps.of("operations", Maps.of("double",
 					Maps.of("script", "x.py", "principals", "yes"))), false)).getMessage()
-				.startsWith(PythonAdapter.MALFORMED.formatted("python.operations.double.principals", "")),
+				.startsWith(PythonAdapter.MALFORMED.formatted("python.operations[1 of 1 by name].principals", "")),
 			"whether a function is told its principals is true or false");
 	}
 

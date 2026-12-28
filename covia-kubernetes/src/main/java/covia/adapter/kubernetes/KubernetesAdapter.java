@@ -51,6 +51,7 @@ import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import io.kubernetes.client.openapi.Pair;
@@ -87,7 +88,6 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	private static final Set<AString> KNOWN_KEYS = Set.of(K_CLUSTERS, K_ENABLED);
 
 	/** Refusals of the {@code adapters.kubernetes} settings. */
-	public static final String UNKNOWN_SETTING = "adapters.kubernetes: unknown setting %s (known: clusters, enabled)";
 	public static final String CLUSTERS_NOT_OBJECT = "adapters.kubernetes.clusters must be an object of cluster name -> settings";
 
 	/** Refusals of a call. */
@@ -221,12 +221,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 	public void configure(AMap<AString, ACell> config, boolean strict) {
 		if (config == null) config = Maps.empty();
 		if (strict) {
-			for (long i = 0; i < config.count(); i++) {
-				ACell k = config.entryAt(i).getKey();
-				if (!(k instanceof AString ks) || !KNOWN_KEYS.contains(ks)) {
-					throw new ConfigurationException(UNKNOWN_SETTING.formatted(k));
-				}
-			}
+			String unknown = SettingPaths.unknown("adapters.kubernetes", config, KNOWN_KEYS);
+			if (unknown != null) throw new ConfigurationException(unknown);
 		}
 		AMap<AString, ACell> declared = Maps.empty();
 		ACell cell = config.get(K_CLUSTERS);
@@ -237,7 +233,8 @@ public class KubernetesAdapter extends AAdapter implements AutoCloseable {
 		List<ClusterSpec> specs = new ArrayList<>();
 		for (long i = 0; i < declared.count(); i++) {
 			var e = declared.entryAt(i);
-			specs.add(ClusterSpec.parse(String.valueOf(e.getKey()), e.getValue(), strict));
+			String at = SettingPaths.entry("adapters.kubernetes.clusters", declared.keySet(), e.getKey());
+			specs.add(ClusterSpec.parse(at, String.valueOf(e.getKey()), e.getValue(), strict));
 		}
 		Map<String, KubeClient> previous = clusters;
 		// By name, so listings and messages read the same every time

@@ -2,12 +2,12 @@ package covia.adapter.python;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -30,7 +30,7 @@ import covia.exception.UnsupportedException;
 import covia.python.PythonException;
 import covia.python.PythonRuntime;
 import covia.python.PythonScript;
-import covia.utils.NearestNames;
+import covia.utils.SettingPaths;
 import covia.venue.RequestContext;
 
 /**
@@ -68,10 +68,8 @@ public final class PythonAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_LOADED = "Python operations are loaded when the python adapter starts";
 	/** A malformed setting: where in {@code adapters}, then what is wrong with it. */
 	public static final String MALFORMED = "Malformed configuration at adapters.%s: %s";
-	/** A setting this adapter does not know, refused under strictConfig: where, the key, then {@link NearestNames#hint}. */
-	public static final String UNKNOWN_SETTING = "Unknown configuration field adapters.%s.%s%s";
-	/** A script a setting names that is not a readable file: the setting, then the path. */
-	public static final String SCRIPT_NOT_FOUND = "adapters.python.%s names no readable file: %s";
+	/** A script a setting names that is not a readable file; the setting comes first. */
+	public static final String SCRIPT_NOT_FOUND = "adapters.python.%s names no readable file";
 	/** A changed configuration offered once the adapter is installed. */
 	public static final String SETTINGS_FIXED = "adapters.python cannot change once the adapter is installed, "
 		+ "since its operations are published from it: change it in the venue config and restart the venue";
@@ -116,11 +114,12 @@ public final class PythonAdapter extends AAdapter implements AutoCloseable {
 			if (strict) throw new ConfigurationException(INSTANCES_REMOVED);
 			log.warn(INSTANCES_REMOVED);
 		}
-		validateUnknownFields(settings, Set.of("library", "operations", "instances"), "python", strict);
+		validateUnknownFields(config, Set.of(LIBRARY, OPERATIONS, ENABLED), "python", strict);
 		String parsedLibrary = optionalString(settings, LIBRARY, "python.library");
 		Map<String, Definition> parsed = parseDefinitions(settings, strict);
 		for (Definition definition : parsed.values()) {
-			requireReadable(definition.script(), "operations." + definition.id() + ".script");
+			requireReadable(definition.script(),
+				SettingPaths.entry("operations", parsed.keySet(), definition.id()) + ".script");
 		}
 		library = parsedLibrary;
 		definitions = parsed;
@@ -129,7 +128,7 @@ public final class PythonAdapter extends AAdapter implements AutoCloseable {
 
 	private static void requireReadable(Path script, String setting) {
 		if (!Files.isRegularFile(script) || !Files.isReadable(script)) {
-			throw new ConfigurationException(SCRIPT_NOT_FOUND.formatted(setting, script));
+			throw new ConfigurationException(SCRIPT_NOT_FOUND.formatted(setting));
 		}
 	}
 
@@ -144,17 +143,17 @@ public final class PythonAdapter extends AAdapter implements AutoCloseable {
 		for (long i = 0; i < configured.count(); i++) {
 			Map.Entry<AString, ACell> entry = configured.entryAt(i);
 			String id = entry.getKey().toString();
+			String path = SettingPaths.entry("python.operations", configured.keySet(), id);
 			if (!id.matches("^[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)*$")) {
-				throw malformed("python.operations." + id,
+				throw malformed(path,
 					"name must be a lowercase catalog path");
 			}
 			if (!(entry.getValue() instanceof AMap<?, ?>)) {
-				throw malformed("python.operations." + id, "must be an object");
+				throw malformed(path, "must be an object");
 			}
 			AMap<AString, ACell> definition = (AMap<AString, ACell>) entry.getValue();
-			String path = "python.operations." + id;
 			validateUnknownFields(definition,
-				Set.of("script", "function", "principals", "name", "description", "input", "output"),
+				Set.of(SCRIPT, FUNCTION, PRINCIPALS, Fields.NAME, Fields.DESCRIPTION, Fields.INPUT, Fields.OUTPUT),
 				path, strict);
 			String script = optionalString(definition, SCRIPT, path + ".script");
 			if (script == null) throw malformed(path + ".script", "is required");
@@ -165,7 +164,7 @@ public final class PythonAdapter extends AAdapter implements AutoCloseable {
 				path + ".description");
 			ACell input = optionalMap(definition, Fields.INPUT, path + ".input");
 			ACell output = optionalMap(definition, Fields.OUTPUT, path + ".output");
-			result.put(id, new Definition(id, Path.of(script).toAbsolutePath().normalize(),
+			result.put(id, new Definition(id, scriptPath(script, path + ".script"),
 				function == null ? "main" : function, principals,
 				name == null ? "Python " + id : name,
 				description == null ? "Runs the configured Python operation " + id : description,
@@ -174,12 +173,21 @@ public final class PythonAdapter extends AAdapter implements AutoCloseable {
 		return result;
 	}
 
+	private static Path scriptPath(String script, String path) {
+		try {
+			return Path.of(script).toAbsolutePath().normalize();
+		} catch (InvalidPathException e) {
+			// Its message repeats the path
+			throw malformed(path, "is not a valid path");
+		}
+	}
+
 	private static void validateUnknownFields(AMap<AString, ACell> map,
-			Set<String> known, String path, boolean strict) {
+			Set<AString> known, String path, boolean strict) {
 		for (AString key : map.keySet()) {
-			if (known.contains(key.toString())) continue;
-			// Sorted, so the hint never depends on the set's order
-			String message = UNKNOWN_SETTING.formatted(path, key, NearestNames.hint(key.toString(), new TreeSet<>(known)));
+			// The instances setting has a refusal of its own
+			if (known.contains(key) || INSTANCES.equals(key)) continue;
+			String message = SettingPaths.unknown("adapters." + path, map, key, known);
 			if (strict) throw new ConfigurationException(message);
 			log.warn(message);
 		}

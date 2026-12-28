@@ -165,7 +165,7 @@ the agent:
 ```json
 {"agentId": "SlackAssistant",
  "config": ["v/agents/templates/slack",
-            {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-5"}]}
+            {"llmOperation": "v/ops/langchain/anthropic", "model": "claude-sonnet-5-6"}]}
 ```
 
 Slack supplies user IDs, not names, so record who is who in the agent's

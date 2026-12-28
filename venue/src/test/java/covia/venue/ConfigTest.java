@@ -12,6 +12,9 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
@@ -47,7 +50,7 @@ public class ConfigTest {
 	@Test
 	public void testDefaultLlmOperationFallback() {
 		// Unset → the built-in balanced model preset.
-		assertEquals("v/models/anthropic/claude-sonnet-5-5",
+		assertEquals("v/models/anthropic/claude-sonnet-5-6",
 			new Config(null).getDefaultLlmOperation().toString());
 	}
 
@@ -113,6 +116,21 @@ public class ConfigTest {
 		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
 			Config.STRICT_CONFIG, CVMBool.TRUE,
 			Config.DYNAMIC_MODULES, Maps.of(Strings.create("anypath"), CVMBool.TRUE))));
+	}
+
+	@Test
+	public void testA2ACardSkills() {
+		AMap<AString, ACell> skill = Maps.of("id", "quote", "name", "Quotes", "description", "Prices a job");
+		new Config(cardSkills(Vectors.of(skill)).assoc(Config.STRICT_CONFIG, CVMBool.TRUE));
+		// Malformed always fails; an unknown field fails under strictConfig.
+		assertThrows(ConfigurationException.class, () -> new Config(cardSkills(Vectors.of(Maps.of("id", "quote")))));
+		AMap<AString, ACell> unknown = cardSkills(Vectors.of(skill.assoc(Strings.create("tag"), Strings.create("x"))));
+		new Config(unknown);
+		assertThrows(ConfigurationException.class, () -> new Config(unknown.assoc(Config.STRICT_CONFIG, CVMBool.TRUE)));
+	}
+
+	private static AMap<AString, ACell> cardSkills(ACell skills) {
+		return Maps.of(Config.A2A, Maps.of("agentInfo", Maps.of("skills", skills)));
 	}
 
 	@Test

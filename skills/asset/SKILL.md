@@ -164,7 +164,7 @@ Agent definitions have an `agent` object:
     "operation": "v/ops/llmagent/chat",
     "config": {
       "llmOperation": "v/ops/langchain/openai",
-      "model": "gpt-5.6-terra",
+      "model": "gpt-6.1-terra",
       "systemPrompt": "You are Alice...",
       "responseFormat": { "name": "InvoiceExtraction", "schema": { ... } },
       "tools": ["v/ops/covia/read", "v/ops/covia/write"],

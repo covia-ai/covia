@@ -171,7 +171,9 @@ that escapes instead is a fault of the scope it escapes.
 `configure` refuses a setting with `ConfigurationException`, whoever supplied
 it: the operator's venue config at start-up, enable or module load, or the
 caller of `venue:adapter/configure`, who gets it unchanged. A malformed
-setting and one that cannot work on this venue are the same failure. Work
+setting and one that cannot work on this venue are the same failure. The
+message gives the setting's path and the rule it breaks, never what was given
+([ADAPTERS.md](ADAPTERS.md)). Work
 that fails as valid settings are applied, such as a listener on a port in use,
 is `UnavailableException`, since retrying later may succeed
 ([ADAPTERS.md](ADAPTERS.md)). Only a request whose `config` is not an object is

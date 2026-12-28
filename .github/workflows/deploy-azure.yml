@@ -68,7 +68,7 @@ jobs:
         ref: ${{ steps.deployment.outputs.sha }}
 
     - name: Sign in as the venue-4 deploy identity (OIDC)
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         client-id: 703489f7-5392-4c0c-ac29-14c12cb227d5
         tenant-id: 2b3e3ae4-33a0-473e-9283-73e450dcb8fa
@@ -130,7 +130,7 @@ jobs:
         branch: qa
 
     - name: Sign in as the venue-4 deploy identity (OIDC)
-      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
       with:
         client-id: 703489f7-5392-4c0c-ac29-14c12cb227d5
         tenant-id: 2b3e3ae4-33a0-473e-9283-73e450dcb8fa
@@ -146,7 +146,10 @@ jobs:
         # wait for it for up to 20 minutes.
         read -r base commit module_url module_sha256 < <(python3 -I \
           deploy/azure/container-apps/resolve-image.py covia-ai/covia "${DEPLOY_IMAGE##*@}" "$MODULE_RELEASE" --wait 1200)
-        image="$ACR.azurecr.io/covia-ref:${commit:0:12}"
+        # Named after the base image too: one commit can be published on more
+        # than one Java, and an unchanged tag would not make a new revision.
+        digest="${base##*:}"
+        image="$ACR.azurecr.io/covia-ref:${commit:0:12}-${digest:0:12}"
         az acr login --name "$ACR"
         docker build \
           --build-arg "BASE_IMAGE=$base" \

@@ -501,7 +501,10 @@ resolved against; otherwise it is refused and nothing is written. Only
 `createLevels` creates missing levels, and an absent workspace root counts as
 an empty map. The workspace's own operations, for its owner's code, take a
 path and act through the entry it resolves to; only `createPath` among them
-creates a level. A workspace inside a record (`n`, `c`, and a job's scratch
+creates a level. `Workspace.component(path, factory)` puts an application's own
+component on a path cursor at the same keys: its cursor stays the workspace's
+own, and the component's transactions cover its path alone
+([EMBEDDING.md](EMBEDDING.md)). A workspace inside a record (`n`, `c`, and a job's scratch
 in the venue's entry for the job) refuses a change while the record does not
 exist. `Entry.of` gives the entry to change
 where a path ends (a workspace's root for the workspace itself); anything else
@@ -835,10 +838,11 @@ cursor, composes `:grid` from standard components: a `Regions` holding
 `:venues` (an `OwnedMap` of signed venue records) and `:meta` (a
 `LatticeComponent` over `CASLattice`), and `:dlfs` from a `DLFSRegion`. Incoming
 state goes to those components, and other regions are left alone. `VenueState` works on an unsigned
-draft of the venue's signed entry (`OwnedMap.draft`), holding the venue value as
-a Convex `Timestamped` record: local edits stamp it, and incoming merges keep
-the newest without re-stamping. `Users` gives lifecycle-guarded user views, and DLFS uses
-upstream `DLFSRegion` and `DLFSDrives`.
+fork of the venue's authoring cursor. Local edits pass through `StampedCursor`,
+keeping a later existing timestamp when the clock moves backwards. Incoming
+merges keep the newest record without stamping it again. `Users` gives
+lifecycle-guarded user views. [DLFS](DLFS_ADAPTER.md#drive-storage-and-editing)
+uses `DLFSRegion`, `DLFSDrives` and mounted `DLFSDrive` components.
 
 `VenueState.fork().sync()` selects a snapshot; it is not a way to commit
 concurrent work, because cross-component invariants and external outputs have
@@ -977,7 +981,7 @@ container it holds on the first change, so the stored shapes are plain data:
 |-------|----------------------------|---------|
 | Root | `CoviaApplication`: `Regions` over a keyword `Index` | `:grid`, a `Regions` of `:venues` and `:meta`, and `:dlfs` |
 | `:grid → :venues` | `OwnedMap` → `SignedLattice` → `Covia.VENUE` | Per-AccountKey signed venue state (one authoritative signing key) |
-| Venue `:value` | `VenueState`: `Timestamped` keyword `Index`, ordered by `Covia.VENUE` | The whole per-venue value as one **whole-value-LWW** node with a stamp-on-write boundary; holds `:version`, `:assets`, `:storage`, `:did`, `:users`, `:schedule`, `:adapters`, `:adapter-versions`, `:user-deletions`, `:jobs`, `:user-data` |
+| Venue `:value` | `VenueState`: timestamped keyword `Index`, ordered by `Covia.VENUE` | The whole per-venue value as one **whole-value-LWW** node with a stamp-on-write boundary; holds `:version`, `:assets`, `:storage`, `:did`, `:users`, `:schedule`, `:adapters`, `:adapter-versions`, `:user-deletions`, `:jobs`, `:user-data` |
 | `:schedule` | `Schedule`: `StampedCursor` over a string-keyed map | Extensible `{updated, events, ...}` record; writes under `events` refresh `updated` and preserve sibling metadata |
 | `:user-data → <DID>` | `Users`, `User`: string-keyed map of `StampedCursor` records | Per-user record; every deep write refreshes `meta.updated` |
 | `j` / each Job | `Jobs` (an `Index` by job id), `JobRecord` (`StampedCursor`) | Existing Job map shape; each update of the record refreshes `updated` |

@@ -58,7 +58,7 @@ public final class Models {
 	}
 
 	/** A venue's default LLM operation when its config sets none ({@link Config#getDefaultLlmOperation()}). */
-	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-5");
+	public static final AString DEFAULT_LLM_OPERATION = Strings.intern("v/models/anthropic/claude-sonnet-5-6");
 
 	/** The {@code model} facet key on an LLM operation asset. */
 	public static final AString K_MODEL_FACET = Strings.intern("model");
@@ -72,6 +72,8 @@ public final class Models {
 	public static final AString K_OPTIONS = Strings.intern("options");
 	/** Per-model overrides inside the {@code model} facet, keyed by model id. */
 	public static final AString K_BY_MODEL = Strings.intern("byModel");
+	/** The same for every model whose id starts with the key, under its {@link #K_BY_MODEL} entry. No key starts another. */
+	public static final AString K_BY_FAMILY = Strings.intern("byFamily");
 	/** Model option: {@code false} declares a model that cannot call tools. */
 	public static final AString OPT_TOOL_CALLING = Strings.intern("toolCalling");
 
@@ -157,18 +159,21 @@ public final class Models {
 
 	/**
 	 * The facet resolved for one model: the provider level with that model's
-	 * {@code byModel} entry layered over it, one key deep — {@code options}
-	 * and {@code budget} merge key-wise, so an override states only what it
-	 * changes. {@code byModel} itself is dropped from the result. A null or
-	 * unknown model id yields the provider level.
+	 * {@code byFamily} and then {@code byModel} entry layered over it, one key
+	 * deep — {@code options} and {@code budget} merge key-wise, so an override
+	 * states only what it changes. Both maps are dropped from the result. A null
+	 * or unknown model id yields the provider level.
 	 */
 	@SuppressWarnings("unchecked")
 	public static AMap<AString, ACell> modelProfile(AMap<AString, ACell> meta, AString modelId) {
 		AMap<AString, ACell> facet = modelFacet(meta);
-		ACell byModel = facet.get(K_BY_MODEL);
-		AMap<AString, ACell> profile = facet.dissoc(K_BY_MODEL);
-		if (modelId == null || !(byModel instanceof AMap)) return profile;
-		return layer(profile, RT.ensureMap(((AMap<AString, ACell>) byModel).get(modelId)));
+		AMap<AString, ACell> profile = facet.dissoc(K_BY_MODEL).dissoc(K_BY_FAMILY);
+		if (modelId == null) return profile;
+		AMap<AString, ACell> families = RT.ensureMap(facet.get(K_BY_FAMILY));
+		if (families != null) for (var family : families.entrySet()) {
+			if (modelId.toString().startsWith(family.getKey().toString())) profile = layer(profile, RT.ensureMap(family.getValue()));
+		}
+		return layer(profile, RT.ensureMap(RT.getIn(facet, K_BY_MODEL, modelId)));
 	}
 
 	/**
@@ -186,31 +191,15 @@ public final class Models {
 	}
 
 	/**
-	 * Facet key: inputs that calls with this model cannot take, each with the
-	 * reason. A call that gives one is refused before it is sent.
-	 */
-	public static final AString K_UNSUPPORTED = Strings.intern("unsupported");
-
-	/**
-	 * Facet key: inputs the provider refuses for some values or models, each
-	 * with the reason. They are sent, and whoever configures one is told.
+	 * Facet key: inputs the provider refuses for some values, each with the
+	 * reason. A call sends them all the same, and whoever configures one is told.
 	 */
 	public static final AString K_MAY_REFUSE = Strings.intern("mayRefuse");
 
-	/** An input a model call cannot take: its name and the reason. */
-	public static final String INPUT_UNSUPPORTED = "'%s' is not supported: %s";
-
-	/** Why a call with {@code input} cannot be made by this profile, naming the first such input, or null when it can. */
-	public static String unsupported(AMap<AString, ACell> profile, ACell input) {
-		Map<AString, AString> found = declaredFor(profile, K_UNSUPPORTED, input);
-		for (Map.Entry<AString, AString> e : found.entrySet()) return INPUT_UNSUPPORTED.formatted(e.getKey(), e.getValue());
-		return null;
-	}
-
-	/** The inputs {@code input} gives that the profile lists under {@code key}, each with its reason. */
-	public static Map<AString, AString> declaredFor(AMap<AString, ACell> profile, AString key, ACell input) {
+	/** The inputs {@code input} gives that the profile lists under {@link #K_MAY_REFUSE}, each with its reason. */
+	public static Map<AString, AString> mayRefuse(AMap<AString, ACell> profile, ACell input) {
 		Map<AString, AString> found = new java.util.TreeMap<>();
-		AMap<AString, ACell> declared = RT.ensureMap(profile.get(key));
+		AMap<AString, ACell> declared = RT.ensureMap(profile.get(K_MAY_REFUSE));
 		if (declared == null) return found;
 		for (Map.Entry<AString, ACell> e : declared.entrySet()) {
 			// A reason of null takes back what a wider profile declared
@@ -290,7 +279,7 @@ public final class Models {
 
 	/** {@code override} over {@code base}, one key deep: maps merge key-wise, anything else replaces. */
 	@SuppressWarnings("unchecked")
-	private static AMap<AString, ACell> layer(AMap<AString, ACell> base, AMap<AString, ACell> override) {
+	public static AMap<AString, ACell> layer(AMap<AString, ACell> base, AMap<AString, ACell> override) {
 		if (override == null) return base;
 		AMap<AString, ACell> profile = base;
 		for (Map.Entry<AString, ACell> e : override.entrySet()) {

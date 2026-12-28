@@ -25,6 +25,12 @@ suspendable job override the job-aware `invoke` method instead. Blocking I/O
 should run on `AAdapter.VIRTUAL_EXECUTOR`; Covia Jobs have no framework-level
 timeout.
 
+Nothing should wait on Java's shared thread pool, which any code in the process
+can fill: give `supplyAsync`, `runAsync`, the `*Async` methods and
+`delayedExecutor` an executor, and make a client that calls `sendAsync` with
+`HttpClients.newBuilder()`, since the JDK's own completes on that pool whatever
+executor it is given.
+
 Persisting a Job preserves its record, not its running execution. Adapters are
 not required to continue work after restart. `recoverJob` reconciles the saved
 record with what that adapter can actually recover; it may report failure
@@ -122,6 +128,18 @@ context selects whose namespace a bare path means and confers no authority.
 Use them only after applying the check the read needs (for example
 `asset/read` before an asset lookup) or for state the adapter owns.
 
+### Filesystem access
+
+Installed adapters run as trusted venue code. Before using a drive or path
+on a caller's behalf, authorise the action under the caller's context.
+Within `covia.adapter`, use `FileAdapter.target` for configured roots and
+check writability before mutation. For caller-supplied content references
+use `Engine.resolveContent` with the original request context.
+Check every endpoint separately, including the directory affected by
+creation. A drive handle gives direct storage access and carries no path
+restrictions from the request. See the [filesystem authority boundary](DLFS_ADAPTER.md#authority-boundary)
+for the checks on each operation.
+
 ## Atomic local session delivery
 
 Messaging adapters can use `ConversationRouter.deliver` with a trusted
@@ -184,8 +202,9 @@ references that fail authorization must throw, never degrade to another provider
 `createContent` is the create-only contract: providers must atomically reserve a
 new filename and throw `FileAlreadyExistsException` on conflict. Do not implement
 it as an existence check followed by an overwriting write, or fall back to
-`putContent`. File and DLFS providers use native `CREATE_NEW`; callers such as
-Telegram can retry a different filename without risking existing content.
+`putContent`. Host files use `CREATE_NEW`. For DLFS, the writer checks that
+the entry is absent when committing the upload. Callers such as Telegram
+can retry a different filename without risking existing content.
 DID-scoped DLFS references use URL-encoded paths, decoded once before path
 normalisation and authorization; relative DLFS paths retain their literal spelling.
 
@@ -463,8 +482,19 @@ item 7). A parser that also reads an operation's
 input throws `IllegalArgumentException`, and `configure` rethrows it as
 `ConfigurationException` with the cause chained; any other exception
 escaping `configure` that is not a Covia exception is the adapter's fault
-([ERRORS.md](ERRORS.md)). Security
-boundaries and reserved settings must remain enforced even in lenient mode.
+([ERRORS.md](ERRORS.md)).
+
+A refusal names the setting by its path and states the rule it breaks:
+`adapters.p2p.port must be 0 (any free port) to 65535`. It never repeats what
+was given, neither the value nor a name the operator chose. An array entry is
+named by its index, as in `adapters.p2p.peers[1]`, and an entry the operator
+named by its place among the names beside it in alphabetical order, as in
+`adapters.slack.bots[2 of 3 by name]`. A setting the adapter does not know is
+named by its place too, with the settings it does know and the one most likely
+meant. `covia.utils.SettingPaths` writes these. An exception whose message
+quotes the value, such as a path or URL parser's, is not chained as the cause.
+
+Security boundaries and reserved settings must remain enforced even in lenient mode.
 The reserved `enabled` key is owned by the framework.
 
 Never publish an effective config object wholesale. `publicConfig()` is an
@@ -980,7 +1010,10 @@ Native remote connections share `VenueConnection` with Grid: anonymous by
 default, explicit target-bound caller identity, or an explicitly delegated
 venue relay. Omitting `venue` carries the complete current RequestContext to
 the local agent, and the job keeps that state in its entry, as every recorded
-job does (JOBS.md, A job's state). After a restart such a local proxy follows
+job does (JOBS.md, A job's state). Such a local proxy follows its task by the
+task's own updates as they are made, reading each again as its caller, rather
+than by polling; while its caller cannot read the task, it observes the task
+as a remote proxy does. After a restart such a local proxy follows
 the same task again exactly as it first did, as its caller acts now
 (`JobManager.callerContext`): its status, messages and cancellation reach
 that task, and it finishes with the task's outcome. It ends instead when it
@@ -1395,11 +1428,51 @@ never sent in the model provider's tool definition. The runtime falls back to
 the asset's top-level `name`, then to the raw tool name when the metadata omits
 it.
 
-`operation.secretFields` marks inputs containing secret values for job-record
-redaction. Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders`
-retain their references; resolving credentials must not replace those inputs
-with plaintext. The recorded operation and inputs identify the credential used
-without a separate provenance field.
+`operation.secretFields` names the inputs and outputs that are secret values, for
+job-record redaction. A field named for the secret itself, such as `seed` or
+`token`, is declared too, but in `secretRefs` when a reference to a stored secret
+is what it takes.
+
+`operation.secretRefs` names the inputs and outputs that take a reference to a
+secret. The record keeps a reference there, so that it says which secret was
+used, and hides anything else, which may be the secret itself given by mistake.
+References are `s/NAME`, alone or after an account's DID, `oauth/<provider>`,
+and a held phrase as a `did:key` or a path.
+
+- An entry is a field's name, or a path of names to a value inside a map, in
+  which `"*"` stands for every name: `["auth", "secret"]`,
+  `["secretHeaders", "*"]`.
+- Where the value named is itself a map, such as an HTTP request's or
+  response's `headers`, the rule applies to each entry whose name suggests a
+  credential, whatever its case: `Authorization`, `Proxy-Authorization`,
+  `Cookie`, `Set-Cookie`, and any name with `key`, `token`, `secret`, `auth`,
+  `session`, `signature` or the like in it. The other entries are kept.
+- Anything given where a map belongs, such as text or a list, is hidden whole. So
+  is the whole input of an operation that declares either list, when it isn't an
+  object.
+
+An operation that runs another its caller names, with input its caller gives,
+cannot declare the other's secret fields, so its adapter overrides `passesOn` to
+say which field holds that input, which operation it is for, and whether its
+output is the other's; the venue then hides in the job record what the other
+declares in either list ([JOBS.md](JOBS.md#persistence-redaction-validation)).
+The answer comes from the input alone, may be asked of a call that is then
+refused. It is `PassedInput.elsewhere(field)` when another venue runs the
+operation, and `PassedInput.unknown(field)` when this one would but the adapter
+can't tell yet which it is. An adapter whose operation returns the output of a
+job it waited for names that job with `returnsOutputOf`.
+
+Reference-only inputs such as HTTP `bearerSecret` and `secretHeaders` are
+declared in `secretRefs`: they retain their references, and a literal given
+there is hidden. Resolving credentials must not replace those inputs with
+plaintext. The recorded operation and inputs identify the credential used
+without a separate provenance field. An error quotes what such an input held
+only when it is a reference.
+
+An adapter passes a credential through `Credentials.sendable` before it sets it as
+a header, unless it got it from `OutboundCredentials`, which does so: an HTTP
+client refuses a value no header can hold, such as one with a line break, in
+words that repeat it, and those would reach the log.
 
 See [OPERATIONS.md](OPERATIONS.md) for defaults, discovery, reference
 resolution, and full metadata rules.
@@ -1448,6 +1521,8 @@ At minimum, test the following where applicable:
 - configuration accepts valid values and rejects malformed known values;
 - strict mode rejects unknown keys, while invariant/security keys cannot be
   used to bypass fixed boundaries in lenient mode;
+- no refusal of a setting repeats what was given (`SettingRefusals` in the venue's
+  tests checks this);
 - operation dispatch receives resolved metadata and applies capability checks
   before effects;
 - public info and config contain no tokens, secrets, or private settings;

@@ -28,8 +28,8 @@
 				},
 				"model": {
 					"type": "string",
-					"description": "Optional model name. Gemini 3.6 Flash is the balanced default; 3.5 Flash-Lite is the economical high-throughput option.",
-					"default": "gemini-3.6-flash"
+					"description": "Optional model name. Gemini Helium is the balanced default; Gemini 4 Neon and Carbon target harder work; 3.5 Flash-Lite is the economical high-throughput option.",
+					"default": "gemini-helium"
 				},
 				"systemPrompt": {
 					"type": "string",

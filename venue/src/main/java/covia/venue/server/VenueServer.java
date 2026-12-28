@@ -203,14 +203,14 @@ public class VenueServer {
 	 * it after a successful launch.</p>
 	 */
 	private VenueServer(AMap<AString,ACell> config, AStore adoptedStore, VenueClock clock) {
-		this.config=new Config(config);
-
 		// Create NodeServer with Covia lattice (local-only, no network port)
 		// Launch immediately so restore happens before Engine reads the cursor.
 		try {
+			// The adopted store is this venue's from here, to close if anything fails
+			this.store = adoptedStore;
+			this.config = new Config(config);
 			boolean storePreexisted;
 			if (adoptedStore != null) {
-				this.store = adoptedStore;
 				// An open store may not be file-backed or correspond to Config.STORE.
 				// Persisted root data is the reliable signal that this is a relaunch.
 				storePreexisted = this.store.getRootData() != null;
@@ -231,14 +231,33 @@ public class VenueServer {
 			engine.setStoreControl(new StoreMaintenance());
 			// Collects the start-up adapters, so their state migrates with the venue's.
 			engine.prepareLaunch();
-		} catch (Exception e) {
+
+			LocalVenue localVenue=new LocalVenue(engine);
+			webApp=new CoviaWebApp(engine);
+			api=new CoviaAPI(localVenue);
+			userApi=new UserAPI(localVenue);
+			loginProviders=engine.getAuth().getLoginProviders();
+			oauthProvider=covia.venue.auth.OAuthProvider.from(engine);
+			authenticator=new VenueAuthenticator(engine);
+
+			AMap<AString,ACell> mcpConfig=this.config.getMCPConfig();
+			if (mcpConfig!=null) {
+				mcp=new MCP(localVenue,mcpConfig);
+			}
+
+			AMap<AString,ACell> a2aConfig=this.config.getA2AConfig();
+			if (a2aConfig!=null) {
+				a2a=new A2A(localVenue,a2aConfig);
+			}
+		} catch (Throwable e) {
+			// An Error too: the caller may still want to open the store.
 			// Engine construction is inert; start() owns and rolls back its active
 			// resources. close() remains safe here for NEW or failed engines.
 			if (engine != null) {
 				try {
 					engine.close();
-				} catch (Exception closeFailure) {
-					e.addSuppressed(closeFailure);
+				} catch (Throwable closeFailure) {
+					recordCloseFailure(e, "Engine close failed", closeFailure);
 				}
 				engine = null;
 			}
@@ -246,41 +265,24 @@ public class VenueServer {
 			if (nodeServer != null) {
 				try {
 					nodeServer.close();
-				} catch (Exception closeFailure) {
-					e.addSuppressed(closeFailure);
+				} catch (Throwable closeFailure) {
+					recordCloseFailure(e, "NodeServer close failed", closeFailure);
 				}
 				nodeServer = null;
 			}
 			if (store != null) {
 				try {
 					store.close();
-				} catch (Exception closeFailure) {
-					e.addSuppressed(closeFailure);
+				} catch (Throwable closeFailure) {
+					recordCloseFailure(e, "Store close failed", closeFailure);
 				}
 				store = null;
 			}
 			// A typed failure already says what is wrong; only a checked one needs wrapping
 			if (e instanceof RuntimeException failure) throw failure;
+			if (e instanceof Error error) throw error;
 			if (e instanceof IOException io) throw new UncheckedIOException("Failed to create venue engine", io);
 			throw new IllegalStateException("Failed to create venue engine", e);
-		}
-
-		LocalVenue localVenue=new LocalVenue(engine);
-		webApp=new CoviaWebApp(engine);
-		api=new CoviaAPI(localVenue);
-		userApi=new UserAPI(localVenue);
-		loginProviders=engine.getAuth().getLoginProviders();
-		oauthProvider=covia.venue.auth.OAuthProvider.from(engine);
-		authenticator=new VenueAuthenticator(engine);
-
-		AMap<AString,ACell> mcpConfig=this.config.getMCPConfig();
-		if (mcpConfig!=null) {
-			mcp=new MCP(localVenue,mcpConfig);
-		}
-
-		AMap<AString,ACell> a2aConfig=this.config.getA2AConfig();
-		if (a2aConfig!=null) {
-			a2a=new A2A(localVenue,a2aConfig);
 		}
 
 		// Last, once nothing here can fail: from now on close() releases the store.
@@ -948,13 +950,13 @@ public class VenueServer {
 	private void mountDLFSWebDAV(RoutesConfig routes) {
 		if (!config.isWebDAVEnabled()) return;
 
-		// Wrap the adapter's lattice drives as a DLFSDriveManager for WebDAV.
+		// WebDAV opens trusted storage handles directly. The venue mounts no
+		// request grant checks here. Operators control access in front of /dlfs/.
 		// Unauthenticated requests use the venue's public DID (must match
 		// AuthMiddleware's ":public" suffix so WebDAV and REST share a drive).
 		String publicDID = engine.publicPrincipal().toString();
-		// Convex 0.8.13 removed the no-arg DLFSDriveManager (router) constructor;
-		// give the base an empty in-memory registry — every drive access is
-		// overridden below to delegate to the dlfs adapter, so the base store is unused.
+		// The adapter opens the live owner mount on demand. Keep the manager's
+		// anonymous registry empty so startup and reads never mint a DLFS key.
 		DLFSDriveManager webdavManager = new DLFSDriveManager(DLFSDrives.create()) {
 			private String resolveIdentity(String identity) {
 				return (identity != null) ? identity : publicDID;
@@ -1366,6 +1368,25 @@ public class VenueServer {
 	/** Opening of the reason given to a caller over its request rate; the wait follows. */
 	public static final String RATE_LIMITED = "Rate limit exceeded; retry after ";
 
+	/**
+	 * Request headers a page from an allowed origin may send, beyond those the
+	 * browser always lets through. The MCP and A2A ones are what their
+	 * specifications have a client send: {@code Mcp-Method} and {@code Mcp-Name}
+	 * come with an MCP client's first request from revision 2026-07-28 on, before
+	 * it knows which revision the venue speaks. {@code Last-Event-ID} resumes an
+	 * event stream read with {@code fetch}, as one that needs a token has to be.
+	 */
+	private static final String CORS_ALLOWED_HEADERS = String.join(", ",
+		"content-type", "authorization", "last-event-id", "x-covia-ucans",
+		"mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name",
+		"a2a-version", "a2a-extensions");
+
+	/**
+	 * Response headers such a page may read. {@code WWW-Authenticate} tells an
+	 * MCP client where to sign in.
+	 */
+	private static final String CORS_EXPOSED_HEADERS = "ETag, Location, Retry-After, WWW-Authenticate, X-Request-Id, Mcp-Session-Id";
+
 	/** Applies CORS before routing so a denied origin cannot reach a handler. */
 	private void applyCorsPolicy(Context ctx, Config.CorsPolicy policy,
 			boolean allowPrivateNetwork) {
@@ -1377,7 +1398,7 @@ public class VenueServer {
 			// advertise '*'. Specific policies cannot choose a value without Origin.
 			if (policy.anyOrigin()) {
 				ctx.header("Access-Control-Allow-Origin", "*");
-				ctx.header("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-Id, Mcp-Session-Id");
+				ctx.header("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
 				if (allowPrivateNetwork) {
 					ctx.header("Access-Control-Allow-Private-Network", "true");
 				}
@@ -1393,7 +1414,7 @@ public class VenueServer {
 		}
 
 		ctx.header("Access-Control-Allow-Origin", allowed);
-		ctx.header("Access-Control-Expose-Headers", "ETag, Location, Retry-After, X-Request-Id, Mcp-Session-Id");
+		ctx.header("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
 		if (!"*".equals(allowed)) ctx.header("Vary", "Origin");
 		// Private Network Access lets a public web origin reach a venue on a
 		// private/loopback address from the browser. Off by default and emitted
@@ -1409,8 +1430,7 @@ public class VenueServer {
 				&& ctx.header("Access-Control-Request-Method") != null) {
 			ctx.status(204);
 			ctx.removeHeader("Content-type");
-			ctx.header("Access-Control-Allow-Headers",
-				"content-type, authorization, x-covia-ucans, mcp-session-id");
+			ctx.header("Access-Control-Allow-Headers", CORS_ALLOWED_HEADERS);
 			ctx.header("Access-Control-Allow-Methods", "GET,HEAD,PUT,PATCH,POST,DELETE");
 			ctx.header("Vary", "Origin, Access-Control-Request-Headers");
 			ctx.skipRemainingHandlers();
@@ -1798,7 +1818,8 @@ public class VenueServer {
 
 	private static void recordCloseFailure(Throwable launchFailure, String message, Throwable failure) {
 		if (launchFailure != null) {
-			launchFailure.addSuppressed(failure);
+			// One error can come from both, and none can suppress itself
+			if (failure != launchFailure) launchFailure.addSuppressed(failure);
 		} else {
 			log.warn(message, failure);
 		}

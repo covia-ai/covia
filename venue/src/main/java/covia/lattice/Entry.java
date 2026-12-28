@@ -70,7 +70,7 @@ public final class Entry extends ALatticeComponent<ACell> {
 		}
 
 		@Override
-		protected void requireWritable(ACell stored) {}
+		protected ACell readForUpdate(ACell stored) { return view(stored); }
 	}
 
 	/**
@@ -95,6 +95,9 @@ public final class Entry extends ALatticeComponent<ACell> {
 		if (destination instanceof Workspace area) return area.entry(CoviaPath.EMPTY);
 		throw new AuthException(READ_ONLY);
 	}
+
+	/** The selected value, or null when absent. */
+	public ACell read() { return cursor().getOrDefault(null); }
 
 	/** The stretch of the caller's path the workspace read; it formats as the whole address. */
 	public Path path() {

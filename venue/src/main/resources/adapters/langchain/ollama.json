@@ -79,9 +79,6 @@
 		},
 		"budget": {
 			"bytes": 32000
-		},
-		"unsupported": {
-			"providerOptions": "Covia's Ollama client has no custom request fields"
 		}
 	}
 }

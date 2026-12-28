@@ -43,6 +43,7 @@ import covia.exception.InvalidInputException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.Agent;
+import covia.venue.Credentials;
 import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
@@ -142,7 +143,7 @@ public class TelegramAdapterTest {
 	@Test
 	public void aBotThatIsNotRunningSaysWhetherItIsStillStarting() {
 		// A runner not yet started is STARTING: callers may simply retry shortly.
-		BotRunner idle = new BotRunner(adapter, BotSpec.parse("idle", botConfig(echoToken,
+		BotRunner idle = new BotRunner(adapter, BotSpec.parse("at", "idle", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
 			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		assertThrows(covia.exception.StillStartingException.class, () -> idle.call("getMe", java.util.Map.of()));
@@ -162,7 +163,7 @@ public class TelegramAdapterTest {
 		// One batch: the stranger's message, whose refusal notice the fake holds, then an allowed user's.
 		telegram.push(echoToken, strangerChat, "private", STRANGER_ID, "mallory", "let me in");
 		telegram.push(echoToken, allowedChat, "private", ALLOWED_ID, "alice", "next in the batch");
-		BotRunner midUpdate = new BotRunner(adapter, BotSpec.parse("mid-update", botConfig(echoToken,
+		BotRunner midUpdate = new BotRunner(adapter, BotSpec.parse("at", "mid-update", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
 			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		try {
@@ -184,7 +185,7 @@ public class TelegramAdapterTest {
 	public void stoppingABotWhileItConnectsCancelsTheConnection() throws Exception {
 		var arrived = new java.util.concurrent.CountDownLatch(1);
 		var release = telegram.holdGetMe(echoToken, arrived);
-		BotRunner connecting = new BotRunner(adapter, BotSpec.parse("connecting", botConfig(echoToken,
+		BotRunner connecting = new BotRunner(adapter, BotSpec.parse("at", "connecting", botConfig(echoToken,
 			owner.toString(), "operation", "v/test/ops/echo", Vectors.of(CVMLong.create(ALLOWED_ID))), false),
 			telegram.apiUrl(), covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		try {
@@ -1517,8 +1518,12 @@ public class TelegramAdapterTest {
 		ACell status = run(RequestContext.of(owner), "v/ops/telegram/bots", Maps.empty());
 		assertTrue(status.toString().contains("PENDING"), status.toString());
 
+		run(RequestContext.of(owner), "v/ops/secret/set", Maps.of("name", "TG_LATE_TOKEN", "value", "two\nlines"));
+		await(() -> adapter.runner("late").error().contains(Credentials.NOT_SENDABLE.formatted("'s/TG_LATE_TOKEN'")),
+			10_000, () -> adapter.runner("late").error());
+
 		// Provisioning the secret in the bot user's store brings it up on the next retry.
-		run(RequestContext.of(owner), "v/ops/secret/set", Maps.of("name", "TG_LATE_TOKEN", "value", token));
+		run(RequestContext.of(owner), "v/ops/secret/set", Maps.of("name", "TG_LATE_TOKEN", "value", token, "overwrite", true));
 		awaitState("late", BotRunner.State.RUNNING, 10_000);
 		assertEquals("late_bot", adapter.runner("late").username());
 		assertNull(adapter.runner("late").error());

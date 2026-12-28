@@ -37,6 +37,18 @@
 					</excludes>
 				</configuration>
 			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-javadoc-plugin</artifactId>
+				<configuration>
+					<!-- Javadoc reads the source at release 21, where the pipe client's
+					     FFM is a preview API: that one error would leave the whole jar
+					     empty. -->
+					<sourceFileExcludes>
+						<sourceFileExclude>covia/adapter/tailscale/WindowsPipe.java</sourceFileExclude>
+					</sourceFileExcludes>
+				</configuration>
+			</plugin>
 			<!-- venue-<version>-tests.jar, so module tests share the venue's test
 			     support (TestTemp's Etch stores) rather than copying it. Its own
 			     module name keeps it apart from the main jar's. -->
@@ -118,7 +130,7 @@
 		<dependency>
 			<groupId>com.nimbusds</groupId>
 			<artifactId>oauth2-oidc-sdk</artifactId>
-			<version>11.39</version>
+			<version>11.39.1</version>
 			<exclusions>
 				<!-- json-smart's older ASM must not override Jetty's ASM family. -->
 				<exclusion>

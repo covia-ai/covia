@@ -300,7 +300,7 @@ class NotificationAdapterTest {
 	@Test void settingsAreChecked() {
 		NotificationAdapter adapter = new NotificationAdapter();
 		ConfigurationException bad = assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxUnread", 0L), false));
-		assertEquals(NotificationAdapter.BAD_MAX_UNREAD.formatted(0), bad.getMessage());
+		assertEquals(NotificationAdapter.BAD_MAX_UNREAD, bad.getMessage());
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxUnraed", 5L), true));
 		adapter.configure(Maps.of("maxUnraed", 5L), false);
 	}

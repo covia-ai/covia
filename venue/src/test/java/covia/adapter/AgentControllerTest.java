@@ -16,6 +16,7 @@ import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Abilities;
@@ -180,6 +181,54 @@ public class AgentControllerTest {
 		RequestContext member = engine.harnessContext(alice, Strings.create("member"));
 		assertEquals("alice-key", engine.resolveSecret("s/API_KEY", member, provider));
 		assertThrows(AuthException.class, () -> engine.resolveSecret("s/API_KEY", member, "https://elsewhere.example/"));
+	}
+
+	/** Discovery tells an agent what its own model calls find: its harness's key, whatever its caps let its tools send. */
+	@Test
+	public void testModelDiscoveryIsReadyWhereAnAgentsModelCallsAre() {
+		assertComplete(create("tau", Vectors.of(Maps.of(Capability.CAN, Abilities.INVOKE)), ALICE));
+		assertComplete(create("child", null, parent()));
+		assertFalse(ready("tau"), "no key yet");
+		engine.getVenueState().users().ensure(alice).secrets()
+			.store("OPENAI_API_KEY", "sk-dummy", SecretStore.keys(engine.getKeyPair()));
+		assertTrue(ready("tau"), "its owner's key");
+		assertFalse(ready("child"), "its controller, a capped agent, may not use the key");
+	}
+
+	/** A token or callable an agent makes is no part of its run: discovery through one answers for that request's own caps. */
+	@Test
+	public void testDiscoveryThroughWhatAnAgentMadeAnswersForItsCaps() {
+		ACell invoke = Maps.of(Capability.CAN, Abilities.INVOKE);
+		assertComplete(create("tau", Vectors.of(invoke, cap("x/token/", Abilities.MCP_TOKEN),
+			cap("x/callable/", Abilities.CALLABLE_MANAGE)), ALICE));
+		RequestContext tau = engine.context(alice, agentDID("tau"));
+		engine.getVenueState().users().ensure(alice).secrets()
+			.store("OPENAI_API_KEY", "sk-dummy", SecretStore.keys(engine.getKeyPair()));
+
+		Job token = run("v/ops/mcp/create-token", Maps.of(Fields.NAME, "finder",
+			Fields.TOOLS, Vectors.of(MODELS), Fields.CAPS, Vectors.of(invoke)), tau);
+		assertComplete(token);
+		assertFalse(ready(run(MODELS, OPENAI, engine.tokenContext(
+			engine.tokens().lookup(RT.getIn(token.getOutput(), Fields.TOKEN).toString())))));
+
+		assertComplete(run("v/ops/callable/create", Maps.of(Fields.NAME, "finder", Fields.OPERATION, MODELS,
+			Fields.CAPS, Vectors.of(invoke), Fields.GATE, "v/ops/callable/gates/anyone"), tau));
+		assertFalse(ready(run("v/ops/callable/call", Maps.of(Fields.CALLABLE, alice + "/x/callable/finder",
+			Fields.INPUT, OPENAI), RequestContext.of(bob))));
+	}
+
+	private static final String MODELS = "v/ops/langchain/models";
+	private static final ACell OPENAI = Maps.of("provider", "openai");
+
+	/** Whether {@code langchain:models}, called as Alice's agent's tools are, reports OpenAI ready. */
+	private boolean ready(String agentId) {
+		return ready(run(MODELS, OPENAI, engine.context(alice, agentDID(agentId))));
+	}
+
+	/** Whether the discovery {@code job} ran reports its provider ready. */
+	private static boolean ready(Job job) {
+		assertComplete(job);
+		return CVMBool.TRUE.equals(RT.getIn(RT.ensureVector(RT.getIn(job.getOutput(), "providers")).get(0), "ready"));
 	}
 
 	/** An agent that names no model runs on its controller's, and follows it; the venue's default here needs a key nobody has. */

@@ -66,7 +66,7 @@ class DiscordAdapterTest {
 
 	@Test void aBotThatIsNotRunningSaysWhetherItIsStillStarting(){
 		// A runner not yet started is STARTING; once stopped it is unavailable and stays so.
-		BotRunner idle=new BotRunner(adapter,BotSpec.parse("idle",Maps.of("token","idle-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
+		BotRunner idle=new BotRunner(adapter,BotSpec.parse("at", "idle",Maps.of("token","idle-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
 			api.url(),covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		assertThrows(covia.exception.StillStartingException.class,()->idle.call("GET","/users/@me",null));
 		idle.stop();
@@ -189,7 +189,7 @@ class DiscordAdapterTest {
 
 	@Test void stoppingABotWhileItConnectsDoesNotWaitForTheConnection() throws Exception {
 		gateway.held.add("held-token");
-		BotRunner connecting=new BotRunner(adapter,BotSpec.parse("held",Maps.of("token","held-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
+		BotRunner connecting=new BotRunner(adapter,BotSpec.parse("at", "held",Maps.of("token","held-token","user",OWNER,"operation","v/test/ops/echo","allow",Vectors.of("alice")),false),
 			api.url(),covia.adapter.messaging.MessagingBot.Managed.CONFIG);
 		try {
 			connecting.start();

@@ -82,6 +82,7 @@ import covia.venue.User;
 import covia.venue.VenueJob;
 import covia.venue.VenueState;
 import covia.venue.Users;
+import covia.venue.api.CardSkills;
 
 /**
  * Adapter for agent lifecycle management.
@@ -569,8 +570,7 @@ public class AgentAdapter extends AAdapter {
 		AgentAddress agent = AgentAddress.parse(ctx.getUserDID(), engine.expandPath(ref));
 		AString address = agent.address();
 		engine.requireLocalAccess(ctx, (session != null) ? Engine.sessionResource(address, session) : address, ability);
-		Users users = engine.getVenueState().users();
-		User user = createOwner ? users.ensure(agent.owner()) : users.user(agent.owner());
+		User user = createOwner ? engine.admitOwner(agent.owner()) : engine.getVenueState().users().user(agent.owner());
 		return new AgentTarget(agent.owner(), user, agent.agentId(), address);
 	}
 
@@ -1668,16 +1668,9 @@ public class AgentAdapter extends AAdapter {
 		} catch (RuntimeException e) {
 			return warnings;
 		}
-		String refused = Models.unsupported(profile, config);
+		String refused = (adapterOp == null) ? null : LangChainAdapter.refusedSettings(adapterOp, profile, config);
 		if (refused != null) warnings = warnings.conj(Strings.create(MODEL_SETTING_REFUSED.formatted(refused)));
-		if (adapterOp != null && adapterOp.startsWith("langchain:")) {
-			try {
-				LangChainAdapter.extractTuning(config, profile);
-			} catch (CoviaException e) {
-				warnings = warnings.conj(Strings.create(MODEL_SETTING_REFUSED.formatted(e.getMessage())));
-			}
-		}
-		for (var doubted : Models.declaredFor(profile, Models.K_MAY_REFUSE, config).entrySet()) {
+		for (var doubted : Models.mayRefuse(profile, config).entrySet()) {
 			warnings = warnings.conj(Strings.create(MODEL_SETTING_DOUBTED.formatted(doubted.getKey(), doubted.getValue())));
 		}
 		return warnings;
@@ -2060,36 +2053,46 @@ public class AgentAdapter extends AAdapter {
 			taskData = taskData.assoc(Fields.RESPONSE_SCHEMA, responseSchema);
 			if (strict) taskData = taskData.assoc(Fields.STRICT, CVMBool.TRUE);
 		}
-		// The request completes by writing to its outputPath as its caller, in the
-		// state the request Job keeps (JobManager.callerContext), not the worker's task
-		// Where the task is queued, for cancelIn: kept before the task exists, so
-		// no cancel can find a queued task and not know where it is
+		// What the request leaves for its task is kept before the task is queued: a
+		// loop already running may take the task, and finish the job, at once.
+		// Where the task is queued, for cancelIn: no cancel can find a queued task
+		// and not know where it is
 		engine.jobs().updateAdapterData(job, kept -> kept
 			.assoc(Fields.OWNER, target.ownerDID())
 			.assoc(Fields.AGENT_ID, agentId));
-		Agent.SessionIntake intake = agent.addTaskInSession(sid,
-			ctx.getAuthorityDID(), session.mint(), taskId, taskData,
-			true, namer(ctx));
-		if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
-			job.fail(MINT_ON_EXISTING);
-			return;
-		}
-		if (unknownSession(job, session, intake)) return;
-		if (intake != Agent.SessionIntake.APPLIED) {
-			job.fail("Agent no longer exists: " + agentId);
-			return;
-		}
-		if (job.isFinished()) {
-			// Cancelled before the task was queued: nothing else will take it out
-			agent.removeTask(taskId);
-			return;
-		}
+		// The session, on the task Job so consumers can recover it for the task's
+		// whole lifecycle (the A2A layer maps A2A contextId = session). As for a
+		// chat, a request then refused names the session it asked for.
+		job.update(data -> AccessControl.recordAsk(data, ctx, agentId, target.address(), sid));
+		// The request completes by writing to its outputPath as its caller, in the
+		// state the request Job keeps (JobManager.callerContext), not the worker's task
 		if (outputPath != null) outputContexts.put(taskId, ctx);
 
-		// Record the session on the task Job so consumers can recover it for the
-		// task's whole lifecycle (the A2A layer maps A2A contextId = session).
-		// Job.completeWith preserves existing fields, so this survives completion.
-		job.update(data -> AccessControl.recordAsk(data, ctx, agentId, target.address(), sid));
+		boolean queued = false;
+		try {
+			Agent.SessionIntake intake = agent.addTaskInSession(sid,
+				ctx.getAuthorityDID(), session.mint(), taskId, taskData,
+				true, namer(ctx));
+			if (intake == Agent.SessionIntake.MINT_ON_EXISTING) {
+				job.fail(MINT_ON_EXISTING);
+				return;
+			}
+			if (unknownSession(job, session, intake)) return;
+			if (intake != Agent.SessionIntake.APPLIED) {
+				job.fail("Agent no longer exists: " + agentId);
+				return;
+			}
+			queued = true;
+		} finally {
+			if (!queued) outputContexts.remove(taskId);
+		}
+		if (job.isFinished()) {
+			// Answered already, or cancelled before the task was queued: then
+			// nothing else will take it out
+			agent.removeTask(taskId);
+			outputContexts.remove(taskId);
+			return;
+		}
 
 		// Each accepted request guarantees a processing attempt, so bypass the
 		// optional-work launch gate.
@@ -4982,14 +4985,17 @@ public class AgentAdapter extends AAdapter {
 	/** Whether a tracked call's outcome reached its waiter, and the task that waited on it, or null. */
 	private record CallDelivery(boolean delivered, Blob waitingTask) {}
 
-	/** Fails a parked task with nothing left to wait on or run on ({@link #yieldIsBacked}). */
+	/**
+	 * Fails a parked task with nothing left to wait on or run on
+	 * ({@link #yieldIsBacked}), checked in the transaction that fails it: input
+	 * arriving meanwhile keeps the task.
+	 */
 	private void failIfStranded(AString ownerDID, AString agentId, Blob taskId) {
-		Agent agent = engine.getAgent(ownerDID, agentId);
-		Index<Blob, ACell> tasks = (agent == null) ? null : agent.getTasks();
-		ACell row = (tasks == null) ? null : tasks.get(taskId);
-		if (Task.isParked(row) && !yieldIsBacked(agent, ownerDID, agentId, taskId, row)) {
-			failTask(ownerDID, agentId, taskId, TASK_OUTCOME_UNDELIVERED);
-		}
+		failTask(ownerDID, agentId, taskId, TASK_OUTCOME_UNDELIVERED, agent -> {
+			Index<Blob, ACell> tasks = (agent == null) ? null : agent.getTasks();
+			ACell row = (tasks == null) ? null : tasks.get(taskId);
+			return Task.isParked(row) && !yieldIsBacked(agent, ownerDID, agentId, taskId, row);
+		});
 	}
 
 	/** The principal that made a tracked call: its job's {@code caller}, read against {@code account}, which keeps the job. */
@@ -6216,14 +6222,22 @@ public class AgentAdapter extends AAdapter {
 	 * released after the commit, so it never observes the task still queued.
 	 */
 	private void failTask(AString ownerDID, AString agentId, Blob taskId, String reason) {
+		failTask(ownerDID, agentId, taskId, reason, agent -> true);
+	}
+
+	/** As {@link #failTask(AString, AString, Blob, String)}, only if {@code condition} holds of the draft's agent, null when it is gone. */
+	private void failTask(AString ownerDID, AString agentId, Blob taskId, String reason,
+			java.util.function.Predicate<Agent> condition) {
 		Job pending = engine.jobs().getJob(taskId);
 		List<Runnable> after = engine.getVenueState().transact(draft -> {
 			List<Runnable> work = new ArrayList<>();
 			Agent agent = agentIn(draft, ownerDID, agentId);
+			if (!condition.test(agent)) return null;
 			if (agent != null) agent.removeTask(taskId);
 			settle(draft, pending, work, recorded -> recorded.failIn(draft, reason), live -> live.fail(reason));
 			return work;
 		});
+		if (after == null) return;
 		outputContexts.remove(taskId);
 		after.forEach(Runnable::run);
 	}
@@ -6950,6 +6964,8 @@ public class AgentAdapter extends AAdapter {
 		if (admissionProblem != null) {
 			throw new InvalidInputException("config." + admissionProblem);
 		}
+		String skillsProblem = CardSkills.problem(RT.getIn(config, Fields.A2A, CardSkills.SKILLS));
+		if (skillsProblem != null) throw new InvalidInputException("config.a2a.skills" + skillsProblem);
 		requireConfigType(config, K_CONTEXT, AVector.class, "an array of context entries");
 		requireConfigType(config, Fields.LOADS, AMap.class, "a map of path to load options");
 		requireConfigType(config, K_OUTPUTS, AMap.class, "a map of output declarations");

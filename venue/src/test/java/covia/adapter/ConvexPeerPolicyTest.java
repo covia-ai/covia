@@ -28,6 +28,7 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import covia.utils.SettingPaths;
 import covia.api.Fields;
 import covia.exception.ConfigurationException;
 import covia.grid.Job;
@@ -215,18 +216,18 @@ class ConvexPeerPolicyTest {
 	@Test
 	void peerSettingsAreValidated() {
 		ConvexAdapter adapter = new ConvexAdapter();
-		assertEquals(ConvexAdapter.UNKNOWN_SETTING.formatted("peers", NearestNames.DID_YOU_MEAN.formatted("peer")),
+		assertEquals("adapters.convex: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", NearestNames.DID_YOU_MEAN.formatted("peer"), "anyPeer, enabled, peer, timeoutMillis"),
 			assertThrows(ConfigurationException.class,
 				() -> adapter.configure(Maps.of("peers", "localhost:1"), true)).getMessage(),
 			"an unknown setting under strict config names the setting meant");
-		assertEquals(ConvexAdapter.UNKNOWN_SETTING.formatted("relay", ""), assertThrows(ConfigurationException.class,
+		assertEquals("adapters.convex: " + SettingPaths.UNKNOWN.formatted("1 of 1 by name", "", "anyPeer, enabled, peer, timeoutMillis"), assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("relay", true), true)).getMessage(), "nothing is named when nothing is close");
 		assertThrows(ConfigurationException.class,
 			() -> adapter.configure(Maps.of("anyPeer", "yes"), false), "anyPeer is a boolean");
 		for (Object timeout : new Object[] {0L, -5L, 1.5, "20000"}) {
 			ConfigurationException badTimeout = assertThrows(ConfigurationException.class,
 				() -> adapter.configure(Maps.of("timeoutMillis", timeout), false), "timeoutMillis " + timeout);
-			assertTrue(badTimeout.getMessage().startsWith(ConvexAdapter.TIMEOUT_NOT_POSITIVE), badTimeout.getMessage());
+			assertEquals(ConvexAdapter.TIMEOUT_NOT_POSITIVE, badTimeout.getMessage());
 		}
 		assertDoesNotThrow(() -> adapter.configure(Maps.of("timeoutMillis", 5000L), true));
 		ConfigurationException badPeer = assertThrows(ConfigurationException.class,

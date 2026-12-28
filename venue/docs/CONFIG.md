@@ -340,12 +340,12 @@ operational events** is the operator's choice, per venue, and off by default.
 {
   "operations": { "log-format": "json" },
   "venues": [
-    { "hostname": "venue.example.com", "logging": { "audit": true, "access": true } }
+    { "hostname": "venue.example.com", "logging": { "audit": true, "access": true, "jobs": true } }
   ]
 }
 ```
 
-Per venue (`logging`, both default `false`):
+Per venue (`logging`, all default `false`):
 
 - `audit` — the security audit trail, on the logger `AUDIT`: sign-ins and
   refused credentials (`auth.success`, `auth.failure`, `auth.throttled`),
@@ -364,11 +364,23 @@ Per venue (`logging`, both default `false`):
 - `access` — one line per HTTP request on the logger `ACCESS`: method, path
   (never the query string), status, duration, caller DID, client address and
   a truncated user agent. Never headers, credentials or bodies.
+- `jobs` — the job lifecycle, on the logger `JOBS`: one line when a recorded
+  job is created (`job.created`), one each time it moves to another status
+  (`job.status`: `STARTED`, `PAUSED`, `INPUT_REQUIRED`, `AUTH_REQUIRED`, back
+  to `STARTED`) and one when it ends (`job.finished`: `COMPLETE`, `FAILED`,
+  `CANCELLED`, `REJECTED`). Progress updates log nothing. Fields: `job`,
+  `operation`, `name`, `adapter`, `parent` (absent for a top-level job),
+  `caller`, `owner`, `status`, `from` (the previous status), and on
+  `job.finished` also `durationMs` and `errorCode`. Never input, output or
+  error text; the job's record stays the source of truth. An agent's model
+  and tool calls are jobs of their own, so an agent venue logs several job
+  lines per request; `parent` tells them apart.
 
 Each line is tagged with the venue's hostname, so a process hosting several
 venues can be attributed. Every request gets an id either way: it is
 returned in `X-Request-Id` and carried by the audit and access lines of that
-request, and by the ERROR line for a failure the venue did not expect. An inbound `X-Request-Id` is kept only from a trusted proxy
+request, and by the ERROR line for a failure the venue did not expect; a
+job line carries the id of the request it happened in, if any. An inbound `X-Request-Id` is kept only from a trusted proxy
 (*Trusted proxies*) and only if it is a short plain token.
 
 Per process, in the server document's `operations` block — logging is one
@@ -377,7 +389,8 @@ setup for the whole JVM, whichever venues it hosts:
 - `log-format`: `"text"` (default) or `"json"`. Text goes to the console and
   a rotating `~/.covia/logs/main.log` (50 MB files, 7 days, 1 GB cap), with
   `AUDIT` and `ACCESS` lines also written to `audit.log` (30 days) and
-  `access.log`. JSON writes one object per line to stdout, with the logger
+  `access.log`; `JOBS` lines go to the console and `main.log` only. JSON
+  writes one object per line to stdout, with the logger
   name, key-value pairs and request id as fields — the form a log shipper
   routes on, for example to keep `AUDIT` for its own retention period.
 - `log-config-file`: a Logback XML file that replaces the shipped profile
@@ -461,6 +474,12 @@ allow-origin header. Entries should be origins only (`scheme://host[:port]`),
 not URLs with paths. For compatibility with the previous Javalin setting, a
 bare configured host defaults to HTTPS. Invalid or ambiguous configuration
 fails at startup rather than silently widening access.
+
+A page from an allowed origin may send `Authorization`, `X-Covia-Ucans`,
+`Last-Event-ID` and the headers of an MCP or A2A client (`Mcp-Session-Id`,
+`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `A2A-Version`,
+`A2A-Extensions`), and may read `Mcp-Session-Id`, `WWW-Authenticate`,
+`Retry-After`, `Location`, `ETag` and `X-Request-Id`.
 
 `allowPrivateNetwork` emits the browser Private Network Access response header
 (`Access-Control-Allow-Private-Network: true`) after the origin passes the CORS
@@ -1580,18 +1599,22 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
-  (default `peer.convex.live:18888`; `host:port`, `tcp://host:port` or
-  `tls://host:port`). It is the operator's choice, so it does not pass the
-  outbound guard: a local peer such as `localhost:18888` works.
+  (default `peer.convex.live:18888`). Choose `local` for the
+  [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or
+  `host:port`, `tcp://host:port` or `tls://host:port` for a network client.
+  The operator's endpoint bypasses the outbound guard, so a separate
+  peer such as `localhost:18888` works.
 - `convex.anyPeer` — whether the venue relays to a peer a call names (default
   `false`). Off, a call that names any other peer, in its input or in its
   operation's metadata, is refused. On, the venue relays, and the peer's host
-  passes the outbound guard (see `http.allowedHosts`).
+  passes the outbound guard (see `http.allowedHosts`). Only the operator
+  can select `local`. A caller may repeat that selection.
 - `convex.timeoutMillis` — how long `convex:query` and `convex:transact` wait
   for the peer's result, in milliseconds (default `20000`, the Convex client's
   own default). A call with no result by then completes with Convex's
   `TIMEOUT` error code; a transaction that timed out may still be applied.
   The Convex client limits the time spent connecting on its own.
+  In-process queries execute synchronously within the CVM juice limit.
 - `hitl.maxGrantLifetimeSecs` — optional positive lifetime ceiling for grants
   minted after HITL approval. It is absent by default, so the venue imposes no
   maximum and permits an explicit `exp: null`. With a finite ceiling, null and
@@ -2249,6 +2272,11 @@ entity**; the server is just where it lives. Two management styles:
   best-effort per server; one that is down logs a warning and the last-known
   catalog persists.
 
+The venue keeps its connection to a server, one for each credential, for later
+calls. It closes one that has gone unused for five minutes, and all of a
+mirrored server's when it is removed or refreshed, once the calls running over
+them have finished; the next call connects again.
+
 `v/ops/mcp/refresh` follows the same split: `{name}` reconciles a mirror
 fully (vanished tools deleted); `{path}` refreshes curated tools in place —
 schemas/annotations update, name/description untouched, vanished tools
@@ -2310,14 +2338,14 @@ name one, with or without a `systemPrompt`. An agent created with a `systemPromp
 or with no config, by anyone but an agent, has the default of that moment written into its config, so
 changing the setting later moves only agents whose config still names none. One an agent creates runs on
 its creator's model instead ([MODELS.md](./MODELS.md), §3). The built-in fallback is the model operation
-`v/models/anthropic/claude-sonnet-5-5`. Standard agent templates are
+`v/models/anthropic/claude-sonnet-5-6`. Standard agent templates are
 provider-neutral, so a later config layer can choose any provider or model
 operation without copying the template. `v/ops/langchain/models` walks the
 `v/models/` catalog and reports caller-relative provider readiness, model
 operation paths, balanced defaults, and workload recommendations (for example
 `economical`, `quality`, or `coding`).
-The built-in balanced defaults are Sonnet 5.5, GPT-5.6 Terra, Gemini 3.6 Flash,
-DeepSeek V4 Flash, Grok 4.3, Mistral Medium (`mistral-medium-latest`) and, for
+The built-in balanced defaults are Sonnet 5.6, GPT-6.1 Terra, Gemini Helium,
+DeepSeek Flash, Grok 4.3, Mistral Large (`mistral-large-latest`) and, for
 OpenRouter, `openrouter/auto` (any vendor-prefixed OpenRouter model id works).
 These choices live in `adapters/langchain/model-catalog.json`; they are
 operation presets, not allowlists, so callers may still override the model id.
@@ -3629,7 +3657,7 @@ above is intentionally outside this administrative group:
 | `v/ops/venue/adapters` | Registry view: every registered adapter (active **and** disabled) with `enabled`, `status` (`running`, `failed` or `disabled`), a failed adapter's `reason`, `kernel`, owning `module`, effective `config` and `operations`, plus loaded `modules` |
 | `v/ops/venue/adapter/disable {name}` | Remove an adapter from live dispatch and `v/info/adapters/<name>`, and stop its workers: a messaging adapter's bots close their polls and connections. Durable catalog metadata remains; the instance is retained and in-flight jobs finish |
 | `v/ops/venue/adapter/enable {name}` | Restore it and start its workers again (offering its settings and installing it first if it never was, having refused them). Its jobs are already its own: enabling does not recover them again. If it refuses its settings or fails to start, it stays enabled but failed and the call fails with the reason |
-| `v/ops/venue/adapter/configure {name, config, merge?}` | Apply a new effective configuration (`adapters.<name>` shape). The adapter may refuse it with an error, and it is offered its previous configuration again; if it refuses that too, it is stopped and left failed |
+| `v/ops/venue/adapter/configure {name, config, merge?}` | Apply a new effective configuration (`adapters.<name>` shape). The adapter may refuse it with an error, and it is offered its previous configuration again; if it refuses that too, it is stopped and left failed. The caller gets the configuration now in force; the job's record shows `config` as hidden |
 | `v/ops/venue/adapter/restart {name}` | Stop an enabled adapter, running or failed, offer it its effective configuration again and start it. If it fails again, it stays failed and the call fails with the reason |
 | `v/ops/venue/module/load {module, sha256?}` | Load a module jar; its adapters and declarations overwrite existing names and paths, and each adapter takes its settings from `adapters.<name>` as they stand, so `adapter/configure` can set them before a reload. A setting an adapter refuses fails the load with a configuration error and leaves nothing of the module loaded |
 | `v/ops/venue/module/unload {name}` | Remove a module's live adapters and introspection, close resources and its classloader; catalog metadata remains |
@@ -3690,7 +3718,11 @@ state and may remain until overwritten or explicitly deleted.
       "name": "My Venue Agent",
       "description": "What this agent does",
       "organization": "Acme",
-      "providerUrl": "https://acme.example"
+      "providerUrl": "https://acme.example",
+      "skills": [
+        {"id": "quote", "name": "Quotes", "description": "Prices a job",
+         "tags": ["sales"], "examples": ["Price a kitchen"]}
+      ]
     }
   }
 }
@@ -3707,6 +3739,20 @@ registered **only** when an `a2a` block is present. Without it, `POST /a2a` and
   point it at an `llmagent`/`agent` chat op for a real agent.
 - `agentInfo` — surfaced in the agent card (`name`/`description`, plus
   `organization`/`providerUrl` for the card's `provider`). All optional.
+- `agentInfo.skills` — the `skills` the card lists: each has a unique `id`, a
+  `name` and a `description`, and may have `tags` and `examples`. Left out, the
+  card lists one skill, `chat`, made from its name and description, or none when
+  there is no `defaultChatOp`; `[]` lists none.
+
+An agent's own card takes its name and description from the agent's config, and
+its skills from `a2a.skills` there, in the same shape. Left out, it lists the
+agent as one skill. These describe the agent to other agents and grant nothing;
+they are not the config's `skills`, which the agent itself loads.
+
+Every card names the bearer token a caller signs in with in `securitySchemes`,
+and has `securityRequirements` when nobody can use it without one: the venue's
+card while public access is off, an agent's card unless the agent admits
+`"anyone"`.
 
 **Auth note:** `SendMessage` calls the configured `defaultChatOp` as the
 calling identity. It is a bound endpoint, so no generic `invoke` grant is
@@ -3770,18 +3816,33 @@ curl -sS "$AGENT_URL" \
   }'
 ```
 
-The result is an A2A Task. Poll its `id` at the same `AGENT_URL` with
+The result holds an A2A Task under `task`. Poll its `id` at the same `AGENT_URL` with
 `{"jsonrpc":"2.0","id":"get-1","method":"GetTask","params":{"id":"<task-id>"}}`.
 The `Authorization` header may be omitted only when the agent accepts
 `"anyone"` and `auth.public.caps` lets anonymous callers ask.
 
-`SendMessage` never waits for the agent turn to finish. It returns the current
-Task snapshot as soon as the durable Job has been submitted: Task `id` is the
-Job id and `contextId` is the session id. A turn may therefore run for minutes,
-days, or longer without crossing a protocol timeout or changing identity.
-Reconnect with `GetTask`, or open `SubscribeToTask` at the same endpoint for
-SSE updates. Both read the same Job record and converge on the same terminal
-state; closing an HTTP request or SSE connection does not fail or cancel it.
+`SendMessage` answers with the Task, `{"task": {...}}`: its `id` is the Job id and
+`contextId` is the session id. As A2A 1.0 (§3.2.2) specifies, it waits for the Task
+to finish, or to stop for input or sign-in, for a new Task or a continued one. To be
+answered at once instead, send `"configuration": {"returnImmediately": true}` beside
+`message`.
+
+The wait lasts 120 seconds at most, as for `/invoke?wait=true`, and the answer is then
+the Task as it stands, still working. This departs from A2A, which sets no limit: an
+agent may leave a Task open for days, and a caller whose connection is cut while
+waiting never learns the Task's `id`, without which it can't ask for the answer. So a
+client treats a Task that is still working as an ordinary answer, and follows it.
+
+`historyLength`, in that `configuration` or in `GetTask`'s parameters, limits the
+Task's `history` in the answer to that many of the most recent messages; `0` leaves
+them out. The Task keeps them all.
+
+Neither the limit on the wait nor a caller who hangs up ends the Task, so a turn may run for
+minutes, days, or longer without crossing a protocol timeout or changing identity.
+Follow it with `GetTask`, whose result is the Task itself, or open `SubscribeToTask`
+at the same endpoint for SSE updates. Both read the same Job record and converge on
+the same terminal state; closing an HTTP request or SSE connection does not fail or
+cancel it.
 
 Outbound calls use imported A2A agent Assets. Import with
 `v/ops/a2a/import-agent`, then invoke `agent-card`, `send`, `get-task`, or
@@ -3792,6 +3853,67 @@ caller-owned `s/NAME` SecretStore reference and support card-declared API-key
 and HTTP-Bearer schemes. UCAN authority is not relayed over A2A; use native Grid
 operations for Covia-to-Covia authority and identity. All outbound URLs pass
 the HTTP adapter's SSRF checks and operator allow/block lists.
+
+## Embedded Convex peer (`adapters.convex-peer`)
+
+Run a temporary, single-peer consensus network inside this venue for
+testing. The peer is off by default. This example also selects it for
+the venue's ordinary Convex client operations.
+
+```json
+{
+  "adapters": {
+    "convex-peer": { "testNetwork": true },
+    "convex": { "peer": "local" }
+  }
+}
+```
+
+Listener-free launch and explicit loopback binding need Convex 0.8.21.
+
+- `testNetwork: true` starts a fresh network with an in-memory store and
+  a new peer key. There is no upstream sync, outbound peering or faucet.
+  Its genesis is independent of Protonet. Never use this ledger to
+  validate a Protonet account or infer trust in a lattice P2P node.
+- Omit `port` to open no network socket. An explicit integer from 0 to
+  65535 opens plaintext Convex TCP on `127.0.0.1` only. Zero requests an
+  available port. Other processes on this machine can then use the
+  Convex protocol directly, outside venue access checks.
+- Optional `genesisKey` is the 64-digit hexadecimal **public** account key
+  for the funded genesis account (`#11`). Use a dedicated test key.
+  Keep its seed in the signer's secret store. With no setting, the new
+  peer key controls genesis and the client has no access to that key.
+
+Starting the peer leaves the client's configured target unchanged.
+With `convex.peer: "local"`, call `v/ops/convex/query` with
+`{"source":"(+ 20 22)"}` to check that the peer answers. Transactions
+through `v/ops/convex/transact` still require the caller's signer. A
+stopped or disabled local peer fails the call without trying another
+network. To test TCP against the same ledger, configure the client with
+`127.0.0.1:<port>` using the actual port reported by status.
+
+### Agent controls
+
+The skill `v/skills/convex/convex-peer` provides three tools. Grant
+`invoke` on the relevant operations and the listed abilities on
+`<venue DID>/convex-peer`. Loading the skill grants no authority.
+
+| Operation | Ability | Behaviour |
+|---|---|---|
+| `v/ops/convex-peer/status` | `convex-peer/read` | Takes `{}`. Reports `configured` and `running`. A peer also reports `networkId` (full genesis hash), `peerKey` (public key), `statePosition` (executed transitions), `finalityPoint`, `stateTime` (consensus timestamp in epoch milliseconds), `inboundConnections` and, when listening, `port`. Both identifiers are lowercase hex. |
+| `v/ops/convex-peer/start` | `convex-peer/manage` | Takes `{}`. Starts only the configured test network. Leaves a running peer unchanged. Returns `{"running":true}`. |
+| `v/ops/convex-peer/stop` | `convex-peer/manage` | Pass `{"discardNetwork":"<networkId>"}` to **permanently discard** the ledger. A mismatched ID leaves the peer running. Returns `{"running":false}` when stopped. |
+
+Read status before stopping. If the network ID changed, review the new
+network before deciding whether to discard it. Management alone does
+not grant status access. Neither operation can choose keys, ports or a
+remote source. Stop before changing peer settings. Reapplying identical
+settings leaves the current lifecycle state alone.
+
+Venue shutdown, adapter disable, removal and administrative restart also
+discard the temporary ledger. A subsequent launch creates a new network
+ID even if the same genesis account key is configured. Keep venue-wide
+adapter administration separate from a peer manager's grants.
 
 ## P2P network (`adapters.p2p`)
 
@@ -3817,9 +3939,17 @@ DID as `alsoKnownAs` (a claim, not a verified identity). It keeps its own
 in-memory store and serves only the network's node and identity records, so
 no venue state is replicated.
 
-- `join` — run the node.
+- `join` — set to `true` to participate. Registering or enabling the adapter,
+  setting a port or configuring a relay alone leaves the node off.
+- `relay` — a joined node advertises itself as a relay and forwards signed
+  Convex point messages by default. Set `false` for discovery without forwarding.
+  This applies to existing `join: true` configurations too. Forwarding uses
+  established authenticated routes, including on outbound-only nodes.
+  It opens no additional port. The bootstrap list does not restrict whose
+  messages the node may forward.
 - `peers` — bootstrap nodes dialled at start, each `{did, address}` with a
-  `did:key` and `host:port`. Convex keeps redialling them.
+  `did:key` and `host:port`. Convex keeps redialling them. A list that names
+  one node twice is refused.
 - `port` — listen for inbound connections. Without it the node only dials
   out, which suits a venue behind NAT; peers then reach it over its own
   connection. `0` takes any free port. The listener binds every interface,
@@ -3831,20 +3961,88 @@ no venue state is replicated.
   (default 1000). Changes to what nodes publish raise one as soon as they
   replicate.
 
-The node dials nodes it learns about from its peers, as Convex P2P does.
-`p2p/peers` (read-only) lists them with whether each is connected and how it
-is reached; `p2p/connect` connects to one more for the life of the node, not
-across restarts. Connection state is the venue's own and is never published:
-what a node shares is only its signed records. The adapter is network
-infrastructure; social follows belong to the social layer, not here. Both are venue-owned: they need `p2p/read` or `p2p/manage`
-on `<venue DID>/p2p`. An embedding host subscribes to peer changes with
-`engine.findAdapter(P2PAdapter.class).subscribe(listener)`; `findAdapter`
-returns null while the adapter is disabled or failed. Disabling the
+Relaying consumes bandwidth. Convex limits point messages to 256 KiB,
+eight hops and up to three next-hop relays. It tracks 4,096 recent message
+hashes and rate-limits incoming point messages to 64 per connection and
+1,024 per node per second. These are forwarding limits. They provide
+neither a bandwidth quota nor a bound on the separate identity registry.
+The relay keeps no message archive, starts no jobs and grants no access
+to venue operations. Routing metadata is visible to relays. Private messages
+encrypt the body for the destination node. The [venue request relay](RELAY.md)
+is configured separately.
+
+Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
+venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+`v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
+peer to dial for the life of the node, unless its job is cancelled before it
+connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
+peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
+`findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node
 that cannot launch, such as on a port in use, leaves the adapter failed with
 the venue running; `venue:adapter/restart` launches it again. A runtime change
 it cannot launch with is refused, and the node carries on with the settings it
 had.
+
+### Private saved peers
+
+An authenticated user, venue or agent has its own directory of saved
+node keys. An agent keeps its own choices even when it has all its owner's
+permissions. Public and anonymous callers have no directory. The active
+principal selects the directory. No operation accepts an owner argument.
+
+Grant each ability on `<account DID>/x/p2p` in addition to permission to
+invoke the operation. For an agent this resource is in its owner's account.
+Venue-wide `p2p/read` and `p2p/manage` give no access to the directory.
+
+| Operation | Ability | Input and result |
+|---|---|---|
+| `v/ops/p2p/saved` | `p2p/saved/read` | `{}` returns `{"peers":[{"did":"…","name":"Desk"}]}` sorted by DID. An unnamed entry omits `name`. |
+| `v/ops/p2p/save` | `p2p/saved/save` | `{"did":"…","name":"Desk"}` saves the key and replaces its local name. Omit the name or supply an empty string to clear it. Returns `{"saved":true}`. |
+| `v/ops/p2p/forget` | `p2p/saved/forget` | `{"did":"…"}` removes the key and label. Returns `{"removed":true}` if present, otherwise `{"removed":false}`. |
+
+Use a canonical Ed25519 `did:key`. Names are trimmed plain text up to
+64 Unicode code points. Control and format characters and a leading
+`<html>` in any case are refused. Names are private display preferences.
+Treat them as untrusted text.
+
+The directory is private venue state and survives restarts. It works with
+`join: false`. Disabling the adapter takes all its operations offline.
+Deleting an agent removes its directory. Deleting the account removes all
+its directories. Saving or forgetting never dials, changes trust, grants
+permission or publishes data. Neither saved membership nor local names
+appear in the venue's peer snapshot or peer events. Recorded edits hide
+the input key and label. Normal job history rules apply to operation
+results, including a recorded list. Embedded hosts can use the
+[job-free interface](EMBEDDING.md#private-saved-peers).
+
+### P2P responsibilities
+
+Use the Covia adapter as the normal interface to Convex Lattice P2P for
+both headless venues and embedded applications.
+
+| Layer | Responsibilities |
+|---|---|
+| Convex Lattice P2P | Discover nodes, validate and replicate signed records, maintain routes and transport messages. General-purpose peer directories, relay selection and future NAT traversal such as hole punching belong here. |
+| Covia | Manage the node with the venue's key and settings. Enforce permissions and expose operations, snapshots and change events. Covia defines the meaning of venue and agent offers, admission and job execution. |
+| Embedding application, such as [Tau](https://github.com/covia-ai/tau) | Use the private directory for saved peers and local labels. Choose which peers and routes to display and keep visibility settings local. |
+
+For a capability useful to any lattice node, reuse the Convex component
+or request it upstream, then expose it through the adapter as needed.
+For example, Convex should interpret advertised relay IDs so each host
+can use the same result without parsing raw lattice records.
+
+An application can save a `did:key` privately without dialling the node,
+publishing the key or creating a social follow. Adding a peer to bootstrap
+settings causes the venue to dial it. Publishing a directory requires
+explicit opt-in and a separate choice about what to share.
+
+The venue keeps connection state local. `connected: true` reports an
+authenticated connection to the node key. `relay: true` is an
+offer to forward messages. `reach: "relay"` means a disconnected node
+listed a point of presence. The snapshot exposes neither the relay IDs
+nor the path a message took. Discovery alone verifies no venue alias or
+agent identity and grants no permission to invoke a service.
 
 ## Tailscale (`adapters.tailscale`)
 

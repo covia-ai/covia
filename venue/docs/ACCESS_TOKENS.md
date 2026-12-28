@@ -162,6 +162,10 @@ acting directly ([RULES.md](RULES.md#listing-an-agent)).
 - **The bearer** is `cvtok_` followed by 32 random bytes in base58. It is
   returned once, to a caller waiting for the result, and the job record holds
   it hidden (`secretFields`). Rotating gives a new bearer and retires the old.
+- **`lastUsed`**, on a token once a request has used it, is the time of an
+  accepted request, in milliseconds since the epoch. A use within an hour of
+  the one noted isn't noted, so the token may have been used up to an hour
+  later than it says. A refused request never counts, and rotating keeps it.
 - **Who may create tokens:** any user or agent holding the abilities above,
   never the public principal or the venue itself.
 
@@ -169,7 +173,7 @@ acting directly ([RULES.md](RULES.md#listing-an-agent)).
 
 `x/token` is the token adapter's view for a user, read like any path
 (`covia:read`, the read API): each of its tokens by name, with its issuer,
-access entries, caps, creation time and expiry. It never shows a bearer, a
+access entries, caps, creation time, last use and expiry. It never shows a bearer, a
 bearer's hash or a token's id, and it is read-only. Reading it needs
 `crud/read` on `x/token`, or on `x/token/<name>` for one token; another
 user's is read at `<did>/x/token` under the usual cross-user delegation
@@ -183,7 +187,7 @@ The token adapter's state at `:adapters/token`, which no path reaches:
 tokens:  { <ownerDID>: { <name>: record } }
 bearers: { <SHA3-256 of the bearer, hex>: [<ownerDID>, <name>] }
 
-record: id, issuer, caps?, expires?, created, hash, sealed?,
+record: id, issuer, caps?, expires?, created, lastUsed?, hash, sealed?,
         access: { <access point>: entry }
 ```
 
