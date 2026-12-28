@@ -141,6 +141,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
 - Requires Convex 0.8.21. Rebuild adapter modules with the venue.
 - Logback 1.6.10.
+- The document of a `did:web` identity must arrive whole within 5 seconds and be at most 64 KiB.
 
 ### Fixed
 

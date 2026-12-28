@@ -11,6 +11,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandler;
 import java.net.http.HttpResponse.BodySubscriber;
 import java.net.http.HttpResponse.PushPromiseHandler;
+import java.net.http.HttpTimeoutException;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.time.Duration;
@@ -21,11 +22,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 
 import convex.core.util.ThreadUtils;
+import covia.exception.ResponseException;
 
 /**
  * HTTP clients whose {@link HttpClient#sendAsync} does not depend on Java's
@@ -53,6 +57,11 @@ import convex.core.util.ThreadUtils;
  */
 public final class HttpClients {
 
+	/** An answer larger than its reader takes; the size is the limit, in bytes. */
+	public static final String TOO_LARGE = "The response is larger than the %d bytes accepted";
+	/** An answer that has not arrived whole in the time allowed for it. */
+	public static final String TOO_SLOW = "The response did not arrive whole within %s";
+
 	private static final Executor THREADS = ThreadUtils.getVirtualExecutor();
 
 	private HttpClients() { }
@@ -60,6 +69,70 @@ public final class HttpClients {
 	/** As {@link HttpClient#newBuilder()}, for a client that does not depend on the shared pool. */
 	public static HttpClient.Builder newBuilder() {
 		return new Builder(HttpClient.newBuilder());
+	}
+
+	/**
+	 * As {@link HttpClient#sendAsync(HttpRequest, BodyHandler)}, with a limit on
+	 * the whole exchange. {@link HttpRequest#timeout()} covers only what comes
+	 * before the body, so a server that stalls or trickles its body holds a
+	 * request that has no other limit for ever. An exchange over its limit is
+	 * ended and fails with an {@link HttpTimeoutException}.
+	 */
+	public static <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpClient client, HttpRequest request,
+			BodyHandler<T> handler, Duration limit) {
+		CompletableFuture<HttpResponse<T>> answer = client.sendAsync(request, handler);
+		CompletableFuture<HttpResponse<T>> result = answer.copy();
+		THREADS.execute(() -> {
+			try {
+				answer.get(limit.toNanos(), TimeUnit.NANOSECONDS);
+			} catch (TimeoutException e) {
+				result.completeExceptionally(new HttpTimeoutException(TOO_SLOW.formatted(limit)));
+				answer.cancel(true);
+			} catch (Exception e) {
+				// The result has it too
+			}
+		});
+		return result;
+	}
+
+	/**
+	 * Reads a body as {@code handler} does, but at most {@code max} bytes of it.
+	 * A longer one is abandoned there, and the request fails with a
+	 * {@link ResponseException} ({@link #TOO_LARGE}); from
+	 * {@link HttpClient#send} that is the cause of an {@link IOException}.
+	 */
+	public static <T> BodyHandler<T> limited(BodyHandler<T> handler, long max) {
+		return info -> new Limited<>(handler.apply(info), max);
+	}
+
+	private static final class Limited<T> implements BodySubscriber<T> {
+		private final BodySubscriber<T> subscriber;
+		private final long max;
+		private Flow.Subscription subscription;
+		private long read;
+
+		Limited(BodySubscriber<T> subscriber, long max) {
+			this.subscriber = subscriber;
+			this.max = max;
+		}
+
+		@Override public CompletionStage<T> getBody() { return subscriber.getBody(); }
+		@Override public void onSubscribe(Flow.Subscription subscription) {
+			this.subscription = subscription;
+			subscriber.onSubscribe(subscription);
+		}
+		@Override public void onNext(List<ByteBuffer> item) {
+			if (read > max) return;
+			for (ByteBuffer buffer : item) read += buffer.remaining();
+			if (read <= max) {
+				subscriber.onNext(item);
+			} else {
+				subscription.cancel();
+				subscriber.onError(new ResponseException(TOO_LARGE.formatted(max)));
+			}
+		}
+		@Override public void onError(Throwable e) { if (read <= max) subscriber.onError(e); }
+		@Override public void onComplete() { if (read <= max) subscriber.onComplete(); }
 	}
 
 	/** One request. Cancelling it interrupts its thread while that is sending it, and closes a body still open after. */

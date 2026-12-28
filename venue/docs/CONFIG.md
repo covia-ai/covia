@@ -1056,7 +1056,9 @@ check or, for a `did:web` subject, an outbound fetch (#539).
   token's choice, so it passes the outbound guard (see `http.allowedHosts`):
   a `did:web` whose name resolves to a private address is never fetched
   unless its host is allowed, and with the `http` adapter disabled no remote
-  `did:web` identity resolves.
+  `did:web` identity resolves. A document must arrive whole within 5 seconds
+  and be at most 64 KiB, and none is fetched for a token that has expired, is
+  not valid yet or names another audience.
 
 ```json
 {
