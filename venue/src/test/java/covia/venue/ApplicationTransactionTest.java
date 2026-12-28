@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,8 +35,10 @@ import convex.core.data.Blob;
 import convex.core.data.Index;
 import convex.core.data.Keyword;
 import convex.core.data.Path;
+import convex.core.data.Ref;
 import convex.core.data.SignedData;
 import convex.core.data.Strings;
+import convex.core.exceptions.StoreException;
 import convex.core.store.MemoryStore;
 import convex.dlfs.DLFSDrive;
 import convex.dlfs.DLFSDriveRecord;
@@ -70,6 +73,20 @@ class ApplicationTransactionTest {
 	private static final Path MEANWHILE = CoviaPath.parse("meanwhile");
 	private static final String DRIVE = "home";
 
+	private static final class FailingStore extends MemoryStore {
+		boolean failNext;
+
+		@Override
+		public <T extends ACell> Ref<T> storeTopRef(Ref<T> ref, int status, Consumer<Ref<ACell>> noveltyHandler) {
+			if (failNext) {
+				failNext = false;
+				throw new StoreException("injected store failure");
+			}
+			return super.storeTopRef(ref, status, noveltyHandler);
+		}
+	}
+
+	private final FailingStore store = new FailingStore();
 	private LatticeHost<Index<Keyword, ACell>> host;
 	/** Stepped between steps, so no two edits or syncs share a timestamp. */
 	private DrivenClock clock;
@@ -81,7 +98,7 @@ class ApplicationTransactionTest {
 
 	@BeforeEach
 	void setUp() {
-		host = LatticeHost.create(new MemoryStore());
+		host = LatticeHost.create(store);
 		clock = DrivenClock.at(Instant.now());
 		application = TestEngine.application(host, clock);
 		application.mount(VENUE, new Config(null));
@@ -474,6 +491,33 @@ class ApplicationTransactionTest {
 		assertEquals("file", file(root, "/a.txt"));
 		assertEquals(Strings.create("second"), other.users().user(USER).workspace().read(RECORD), "each copy took its record");
 		assertTrue(application.venues().get(OTHER_VENUE.getAccountKey()).checkSignature(OTHER_VENUE.getAccountKey()));
+		assertNoOtherWriterReported();
+	}
+
+	@Test
+	void aStoreFailureCannotSplitTheWorkingCopiesAfterCommit() {
+		application.mount(OTHER_VENUE, new Config(null));
+		VenueState other = application.venue(OTHER_VENUE.getAccountKey());
+		other.users().ensure(USER);
+		application.publish();
+		tick();
+
+		store.failNext = true;
+		application.execute(draft -> {
+			record(draft, RECORD, "first");
+			draft.venue(OTHER_VENUE.getAccountKey()).users().user(USER).workspace().write(RECORD, Strings.create("second"));
+		});
+		assertEquals(Strings.create("first"), copy.users().user(USER).workspace().read(RECORD));
+		assertEquals(Strings.create("second"), other.users().user(USER).workspace().read(RECORD));
+		assertThrows(StoreException.class, application::publish);
+
+		tick();
+		other.users().user(USER).workspace().write(MEANWHILE, Strings.create("later"));
+		application.publish();
+		var root = host.cursor().get();
+		assertEquals(Strings.create("first"), value(root, VENUE, RECORD));
+		assertEquals(Strings.create("second"), value(root, OTHER_VENUE, RECORD));
+		assertEquals(Strings.create("later"), value(root, OTHER_VENUE, MEANWHILE));
 		assertNoOtherWriterReported();
 	}
 

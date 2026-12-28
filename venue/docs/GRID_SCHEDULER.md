@@ -424,6 +424,11 @@ and how the run loop treats a fire, are in [AGENT_LOOP.md §4.6](./AGENT_LOOP.md
   it into a durable Job (only `forceTrackJobs` does, §7). Its handle is stored
   on the agent record (`wakeHandle`) so the next change can cancel-and-replace
   it — exactly one event per agent.
+- Deleting a session or cancelling, completing or failing a task removes
+  its wake in the transaction that removes the thread from the queue. If
+  the thread had a wake, the same transaction replaces the event and its
+  handle with the earliest remaining wake, or clears both when none remain.
+  Removing a thread without a wake skips the scan of sessions and tasks.
 - The event records the agent's owner as its `caller`, and a state naming the owner alone, so it fires with the owner's own authority, exactly as the
   owner calling `agent:trigger` would (§5).
 - When it fires, `agent:trigger` (a transient Job, so no session is minted and

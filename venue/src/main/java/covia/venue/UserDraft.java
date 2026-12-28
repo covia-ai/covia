@@ -6,13 +6,11 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import convex.core.data.AString;
-import convex.core.data.AccountKey;
 import convex.dlfs.DLFSDriveManager;
 import convex.dlfs.DLFSDrive;
 import convex.dlfs.DLFSDrives;
 import covia.adapter.DLFSAdapter;
 import covia.exception.InvalidInputException;
-import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.lattice.Workspace;
 
@@ -21,8 +19,7 @@ import covia.lattice.Workspace;
  * venue and their drives ({@link Engine#transact}).
  */
 final class UserDraft implements UserTransaction {
-	private final RequestContext ctx;
-	private final AccountKey venueKey;
+	private final User user;
 	private final CoviaApplication.Draft draft;
 	/** The venue's DLFS adapter, or null when it runs none. */
 	private final DLFSAdapter dlfs;
@@ -32,23 +29,20 @@ final class UserDraft implements UserTransaction {
 	private final Set<DLFSDrive> opened = new LinkedHashSet<>();
 	private boolean finished = false;
 
-	UserDraft(RequestContext ctx, AccountKey venueKey, CoviaApplication.Draft draft, DLFSAdapter dlfs) {
-		this.ctx = ctx;
-		this.venueKey = venueKey;
+	UserDraft(User user, CoviaApplication.Draft draft, DLFSAdapter dlfs) {
+		this.user = user;
 		this.draft = draft;
 		this.dlfs = dlfs;
 	}
 
 	@Override
 	public AString userDID() {
-		return ctx.getUserDID();
+		return user.getDID();
 	}
 
 	@Override
 	public Workspace workspace() {
 		requireOpen();
-		User user = draft.venue(venueKey).users().user(ctx.getUserDID());
-		if (user == null) throw new NotFoundException(VenueState.UNKNOWN_USER, ctx.getUserDID().toString());
 		return user.workspace();
 	}
 
@@ -72,7 +66,7 @@ final class UserDraft implements UserTransaction {
 		requireOpen();
 		if (!DLFSDriveManager.isValidDriveName(name)) throw new InvalidInputException(DLFSAdapter.INVALID_DRIVE_NAME);
 		if (dlfs == null) throw new UnavailableException(Engine.NO_DLFS);
-		if (drives == null) drives = dlfs.drives(ctx, draft);
+		if (drives == null) drives = dlfs.drives(user, draft);
 		return drives;
 	}
 

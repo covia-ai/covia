@@ -92,6 +92,35 @@ class SteppedSchedulerTest {
 		return Maps.of("gate", name);
 	}
 
+	@Test
+	void deletingTheEarliestSessionReschedulesTheNextAndDeletingTheLastCancelsIt(TestInfo info) throws Exception {
+		RequestContext ctx = user(engine, info);
+		AString owner = ctx.getUserDID();
+		VenueState venue = engine.getVenueState();
+		Agent agent = TestAgents.ensure(venue.users().user(owner), "wake-test", Maps.of("operation", "v/ops/json/merge"), null);
+		Blob first = Blob.fromHex("aa");
+		Blob second = Blob.fromHex("bb");
+		agent.sessions().create(first, owner, null);
+		agent.sessions().create(second, owner, null);
+		engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, first, CLOCK.millis() + 1000);
+		engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, second, CLOCK.millis() + 2000);
+
+		Blob old = agent.wakeHandle();
+		deleteSession(ctx, agent, first);
+		assertNull(venue.schedule().find(old));
+		Blob remaining = agent.wakeHandle();
+		assertEquals(CLOCK.millis() + 2000, Schedule.timeOf(venue.schedule().find(remaining).rec()));
+		deleteSession(ctx, agent, second);
+		assertNull(agent.wakeHandle());
+		assertNull(venue.schedule().find(remaining));
+	}
+
+	private static void deleteSession(RequestContext ctx, Agent agent, Blob sid) throws Exception {
+		engine.jobs().invokeOperation("v/ops/agent/delete-session",
+			Maps.of(Fields.AGENT_ID, agent.getAgentId(), Fields.SESSION_ID, sid.toHexString()), ctx).awaitResult(5000);
+		assertNull(agent.session(sid).getRecord());
+	}
+
 	private static void entered(TestAdapter.TestGate gate, String what) throws InterruptedException {
 		assertTrue(gate.awaitEntered(10, TimeUnit.SECONDS), what);
 	}

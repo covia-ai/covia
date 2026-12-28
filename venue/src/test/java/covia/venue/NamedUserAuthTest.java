@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,6 +35,7 @@ import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConfigurationException;
 import covia.exception.ResponseException;
 import covia.grid.Job;
 import covia.grid.auth.VenueAuth;
@@ -144,6 +146,22 @@ public class NamedUserAuthTest {
 	@AfterAll
 	void close() {
 		if (server != null) server.close();
+	}
+
+	@Test
+	void aDuplicateBootstrapKeyRollsBackAllNamedAccounts() {
+		try (var application = TestEngine.application()) {
+			var spec = Maps.of(Fields.AUTHENTICATION_KEYS, Vectors.of(aliceKeyDID));
+			Engine venue = application.mount(AKeyPair.generate(), Maps.of(
+				Config.HOSTNAME, "named-auth.example",
+				Config.USERS, Maps.of(Config.BOOTSTRAP, Maps.of("first", spec, "second", spec))));
+			assertThrows(ConfigurationException.class, venue::prepare);
+			for (String name : new String[] {"first", "second"}) {
+				AString id = Strings.create(name);
+				assertNull(venue.getVenueState().users().user(venue.managedUserDID(id)));
+				assertNull(venue.getVenueState().managedUsers().get(id));
+			}
+		}
 	}
 
 	@Test

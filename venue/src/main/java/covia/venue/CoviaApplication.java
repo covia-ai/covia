@@ -319,8 +319,7 @@ public final class CoviaApplication
 		}
 		Map<AccountKey, ACell> synced = new LinkedHashMap<>();
 		for (Mounted venue : venues) {
-			venue.state().sync();
-			synced.put(venue.state().getOwnerKey(), venue.state().get());
+			synced.put(venue.state().getOwnerKey(), venue.state().reconcileRecord());
 		}
 		R result = Transactions.transactExclusively(storage(), root -> {
 			Draft draft = new Draft(this, root, venues);
@@ -338,7 +337,9 @@ public final class CoviaApplication
 				draft.finish();
 			}
 		});
-		for (Mounted venue : venues) venue.state().sync();
+		// The root has committed. Adopt it in every claimed copy without a
+		// fallible store write between copies. Publication persists them later.
+		for (Mounted venue : venues) venue.state().reconcileRecord();
 		return result;
 	}
 

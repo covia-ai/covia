@@ -9,9 +9,9 @@ import convex.lattice.cursor.ATransformCursor;
 final class AccountCursor extends ATransformCursor<ACell, ACell> {
 	private final ACell generation;
 
-	AccountCursor(AForkableCursor<ACell> base) {
+	AccountCursor(AForkableCursor<ACell> base, ACell record) {
 		super(base);
-		generation = RT.getIn(base.getOrDefault(null), Users.GENERATION);
+		generation = RT.getIn(record, Users.GENERATION);
 	}
 
 	@Override
