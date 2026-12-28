@@ -55,9 +55,10 @@ The first venue to start in a process logs a warning if the JDK is older than
 Java 25, which Covia recommends and is tested on, or has a known fault that
 matters to a venue, such as CVE-2026-114938
 ([deploy/README.md](../../deploy/README.md#install-java)); it starts all the
-same. Java 21 to 24 runs a venue but is not maintained. Ship a JDK with the fix, or pass the option the warning names. If the
-JDK is not yours to choose, `JdkCheck.skip()`, called before the first venue
-starts, turns these warnings off for the process.
+same. Java 21 to 24 runs a venue but is not maintained. Ship Java 25 with the
+fix, or pass the option the warning names. If the JDK is not yours to choose,
+`JdkCheck.skip()`, called before the first venue starts, turns these warnings
+off for the process.
 
 Whoever opens a host runs its workers and closes it. Use the intervals above or
 your own; without the workers the venue publishes and saves only when it
