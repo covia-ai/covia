@@ -41,7 +41,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A request to a person that is declined or expires has `errorCode` `hitl:rejected` or `hitl:expired`.
 - An agent's timeline marks a failed cycle's entry `failed: true`.
 - A recorded tool call, and the live `tool:start` event, name the `operation` they ran, for a tool that runs one.
-- A `convex` call that never reached its peer has `errorCode` `convex:not-sent`.
+- A `convex` call that never reached its peer, or was refused it, has `errorCode` `convex:not-sent`.
 - `dlfs:renameDrive` refusals have `errorCode` `dlfs:drive-exists` or `dlfs:drive-configured`.
 - `job:cancel` takes a `reason`, which becomes the job's error, as the REST route does.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
