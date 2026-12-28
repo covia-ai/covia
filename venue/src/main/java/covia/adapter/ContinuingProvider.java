@@ -120,7 +120,7 @@ abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelH
 	}
 
 	/** The JSON in {@code text}, or null when it is something else, such as a stream's end mark. */
-	private static JsonNode parse(String text) {
+	static JsonNode parse(String text) {
 		if (text == null) return null;
 		try {
 			return JSON_BODIES.readTree(text);

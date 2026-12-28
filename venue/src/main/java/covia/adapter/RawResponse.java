@@ -2,6 +2,7 @@ package covia.adapter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.TreeMap;
 
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -10,6 +11,7 @@ import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
 import dev.langchain4j.http.client.SuccessfulHttpResponse;
@@ -33,7 +35,15 @@ final class RawResponse {
 	private static final AString K_CHOICES = Strings.intern("choices");
 	private static final AString K_RESPONSE = Strings.intern("response");
 	private static final AString K_FINISH_REASON = Strings.intern("finish_reason");
-	/** Anthropic's events about the message as a whole; the rest carry its content. */
+	private static final AString K_CONTENT = Strings.intern("content");
+	private static final AString K_CONTENT_BLOCK = Strings.intern("content_block");
+	private static final AString K_INDEX = Strings.intern("index");
+	private static final AString K_THINKING = Strings.intern("thinking");
+	private static final AString K_SIGNATURE = Strings.intern("signature");
+	/** Anthropic's events that open one block of the content and add to it. */
+	private static final String BLOCK_START = "content_block_start";
+	private static final String BLOCK_DELTA = "content_block_delta";
+	/** Anthropic's events about the message as a whole. */
 	private static final String MESSAGE_START = "message_start";
 	private static final String MESSAGE_DELTA = "message_delta";
 
@@ -79,6 +89,42 @@ final class RawResponse {
 		AVector<ACell> choices = RT.ensureVector(RT.getIn(response, K_CHOICES));
 		AMap<AString, ACell> part = (choices == null || choices.isEmpty()) ? null : RT.ensureMap(RT.getIn(choices.get(0), member));
 		if (part != null) parts.add(part);
+	}
+
+	/**
+	 * The content blocks of Anthropic's message, in order and as the provider gave
+	 * them, except that a streamed block has only its thinking and signature put
+	 * together. Null when langchain4j kept no raw response.
+	 */
+	static AVector<ACell> anthropicContent(ChatResponse response) {
+		if (!(response.metadata() instanceof AnthropicChatResponseMetadata anthropic)) return null;
+		ACell body = body(anthropic.rawHttpResponse());
+		if (body != null) return RT.ensureVector(RT.getIn(body, K_CONTENT));
+		List<ServerSentEvent> events = anthropic.rawServerSentEvents();
+		if (events == null) return null;
+		TreeMap<Long, AMap<AString, ACell>> blocks = new TreeMap<>();
+		for (ServerSentEvent event : events) {
+			boolean starts = BLOCK_START.equals(event.event());
+			if (!starts && !BLOCK_DELTA.equals(event.event())) continue;
+			ACell data = JSON.parse(event.data());
+			CVMLong index = RT.ensureLong(RT.getIn(data, K_INDEX));
+			if (index == null) continue;
+			if (starts) {
+				AMap<AString, ACell> block = RT.ensureMap(RT.getIn(data, K_CONTENT_BLOCK));
+				if (block != null) blocks.put(index.longValue(), block);
+				continue;
+			}
+			AMap<AString, ACell> block = blocks.get(index.longValue());
+			if (block == null) continue;
+			for (AString member : new AString[] {K_THINKING, K_SIGNATURE}) {
+				AString piece = RT.ensureString(RT.getIn(data, K_DELTA, member));
+				if (piece == null) continue;
+				AString before = RT.ensureString(block.get(member));
+				block = block.assoc(member, (before == null) ? piece : before.append(piece));
+			}
+			blocks.put(index.longValue(), block);
+		}
+		return Vectors.create(blocks.values());
 	}
 
 	private static ACell body(SuccessfulHttpResponse raw) {
