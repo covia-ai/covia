@@ -148,7 +148,7 @@ That config grants unrestricted anonymous capabilities and deletes its state on
 exit. Keep the host-side bind exactly on `127.0.0.1`; do not expose this test
 configuration to a LAN or the internet.
 
-Or download the executable JAR from the [latest release](https://github.com/covia-ai/covia/releases/tag/latest) and run it (requires **Java 21+**; on x64 use 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update, which fix [CVE-2026-114938](deploy/README.md#install-java)):
+Or download the executable JAR from the [latest release](https://github.com/covia-ai/covia/releases/tag/latest) and run it (**Java 25** recommended, 25.0.3 or later; Java 21 to 24 runs with a warning at startup and is not maintained; on x64 use 25.0.5.1, 27.0.1.1, 21.0.13.1 or a later update, which fix [CVE-2026-114938](deploy/README.md#install-java)):
 
 ```bash
 java -jar covia.jar
@@ -259,7 +259,7 @@ Each SDK can connect by URL, DNS name, or DID, and supports Ed25519 keypair and 
 
 ## Build from source
 
-Requires **Java 21+** and **Maven 3.7+**.
+Requires **Java 25** (recommended; Java 21 to 24 builds and runs, but is not maintained) and **Maven 3.7+**.
 
 ```bash
 .github/scripts/install-convex.sh   # while develop uses an unreleased Convex

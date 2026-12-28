@@ -80,6 +80,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- Java 25 (25.0.3 or later) is the recommended Java, and the one Covia is tested on. A venue on Java 21 to 24 still runs, logs a warning at startup, and is not maintained: on Java 21 to 23 a busy venue can stall.
 - **Breaking:** `maxTokens` limits the reply with every provider, not Anthropic alone. A call or agent that already sets it for another one, which ignored it, is now held to it, and with most, Mistral included, hidden reasoning counts: a low limit can end a reply (`finishReason` `length`) before it has any text. Leave `maxTokens` out for the provider's own limit, or allow for the reasoning (`venue/docs/MODELS.md` §5.3). Not yet tried with real providers (#862).
 - A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
 - A2A answers and agent cards are `application/json`, as A2A 1.0 specifies for JSON-RPC, instead of `application/a2a+json` (#953).
@@ -152,6 +153,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `VenueServer.launchAsync`, and `launch` called from a virtual thread, no longer hang on Java 21 to 23 with few processors.
 - A venue whose port is taken refuses to start before it upgrades its store or resumes any work.
 - MCP servers in the config are contacted together at startup, so several that do not answer cost one wait rather than one each.
+- `grid:run` and `remoteagent` calls to another venue fail when this venue refuses to send them, such as to a caller without `outbound/http/post`, or the target answers only HTTP 429; the job stayed `STARTED`.
 - A download or other response that fails after it has started is cut off, so its caller sees that it is not whole; it ended as a normal 200, sometimes with the error's text in it (#963).
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - A rejected `user:create` with a conflicting authentication key leaves no partial account.

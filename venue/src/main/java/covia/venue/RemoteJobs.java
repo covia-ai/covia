@@ -452,9 +452,16 @@ public final class RemoteJobs implements AutoCloseable {
 			HTTP_STATUS, code);
 	}
 
-	/** A protocol rejection proves non-acceptance; a timeout or 5xx does not. */
+	/**
+	 * A protocol rejection proves non-acceptance, and so does a refusal by this
+	 * venue before the send; a timeout or 5xx does not.
+	 */
 	public void submissionFailed(Job job, Throwable error) {
 		Throwable cause = unwrap(error);
+		if (notAccepted(cause)) {
+			job.fail(cause);
+			return;
+		}
 		if (cause instanceof covia.exception.ResponseException re
 				&& re.response instanceof java.net.http.HttpResponse<?> response) {
 			int code = response.statusCode();
@@ -464,6 +471,19 @@ public final class RemoteJobs implements AutoCloseable {
 			}
 		}
 		submissionUnknown(job, cause);
+	}
+
+	/**
+	 * Whether a submission's failure shows by its type that the target took
+	 * nothing: this venue refused to send it, for the caller's authority or the
+	 * address policy ({@link Engine#requireOutboundHttp}), or the target answered
+	 * every attempt with HTTP 429.
+	 */
+	private static boolean notAccepted(Throwable cause) {
+		return cause instanceof covia.exception.AuthException
+			|| cause instanceof covia.exception.InvalidInputException
+			|| cause instanceof covia.exception.ConfigurationException
+			|| cause instanceof covia.exception.RateLimitException;
 	}
 
 	/**

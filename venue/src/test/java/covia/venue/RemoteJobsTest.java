@@ -20,6 +20,11 @@ import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.lang.RT;
 import covia.api.Fields;
+import covia.exception.AuthException;
+import covia.exception.ConfigurationException;
+import covia.exception.InvalidInputException;
+import covia.exception.RateLimitException;
+import covia.exception.ResponseException;
 import covia.exception.UnavailableException;
 import covia.grid.Job;
 import covia.grid.Status;
@@ -59,6 +64,27 @@ class RemoteJobsTest {
 	private static Job recorded(TestInfo info) {
 		return TestEngine.ENGINE.jobs().invokeOperation(Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, "test:never")),
 			Maps.empty(), RequestContext.of(TestEngine.uniqueDID(info)));
+	}
+
+	@Test void aSubmissionFailsOnlyWhenItWasCertainlyNotAccepted(TestInfo info) {
+		RemoteJobs observer = TestEngine.ENGINE.remoteJobs();
+		for (Exception refusal : new Exception[] { new AuthException("refused"), new InvalidInputException("refused"),
+				new ConfigurationException("refused"), new RateLimitException("refused", 1) }) {
+			Job job = recorded(info);
+			observer.prepare(job, "test", "test://peer", Maps.empty());
+			observer.submissionFailed(job, new java.util.concurrent.CompletionException(refusal));
+			assertEquals(Status.FAILED, job.getStatus(), refusal.getClass().getSimpleName());
+			assertEquals(refusal.getMessage(), job.getErrorMessage());
+		}
+		for (Exception lost : new Exception[] { new ResponseException("lost"), new java.net.http.HttpTimeoutException("lost"),
+				new java.io.IOException("lost") }) {
+			Job job = recorded(info);
+			observer.prepare(job, "test", "test://peer", Maps.empty());
+			observer.submissionFailed(job, new java.util.concurrent.CompletionException(lost));
+			assertEquals(Status.STARTED, job.getStatus(), lost.getClass().getSimpleName());
+			assertNotNull(RemoteJobs.descriptor(job).get(RemoteJobs.NOT_FOLLOWED));
+			job.cancel();
+		}
 	}
 
 	@Test void repeatedTimeoutsDoNotFailExecutionAndOnlyChangesEnterHistory() throws Exception {

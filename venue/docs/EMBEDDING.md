@@ -51,12 +51,14 @@ it; mounting a venue that is already mounted is refused
 (`CoviaApplication.ALREADY_MOUNTED`). `application.engine(venueKey)` returns a
 mounted venue's engine.
 
-The first venue to start in a process logs a warning if the JDK has a known
-fault that matters to a venue, such as CVE-2026-114938
+The first venue to start in a process logs a warning if the JDK is older than
+Java 25, which Covia recommends and is tested on, or has a known fault that
+matters to a venue, such as CVE-2026-114938
 ([deploy/README.md](../../deploy/README.md#install-java)); it starts all the
-same. Ship a JDK with the fix, or pass the option the warning names. If the
-JDK is not yours to choose, `JdkCheck.skip()`, called before the first venue
-starts, turns these warnings off for the process.
+same. Java 21 to 24 runs a venue but is not maintained. Ship Java 25 with the
+fix, or pass the option the warning names. If the JDK is not yours to choose,
+`JdkCheck.skip()`, called before the first venue starts, turns these warnings
+off for the process.
 
 Whoever opens a host runs its workers and closes it. Use the intervals above or
 your own; without the workers the venue publishes and saves only when it
@@ -256,8 +258,12 @@ error alone. `ctx.result(stream)` is read after the handler has returned, where
 the venue doesn't see it fail: give a stream that may fail to
 `StreamedBody.send(ctx, stream)` instead. It reads the first block before it
 returns, so a source that is down gets the caller an error, and one that fails
-later cuts the response off. A handler that finds its response wrong without
-throwing cuts it off with `StreamedBody.abort(ctx)`.
+later cuts the response off. That suits files, not a live stream such as a
+model's reply as it is written: up to 8 KB would be held back. Write a live
+stream to `ctx.res().getOutputStream()`, flushing each part; `ctx.outputStream()`
+holds a short response back until the handler returns, flushed or not. A handler
+that finds its response wrong without throwing cuts it off with
+`StreamedBody.abort(ctx)`.
 
 ### WebSocket routes
 
