@@ -90,6 +90,12 @@ public abstract class ARemoteAgentAdapter<I extends RemoteInteraction> extends A
 	/** Provider reply projected into the common chat response / request output. */
 	public ACell agentOutput(Job job) { return job.getOutput(); }
 
+	/**
+	 * The provider's reply as it came, for the result to carry beside
+	 * {@link #agentOutput} when that gives only part of it. Null by default.
+	 */
+	public ACell agentReply(Job job) { return null; }
+
 	/** Whether this operation uses the interaction lifecycle. */
 	protected abstract boolean isInteractionOperation(String operation);
 

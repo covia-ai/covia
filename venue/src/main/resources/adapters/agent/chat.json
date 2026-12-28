@@ -27,7 +27,7 @@
 				"agentId": { "type": "string", "description": "Agent that produced the response" },
 				"address": { "type": "string", "description": "Canonical <ownerDID>/g/<agentId> address" },
 				"sessionId": { "type": "string", "description": "Session the response belongs to (echo on subsequent chats to continue)" },
-				"response": { "description": "The agent's response value (whatever the transition emitted as its turn output)" }
+				"response": { "description": "The agent's response value (whatever the transition emitted as its turn output). An A2A agent's is its reply's text, or the whole reply when it has no text" }
 			}
 		}
 	}

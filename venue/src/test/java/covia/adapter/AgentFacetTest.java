@@ -332,37 +332,106 @@ class AgentFacetTest {
         assertFalse(agent("legacy-template").getRecord().containsKey(Agent.KEY_AGENT));
     }
 
+    /** A remote A2A agent: answers every call with {@code result}, and keeps the last call it received. */
+    private static final class A2APeer implements AutoCloseable {
+        final com.sun.net.httpserver.HttpServer server;
+        volatile AMap<AString, ACell> result;
+        volatile ACell received;
+        A2APeer(AMap<AString, ACell> result) throws java.io.IOException {
+            this.result = result;
+            ((HTTPAdapter) engine.getAdapter("http")).addAllowedHost("127.0.0.1");
+            server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/rpc", exchange -> {
+                ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                received = body;
+                byte[] reply = convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
+                    "result", this.result)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, reply.length);
+                exchange.getResponseBody().write(reply); exchange.close();
+            });
+            server.start();
+        }
+        String endpoint() { return "http://127.0.0.1:" + server.getAddress().getPort() + "/rpc"; }
+        AMap<AString, ACell> facet() {
+            return Maps.of(Fields.ADAPTER, "a2a", "endpoint", endpoint(), "card", Maps.empty());
+        }
+        @Override public void close() { server.stop(0); }
+    }
+
+    private static AMap<AString, ACell> a2aMessage(ACell... parts) {
+        return Maps.of("messageId", "reply", "contextId", "provider-context", "role", "ROLE_AGENT", "parts", Vectors.create(parts));
+    }
+
     @Test void a2aFacetUsesCommonApiAndRetainsContext() throws Exception {
-        ((HTTPAdapter) engine.getAdapter("http")).addAllowedHost("127.0.0.1");
-        var received = new java.util.concurrent.atomic.AtomicReference<ACell>();
-        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/rpc", exchange -> {
-            ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-            received.set(body);
-            byte[] reply = convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
-                "result", Maps.of("message", Maps.of("messageId", "reply", "contextId", "provider-context", "role", "ROLE_AGENT",
-                    "parts", Vectors.of(Maps.of("text", "hello")))))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, reply.length);
-            exchange.getResponseBody().write(reply); exchange.close();
-        });
-        server.start();
-        try {
-            run("create", target().assoc(Agent.KEY_AGENT, Maps.of(Fields.ADAPTER, "a2a",
-                "endpoint", "http://127.0.0.1:" + server.getAddress().getPort() + "/rpc", "card", Maps.empty())));
-            Job firstJob = invoke("chat", target().assoc(Fields.MESSAGE, Strings.create("first")));
-            ACell first;
-            try { first = firstJob.awaitResult(5000); }
-            catch (Exception e) {
-                ACell childId = RT.getIn(engine.jobs().adapterData(firstJob), ExternalAgents.CHILD);
-                Job child = childId == null ? null : engine.jobs().getJob(Job.parseID(childId), ctx);
-                throw new AssertionError("parent=" + firstJob.getData() + " child=" + (child == null ? null : child.getData()) + " received=" + received.get(), e);
-            }
+        ACell message = a2aMessage(Maps.of("text", "hello"), Maps.of("data", Maps.of("n", 1)));
+        try (A2APeer peer = new A2APeer(Maps.of("message", message))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            ACell first = run("chat", target().assoc(Fields.MESSAGE, Strings.create("first")));
             ACell sid = RT.getIn(first, Fields.SESSION_ID);
-            assertEquals(Strings.create("provider-context"), RT.getIn(first, Fields.RESPONSE, "contextId"));
+            assertEquals(Strings.create("hello"), RT.getIn(first, Fields.RESPONSE), "the reply's text, as a native agent answers");
+            assertEquals(message, RT.getIn(first, Fields.REPLY), "and the whole reply beside it");
+            ACell history = run("history", target().assoc(Fields.SESSION_ID, sid));
+            assertEquals(Strings.create("hello"), RT.getIn(history, "entries", 1, Fields.CONTENT), String.valueOf(history));
             run("chat", target().assoc(Fields.SESSION_ID, sid).assoc(Fields.MESSAGE, Strings.create("second")));
-            assertEquals(Strings.create("provider-context"), RT.getIn(received.get(), "params", "message", "contextId"));
-        } finally { server.stop(0); }
+            assertEquals(Strings.create("provider-context"), RT.getIn(peer.received, "params", "message", "contextId"));
+        }
+    }
+
+    @Test void a2aRequestGivesATasksTextAndAReplyWithoutTextWhole() throws Exception {
+        ACell task = Maps.of("id", "remote", "contextId", "provider-context", "status", Maps.of("state", "TASK_STATE_COMPLETED"),
+            "artifacts", Vectors.of(Maps.of("artifactId", "a", "parts", Vectors.of(Maps.of("text", "result")))));
+        try (A2APeer peer = new A2APeer(Maps.of("task", task))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            ACell answer = run("request", target().assoc(Fields.INPUT, Maps.of("task", "go")));
+            assertEquals(Strings.create("result"), RT.getIn(answer, Fields.OUTPUT));
+            assertEquals(task, RT.getIn(answer, Fields.REPLY));
+            ACell data = a2aMessage(Maps.of("data", Maps.of("n", 1)));
+            peer.result = Maps.of("message", data);
+            answer = run("chat", target().assoc(Fields.MESSAGE, Strings.create("data only")));
+            assertEquals(data, RT.getIn(answer, Fields.RESPONSE));
+            assertEquals(data, RT.getIn(answer, Fields.REPLY));
+        }
+    }
+
+    /**
+     * What the a2a skill tells an agent it needs: asking the agent made from an
+     * import takes the ability to message it alone, since reaching the endpoint
+     * is that agent's harness's work; the a2a tools on the import take the
+     * binding, the secret and the endpoint.
+     */
+    @Test void anImportedAgentIsReachedWithTheAuthorityTheSkillNames() throws Exception {
+        try (A2APeer peer = new A2APeer(Maps.of("message", a2aMessage(Maps.of("text", "hello"))))) {
+            engine.getVenueState().users().user(ctx.getUserDID()).secrets()
+                .store("PARTNER", "bearer-value", covia.venue.SecretStore.keys(engine.getKeyPair()));
+            AMap<AString, ACell> facet = peer.facet().assoc(Strings.create("auth"), Maps.of("kind", "bearer", "secret", "s/PARTNER"));
+            engine.jobs().invokeOperation("v/ops/covia/write", Maps.of(Fields.PATH, "w/a2a/agents/partner",
+                Fields.VALUE, Maps.of("type", "a2a-agent", "a2a", facet, "agent", facet)), ctx).awaitResult(5000);
+            run("create", target().assoc(Fields.DEFINITION, Strings.create("w/a2a/agents/partner")));
+
+            ACell message = convex.auth.ucan.Capability.create(Strings.create("g/external"), covia.api.Abilities.AGENT_MESSAGE);
+            ACell chat = engine.jobs().callOperation("v/ops/agent/chat", target().assoc(Fields.MESSAGE, Strings.create("hi")),
+                ctx.withCaps(Vectors.of(message))).awaitResult(5000);
+            assertEquals(Strings.create("hello"), RT.getIn(chat, Fields.RESPONSE));
+
+            AMap<AString, ACell> bound = Maps.of("url", peer.endpoint());
+            ACell[] grants = {
+                convex.auth.ucan.Capability.create(Strings.create("w/a2a/agents/partner"), convex.auth.ucan.Capability.CRUD_READ),
+                convex.auth.ucan.Capability.create(Strings.create("s/PARTNER"), covia.api.Abilities.SECRET_USE, bound),
+                convex.auth.ucan.Capability.create(covia.api.Abilities.OUTBOUND, covia.api.Abilities.OUTBOUND_HTTP_POST, bound)};
+            ACell send = Maps.of("agent", "w/a2a/agents/partner", Fields.MESSAGE,
+                Maps.of("parts", Vectors.of(Maps.of("type", "text", "text", "hi"))));
+            peer.received = null;
+            for (int omitted = 0; omitted < grants.length; omitted++) {
+                Job denied = engine.jobs().callOperation("v/ops/a2a/send", send,
+                    ctx.withCaps(Vectors.of(message, grants[(omitted + 1) % 3], grants[(omitted + 2) % 3])));
+                assertThrows(Exception.class, () -> denied.awaitResult(5000));
+                assertEquals(Status.FAILED, denied.getStatus());
+                assertNull(peer.received, "refused before anything is sent");
+            }
+            engine.jobs().callOperation("v/ops/a2a/send", send, ctx.withCaps(Vectors.create(grants))).awaitResult(5000);
+            assertNotNull(peer.received);
+        }
     }
 
     @Test void realNativeProxyUsesExistingAgentRequestSurface() throws Exception {

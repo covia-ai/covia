@@ -197,6 +197,8 @@ public final class ExternalAgents {
 							result = result.assoc(Fields.ID, parent.getID())
 								.assoc(Fields.STATUS, Status.COMPLETE).assoc(Fields.OUTPUT, response);
 						}
+						ACell reply = adapter.agentReply(j);
+						if (reply != null) result = result.assoc(Fields.REPLY, reply);
 						parent.completeWith(result);
 					} else if (Status.CANCELLED.equals(j.getStatus())) parent.cancel();
 					else parent.fail(j.getErrorCode(), j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage(), j.getInfo());

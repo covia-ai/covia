@@ -88,6 +88,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
 - **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
+- **Breaking:** an agent made from an imported A2A agent answers with its reply's text, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply without text is still given whole.
 - **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
 - Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.

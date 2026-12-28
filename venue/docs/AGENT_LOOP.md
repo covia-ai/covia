@@ -176,7 +176,13 @@ Supported definitions:
 | `claudecode` | `project` and ordinary Claude run options; provider sessions are framework-managed |
 | `remoteagent` | Destination `agentId`, optional `venue` and `authenticateAs`; omitted venue uses the local venue |
 
-`agent:chat` and `agent:request` preserve their existing result envelopes.
+`agent:chat` and `agent:request` preserve their existing result envelopes: the
+agent's answer is `response` or `output`. An `a2a` agent's answer is its reply's
+text: a Message's text parts, or those of a Task's artifacts, or of its status
+message when the artifacts have none, joined by line breaks. A reply without
+text is given whole, as the A2A Message or Task. Either way `reply` holds the
+Message or Task as the remote sent it, with its files and data; the session
+keeps only the answer.
 The common dispatcher checks normal agent admission. Asking the backend is the
 agent's harness at work, as calling the model is a native agent's: it acts in
 its controller's frame as it stands, which the agent's `config.caps` do not
