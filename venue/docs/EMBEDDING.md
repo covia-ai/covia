@@ -256,8 +256,12 @@ error alone. `ctx.result(stream)` is read after the handler has returned, where
 the venue doesn't see it fail: give a stream that may fail to
 `StreamedBody.send(ctx, stream)` instead. It reads the first block before it
 returns, so a source that is down gets the caller an error, and one that fails
-later cuts the response off. A handler that finds its response wrong without
-throwing cuts it off with `StreamedBody.abort(ctx)`.
+later cuts the response off. That suits files, not a live stream such as a
+model's reply as it is written: up to 8 KB would be held back. Write a live
+stream to `ctx.res().getOutputStream()`, flushing each part; `ctx.outputStream()`
+holds a short response back until the handler returns, flushed or not. A handler
+that finds its response wrong without throwing cuts it off with
+`StreamedBody.abort(ctx)`.
 
 ### WebSocket routes
 

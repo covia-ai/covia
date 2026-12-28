@@ -43,6 +43,9 @@ public final class StreamedBody {
 	 * reading fails after that, the failure is logged with the request's id and
 	 * the response is cut off ({@link #abort}).
 	 *
+	 * <p>For files, not live streams: nothing is sent until that block is full
+	 * or the source ends.</p>
+	 *
 	 * @throws IOException if the first block cannot be read
 	 */
 	public static void send(Context ctx, InputStream body) throws IOException {
