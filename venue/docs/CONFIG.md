@@ -1615,6 +1615,19 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   `TIMEOUT` error code; a transaction that timed out may still be applied.
   The Convex client limits the time spent connecting on its own.
   In-process queries execute synchronously within the CVM juice limit.
+
+  Overlapping transactions through the same adapter share Convex's sequence
+  allocation when the peer endpoint, address, signing key and timeout match.
+  Each call must have permission to use the peer and signer. The last call
+  closes the client. Independent venues and other clients using the same
+  account must coordinate their own submissions.
+
+  A completed job can carry a Convex rejection. Check `errorCode` before
+  treating the transaction as successful. Cancellation stops a pending
+  connection from submitting and asks Convex to withdraw queued work. Once
+  submission has begun, cancellation stops the local wait and the transaction
+  may still take effect. Check the ledger before resubmitting after a
+  cancellation or timeout. The adapter never automatically resubmits.
 - `hitl.maxGrantLifetimeSecs` — optional positive lifetime ceiling for grants
   minted after HITL approval. It is absent by default, so the venue imposes no
   maximum and permits an explicit `exp: null`. With a finite ceiling, null and

@@ -3,12 +3,20 @@ package covia.adapter;
 import static covia.adapter.ConvexPeerAdapter.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 
+import convex.api.Convex;
+import convex.api.ConvexLocal;
 import convex.auth.ucan.Capability;
+import convex.core.Result;
 import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -28,6 +36,8 @@ import covia.exception.ConfigurationException;
 import covia.exception.InvalidInputException;
 import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
+import covia.grid.Job;
+import covia.grid.Status;
 import covia.test.IntegrationTest;
 import covia.venue.Config;
 import covia.venue.Engine;
@@ -145,6 +155,125 @@ class ConvexPeerAdapterTest {
 		} finally {
 			engine.close();
 		}
+	}
+
+	private static Engine ledger(AKeyPair signer) {
+		ACell settings = Maps.of(TEST_NETWORK, true, GENESIS_KEY, signer.getAccountKey().toHexString());
+		Engine engine = Engine.createTemp(Maps.of(Config.ADAPTERS, Maps.of(NAME, settings, "convex", LOCAL)));
+		Engine.addDemoAssets(engine);
+		return engine;
+	}
+
+	private static Job submit(Engine engine, AKeyPair signer, String source) {
+		return engine.jobs().invokeOperation("v/ops/" + TRANSACT, Maps.of(Fields.ADDRESS, Init.GENESIS_ADDRESS.toString(),
+			Fields.SOURCE, source, Fields.SEED, signer.getSeed().toHexString()), engine.venueContext());
+	}
+
+	private static ACell lookup(Engine engine, String source) throws Exception {
+		return RT.getIn(run(engine, QUERY, Maps.of(Fields.ADDRESS, Init.GENESIS_ADDRESS.toString(),
+			Fields.SOURCE, source), engine.venueContext()), Fields.VALUE);
+	}
+
+	@IntegrationTest @Test void overlappingTransactionsShareSequencingUntilTheLastReply() throws Exception {
+		AKeyPair signer = AKeyPair.generate();
+		Engine engine = ledger(signer);
+		CompletableFuture<Void> release = new CompletableFuture<>();
+		try (var local = engine.findAdapter(ConvexPeerAdapter.class).connect()) {
+			submit(engine, signer, "(def tally 0)").awaitResult(10000);
+			int count = 8;
+			CountDownLatch ready = new CountDownLatch(count);
+			CountDownLatch closed = new CountDownLatch(2);
+			var connections = new AtomicInteger();
+			engine.registerAdapter(new ConvexAdapter() {
+				@Override Convex connect(URI endpoint) {
+					connections.incrementAndGet();
+					return new ConvexLocal(local.getLocalServer(), null, null) {
+						@Override public CompletableFuture<Result> transact(ACell code) {
+							// Report the selected signer for the second key without submitting it.
+							if (code instanceof CVMLong) {
+								return CompletableFuture.completedFuture(Result.value(Strings.create(getAccountKey().toHexString())));
+							}
+							ready.countDown();
+							release.join();
+							return super.transact(code);
+						}
+						@Override public void close() { super.close(); closed.countDown(); }
+					};
+				}
+			});
+			var jobs = new ArrayList<Job>();
+			for (int i = 0; i < count; i++) jobs.add(submit(engine, signer, "(do (def tally (inc tally)) " + i + ")"));
+			assertTrue(ready.await(10, TimeUnit.SECONDS));
+			assertEquals(1, connections.get());
+			AKeyPair other = AKeyPair.generate();
+			ACell selected = submit(engine, other, "0").awaitResult(5000);
+			assertEquals(other.getAccountKey().toHexString(), RT.getIn(selected, Fields.VALUE).toString());
+			assertEquals(2, connections.get());
+			release.complete(null);
+			for (int i = 0; i < count; i++) {
+				ACell result = jobs.get(i).awaitResult(15000);
+				assertEquals(CVMLong.create(i), RT.getIn(result, Fields.VALUE), result::toString);
+			}
+			assertTrue(closed.await(5, TimeUnit.SECONDS));
+			assertEquals(CVMLong.create(count), lookup(engine, "tally"));
+		} finally { release.complete(null); engine.close(); }
+	}
+
+	@IntegrationTest @Test void cancellationWhileConnectingPreventsSubmissionEvenIfConnectIgnoresInterruption() throws Exception {
+		AKeyPair signer = AKeyPair.generate();
+		Engine engine = ledger(signer);
+		CompletableFuture<Void> release = new CompletableFuture<>();
+		try (var local = engine.findAdapter(ConvexPeerAdapter.class).connect()) {
+			CountDownLatch opening = new CountDownLatch(1), closed = new CountDownLatch(1);
+			var submissions = new AtomicInteger();
+			engine.registerAdapter(new ConvexAdapter() {
+				@Override Convex connect(URI endpoint) {
+					opening.countDown();
+					release.join();
+					return new ConvexLocal(local.getLocalServer(), null, null) {
+						@Override public CompletableFuture<Result> transact(ACell code) {
+							submissions.incrementAndGet();
+							return super.transact(code);
+						}
+						@Override public void close() { super.close(); closed.countDown(); }
+					};
+				}
+			});
+			Job job = submit(engine, signer, "(def cancelled 1)");
+			assertTrue(opening.await(5, TimeUnit.SECONDS));
+			job.cancel();
+			release.complete(null);
+			assertTrue(closed.await(5, TimeUnit.SECONDS));
+			assertEquals(Status.CANCELLED, job.getStatus());
+			assertEquals(0, submissions.get());
+		} finally { release.complete(null); engine.close(); }
+	}
+
+	@IntegrationTest @Test void cancellingAfterApplicationStopsWaitingWithoutUndoingTheTransaction() throws Exception {
+		AKeyPair signer = AKeyPair.generate();
+		Engine engine = ledger(signer);
+		try (var local = engine.findAdapter(ConvexPeerAdapter.class).connect()) {
+			CompletableFuture<Result> applied = new CompletableFuture<>(), withheld = new CompletableFuture<>();
+			CountDownLatch closed = new CountDownLatch(1);
+			engine.registerAdapter(new ConvexAdapter() {
+				@Override Convex connect(URI endpoint) {
+					return new ConvexLocal(local.getLocalServer(), null, null) {
+						@Override public CompletableFuture<Result> transact(ACell code) {
+							super.transact(code).thenAccept(applied::complete);
+							return withheld;
+						}
+						@Override public void close() { super.close(); closed.countDown(); }
+					};
+				}
+			});
+			Job job = submit(engine, signer, "(def committed 42)");
+			assertFalse(applied.get(10, TimeUnit.SECONDS).isError());
+			job.cancel();
+			assertTrue(closed.await(5, TimeUnit.SECONDS));
+			assertTrue(withheld.isCancelled());
+			assertEquals(Status.CANCELLED, job.getStatus());
+			assertEquals(CVMLong.create(42), lookup(engine, "committed"));
+		} finally { engine.close(); }
 	}
 
 	@IntegrationTest @Test void ordinaryClientUsesTheSameLedgerInProcessAndOverLoopback() throws Exception {

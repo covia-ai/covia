@@ -93,6 +93,16 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 		return new User(context, new AccountCursor(userCursor, current), did);
 	}
 
+	/**
+	 * Capture the secret store before authorising a write. An absent account
+	 * gets no record until the first successful write. Deletion or replacement
+	 * invalidates the handle, including during a retry of that write.
+	 */
+	public SecretStore secrets(AString did) {
+		AForkableCursor<ACell> slot = entry(did);
+		return new User(context, new AccountCursor(slot, slot.getOrDefault(null)), did).secrets();
+	}
+
 	/** Resolve a retained account in this draft, refusing deletion or replacement. */
 	User currentUser(AString did, ACell generation) {
 		AForkableCursor<ACell> userCursor = entry(did);

@@ -129,8 +129,8 @@ public class SecretAdapter extends AAdapter {
 	 * check. Shared by the operation and the job-free {@code GET /api/v1/secrets}.
 	 */
 	public AVector<AString> listNames(RequestContext ctx) {
-		engine.requireResourceAccess(ctx, Strings.create("s/"), Capability.CRUD_READ);
 		User user = engine.getVenueState().users().user(ctx.getUserDID());
+		engine.requireResourceAccess(ctx, Strings.create("s/"), Capability.CRUD_READ);
 		return user == null ? Vectors.empty() : user.secrets().list();
 	}
 
@@ -163,8 +163,8 @@ public class SecretAdapter extends AAdapter {
 
 	private ACell handleDelete(RequestContext ctx, ACell input) {
 		AString name = name(input);
-		engine.requireResourceAccess(ctx, resource(name), Capability.CRUD_DELETE);
 		User user = engine.getVenueState().users().user(ctx.getUserDID());
+		engine.requireResourceAccess(ctx, resource(name), Capability.CRUD_DELETE);
 		boolean deleted = user != null && user.secrets().deleteIfPresent(name);
 		if (deleted) engine.audit().event(Audit.SECRET_DELETE, ctx,
 			Audit.K_NAME, name, Audit.K_TARGET, ctx.getUserDID());
@@ -181,13 +181,13 @@ public class SecretAdapter extends AAdapter {
 			if (!(ctx.getJob() instanceof VenueJob job) || !job.isDirectRun()
 					|| ctx.getExecutionScope().agentId() != null || ctx.getExecutionScope().sessionId() != null || ctx.getExecutionScope().taskId() != null
 					|| engine.inPersonDenial(ctx) != null) throw new AuthException(EXTRACT_DIRECT_ONLY);
+			User user = engine.getVenueState().users().user(ctx.getUserDID());
 			engine.requireResourceAccess(ctx, resource(name), Abilities.SECRET_EXTRACT);
 			// A caller-controlled output schema could put plaintext in validation logs.
 			// Use the adapter-owned definition, including its safe output schema.
 			if (!getOperations().get(EXTRACT).get(Fields.OPERATION).equals(meta.get(Fields.OPERATION))) {
 				throw new AuthException(EXTRACT_DEFINITION_REQUIRED);
 			}
-			User user = engine.getVenueState().users().user(ctx.getUserDID());
 			AString value;
 			try {
 				value = user == null ? null : user.secrets().decrypt(name, SecretStore.keys(engine.getKeyPair()));
@@ -225,6 +225,8 @@ public class SecretAdapter extends AAdapter {
 			throw new AuthException(AUTH_REQUIRED);
 		}
 		validateName(name);
+		// Bind first so a replacement account cannot receive this request's write.
+		SecretStore store = engine.getVenueState().users().secrets(ctx.getUserDID());
 		// Pin the capability to the action: writing a secret requires
 		// secret/write on the secret resource. A null grant scope (authenticated /
 		// internal) is unrestricted; a read-only scope (the public profile)
@@ -233,11 +235,10 @@ public class SecretAdapter extends AAdapter {
 
 		// Secrets live in the user's store; an agent writes into its owner's,
 		// gated above by secret/write in its capability scope.
-		User user = engine.getVenueState().users().ensure(ctx.getUserDID());
 		SecretStore.Keys keys = SecretStore.keys(engine.getKeyPair());
 		if (overwrite) {
-			user.secrets().store(name, value, keys);
-		} else if (!user.secrets().storeIfAbsent(name, value, keys)) {
+			store.store(name, value, keys);
+		} else if (!store.storeIfAbsent(name, value, keys)) {
 			throw new ConflictException(SECRET_EXISTS);
 		}
 		// The name only, never the value.

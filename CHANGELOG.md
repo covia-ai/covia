@@ -142,6 +142,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- Concurrent `convex:transact` calls with the same peer, signer, address and timeout share sequence allocation.
+- Cancelling a Convex job while it connects prevents submission. Transactions already sent may still take effect.
+- Pending secret writes cannot follow a deleted account into its replacement.
 - Reusing a token name no longer lets an in-flight request update, revoke or record use of the replacement.
 - Embedded notification reads now require inbox read permission as well as access to the source.
 - Deleting an account prevents pending writes from restoring its callables, rules, access tokens or keyring entries.

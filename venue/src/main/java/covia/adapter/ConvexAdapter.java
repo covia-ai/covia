@@ -4,11 +4,15 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +25,7 @@ import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.ABlob;
+import convex.core.data.AccountKey;
 import convex.core.data.Blob;
 import convex.core.data.Blobs;
 import convex.core.data.Cells;
@@ -210,7 +215,7 @@ public class ConvexAdapter extends AAdapter {
 		} catch (RuntimeException e) {
 			return CompletableFuture.failedFuture(e);
 		}
-		return withConvexClient(ctx, meta, input, convex -> executeQuery(convex, request));
+		return withConvexClient(ctx, meta, input, null, convex -> convex.querySync(request.code(), request.address()));
 	}
 
 	private CompletableFuture<ACell> invokeTransact(RequestContext ctx,
@@ -221,7 +226,7 @@ public class ConvexAdapter extends AAdapter {
 		} catch (RuntimeException e) {
 			return CompletableFuture.failedFuture(e);
 		}
-		return withConvexClient(ctx, meta, input, convex -> executeTransact(convex, request));
+		return withConvexClient(ctx, meta, input, request, convex -> convex.transactSync(request.code()));
 	}
 
 	private record Query(Address address, ACell code) {}
@@ -270,16 +275,6 @@ public class ConvexAdapter extends AAdapter {
 		} catch (ParseException e) {
 			throw new InvalidInputException(UNREADABLE_SOURCE + e.getMessage(), e);
 		}
-	}
-
-	private static Result executeQuery(Convex convex, Query request) throws InterruptedException {
-		return convex.querySync(request.code(), request.address());
-	}
-
-	private static Result executeTransact(Convex convex, Transaction request) throws InterruptedException {
-		convex.setAddress(request.address());
-		convex.setKeyPair(request.keyPair());
-		return convex.transactSync(request.code());
 	}
 
 	private static ACell resultCell(Result result) {
@@ -446,32 +441,97 @@ public class ConvexAdapter extends AAdapter {
 	}
 
 	/**
-	 * Runs {@code action} on a client connected to the call's peer. The client's
-	 * own timeout bounds the wait for the result: no result in time is Convex's
-	 * {@code TIMEOUT} result, which leaves a transaction's outcome unknown.
+	 * Convex orders concurrent submissions on one client. Share only for the
+	 * lifetime of overlapping calls with identical connection and signing
+	 * settings. Each caller still resolves its own key and passes peer policy.
 	 */
-	private CompletableFuture<ACell> withConvexClient(RequestContext ctx, AMap<AString, ACell> meta, ACell input,
-			ConvexCall action) {
-		return CompletableFuture.supplyAsync(() -> {
-			Settings s = settings;
-			// Outside the connect wrapper: a refusal is the venue's answer, not a connection failure
-			URI endpoint = permittedPeer(s, ctx, meta, input);
-			Convex convex = null;
-			try {
-				convex = connect(endpoint);
-				convex.setTimeout(s.timeoutMillis());
-				return resultCell(action.call(convex));
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				throw new CancellationException(INTERRUPTED + endpoint);
-			} finally {
-				closeQuietly(convex);
-			}
-		}, VIRTUAL_EXECUTOR);
+	private record Origin(URI endpoint, Address address, AccountKey signer, long timeout) {}
+	private final Map<Origin, Client> submitting = new HashMap<>();
+
+	private static final class Client {
+		int users; // guarded by submitting
+		final ReentrantLock opening = new ReentrantLock();
+		Convex connection;
 	}
 
-	/** A client connected to {@code endpoint}; the Convex client bounds the attempt itself. */
-	private Convex connect(URI endpoint) throws InterruptedException {
+	private Client acquire(Origin origin) {
+		if (origin == null) return new Client(); // queries are uncredentialed
+		synchronized (submitting) {
+			Client client = submitting.computeIfAbsent(origin, key -> new Client());
+			client.users++;
+			return client;
+		}
+	}
+
+	private void release(Origin origin, Client client) {
+		if (origin != null) {
+			synchronized (submitting) {
+				if (--client.users > 0) return;
+				submitting.remove(origin);
+			}
+		}
+		closeQuietly(client.connection);
+	}
+
+	/** Only opening the client is serialised. Convex handles sequencing and waiting for replies. */
+	private Convex open(Client client, URI endpoint, long timeout, Transaction tx) throws InterruptedException {
+		client.opening.lockInterruptibly();
+		try {
+			if (client.connection == null) {
+				Convex convex = connect(endpoint);
+				convex.setTimeout(timeout);
+				if (tx != null) convex.setAddress(tx.address(), tx.keyPair());
+				client.connection = convex;
+			}
+			return client.connection;
+		} finally {
+			client.opening.unlock();
+		}
+	}
+
+	/**
+	 * Interrupting transactSync withdraws work still queued on the Convex
+	 * client. Once sent, a cancellation or timeout leaves the outcome unknown.
+	 * Never replay a transaction here.
+	 */
+	private CompletableFuture<ACell> withConvexClient(RequestContext ctx, AMap<AString, ACell> meta, ACell input,
+			Transaction tx, ConvexCall action) {
+		CompletableFuture<ACell> pending = new CompletableFuture<>();
+		Settings s = settings;
+		Future<?> worker = VIRTUAL_EXECUTOR.submit(() -> {
+			try {
+				URI endpoint = permittedPeer(s, ctx, meta, input);
+				Origin origin = tx == null ? null : new Origin(endpoint, tx.address(),
+					tx.keyPair().getAccountKey(), s.timeoutMillis());
+				Client client = acquire(origin);
+				Result result;
+				try {
+					Convex convex = open(client, endpoint, s.timeoutMillis(), tx);
+					// Connecting can finish even after an interrupt (e.g. a local peer's monitor).
+					if (pending.isCancelled() || Thread.currentThread().isInterrupted()
+							|| (ctx != null && ctx.getJob() != null && ctx.getJob().isFinished())) {
+						throw new CancellationException(INTERRUPTED + endpoint);
+					}
+					result = action.call(convex);
+				} finally {
+					release(origin, client);
+				}
+				pending.complete(resultCell(result));
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				pending.cancel(false);
+			} catch (Throwable t) {
+				pending.completeExceptionally(t);
+			}
+		});
+		pending.whenComplete((value, failure) -> {
+			if (pending.isCancelled()) worker.cancel(true);
+		});
+		return pending;
+	}
+
+	/** A client connected to the endpoint. The Convex client bounds the attempt itself. */
+	Convex connect(URI endpoint) throws InterruptedException {
 		if (EMBEDDED.equals(endpoint)) {
 			if (engine.getAdapter(ConvexPeerAdapter.NAME) instanceof ConvexPeerAdapter peer) return peer.connect();
 			throw new UnavailableException(ConvexPeerAdapter.NOT_RUNNING);

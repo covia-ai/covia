@@ -90,6 +90,33 @@ class SecretAdapterTest {
 		assertInstanceOf(AuthException.class, failure(future));
 	}
 
+	@Test void pendingWritesCannotReachAReplacementAccount() {
+		var users = engine.getVenueState().users();
+		var did = owner.getUserDID();
+		SecretStore pending = users.secrets(did);
+		SecretStore.Keys keys = SecretStore.keys(engine.getKeyPair());
+		AString name = Strings.create("late");
+		AString value = Strings.create(VALUE);
+		engine.deleteUser(engine.venueContext(), did);
+		assertThrows(AuthException.class, () -> pending.storeIfAbsent(name, value, keys));
+		assertTrue(users.create(did));
+		assertThrows(AuthException.class, () -> pending.storeIfAbsent(name, value, keys));
+		assertThrows(AuthException.class, () -> pending.store(name, value, keys));
+		assertFalse(users.user(did).secrets().exists(name));
+	}
+
+	@Test void bindingForAFirstWriteDoesNotRegisterARefusedCaller() {
+		var users = engine.getVenueState().users();
+		AString did = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		RequestContext ctx = RequestContext.of(did).withCaps(Vectors.empty());
+		AString name = Strings.create("first");
+		AString value = Strings.create(VALUE);
+		assertThrows(AuthException.class, () -> SecretAdapter.storeSecret(engine, ctx, name, value, false));
+		assertNull(users.user(did));
+		SecretAdapter.storeSecret(engine, RequestContext.of(did), name, value, false);
+		assertTrue(users.user(did).secrets().exists(name));
+	}
+
 	@Test void listReturnsOnlyOwnNamesWithFilteringAndPagination() {
 		put("APP_A", "a"); put("APP_B", "b"); put("OTHER", "c");
 		ACell first = run("list", Maps.of("prefix", "APP_", "limit", 1));
