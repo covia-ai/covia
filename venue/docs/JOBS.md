@@ -905,7 +905,8 @@ A2A requests `returnImmediately`. If acceptance cannot be established, the
 local job stays non-terminal and the venue stops following it
 (`acceptance-unknown`, and `delegation.notFollowed` on the record). It is not
 automatically resubmitted, including after restart. A definite protocol rejection can fail
-the local submission. Optional receiver-side deduplication is a later protocol
+the local submission, and so does a refusal before anything is sent, such as a
+caller without `outbound/http/post` for the target. Optional receiver-side deduplication is a later protocol
 extension, described in [REMOTE_JOBS_DESIGN.md](REMOTE_JOBS_DESIGN.md).
 
 Recorded delegations checkpoint intent before submission and the handle before
