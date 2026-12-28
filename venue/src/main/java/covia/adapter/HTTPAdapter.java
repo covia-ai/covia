@@ -81,6 +81,9 @@ import covia.venue.RequestContext;
  * constrain every hop, even if a redirect removes the value from the URL.
  * The result names the final {@code url} and lists the {@code redirects}
  * taken; {@code followRedirects: false} returns the redirect response itself.</p>
+ *
+ * <p><b>Size.</b> A response body over {@code adapters.http.maxResponseBytes}
+ * fails the request.</p>
  */
 public class HTTPAdapter extends AAdapter {
 
@@ -91,11 +94,22 @@ public class HTTPAdapter extends AAdapter {
 	static final AString K_ALLOWED_HOSTS = Strings.intern("allowedHosts");
 	static final AString K_BLOCKED_HOSTS = Strings.intern("blockedHosts");
 	static final AString K_MAX_REDIRECTS = Strings.intern("maxRedirects");
+	static final AString K_MAX_RESPONSE_BYTES = Strings.intern("maxResponseBytes");
 
 	/** Redirect hops followed when the operator sets no limit. */
 	public static final int DEFAULT_MAX_REDIRECTS = 5;
 	/** The most hops an operator may allow. */
 	public static final int MAX_REDIRECTS_CEILING = 20;
+	/** The longest response body taken when the operator sets no limit: 32 MiB. */
+	public static final long DEFAULT_MAX_RESPONSE_BYTES = 32L * 1024 * 1024;
+	/** The longest response body an operator may allow, which has to fit in one string: 1 GiB. */
+	public static final long MAX_RESPONSE_BYTES_CEILING = 1024L * 1024 * 1024;
+
+	/** A setting out of its range; takes its key and the ends of the range. */
+	public static final String NOT_IN_RANGE = "adapters.http.%s must be an integer from %d to %d";
+	/** A response longer than {@code maxResponseBytes}, which it takes. */
+	public static final String RESPONSE_TOO_LARGE =
+		"The response is larger than the %d bytes this venue accepts (adapters.http.maxResponseBytes)";
 
 	private static final String USER_AGENT_HEADER = "User-Agent";
 	private static final String CONTENT_TYPE_HEADER = "Content-Type";
@@ -122,6 +136,7 @@ public class HTTPAdapter extends AAdapter {
 
 	private volatile String userAgent = defaultUserAgent();
 	private volatile int maxRedirects = DEFAULT_MAX_REDIRECTS;
+	private volatile long maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES;
 
 	/** The User-Agent sent when a caller supplies none: the venue's own. */
 	public static String defaultUserAgent() {
@@ -136,6 +151,7 @@ public class HTTPAdapter extends AAdapter {
 		Set<String> allow = Set.of();
 		Set<String> block = Set.of();
 		int hops = DEFAULT_MAX_REDIRECTS;
+		long bytes = DEFAULT_MAX_RESPONSE_BYTES;
 		if (config != null) {
 			ACell ua = config.get(K_USER_AGENT);
 			if (ua != null) {
@@ -147,21 +163,26 @@ public class HTTPAdapter extends AAdapter {
 			}
 			allow = hosts(config.get(K_ALLOWED_HOSTS), K_ALLOWED_HOSTS);
 			block = hosts(config.get(K_BLOCKED_HOSTS), K_BLOCKED_HOSTS);
-			ACell max = config.get(K_MAX_REDIRECTS);
-			if (max != null) {
-				CVMLong n = RT.ensureLong(max);
-				if (n == null || n.longValue() < 0 || n.longValue() > MAX_REDIRECTS_CEILING) {
-					throw new ConfigurationException("adapters.http.maxRedirects must be an integer from 0 to "
-						+ MAX_REDIRECTS_CEILING);
-				}
-				hops = (int) n.longValue();
-			}
+			hops = (int) number(config, K_MAX_REDIRECTS, hops, 0, MAX_REDIRECTS_CEILING);
+			bytes = number(config, K_MAX_RESPONSE_BYTES, bytes, 1, MAX_RESPONSE_BYTES_CEILING);
 		}
 		userAgent = agent;
 		configuredAllow = allow;
 		allow.forEach(GuardedResolver::release);
 		configuredBlock = block;
 		maxRedirects = hops;
+		maxResponseBytes = bytes;
+	}
+
+	/** The integer setting {@code key}, or {@code fallback} when it isn't given. */
+	private static long number(AMap<AString, ACell> config, AString key, long fallback, long min, long max) {
+		ACell value = config.get(key);
+		if (value == null) return fallback;
+		CVMLong n = RT.ensureLong(value);
+		if (n == null || n.longValue() < min || n.longValue() > max) {
+			throw new ConfigurationException(NOT_IN_RANGE.formatted(key, min, max));
+		}
+		return n.longValue();
 	}
 
 	private static Set<String> hosts(ACell raw, AString key) {
@@ -188,6 +209,7 @@ public class HTTPAdapter extends AAdapter {
 		return Maps.of(
 			K_USER_AGENT, Strings.create(userAgent),
 			K_MAX_REDIRECTS, CVMLong.create(maxRedirects),
+			K_MAX_RESPONSE_BYTES, CVMLong.create(maxResponseBytes),
 			K_ALLOWED_HOSTS, sorted(configuredAllow),
 			K_BLOCKED_HOSTS, sorted(configuredBlock));
 	}
@@ -657,7 +679,7 @@ public class HTTPAdapter extends AAdapter {
 		} catch (AuthException e) {
 			throw redactDenial(e, redactions);
 		}
-		return httpClient.sendAsync(request.build(uri), HttpResponse.BodyHandlers.ofString())
+		return exchange(request.build(uri))
 			.thenCompose(response -> {
 				int code = response.statusCode();
 				String location = response.headers().firstValue("Location").orElse(null);
@@ -689,6 +711,18 @@ public class HTTPAdapter extends AAdapter {
 				}
 				Outbound redirected = authorizeRedirect(request.follow(code, sameOrigin(uri, next)), next, ctx, redactions);
 				return send(next, redirected, true, hopsLeft - 1, hops, visited, redactions, unrestricted, ctx);
+			});
+	}
+
+	/** Sends one request and reads its response, up to the operator's limit on its size. */
+	private CompletableFuture<HttpResponse<String>> exchange(HttpRequest request) {
+		long max = maxResponseBytes;
+		return httpClient.sendAsync(request, HttpClients.limited(HttpResponse.BodyHandlers.ofString(), max))
+			.exceptionallyCompose(failure -> {
+				for (Throwable t = failure; t != null; t = t.getCause()) {
+					if (t instanceof ResponseException) failure = new ResponseException(RESPONSE_TOO_LARGE.formatted(max));
+				}
+				return CompletableFuture.failedFuture(failure);
 			});
 	}
 

@@ -1611,6 +1611,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   secrets constrain the whole chain to their granted destinations, even if a
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
+- `http.maxResponseBytes` — the longest response body `http:*` takes, in bytes
+  (default `33554432`, 32 MiB; at most 1 GiB). A longer one fails the request.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
   (default `peer.convex.live:18888`). Choose `local` for the
   [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or

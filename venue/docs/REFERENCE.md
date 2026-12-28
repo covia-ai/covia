@@ -20,7 +20,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `rule` | Rules: requirements a principal places on resources of its own, each a capability with a gate or url caveat that every use of the resource must satisfy, whatever let the request in; read-only user view at `x/rule` (`RULES.md`) | `create`, `update`, `delete`, `list`, `gates/owner` |
 | `a2a` | Agent-to-Agent protocol client — remote agent cards, tasks and message relay | `send`, `get-task`, `cancel`, `agent-card`, `import-agent`; `raw/agent-card` reads a card before importing it; diagnostics against a bare URL `raw/send`, `raw/get-task`, `raw/cancel` |
 | `langchain` | AI/LLM models | `openai`, `ollama`, `anthropic`, `gemini`, `xai`, `deepseek`, `mistral`, `openrouter`, `models` |
-| `http` | HTTP requests (SSRF-protected, bounded validated redirects, default User-Agent; `adapters.http`) | `get`, `post` |
+| `http` | HTTP requests (SSRF-protected, bounded validated redirects, default User-Agent, a limit on a response's size; `adapters.http`) | `get`, `post` |
 | `websocket` | WebSockets kept open to other servers for users and agents, whose messages wake a session, run an operation or wait to be read (`adapters/WEBSOCKET.md`) | `connect`, `send`, `receive`, `list`, `close` |
 | `connections` | Service connection catalog; owns provider skills and reports transport/credential presence without reading secrets | `list`, `status` |
 | `jvm` | JVM utilities | `stringConcat`, `urlEncode`, `urlDecode` |

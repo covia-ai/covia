@@ -45,6 +45,7 @@ import covia.grid.Job;
 import covia.grid.Status;
 import covia.grid.client.VenueHTTP;
 import covia.utils.HTTPURLs;
+import covia.venue.Config;
 import covia.venue.Engine;
 import covia.venue.TestEngine;
 import covia.venue.TestServer;
@@ -1115,6 +1116,28 @@ public class HTTPTest {
 		}
 	}
 
+	@Test public void testAResponseIsTakenOnlyUpToTheOperatorsLimit() throws Exception {
+		HttpServer s = localServer();
+		s.createContext("/size", x -> respond(x, 200, "x".repeat(Integer.parseInt(x.getRequestURI().getQuery()))));
+		s.createContext("/away", x -> redirect(x, 302, "/size?1001"));
+		s.start();
+		Engine engine = Engine.createTemp(Maps.of(Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.ADAPTERS, Maps.of("http", Maps.of("allowedHosts", Vectors.of("localhost"), "maxResponseBytes", 1000))));
+		try {
+			Engine.addDemoAssets(engine);
+			RequestContext caller = RequestContext.of(Strings.create("did:test:http:limits"));
+			Job whole = engine.jobs().invokeOperation("v/ops/http/get", Maps.of("url", base(s) + "/size?1000"), caller);
+			whole.awaitResult(10_000);
+			assertEquals(1000, body(whole).length());
+			String tooLarge = HTTPAdapter.RESPONSE_TOO_LARGE.formatted(1000);
+			assertEquals(tooLarge, failureOf(engine, caller, Maps.of("url", base(s) + "/size?1001")));
+			assertEquals(tooLarge, failureOf(engine, caller, Maps.of("url", base(s) + "/away")));
+		} finally {
+			engine.close();
+			s.stop(0);
+		}
+	}
+
 	@Test public void testConfigureUserAgentListsAndRedirectCap() {
 		HTTPAdapter adapter = new HTTPAdapter();
 		assertEquals(HTTPAdapter.defaultUserAgent(), adapter.getUserAgent());
@@ -1139,6 +1162,7 @@ public class HTTPTest {
 
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxRedirects", 99), false));
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxRedirects", -1), false));
+		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("maxResponseBytes", 0), false));
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("userAgent", "  "), false));
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("allowedHosts", "not-a-list"), false));
 		assertThrows(ConfigurationException.class, () -> adapter.configure(Maps.of("blockedHosts", Vectors.of(1)), false));
@@ -1149,6 +1173,7 @@ public class HTTPTest {
 		adapter.configure(Maps.empty(), false);
 		assertEquals(HTTPAdapter.defaultUserAgent(), adapter.getUserAgent());
 		assertEquals(HTTPAdapter.DEFAULT_MAX_REDIRECTS, adapter.getMaxRedirects());
+		assertEquals(RT.cvm(HTTPAdapter.DEFAULT_MAX_RESPONSE_BYTES), RT.getIn(adapter.info(), "maxResponseBytes"));
 		assertThrows(InvalidInputException.class, () -> adapter.requireSafeUrl("http://localhost:1/"));
 	}
 
