@@ -13,9 +13,9 @@ host setup and store backups.
   ([CVE-2026-114938](deploy/README.md#install-java)).
 - Maven 3.7+ and Git. Publishing to Maven Central needs Maven 3.9 or 3.10: the
   Central plugin does not yet work with Maven 4.
-- The root POM pins dependencies. This branch needs an unreleased Convex, the
-  `0.8.21-SNAPSHOT` at the commit in `convex.commit`: install it first, as below.
-  Move to a published Convex before a release, which refuses a snapshot.
+- Dependencies come from Maven Central; versions are pinned in the root POM. When
+  it names an unreleased Convex, install that first, as below: a release refuses
+  a snapshot.
 
 The optional CPython bridge needs Java 22+ for its FFM implementation. Java 21
 builds retain the facade, report Python unavailable and skip native tests.
