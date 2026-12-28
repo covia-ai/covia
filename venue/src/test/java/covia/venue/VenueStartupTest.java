@@ -381,21 +381,26 @@ public class VenueStartupTest {
 		assertReleased(file);
 	}
 
-	/** Refused before anything resumes: the hook, which precedes recovery, never runs. */
+	/** Refused before the store is upgraded, and before the hook, which precedes recovery. */
 	@Test
-	public void aTakenPortIsRefusedBeforeWorkResumes() throws Exception {
+	public void aTakenPortIsRefusedBeforeTheStoreIsUpgraded() throws Exception {
+		AKeyPair key = AKeyPair.generate();
 		EtchStore store = TestTemp.etch("startup-port-taken");
 		java.io.File file = store.getFile();
+		long stored = VenueState.CURRENT_VERSION - 1;
+		storeAtVersion(store, key, stored);
 		AtomicInteger prepared = new AtomicInteger();
 		try (ServerSocket taken = new ServerSocket(0)) {
 			assertThrows(JavalinBindException.class, () -> VenueServer.launch(
-				config(AKeyPair.generate(), taken.getLocalPort()), store, List.of(), engine -> {
+				config(key, taken.getLocalPort()), store, List.of(), engine -> {
 					prepared.incrementAndGet();
 					return CompletableFuture.completedFuture(null);
 				}));
 		}
 		assertEquals(0, prepared.get());
-		assertReleased(file);
+		try (EtchStore reopened = EtchStore.create(file)) {
+			assertEquals(stored, VenueState.peekVersions(reopened, key.getAccountKey()).orElseThrow().venue());
+		}
 	}
 
 	/** Each server answers only once both have been asked, so contacting one after the other would fail. */
@@ -436,6 +441,16 @@ public class VenueStartupTest {
 		}
 	}
 
+	/** Saves a venue with nothing in it but the schema version an older one left. */
+	private static void storeAtVersion(EtchStore store, AKeyPair key, long version) throws Exception {
+		CoviaApplication application = TestEngine.application(store, key);
+		application.venue(key.getAccountKey()).cursor().set(convex.core.data.Index.<convex.core.data.Keyword, ACell>none()
+			.assoc(covia.lattice.Covia.VERSION, CVMLong.create(version)));
+		application.sync();
+		application.host().sync();
+		application.host().flush();
+	}
+
 	private static void assertReleased(java.io.File file) throws Exception {
 		try (EtchStore reopened = EtchStore.create(file)) {
 			assertNotNull(reopened);
@@ -452,12 +467,7 @@ public class VenueStartupTest {
 		AKeyPair key = AKeyPair.generate();
 		EtchStore store = TestTemp.etch("startup-hook-upgraded");
 		java.io.File file = store.getFile();
-		CoviaApplication application = TestEngine.application(store, key);
-		application.venue(key.getAccountKey()).cursor().set(convex.core.data.Index.<convex.core.data.Keyword, ACell>none()
-			.assoc(covia.lattice.Covia.VERSION, CVMLong.create(VenueState.CURRENT_VERSION - 1)));
-		application.sync();
-		application.host().sync();
-		application.host().flush();
+		storeAtVersion(store, key, VenueState.CURRENT_VERSION - 1);
 
 		IllegalStateException failure = new IllegalStateException(HOOK_FAILURE);
 		assertSame(failure, assertThrows(IllegalStateException.class, () -> VenueServer.launch(config(key, 0), store,

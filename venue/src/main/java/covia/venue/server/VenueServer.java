@@ -12,7 +12,6 @@ import java.time.Duration;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.channels.ServerSocketChannel;
-import java.nio.channels.UnresolvedAddressException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -214,6 +213,7 @@ public class VenueServer {
 			// The adopted store is this venue's from here, to close if anything fails
 			this.store = adoptedStore;
 			this.config = new Config(config);
+			requirePortFree(this.config);
 			boolean storePreexisted;
 			if (adoptedStore != null) {
 				// An open store may not be file-backed or correspond to Config.STORE.
@@ -801,7 +801,6 @@ public class VenueServer {
 			if (extraRoutes != null) server.extraRouteRegistrars.addAll(extraRoutes);
 			if (mcp != null && server.mcp != null) server.mcp = Objects.requireNonNull(mcp.apply(server.engine), "mcp");
 
-			server.requirePortFree();
 			// Complete every fallible bootstrap phase before publishing an HTTP
 			// listener. A caller must never observe a half-populated venue.
 			server.bootstrap(beforeStart, cancelled);
@@ -828,21 +827,22 @@ public class VenueServer {
 
 	/**
 	 * Refuses a port the HTTP server could not listen on. Checked before the
-	 * store is upgraded and before jobs, agents and adapters resume work that a
-	 * launch failing at the listener would cut short. The port is let go again:
-	 * the server takes it once the venue is ready to answer.
+	 * store is opened, so before its upgrade and before jobs, agents and adapters
+	 * resume work that a launch failing at the listener would cut short. The port
+	 * is let go again: the server takes it once the venue is ready to answer.
 	 */
-	private void requirePortFree() {
+	private static void requirePortFree(Config config) {
 		int port = config.getPort();
 		if (port == 0) return;
 		String bindAddress = config.getBindAddress();
-		InetSocketAddress address = (bindAddress != null)
-			? new InetSocketAddress(bindAddress, port) : new InetSocketAddress(port);
 		try (ServerSocketChannel probe = ServerSocketChannel.open()) {
 			probe.socket().setReuseAddress(true); // as Jetty's connector does
-			probe.bind(address);
-		} catch (IOException | UnresolvedAddressException e) {
-			throw new JavalinBindException(PORT_UNAVAILABLE.formatted(address, e.getMessage()), e);
+			probe.bind((bindAddress != null) ? new InetSocketAddress(bindAddress, port) : new InetSocketAddress(port));
+		} catch (IOException | RuntimeException e) {
+			// Unchecked for an address that does not resolve or is of a kind this machine lacks
+			String address = (bindAddress != null) ? bindAddress + " port " + port : "port " + port;
+			String reason = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
+			throw new JavalinBindException(PORT_UNAVAILABLE.formatted(address, reason), e);
 		}
 	}
 
