@@ -323,6 +323,21 @@ class ResponsesProvidersTest {
 		assertEquals("low", member(asked, "messages", 0L, "content", 1L, "image_url", "detail"));
 	}
 
+	/** Mistral refuses a system message after a tool's result, which is where a loaded skill's body goes. */
+	@Test
+	void mistralGetsNoLateSystemMessage() {
+		type = "application/json";
+		answer = "{\"id\":\"r\",\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello\"},\"finish_reason\":\"stop\"}]}";
+		output(run("v/ops/langchain/mistral", MODEL, Maps.of("messages", JSON.parse("""
+			[{"role":"system","content":"Be brief"},{"role":"user","content":"question"},
+			 {"role":"assistant","toolCalls":[{"id":"D681PevKs","name":"skill_load","arguments":{}}]},
+			 {"role":"tool","id":"D681PevKs","name":"skill_load","content":"loaded"},
+			 {"role":"system","content":"The skill's body"}]"""))));
+		assertEquals("system user assistant tool user",
+			RT.ensureVector(RT.getIn(asked, "messages")).stream().map(message -> member(message, "role")).collect(Collectors.joining(" ")));
+		assertTrue(member(asked, "messages", 4L, "content").contains("The skill's body"));
+	}
+
 	// ========== A reply ==========
 
 	@Test

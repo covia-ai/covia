@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
+- Bundled model catalogue adds GLM as Mistral serves it, `zai-glm-5-3` and `zai-glm-5-3-flash`.
 - An image in a message to a model takes `detail` (`low`, `auto` or `high`) in its `source`, for providers with OpenAI's API (#930).
 - `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
@@ -137,6 +138,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
+- An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.
 - A tool call whose arguments give a key twice in one object goes back to the model to correct. The last value won and the others were lost.
 - Several thinking blocks in one Claude reply go back to Claude as they came. They were joined into one, which Anthropic refuses (#826).
 - A store from 0.11 or earlier holding an empty session id now upgrades.

@@ -632,6 +632,10 @@ Some gaps in LangChain4j 1.23.0 affect how a response is read:
    which does both.
 5. Its OpenAI-format model always sends `stream_options`, which Mistral's API
    does not define. Covia leaves it out of requests to Mistral.
+   Two more rules of Mistral's are kept for it. A system message can't follow a
+   tool's result, so its serving operation declares `systemMessages: "single"`.
+   Some of its models take only tool-call ids of nine letters and digits, so an
+   id of another form, which the venue or another model made, goes out as one.
 6. That model reads a message's `content` only as a string, so Mistral's list
    fails it; it drops the members of a tool call it doesn't know, Gemini's
    `extra_content` among them; and it sends no empty `reasoning_content`, which
