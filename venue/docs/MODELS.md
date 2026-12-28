@@ -543,8 +543,13 @@ The binding policy uses LangChain4j's public beta-header and custom-parameter
 facilities. It merges `thinking.block_binding` with `providerOptions`, with the
 explicit model option taking precedence; existing effort settings remain intact.
 The adapter exposes `inputTransformations` from the SDK's raw response metadata
-for diagnostics. Supported single-block thinking replays on both tool-use and final-answer turns,
-including blocks with an empty thinking string and a nonempty signature.
+for diagnostics. Thinking replays on both tool-use and final-answer turns,
+including blocks with an empty thinking string and a nonempty signature. A reply
+may open with several blocks in a row, and each goes back as it came, in order.
+Thinking that follows the result of a tool Anthropic itself ran is left out, as
+that result is. A message stored by an earlier version with two blocks joined
+into one goes back without its thinking, since Anthropic refuses the joined
+signature.
 
 `thinkingPrefixMismatch` applies only with adaptive thinking. Explicit
 `providerOptions.thinking` modes such as Sonnet 5.5's `between_tools` and
@@ -577,8 +582,9 @@ replay of arbitrary signed block sequences.
 
 [Upstream fix #7187](https://github.com/langchain4j/langchain4j/pull/7187) proposes
 ordered assistant-block retention for synchronous, streaming and batch responses.
-Covia still uses the released SDK's supported single-thinking-block codec;
-the reserved `preserveThinking` option remains disabled pending upstream support.
+Until it is released Covia reads several blocks from the raw response, and puts
+them into the request itself. The reserved `preserveThinking` option remains
+disabled pending upstream support.
 
 The SDK also ignores cache attributes on native mid-conversation system
 messages; [upstream fix #7186](https://github.com/langchain4j/langchain4j/pull/7186)
