@@ -172,6 +172,17 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	@Override
 	public ACell sync() {
 		if (forked == null) return super.sync();
+		ACell published = reconcileRecord();
+		try {
+			persist(persister);
+		} catch (IOException e) {
+			throw new StoreException(PERSIST_FAILED, e);
+		}
+		return published;
+	}
+
+	/** Reconcile a mounted copy in memory. Store I/O belongs to publication. */
+	ACell reconcileRecord() {
 		syncChildren();
 		Fork[] found = new Fork[1];
 		ACell published = storage().reconcile((base, own, other) -> {
@@ -183,11 +194,6 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 				(other == null) ? null : other.getHash());
 			return own;
 		});
-		try {
-			persist(persister);
-		} catch (IOException e) {
-			throw new StoreException(PERSIST_FAILED, e);
-		}
 		if (found[0] != null) forked.accept(found[0]);
 		return published;
 	}
@@ -415,14 +421,44 @@ public class VenueState extends ALatticeComponent<ACell> implements Transactiona
 	void setAgentThreadWakeTime(AString owner, AString agentId,
 			Agent.ThreadKind kind, Blob threadId, long wakeTime, ACell generation) {
 		execute(draft -> {
-			User user = draft.users().user(owner);
-			if (user == null || !Objects.equals(generation, RT.getIn(user.get(), Users.GENERATION))) {
-				throw new AuthException(Users.ACCOUNT_DELETED);
-			}
-			Agent agent = user.agent(agentId);
+			Agent agent = draft.users().currentUser(owner, generation).agent(agentId);
 			if (agent != null && agent.setThreadWakeTime(kind, threadId, wakeTime)) {
 				draft.reconcileAgentWake(owner, agent);
 			}
+		});
+	}
+
+	/** Remove a session and its contribution to the agent's earliest wake together. */
+	boolean deleteSession(AString owner, AString agentId, Blob sid, ACell generation) {
+		return transact(draft -> {
+			Agent agent = draft.users().currentUser(owner, generation).agent(agentId);
+			if (agent == null) return false;
+			ACell removed = agent.sessions().remove(sid);
+			if (removed == null) return false;
+			if (Session.wakeTime(RT.ensureMap(removed)) > 0) draft.reconcileAgentWake(owner, agent);
+			return true;
+		});
+	}
+
+	/**
+	 * Discards a finished request's queued task or pending result. The retained
+	 * agent must still belong to this account when the transaction commits.
+	 * @return whether the caller should report a changed schedule after commit
+	 */
+	public boolean discardFinishedTask(Agent retained, Blob taskId) {
+		AString owner = retained.getOwner();
+		User user = users().user(owner);
+		if (user == null) return false;
+		ACell generation = RT.getIn(user.get(), Users.GENERATION);
+		if (!retained.exists()) return false;
+		return transact(draft -> {
+			Agent agent = draft.users().currentUser(owner, generation).agent(retained.getAgentId());
+			if (agent == null) return false;
+			ACell row = agent.getTasks().get(taskId);
+			agent.removeTask(taskId);
+			if (Task.wakeTime(row) <= 0) return false;
+			draft.reconcileAgentWake(owner, agent);
+			return true;
 		});
 	}
 

@@ -708,13 +708,18 @@ public class Engine {
 		AMap<AString, ACell> configured = config.getUserBootstrapConfig();
 		if (configured == null || configured.isEmpty()) return;
 
-		// Validate the complete declaration before writing anything.
+		venueState.execute(draft -> bootstrapConfiguredNamedUsers(draft.users(), draft.managedUsers(), configured));
+	}
+
+	private void bootstrapConfiguredNamedUsers(Users users, ManagedUsers directory, AMap<AString, ACell> configured) {
+		// A refusal discards the entire draft, including earlier entries.
 		java.util.HashSet<AString> declaredKeys = new java.util.HashSet<>();
+		var known = directory.getUsers();
 		for (var entry : configured.entrySet()) {
 			AString id = entry.getKey();
 			AString did = managedUserDID(id); // validates username + hostname
-			if (venueState.users().isDeleted(did) || auth.getUser(did) != null) continue; // erased key history is not first use
-			AMap<AString, ACell> existingUser = auth.getUser(id);
+			if (users.isDeleted(did) || directory.get(did) != null) continue; // erased key history is not first use
+			AMap<AString, ACell> existingUser = directory.get(id);
 			if (existingUser != null
 					&& !did.equals(RT.ensureString(existingUser.get(Fields.DID)))) {
 				throw new ConfigurationException("Named user " + id
@@ -738,35 +743,18 @@ public class Engine {
 					throw new ConfigurationException(
 						"One authentication key cannot bootstrap two named users");
 				}
-				AMap<AString, AMap<AString, ACell>> known = auth.getUsers();
-				if (known != null) {
-					for (var other : known.entrySet()) {
-						if (other.getKey().equals(id)) continue;
-						AMap<AString, ACell> otherKeys = RT.ensureMap(
-							other.getValue().get(Fields.AUTHENTICATION_KEYS));
-						if (otherKeys != null && otherKeys.containsKey(key)) {
-							throw new ConfigurationException(
-								Auth.KEY_ALREADY_BOUND
-								+ other.getKey());
-						}
+				for (var other : known.entrySet()) {
+					if (other.getKey().equals(id)) continue;
+					AMap<AString, ACell> otherKeys = RT.ensureMap(
+						other.getValue().get(Fields.AUTHENTICATION_KEYS));
+					if (otherKeys != null && otherKeys.containsKey(key)) {
+						throw new ConfigurationException(Auth.KEY_ALREADY_BOUND + other.getKey());
 					}
 				}
 			}
-			// Make the exact DID computation part of validation, even though the
-			// value is recomputed below after the all-or-nothing validation pass.
-			if (did == null) throw new IllegalStateException("Managed user DID unavailable");
-		}
-
-		for (var entry : configured.entrySet()) {
-			AString id = entry.getKey();
-			AString did = managedUserDID(id);
-			if (venueState.users().isDeleted(did) || auth.getUser(did) != null) continue;
-			AMap<AString, ACell> spec = RT.ensureMap(entry.getValue());
-			AVector<ACell> keys =
-				RT.ensureVector(spec.get(Fields.AUTHENTICATION_KEYS));
-			venueState.users().ensure(did);
-			auth.ensureManagedUser(id, did);
-			auth.installFirstAuthenticationKeys(id, keys, getDIDString());
+			users.ensure(did);
+			directory.ensureManagedUser(id, did);
+			directory.installFirstAuthenticationKeys(id, keys, getDIDString());
 		}
 	}
 
@@ -4487,6 +4475,7 @@ public class Engine {
 	 * @return The callback's result, once committed
 	 * @throws IOException from the callback, which applies nothing
 	 * @throws AuthException if the context names no user ({@link #TRANSACTION_NEEDS_USER})
+	 *         or that account is deleted or replaced before the transaction starts
 	 * @throws NotFoundException if the user is not registered at this venue ({@link VenueState#UNKNOWN_USER})
 	 * @throws IllegalStateException if called inside a transaction's callback,
 	 *         before writing anything ({@link CoviaApplication#NESTED_TRANSACTION})
@@ -4497,14 +4486,17 @@ public class Engine {
 		application.requireOutsideTransaction();
 		AString userDID = ctx.getUserDID();
 		if (userDID == null) throw new AuthException(TRANSACTION_NEEDS_USER);
-		if (getVenueState().users().user(userDID) == null) {
+		User user = getVenueState().users().user(userDID);
+		if (user == null) {
 			throw new NotFoundException(VenueState.UNKNOWN_USER, userDID.toString());
 		}
+		ACell generation = RT.getIn(user.get(), Users.GENERATION);
 		DLFSAdapter dlfs = (getAdapter("dlfs") instanceof DLFSAdapter running) ? running : null;
-		if (dlfs != null) dlfs.ensureUserKey(ctx);
+		if (dlfs != null) dlfs.ensureUserKey(user);
 		try {
 			return application.transact(getAccountKey(), draft -> {
-				UserDraft tx = new UserDraft(ctx, getAccountKey(), draft, dlfs);
+				User current = draft.venue(getAccountKey()).users().currentUser(userDID, generation);
+				UserDraft tx = new UserDraft(current, draft, dlfs);
 				try {
 					return work.apply(tx);
 				} catch (IOException e) {

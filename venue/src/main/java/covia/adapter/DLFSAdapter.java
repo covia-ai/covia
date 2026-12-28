@@ -90,6 +90,8 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	public static final String INVALID_DRIVE_NAME = "Invalid DLFS drive name";
 
 	static final String DLFS_KEY_SECRET = "DLFS_KEY";
+	private static final AString USER_KEY = Strings.intern(DLFS_KEY_SECRET);
+	private static final String AUTH_REQUIRED = "Authentication required for DLFS access";
 	public static final String DRIVE_UNAVAILABLE = "Unable to open or create DLFS drive: ";
 	/** A drive that does not exist or was deleted, named by an operation that does not create one. */
 	public static final String DRIVE_NOT_FOUND = "No such DLFS drive: ";
@@ -202,9 +204,14 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		ensureUserKeyPair(ctx);
 	}
 
+	/** Prepare the retained account only. An existing key is opened on first drive access. */
+	public void ensureUserKey(User user) {
+		if (!user.secrets().exists(USER_KEY)) createUserKeyPair(user);
+	}
+
 	/**
 	 * The context's user's drives in an application transaction, authored with
-	 * the user's DLFS key ({@link #ensureUserKey}).
+	 * the user's DLFS key ({@link #ensureUserKey(RequestContext)}).
 	 *
 	 * @param ctx The request, whose user owns the drives
 	 * @param draft The transaction's draft
@@ -212,7 +219,14 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * @throws IllegalStateException if the user has no DLFS key ({@link #NO_USER_KEY})
 	 */
 	public DLFSDrives drives(RequestContext ctx, CoviaApplication.Draft draft) {
-		AKeyPair key = existingUserKeyPair(ctx);
+		AString did = ctx.getUserDID();
+		if (did == null) throw new AuthException(AUTH_REQUIRED);
+		return drives(draft.venue(engine.getAccountKey()).users().user(did), draft);
+	}
+
+	/** Read the key from the same draft account as the transaction's workspace. */
+	public DLFSDrives drives(User user, CoviaApplication.Draft draft) {
+		AKeyPair key = existingUserKeyPair(user);
 		if (key == null) throw new IllegalStateException(NO_USER_KEY);
 		return draft.drives(key);
 	}
@@ -235,7 +249,7 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	/**
 	 * Gets the user's DLFS keypair from the secret store, generating it if the
 	 * user has none. Only paths that may create a drive call this; the others
-	 * use {@link #existingUserKeyPair}.
+	 * use {@link #existingUserKeyPair(RequestContext)}.
 	 *
 	 * <p>Concurrent callers race-safely: a candidate key is generated locally,
 	 * then atomically published via {@link SecretStore#storeIfAbsent}. The
@@ -246,28 +260,32 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 	 * @return User's DLFS keypair (never null)
 	 */
 	private AKeyPair ensureUserKeyPair(RequestContext ctx) {
-		AKeyPair existing = existingUserKeyPair(ctx);
-		if (existing != null) return existing;
-
 		AString callerDID = ctx.getUserDID();
-		User user = engine.getVenueState().users().ensure(callerDID);
+		if (callerDID == null) throw new AuthException(AUTH_REQUIRED);
+		var users = engine.getVenueState().users();
+		User user = users.user(callerDID);
+		if (user == null) user = users.ensure(callerDID);
+		AKeyPair existing = existingUserKeyPair(user);
+		return existing == null ? createUserKeyPair(user) : existing;
+	}
+
+	private AKeyPair createUserKeyPair(User user) {
+		AString callerDID = user.getDID();
 		SecretStore.Keys encKey = SecretStore.keys(engine.getKeyPair());
 		SecretStore secrets = user.secrets();
 
 		AKeyPair candidate = AKeyPair.generate();
 		AString candidateHex = Strings.create(candidate.getSeed().toHexString());
-		boolean wonRace = secrets.storeIfAbsent(Strings.create(DLFS_KEY_SECRET), candidateHex, encKey);
+		if (secrets.storeIfAbsent(USER_KEY, candidateHex, encKey)) {
+			engine.syncState();
+			log.info("Generated DLFS key for user {}", callerDID);
+			return candidate;
+		}
 
-		AString winner = secrets.decrypt(DLFS_KEY_SECRET, encKey);
+		AString winner = secrets.decrypt(USER_KEY, encKey);
 		if (winner == null) {
 			throw new IllegalStateException("DLFS key vanished after storeIfAbsent for " + callerDID);
 		}
-
-		if (wonRace) {
-			engine.syncState();
-			log.info("Generated DLFS key for user {}", callerDID);
-		}
-
 		return AKeyPair.create(Blob.fromHex(winner.toString()));
 	}
 
@@ -280,11 +298,14 @@ public class DLFSAdapter extends AAdapter implements covia.venue.storage.Content
 		// rather than minting one of its own, which would orphan it from every
 		// drive the owner has.
 		AString callerDID = ctx.getUserDID();
-		if (callerDID == null) throw new AuthException("Authentication required for DLFS access");
+		if (callerDID == null) throw new AuthException(AUTH_REQUIRED);
 
-		User user = engine.getVenueState().users().user(callerDID);
+		return existingUserKeyPair(engine.getVenueState().users().user(callerDID));
+	}
+
+	private AKeyPair existingUserKeyPair(User user) {
 		if (user == null) return null;
-		AString existing = user.secrets().decrypt(DLFS_KEY_SECRET, SecretStore.keys(engine.getKeyPair()));
+		AString existing = user.secrets().decrypt(USER_KEY, SecretStore.keys(engine.getKeyPair()));
 		return (existing == null) ? null : AKeyPair.create(Blob.fromHex(existing.toString()));
 	}
 

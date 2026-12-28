@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -32,6 +33,7 @@ import convex.core.data.Strings;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.store.MemoryStore;
+import convex.lattice.cursor.Cursors;
 import covia.adapter.HITLAdapter;
 import covia.adapter.TestAdapter;
 import covia.adapter.notify.NotificationAdapter;
@@ -90,6 +92,108 @@ class SteppedSchedulerTest {
 
 	private static AMap<AString, ACell> gate(String name) {
 		return Maps.of("gate", name);
+	}
+
+	@Test
+	void deletingTheEarliestSessionReschedulesTheNextAndDeletingTheLastCancelsIt(TestInfo info) throws Exception {
+		RequestContext ctx = user(engine, info);
+		AString owner = ctx.getUserDID();
+		VenueState venue = engine.getVenueState();
+		Agent agent = TestAgents.ensure(venue.users().user(owner), "wake-test", Maps.of("operation", "v/ops/json/merge"), null);
+		Blob first = Blob.fromHex("aa");
+		Blob second = Blob.fromHex("bb");
+		agent.sessions().create(first, owner, null);
+		agent.sessions().create(second, owner, null);
+		engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, first, CLOCK.millis() + 1000);
+		engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, second, CLOCK.millis() + 2000);
+
+		Blob old = agent.wakeHandle();
+		deleteSession(ctx, agent, first);
+		assertNull(venue.schedule().find(old));
+		Blob remaining = agent.wakeHandle();
+		assertEquals(CLOCK.millis() + 2000, Schedule.timeOf(venue.schedule().find(remaining).rec()));
+		deleteSession(ctx, agent, second);
+		assertNull(agent.wakeHandle());
+		assertNull(venue.schedule().find(remaining));
+	}
+
+	private static void deleteSession(RequestContext ctx, Agent agent, Blob sid) {
+		engine.jobs().invokeOperation("v/ops/agent/delete-session",
+			Maps.of(Fields.AGENT_ID, agent.getAgentId(), Fields.SESSION_ID, sid.toHexString()), ctx).awaitResult(5000);
+		assertNull(agent.session(sid).getRecord());
+	}
+
+	@Test
+	void theCommitThatParksATaskAlreadyHasItsWake(TestInfo info) {
+		checkCycleWake(user(engine, info), true);
+	}
+
+	@Test
+	void theCommitThatAnswersAChatAlreadyHasItsWake(TestInfo info) {
+		checkCycleWake(user(engine, info), false);
+	}
+
+	/** Inspect the first committed cycle, even if a later edit has already reached the live venue. */
+	private static void checkCycleWake(RequestContext ctx, boolean task) {
+		AString id = Strings.create(TestEngine.uniqueName("cycle-wake"));
+		AString owner = ctx.getUserDID();
+		long due = CLOCK.millis() + HOUR;
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id,
+			Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/wakeresponse", "acceptTasks", true),
+			Agent.KEY_STATE, Maps.of(Fields.WAKE_TIME, CVMLong.create(due))), ctx).awaitResult(5000);
+		VenueState venue = engine.getVenueState();
+		AtomicReference<VenueState> first = new AtomicReference<>();
+		try (var loop = AgentWatch.open(engine, owner, id);
+				var commits = venue.watch((before, after) -> {
+					var previous = venue.rebind(Cursors.root(before.value())).users().user(owner).agent(id).getTimeline();
+					if (previous != null && !previous.isEmpty()) return;
+					VenueState snapshot = venue.rebind(Cursors.root(after.value()));
+					var timeline = snapshot.users().user(owner).agent(id).getTimeline();
+					if (timeline != null && !timeline.isEmpty()) first.set(snapshot);
+				})) {
+			Job job = engine.jobs().invokeOperation(task ? "v/ops/agent/request" : "v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, id, task ? Fields.INPUT : Fields.MESSAGE, "hello"), ctx);
+			loop.awaitRest(1);
+			VenueState committed = first.get();
+			assertNotNull(committed);
+			Agent agent = committed.users().user(owner).agent(id);
+			assertNotNull(agent.wakeHandle());
+			assertEquals(due, Schedule.timeOf(committed.schedule().find(agent.wakeHandle()).rec()));
+			if (task) {
+				ACell row = agent.getTasks().get(job.getID());
+				assertTrue(Task.isParked(row));
+				assertEquals(due, Task.wakeTime(row));
+				job.cancel();
+			} else {
+				Blob sid = (Blob) RT.getIn(job.awaitResult(5000), Fields.SESSION_ID);
+				assertEquals(due, agent.session(sid).wakeTime());
+				deleteSession(ctx, venue.users().user(owner).agent(id), sid);
+			}
+		}
+	}
+
+	@Test
+	void aCycleDoesNotClearASessionWakeSetWhileItRan(TestInfo info) throws Exception {
+		RequestContext ctx = user(engine, info);
+		AString owner = ctx.getUserDID();
+		String name = TestEngine.uniqueName("session-wake-during-cycle");
+		Agent agent = TestAgents.ensure(engine.getVenueState().users().user(owner), name,
+			TestEngine.unrestricted(Maps.of(Fields.OPERATION, "v/test/ops/step")), null);
+		try (var gate = TestAdapter.createGate(name); var loop = AgentWatch.open(engine, owner, name)) {
+			Job chat = engine.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, name, Fields.MESSAGE, "hold:" + name), ctx);
+			entered(gate, "the transition did not start");
+			Blob sid = agent.getSessions().entryAt(0).getKey();
+			long due = CLOCK.millis() + HOUR;
+			engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, sid, due);
+			Blob handle = agent.wakeHandle();
+			gate.release();
+			chat.awaitResult(5000);
+			loop.awaitRest(1);
+			assertEquals(due, agent.session(sid).wakeTime());
+			assertEquals(handle, agent.wakeHandle());
+			deleteSession(ctx, agent, sid);
+		}
 	}
 
 	private static void entered(TestAdapter.TestGate gate, String what) throws InterruptedException {

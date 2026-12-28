@@ -178,6 +178,7 @@ public class TaskSettlementTest {
 			job.awaitResult(10_000);
 			assertEquals(Status.COMPLETE, job.getStatus());
 			watch.awaitRest(2);
+			assertTrue(engine.gridScheduler().list(owner).isEmpty());
 
 			CLOCK.advance(MINUTE);
 			engine.application().update().get(10, TimeUnit.SECONDS);
@@ -209,12 +210,34 @@ public class TaskSettlementTest {
 				Fields.TASK_ID, job.getID().toHexString()), owner).awaitResult(5000);
 			assertEquals(Status.CANCELLED, job.getStatus());
 			assertNull(agent.getTasks().get(job.getID()), "the task and its wake are gone");
+			assertTrue(engine.gridScheduler().list(owner).isEmpty());
 
 			CLOCK.advance(MINUTE);
 			engine.application().update().get(10, TimeUnit.SECONDS);
 			engine.jobs().invokeOperation("v/ops/agent/trigger",
 				Maps.of(Fields.AGENT_ID, "parks-then-cancelled", Fields.FORCE, false), owner).awaitResult(5000);
 			assertEquals(1, agent.getTimeline().count(), "the revisit found nothing to do");
+		}
+	}
+
+	@Test
+	public void cancellingTheRequestPreservesTheNextParkedTaskWake(TestInfo info) throws Exception {
+		RequestContext owner = owner(info);
+		Agent agent = stepAgent(owner, "two-wakes");
+		try (AgentWatch watch = AgentWatch.open(engine, owner.getUserDID(), "two-wakes")) {
+			Job first = request(owner, "two-wakes", "park:" + MINUTE);
+			watch.awaitRest(1);
+			Job next = request(owner, "two-wakes", "park:" + (2 * MINUTE));
+			watch.awaitRest(2);
+			first.cancel("cancel first task");
+			assertNull(agent.getTasks().get(first.getID()));
+			var events = engine.gridScheduler().list(owner);
+			assertEquals(1, events.count());
+			assertEquals(CVMLong.create(now() + 2 * MINUTE), RT.getIn(events.get(0), Strings.create("time")));
+			CLOCK.advance(2 * MINUTE);
+			engine.application().update().get(10, TimeUnit.SECONDS);
+			next.awaitResult(10_000);
+			assertEquals(Status.COMPLETE, next.getStatus());
 		}
 	}
 
@@ -227,6 +250,7 @@ public class TaskSettlementTest {
 		assertEquals(TestAdapter.STEP_FAILED, job.getErrorMessage());
 		AgentWatch.awaitIdle(engine, owner.getUserDID(), agent);
 		assertNull(agent.getTasks().get(job.getID()), "a resolution after the park settles the task");
+		assertTrue(engine.gridScheduler().list(owner).isEmpty());
 	}
 
 	@Test

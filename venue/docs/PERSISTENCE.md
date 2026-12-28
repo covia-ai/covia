@@ -188,9 +188,9 @@ venue.execute(draft -> {
 Components bind their editing policies once. Rebinding reconstructs timestamped
 views over draft storage; commit targets bound storage, avoiding double stamping.
 User storage retains the account-generation guard at the destination, so a
-transaction cannot commit into a deleted or recreated account. A changed venue
-transaction signs its completed value on commit; a signing failure leaves live
-state unchanged. Committing does not publish the host or flush the store.
+transaction cannot commit into a deleted or recreated account. A venue
+transaction updates the unsigned working copy. Sync signs the copy into its
+record. Committing does not publish the host or flush the store.
 
 Adapter components live directly at `:adapters/<name>` within that same venue
 value. They have no user-workspace envelope and no independent publication
@@ -201,7 +201,12 @@ on access, with conflicts reported rather than merged. User cleanup tracking
 belongs to the framework's `:user-deletions` region. See [ADAPTERS.md](ADAPTERS.md).
 
 Login provisioning commits the account and login directory row in one venue
-transaction. Agent wake changes likewise commit the thread's intent, schedule
+transaction. Named user creation includes the initial authentication keys in
+that transaction. A key conflict leaves the account and directory unchanged.
+The venue also validates and installs its configured named users in one
+transaction at startup.
+
+Agent wake changes likewise commit the thread's intent, schedule
 event and stored handle together. `Agent` only changes lattice data;
 `Scheduler` serialises runtime wake requests with firing under its lock and,
 once the venue transaction commits, tells the application when the venue's
@@ -226,13 +231,13 @@ draft storage and have no engine or runtime-service reference. Venue operations
 coordinate changes across these children without constructing their records.
 
 A venue is one atomically updated running lattice application instance.
-`VenueState.fork()` creates an independent snapshot. Its `sync()` uses whole-venue
-LWW selection for backup, replication and failover. It cannot combine arbitrary
-forked executions: application invariants and external effects cannot generally
-be merged. Failover must fence the previous writer; timestamps do not provide
-leader election. Live concurrent work uses atomic updates and retrying transactions. Interior components expose transactions,
-not independent fork/publication policies. Incoming venue merges preserve remote
-stamps; local edits pass through `StampedCursor`.
+`VenueState.fork()` creates an independent snapshot. Its `sync()` reconciles
+one-sided edits and reports a conflict if both sides changed. A mounted copy
+that detects a second writer publishes its own version and stops the venue.
+Failover must fence the previous writer. Timestamps cannot elect a leader.
+Live concurrent work uses atomic updates and retrying transactions. Interior
+components share the venue's publication boundary. Incoming venue merges
+preserve remote stamps and local edits pass through `StampedCursor`.
 
 A path into a workspace resolves to an `Entry`, whose operations change it;
 operations such as `covia:write` handle request routing and authority checks,
@@ -285,12 +290,14 @@ transaction: the callback works on a `CoviaApplication.Draft` of the hosted
 root, reaching each mounted venue's state and any owner's DLFS drives, and the
 commit installs all of it in one update, so a save holds all of it or none.
 The callback runs once, under the root's claim, while every other write to the
-application waits. Each venue's working copy is claimed first, in mount order,
-and synced, so the draft starts from everything the copy holds; the venue's
-change is made on a draft of its record, which signs once as the transaction
-commits; after the commit the copy syncs again while still claimed and takes
-the new record, so it remains its record's only writer (GRID_LATTICE_DESIGN.md
-A.4). A callback that starts another transaction is refused. One that changes
+application waits. The application first claims each venue's working copy in
+mount order and reconciles its pending edits into the record. The draft signs
+each changed venue once before committing the root. While still claimed, all
+copies adopt their committed records in memory. Neither reconciliation writes
+to the store. If a later publication fails, the commit remains visible in
+every copy and the caller can retry publication without rerunning the work.
+
+A callback that starts another transaction is refused. One that changes
 a copy or a DLFS drive other than through the draft fails with nothing from
 the draft applied, and the change it made outside the draft stays.
 `Engine.transact` is the same transaction for one user at one venue, claiming

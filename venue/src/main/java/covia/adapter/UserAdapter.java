@@ -227,21 +227,24 @@ public class UserAdapter extends AAdapter {
 		// account.
 		engine.requireNotSubPrincipal(did);
 
-		boolean created = engine.getVenueState().users().create(did);
-		if (username != null) {
-			engine.getAuth().ensureManagedUser(username, did);
-			if (authenticationKeys != null && !engine.getAuth().installFirstAuthenticationKeys(
+		var venue = engine.getVenueState();
+		boolean created = username == null ? venue.users().create(did) : venue.transact(draft -> {
+			boolean registered = draft.users().create(did);
+			var directory = draft.managedUsers();
+			directory.ensureManagedUser(username, did);
+			if (authenticationKeys != null && !directory.installFirstAuthenticationKeys(
 					username, authenticationKeys, ctx.getAuthorityDID())) {
 				// Preserve create's idempotency: a repeated identical request
 				// is harmless, but rotation uses the explicit add operation.
 				for (long i = 0; i < authenticationKeys.count(); i++) {
 					AString key = RT.ensureString(authenticationKeys.get(i));
-					if (!engine.getAuth().isAuthenticationKeyActive(username, key)) {
+					if (!directory.isAuthenticationKeyActive(username, key)) {
 						throw new ConflictException(AUTHENTICATOR_HISTORY);
 					}
 				}
 			}
-		}
+			return registered;
+		});
 		return Maps.of(
 			Fields.DID, did,
 			REGISTERED, CVMBool.TRUE,

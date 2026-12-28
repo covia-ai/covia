@@ -541,7 +541,10 @@ accessing the data. Keep raw drive handles within trusted code.
   the body, `IOException` included, propagates and nothing applies. The
   transaction and its drives cannot be used after the body returns. A user
   with no DLFS key is given one first, and a context with no user or a user
-  the venue does not know is refused. A commit is in memory until the host's next sync saves it; call
+  the venue does not know is refused. If the account is deleted or replaced
+  during preparation, the request fails with `AuthException` before the body
+  runs. The workspace and drive key come from the same account in the draft.
+  A commit is in memory until the host's next sync saves it. Call
   `engine.flush()` before acknowledging it elsewhere. `CoviaApplication.transact`
   is the same transaction over every mounted venue and any owner's drives
   ([PERSISTENCE.md](PERSISTENCE.md#the-venues-working-copy-and-transactions)).

@@ -90,7 +90,16 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 		AForkableCursor<ACell> userCursor = entry(did);
 		ACell current = userCursor.getOrDefault(null);
 		if (current == null || RT.getIn(current, Covia.K_DELETED) != null) return null;
-		return new User(context, new AccountCursor(userCursor), did);
+		return new User(context, new AccountCursor(userCursor, current), did);
+	}
+
+	/** Resolve a retained account in this draft, refusing deletion or replacement. */
+	User currentUser(AString did, ACell generation) {
+		AForkableCursor<ACell> userCursor = entry(did);
+		ACell current = userCursor.getOrDefault(null);
+		if (current == null) throw new AuthException(ACCOUNT_DELETED);
+		requireCurrent(current, generation);
+		return new User(context, new AccountCursor(userCursor, current), did);
 	}
 
 	/**
@@ -110,8 +119,8 @@ public class Users extends MapComponent<AString, ACell> implements Transactional
 		// Atomic init: read-then-set is racy under concurrent first-touches —
 		// a late reader could observe null and set(zero), clobbering an earlier
 		// writer's committed user data (jobs, secrets, agents).
-		userCursor.updateAndGet(Users::initialise);
-		return new User(context, new AccountCursor(userCursor), did);
+		ACell current = userCursor.updateAndGet(Users::initialise);
+		return new User(context, new AccountCursor(userCursor, current), did);
 	}
 
 	/**

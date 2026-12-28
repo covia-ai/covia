@@ -2089,7 +2089,7 @@ public class AgentAdapter extends AAdapter {
 		if (job.isFinished()) {
 			// Answered already, or cancelled before the task was queued: then
 			// nothing else will take it out
-			agent.removeTask(taskId);
+			discardFinishedTask(agent, taskId);
 			outputContexts.remove(taskId);
 			return;
 		}
@@ -2114,7 +2114,7 @@ public class AgentAdapter extends AAdapter {
 		if (owner == null || agentId == null) return;
 		User user = draft.users().user(owner);
 		Agent agent = (user == null) ? null : user.agent(agentId);
-		if (agent != null) agent.removeTask(job.getID());
+		if (agent != null) draft.discardFinishedTask(agent, job.getID());
 	}
 
 	/** Cancelling a job ends everything this adapter is doing for it, a turn that is answering it included. */
@@ -2122,6 +2122,8 @@ public class AgentAdapter extends AAdapter {
 	public void stop(Job job) {
 		Blob id = job.getID();
 		outputContexts.remove(id);
+		// A request cancelled directly may have lost its wake in cancelIn.
+		if (!engine.isClosing()) engine.gridScheduler().scheduleChanged();
 		AString error = RT.ensureString(job.getData().get(Fields.ERROR));
 		String reason = (error == null) ? null : error.toString();
 		Cancellation query = queryCancellations.remove(id);
@@ -3546,8 +3548,8 @@ public class AgentAdapter extends AAdapter {
 		// The work to run after commit, or null when the task was not there to take
 		List<Runnable> after = engine.getVenueState().transact(draft -> {
 			Agent current = agentIn(draft, target.ownerDID(), agentId);
-			if (current == null || current.takeTask(taskId) == null) return null;
 			List<Runnable> work = new ArrayList<>();
+			if (current == null || !takeTaskIn(draft, current, taskId, work)) return null;
 			settle(draft, pending, work, recorded -> recorded.cancelIn(draft, reason),
 				live -> live.cancel(reason));
 			return work;
@@ -3624,7 +3626,7 @@ public class AgentAdapter extends AAdapter {
 			Agent current = agentIn(draft, key.owner(), key.id());
 			if (current == null) return work;
 			current.revokeClaim(step.claim);
-			if (step.taskId != null && current.takeTask(step.taskId) != null) {
+			if (step.taskId != null && takeTaskIn(draft, current, step.taskId, work)) {
 				settle(draft, request, work, recorded -> recorded.cancelIn(draft, reason), live -> live.cancel(reason));
 			}
 			return work;
@@ -3688,14 +3690,12 @@ public class AgentAdapter extends AAdapter {
 		Blob sid = parseId(given);
 		if (sid == null) { job.fail(INVALID_SESSION_ID + given); return; }
 
-		if (agent.session(sid).getRecord() == null) {
+		// Commit removal and the next wake before notifying waiters. A chat
+		// either registered before notification or finds no session.
+		if (!engine.gridScheduler().deleteSession(target.user(), target.agentId(), sid)) {
 			job.fail(SESSION_NOT_FOUND + sid);
 			return;
 		}
-
-		// Remove the session first: a chat then either registered before the
-		// waiters are failed below, or finds no session for its message.
-		agent.sessions().remove(sid);
 
 		// Fail every chat awaiting on this session so each caller unblocks with
 		// a clean error (scoped analogue of failAllPendingForAgent).
@@ -3979,42 +3979,7 @@ public class AgentAdapter extends AAdapter {
 				"agent:completeTask requires task scope (agentId + taskId in RequestContext)");
 		}
 
-		Agent agent = requireAgent(ctx.getUserDID(), agentId);
-		long expectedRevision = ctx.getTaskRevision();
-		ACell currentTask = agent.getTasks().get(taskId);
-		if (currentTask == null) {
-			throw new NotFoundException(TASK_NOT_FOUND + taskId, taskId.toHexString());
-		}
-		if (Task.isStale(currentTask, expectedRevision)) {
-			return Maps.of(
-				Fields.AGENT_ID, agentId,
-				Fields.TASK_ID, taskId,
-				Fields.STATUS, Status.STARTED,
-				Fields.REASON, Strings.create(
-					"Task received continuation input; process the updated task before completing"));
-		}
-
-		ACell result = conformingResult(taskId, currentTask, RT.getIn(input, Fields.RESULT));
-
-		ACell task = agent.resolveTask(taskId, expectedRevision, ctx.getClaim(),
-			completion(taskId, agent.getTasks().get(taskId), Status.COMPLETE, Fields.OUTPUT, result));
-		if (task == null) {
-			refuseIfStopped(agent, taskId, ctx);
-			ACell current = agent.getTasks().get(taskId);
-			if (current != null && Task.isStale(current, expectedRevision)) {
-				return Maps.of(
-					Fields.AGENT_ID, agentId,
-					Fields.TASK_ID, taskId,
-					Fields.STATUS, Status.STARTED,
-					Fields.REASON, Strings.create("Task received continuation input; process the updated task before completing"));
-			}
-			throw new NotFoundException(TASK_NOT_FOUND + taskId, taskId.toHexString());
-		}
-
-		return Maps.of(
-			Fields.AGENT_ID, agentId,
-			Fields.TASK_ID,  taskId,
-			Fields.STATUS,   Status.COMPLETE);
+		return resolveTask(ctx, Status.COMPLETE, RT.getIn(input, Fields.RESULT));
 	}
 
 	/**
@@ -4040,29 +4005,42 @@ public class AgentAdapter extends AAdapter {
 				"agent:failTask requires task scope (agentId + taskId in RequestContext)");
 		}
 
-		Agent agent = requireAgent(ctx.getUserDID(), agentId);
-		long expectedRevision = ctx.getTaskRevision();
 		ACell errorCell = RT.getIn(input, Fields.ERROR);
 		AString errorStr = (errorCell == null) ? Strings.create("Task failed") : Strings.create(errorCell.toString());
-		ACell task = agent.resolveTask(taskId, expectedRevision, ctx.getClaim(),
-			completion(taskId, agent.getTasks().get(taskId), Status.FAILED, Fields.ERROR, errorStr));
-		if (task == null) {
-			refuseIfStopped(agent, taskId, ctx);
-			ACell current = agent.getTasks().get(taskId);
-			if (current != null && Task.isStale(current, expectedRevision)) {
-					return Maps.of(
-						Fields.AGENT_ID, agentId,
-						Fields.TASK_ID, taskId,
-						Fields.STATUS, Status.STARTED,
-						Fields.REASON, Strings.create("Task received continuation input; process the updated task before failing"));
-			}
-			throw new NotFoundException(TASK_NOT_FOUND + taskId, taskId.toHexString());
-		}
+		return resolveTask(ctx, Status.FAILED, errorStr);
+	}
 
-		return Maps.of(
-			Fields.AGENT_ID, agentId,
-			Fields.TASK_ID,  taskId,
-			Fields.STATUS,   Status.FAILED);
+	private static final AString STALE_COMPLETE = Strings.intern(
+		"Task received continuation input; process the updated task before completing");
+	private static final AString STALE_FAIL = Strings.intern(
+		"Task received continuation input; process the updated task before failing");
+
+	/** Validate and resolve the same revision, including any change to the next wake. */
+	private ACell resolveTask(RequestContext ctx, AString status, ACell value) {
+		AString agentId = ctx.getAgentId();
+		Blob taskId = ctx.getTaskId();
+		boolean completing = Status.COMPLETE.equals(status);
+		ACell removed = engine.getVenueState().transact(draft -> {
+			Agent agent = agentIn(draft, ctx.getUserDID(), agentId);
+			if (agent == null || agent.isTerminated()) {
+				throw new NotFoundException(AGENT_NOT_FOUND.formatted(agentId), agentId.toString());
+			}
+			ACell row = agent.getTasks().get(taskId);
+			long revision = ctx.getTaskRevision();
+			refuseIfStopped(agent, taskId, ctx);
+			if (row == null) throw new NotFoundException(TASK_NOT_FOUND + taskId, taskId.toHexString());
+			if (Task.isStale(row, revision)) return null;
+			ACell result = completing ? conformingResult(taskId, row, value) : value;
+			ACell task = agent.resolveTask(taskId, revision, ctx.getClaim(),
+				completion(taskId, row, status, completing ? Fields.OUTPUT : Fields.ERROR, result));
+			if (task == null) throw new NotFoundException(TASK_NOT_FOUND + taskId, taskId.toHexString());
+			reconcileTaskWake(draft, agent, task);
+			return task;
+		});
+		if (removed == null) return Maps.of(Fields.AGENT_ID, agentId, Fields.TASK_ID, taskId,
+			Fields.STATUS, Status.STARTED, Fields.REASON, completing ? STALE_COMPLETE : STALE_FAIL);
+		if (Task.wakeTime(removed) > 0) engine.gridScheduler().scheduleChanged();
+		return Maps.of(Fields.AGENT_ID, agentId, Fields.TASK_ID, taskId, Fields.STATUS, status);
 	}
 
 	/** Opening of the refusal of a result a strict task's response schema rejects; the schema's reason follows. */
@@ -4192,6 +4170,24 @@ public class AgentAdapter extends AAdapter {
 	private static Agent agentIn(VenueState draft, AString ownerDID, AString agentId) {
 		User owner = draft.users().user(ownerDID);
 		return (owner == null) ? null : owner.agent(agentId);
+	}
+
+	/** Taking only queued work lets a concurrent completion win over cancellation. */
+	private boolean takeTaskIn(VenueState draft, Agent agent, Blob taskId, List<Runnable> after) {
+		ACell removed = agent.takeTask(taskId);
+		if (reconcileTaskWake(draft, agent, removed)) after.add(engine.gridScheduler()::scheduleChanged);
+		return removed != null;
+	}
+
+	/** A task found after its request finished, including during restart. */
+	private void discardFinishedTask(Agent agent, Blob taskId) {
+		if (engine.getVenueState().discardFinishedTask(agent, taskId)) engine.gridScheduler().scheduleChanged();
+	}
+
+	private static boolean reconcileTaskWake(VenueState draft, Agent agent, ACell removed) {
+		if (Task.wakeTime(removed) <= 0) return false;
+		draft.rescheduleAgentWake(agent.getOwner(), agent.getAgentId());
+		return true;
 	}
 
 	/**
@@ -5197,7 +5193,7 @@ public class AgentAdapter extends AAdapter {
 					// Tasks are also a public lattice primitive and need not have a
 					// corresponding Job. Only a present terminal Job invalidates one.
 					if (taskJob != null && taskJob.isFinished()) {
-						agent.removeTask(pickedTask.getKey());
+						discardFinishedTask(agent, pickedTask.getKey());
 						continue;
 					}
 				}
@@ -5376,7 +5372,7 @@ public class AgentAdapter extends AAdapter {
 
 				IterResult merged = mergeAndPostProcess(
 					agent, agentId, ownerDID, transitionOp, framesOwned, transitionResult, currentState, pickedTask,
-					pickedTaskInput, formattedTasks, pickedSession, filteredInbox, resolvedPending,
+					pickedTaskInput, formattedTasks, pickedSession, Session.wakeTime(pickedSessionRecord), filteredInbox, resolvedPending,
 					startTs, allTaskResults, cannotContinue, claim, stop, cycle);
 				// A stopped cycle merged nothing: the top of the loop exits, or
 				// carries on with the work of an agent resumed since
@@ -5461,7 +5457,7 @@ public class AgentAdapter extends AAdapter {
 			AString transitionOp, boolean framesOwned,
 			ACell transitionResult, ACell snapshotState, Map.Entry<Blob, ACell> pickedTask,
 			ACell pickedTaskInput, AVector<ACell> formattedTasks,
-			Blob pickedSession, AVector<ACell> filteredInbox, ACell pending,
+			Blob pickedSession, long sessionWakeAtPick, AVector<ACell> filteredInbox, ACell pending,
 			long startTs, Index<Blob, ACell> allTaskResults, boolean cannotContinue,
 			ACell claim, CycleStop stop, AgentEvents.Cycle tap) {
 		final AgentKey key = new AgentKey(callerDID, agentId);
@@ -5483,10 +5479,8 @@ public class AgentAdapter extends AAdapter {
 		// outcome. An agent that cannot continue leaves the task queued for after
 		// resume.
 		boolean failsPickedTask = leanError != null && !cannotContinue && pickedTask != null;
-		// A wake time the transition asks for brings its thread back (installed
-		// after the merge), so a task it leaves open waits for it, reply or not
-		boolean wakeRequested = RT.getIn(transitionResult, Fields.WAKE_TIME) instanceof CVMLong requested
-			&& requested.longValue() > 0;
+		long requestedWake = RT.getIn(transitionResult, Fields.WAKE_TIME) instanceof CVMLong requested
+			? Math.max(0, requested.longValue()) : 0;
 		ACell result = (leanError != null) ? leanError : leanResponse;
 
 		AMap<AString, ACell> timelineEntry = Maps.of(
@@ -5599,10 +5593,16 @@ public class AgentAdapter extends AAdapter {
 			}
 			boolean parked = false;
 			if (failsPickedTask) {
-				current.resolveTask(pickedTask.getKey(), -1, withFailureCode(completion(pickedTask.getKey(),
+				ACell removed = current.resolveTask(pickedTask.getKey(), -1, withFailureCode(completion(pickedTask.getKey(),
 					pickedTask.getValue(), Status.FAILED, Fields.ERROR, leanError), transitionResult));
+				if (reconcileTaskWake(draft, current, removed)) run.after.add(engine.gridScheduler()::scheduleChanged);
 			} else if (pickedTask != null && leanError == null) {
-				parked = settleOpenTask(current, pickedTask, leanResponse, wakeRequested, startTs, parkedAt);
+				parked = settleOpenTask(draft, current, pickedTask, leanResponse, requestedWake, startTs, parkedAt, run.after);
+			} else if (pickedTask == null && pickedSession != null && leanError == null
+					&& (requestedWake > 0 || sessionWakeAtPick > 0)
+					&& current.session(pickedSession).wakeTime() == sessionWakeAtPick) {
+				// A session cycle spends the wake it picked. Leave a later edit alone.
+				mergeWake(draft, current, Agent.ThreadKind.SESSION, pickedSession, requestedWake, run.after);
 			}
 			Index<Blob, ACell> results = run.taskResults(current);
 			AMap<AString, ACell> record = current.mergeRunResult(snapshotState, newState, results,
@@ -5634,48 +5634,6 @@ public class AgentAdapter extends AAdapter {
 		// chat Job has already seen the cycle end.
 		tap.end(cycleEndData(merged, leanResponse, leanError, cycleTokens,
 			framesOwned ? null : turnsToAppend));
-
-		// Per-thread scheduled wake. Transition result may carry a
-		// `wakeTime` (absolute millis on the venue's clock) requesting a future fire on
-		// the picked thread. If present, install it via setThreadWakeTime
-		// (lattice-first, then scheduler). If absent, clear the wake the
-		// cycle spent so the scheduler rebuild on restart doesn't re-fire a
-		// wake that's already been serviced: for a session, the one it had
-		// when picked; for a task, the one that was due when picked
-		// (spentWake, as the merge decided). A task's wake still to come
-		// stands, and one set during the cycle, by agent:park-task, is the
-		// cycle's own and stays. Lattice is authoritative; the scheduler
-		// index is rebuilt from it on boot.
-		Scheduler scheduler = engine.gridScheduler();
-		if (scheduler != null && leanError == null) {
-			Blob pickedThreadId = null;
-			Agent.ThreadKind pickedKind = null;
-			long wakeAtPick = 0;
-			long wakeNow = 0;
-			if (pickedTask != null) {
-				pickedThreadId = pickedTask.getKey();
-				pickedKind = Agent.ThreadKind.TASK;
-				wakeAtPick = Task.wakeTime(pickedTask.getValue());
-				wakeNow = Task.wakeTime(agent.getTasks().get(pickedThreadId));
-			} else if (pickedSession != null) {
-				pickedThreadId = pickedSession;
-				pickedKind = Agent.ThreadKind.SESSION;
-				// Only a transition sets a session's wake, so whatever it holds is the one picked
-				wakeNow = agent.session(pickedSession).wakeTime();
-				wakeAtPick = wakeNow;
-			}
-			if (pickedThreadId != null) {
-				ACell wtCell = RT.getIn(transitionResult, Fields.WAKE_TIME);
-				long requestedWake = (wtCell instanceof CVMLong cl) ? cl.longValue() : 0L;
-				boolean spent = (pickedKind == Agent.ThreadKind.TASK)
-					? spentWake(wakeNow, wakeAtPick, startTs)
-					: wakeNow > 0;
-				if (requestedWake > 0 || spent) {
-					scheduler.setThreadWakeTime(callerDID, agent,
-						pickedKind, pickedThreadId, requestedWake);
-				}
-			}
-		}
 
 		// Release the callers of the requests the merge settled, and start the
 		// writes that could not join it. After the merge, so an awaitResult
@@ -6178,25 +6136,35 @@ public class AgentAdapter extends AAdapter {
 	 *
 	 * @return whether the task parked
 	 */
-	private static boolean settleOpenTask(Agent agent, Map.Entry<Blob, ACell> picked, ACell reply,
-			boolean wakeRequested, long startTs, long parkedAt) {
+	private boolean settleOpenTask(VenueState draft, Agent agent, Map.Entry<Blob, ACell> picked, ACell reply,
+			long requestedWake, long startTs, long parkedAt, List<Runnable> after) {
 		Blob taskId = picked.getKey();
 		ACell row = agent.getTasks().get(taskId);
 		if (row == null || agent.getResolved().get(taskId) != null) return false;
 		long wake = Task.wakeTime(row);
-		boolean comesBack = wakeRequested
-			|| (wake > 0 && !spentWake(wake, Task.wakeTime(picked.getValue()), startTs))
+		// A wake installed while the transition ran (for example by park-task)
+		// supersedes the one picked. Only a wake already due at pick was spent.
+		boolean updateWake = wake == Task.wakeTime(picked.getValue())
+			&& (requestedWake > 0 || (wake > 0 && wake <= startTs));
+		boolean comesBack = (updateWake ? requestedWake : wake) > 0
 			|| agent.hasPendingFor(taskId)
 			|| Task.hasUnshownInput(row)
 			|| agent.hasSessionWorkFor(row);
-		if (comesBack) return agent.tasks().task(taskId).park(Task.revision(picked.getValue()), parkedAt);
-		agent.resolveTask(taskId, -1, replyCompletion(taskId, row, reply));
+		if (comesBack) {
+			boolean parked = agent.tasks().task(taskId).park(Task.revision(picked.getValue()), parkedAt);
+			if (updateWake) mergeWake(draft, agent, Agent.ThreadKind.TASK, taskId, requestedWake, after);
+			return parked;
+		}
+		ACell removed = agent.resolveTask(taskId, -1, replyCompletion(taskId, row, reply));
+		if (reconcileTaskWake(draft, agent, removed)) after.add(engine.gridScheduler()::scheduleChanged);
 		return false;
 	}
 
-	/** Whether {@code wake} is the one that was due when the cycle starting at {@code startTs} took its thread: that cycle spent it. */
-	private static boolean spentWake(long wake, long wakeAtPick, long startTs) {
-		return wakeAtPick > 0 && wakeAtPick <= startTs && wakeAtPick == wake;
+	/** Commit the thread, event and handle with the cycle. Only the committed run reports the due time. */
+	private void mergeWake(VenueState draft, Agent agent, Agent.ThreadKind kind, Blob id,
+			long wake, List<Runnable> after) {
+		draft.setAgentThreadWakeTime(agent.getOwner(), agent.getAgentId(), kind, id, wake);
+		after.add(engine.gridScheduler()::scheduleChanged);
 	}
 
 	/**
@@ -6233,7 +6201,7 @@ public class AgentAdapter extends AAdapter {
 			List<Runnable> work = new ArrayList<>();
 			Agent agent = agentIn(draft, ownerDID, agentId);
 			if (!condition.test(agent)) return null;
-			if (agent != null) agent.removeTask(taskId);
+			if (agent != null && draft.discardFinishedTask(agent, taskId)) work.add(engine.gridScheduler()::scheduleChanged);
 			settle(draft, pending, work, recorded -> recorded.failIn(draft, reason), live -> live.fail(reason));
 			return work;
 		});
@@ -6622,7 +6590,7 @@ public class AgentAdapter extends AAdapter {
 				ACell rawJob = user.jobs().getRecord(taskId);
 				if (rawJob instanceof AMap<?, ?> map
 						&& Job.isFinished((AMap<AString, ACell>) map)) {
-					agent.removeTask(taskId);
+					discardFinishedTask(agent, taskId);
 				} else if (Task.isParked(entry.getValue())
 						&& Task.wakeTime(entry.getValue()) == 0
 						&& !agent.hasPendingFor(taskId)

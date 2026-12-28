@@ -29,6 +29,7 @@ import convex.core.lang.RT;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
+import covia.exception.ConflictException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.lattice.Covia;
@@ -80,6 +81,25 @@ class UserAdapterTest {
 		assertNotNull(engine.getVenueState().users().user(expected));
 		assertEquals(expected,
 			engine.getAuth().getUser(Strings.create("alice")).get(Fields.DID));
+	}
+
+	@Test
+	void conflictingInitialKeyLeavesNoAccountOrDirectoryEntry() throws Exception {
+		AString key = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		create(Maps.of("username", TestEngine.uniqueName("key-owner"), Fields.AUTHENTICATION_KEYS, Vectors.of(key)));
+		AString name = Strings.create(TestEngine.uniqueName("key-contender"));
+		AString did = engine.managedUserDID(name);
+		ExecutionException refusal = assertThrows(ExecutionException.class, () ->
+			create(Maps.of("username", name, Fields.AUTHENTICATION_KEYS, Vectors.of(key))));
+		assertInstanceOf(ConflictException.class, refusal.getCause());
+		assertNull(engine.getVenueState().users().user(did));
+		assertNull(engine.getAuth().getUser(name));
+
+		AString fresh = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		AMap<AString, ACell> retry = Maps.of("username", name, Fields.AUTHENTICATION_KEYS, Vectors.of(fresh));
+		assertEquals(CVMBool.TRUE, RT.getIn(create(retry), Fields.CREATED));
+		assertEquals(CVMBool.FALSE, RT.getIn(create(retry), Fields.CREATED));
+		assertTrue(engine.getAuth().isAuthenticationKeyActive(name, fresh));
 	}
 
 	@Test

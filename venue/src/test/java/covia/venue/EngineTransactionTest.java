@@ -65,6 +65,37 @@ class EngineTransactionTest {
 	}
 
 	@Test
+	void keyPreparationCannotWriteToAReplacementAccount() {
+		engine.registerAdapter(new DLFSAdapter() {
+			@Override
+			public void ensureUserKey(User user) {
+				engine.deleteUser(engine.venueContext(), USER);
+				assertTrue(engine.getVenueState().users().create(USER));
+				super.ensureUserKey(user);
+			}
+		});
+		assertThrows(AuthException.class, () -> engine.transact(CTX, tx -> fail("Account replaced")));
+		assertNull(dlfs.drives(CTX));
+	}
+
+	@Test
+	void aRecreatedAccountCannotInheritAnInFlightTransaction() {
+		engine.registerAdapter(new DLFSAdapter() {
+			@Override
+			public void ensureUserKey(User user) {
+				super.ensureUserKey(user);
+				engine.deleteUser(engine.venueContext(), USER);
+				assertTrue(engine.getVenueState().users().create(USER));
+			}
+		});
+		AuthException refusal = assertThrows(AuthException.class, () ->
+			engine.transact(CTX, tx -> fail("The callback must not run for the replacement account")));
+		assertEquals(Users.ACCOUNT_DELETED, refusal.getMessage());
+		assertNull(workspaceValue());
+		assertNull(dlfs.drives(CTX));
+	}
+
+	@Test
 	void aWorkspaceValueAndAFileCommitTogether() throws IOException {
 		String result = engine.transact(CTX, tx -> {
 			assertEquals(USER, tx.userDID());

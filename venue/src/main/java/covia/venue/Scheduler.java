@@ -166,6 +166,12 @@ public class Scheduler {
 		});
 	}
 
+	/** Delete the session, reporting the new due time only after its wake has been reconciled. */
+	public boolean deleteSession(User owner, AString agentId, Blob sid) {
+		ACell generation = RT.getIn(owner.get(), Users.GENERATION);
+		return locked(() -> engine.getVenueState().deleteSession(owner.getDID(), agentId, sid, generation));
+	}
+
 	/** Rebuild an agent's persisted wake, reporting the next due time after the local commit. */
 	public boolean rescheduleAgentWake(AString owner, AString agentId) {
 		return locked(() -> engine.getVenueState().rescheduleAgentWake(owner, agentId));
