@@ -275,8 +275,8 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	 * Null when the input names neither.
 	 */
 	private String inputBearer(RequestContext ctx, ACell input, AString serverUrl) {
-		AString token = RT.ensureString(RT.getIn(input, Fields.TOKEN));
-		AString secret = RT.ensureString(RT.getIn(input, Fields.BEARER_SECRET));
+		AString token = Credentials.input(input, Fields.TOKEN);
+		AString secret = Credentials.input(input, Fields.BEARER_SECRET);
 		if (token != null && secret != null) throw new InvalidInputException(BEARER_BOTH);
 		if (secret == null) return (token == null) ? null : Credentials.sendable(token.toString(), null);
 		String ref = secret.toString();

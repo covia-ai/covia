@@ -136,6 +136,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Fixed
 
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
+- `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - A store from 0.11 or earlier holding an empty session id now upgrades.
 - A venue that fails to start always closes its store, so the same process can open it again.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
