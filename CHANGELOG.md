@@ -153,6 +153,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - A rejected `user:create` with a conflicting authentication key leaves no partial account.
 - Deleting a session or settling a parked task preserves the next wake for the agent's remaining work.
+- A restart immediately after an agent cycle preserves the wake requested by its transition.
 - An in-flight user transaction cannot write to a replacement account with the same DID.
 - A store failure during publication leaves a committed multi-venue change visible at every participating venue.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.

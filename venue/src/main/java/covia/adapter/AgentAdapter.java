@@ -5372,7 +5372,7 @@ public class AgentAdapter extends AAdapter {
 
 				IterResult merged = mergeAndPostProcess(
 					agent, agentId, ownerDID, transitionOp, framesOwned, transitionResult, currentState, pickedTask,
-					pickedTaskInput, formattedTasks, pickedSession, filteredInbox, resolvedPending,
+					pickedTaskInput, formattedTasks, pickedSession, Session.wakeTime(pickedSessionRecord), filteredInbox, resolvedPending,
 					startTs, allTaskResults, cannotContinue, claim, stop, cycle);
 				// A stopped cycle merged nothing: the top of the loop exits, or
 				// carries on with the work of an agent resumed since
@@ -5457,7 +5457,7 @@ public class AgentAdapter extends AAdapter {
 			AString transitionOp, boolean framesOwned,
 			ACell transitionResult, ACell snapshotState, Map.Entry<Blob, ACell> pickedTask,
 			ACell pickedTaskInput, AVector<ACell> formattedTasks,
-			Blob pickedSession, AVector<ACell> filteredInbox, ACell pending,
+			Blob pickedSession, long sessionWakeAtPick, AVector<ACell> filteredInbox, ACell pending,
 			long startTs, Index<Blob, ACell> allTaskResults, boolean cannotContinue,
 			ACell claim, CycleStop stop, AgentEvents.Cycle tap) {
 		final AgentKey key = new AgentKey(callerDID, agentId);
@@ -5479,10 +5479,8 @@ public class AgentAdapter extends AAdapter {
 		// outcome. An agent that cannot continue leaves the task queued for after
 		// resume.
 		boolean failsPickedTask = leanError != null && !cannotContinue && pickedTask != null;
-		// A wake time the transition asks for brings its thread back (installed
-		// after the merge), so a task it leaves open waits for it, reply or not
-		boolean wakeRequested = RT.getIn(transitionResult, Fields.WAKE_TIME) instanceof CVMLong requested
-			&& requested.longValue() > 0;
+		long requestedWake = RT.getIn(transitionResult, Fields.WAKE_TIME) instanceof CVMLong requested
+			? Math.max(0, requested.longValue()) : 0;
 		ACell result = (leanError != null) ? leanError : leanResponse;
 
 		AMap<AString, ACell> timelineEntry = Maps.of(
@@ -5599,7 +5597,12 @@ public class AgentAdapter extends AAdapter {
 					pickedTask.getValue(), Status.FAILED, Fields.ERROR, leanError), transitionResult));
 				if (reconcileTaskWake(draft, current, removed)) run.after.add(engine.gridScheduler()::scheduleChanged);
 			} else if (pickedTask != null && leanError == null) {
-				parked = settleOpenTask(draft, current, pickedTask, leanResponse, wakeRequested, startTs, parkedAt, run.after);
+				parked = settleOpenTask(draft, current, pickedTask, leanResponse, requestedWake, startTs, parkedAt, run.after);
+			} else if (pickedTask == null && pickedSession != null && leanError == null
+					&& (requestedWake > 0 || sessionWakeAtPick > 0)
+					&& current.session(pickedSession).wakeTime() == sessionWakeAtPick) {
+				// A session cycle spends the wake it picked. Leave a later edit alone.
+				mergeWake(draft, current, Agent.ThreadKind.SESSION, pickedSession, requestedWake, run.after);
 			}
 			Index<Blob, ACell> results = run.taskResults(current);
 			AMap<AString, ACell> record = current.mergeRunResult(snapshotState, newState, results,
@@ -5631,48 +5634,6 @@ public class AgentAdapter extends AAdapter {
 		// chat Job has already seen the cycle end.
 		tap.end(cycleEndData(merged, leanResponse, leanError, cycleTokens,
 			framesOwned ? null : turnsToAppend));
-
-		// Per-thread scheduled wake. Transition result may carry a
-		// `wakeTime` (absolute millis on the venue's clock) requesting a future fire on
-		// the picked thread. If present, install it via setThreadWakeTime
-		// (lattice-first, then scheduler). If absent, clear the wake the
-		// cycle spent so the scheduler rebuild on restart doesn't re-fire a
-		// wake that's already been serviced: for a session, the one it had
-		// when picked; for a task, the one that was due when picked
-		// (spentWake, as the merge decided). A task's wake still to come
-		// stands, and one set during the cycle, by agent:park-task, is the
-		// cycle's own and stays. Lattice is authoritative; the scheduler
-		// index is rebuilt from it on boot.
-		Scheduler scheduler = engine.gridScheduler();
-		if (scheduler != null && leanError == null) {
-			Blob pickedThreadId = null;
-			Agent.ThreadKind pickedKind = null;
-			long wakeAtPick = 0;
-			long wakeNow = 0;
-			if (pickedTask != null) {
-				pickedThreadId = pickedTask.getKey();
-				pickedKind = Agent.ThreadKind.TASK;
-				wakeAtPick = Task.wakeTime(pickedTask.getValue());
-				wakeNow = Task.wakeTime(agent.getTasks().get(pickedThreadId));
-			} else if (pickedSession != null) {
-				pickedThreadId = pickedSession;
-				pickedKind = Agent.ThreadKind.SESSION;
-				// Only a transition sets a session's wake, so whatever it holds is the one picked
-				wakeNow = agent.session(pickedSession).wakeTime();
-				wakeAtPick = wakeNow;
-			}
-			if (pickedThreadId != null) {
-				ACell wtCell = RT.getIn(transitionResult, Fields.WAKE_TIME);
-				long requestedWake = (wtCell instanceof CVMLong cl) ? cl.longValue() : 0L;
-				boolean spent = (pickedKind == Agent.ThreadKind.TASK)
-					? spentWake(wakeNow, wakeAtPick, startTs)
-					: wakeNow > 0;
-				if (requestedWake > 0 || spent) {
-					scheduler.setThreadWakeTime(callerDID, agent,
-						pickedKind, pickedThreadId, requestedWake);
-				}
-			}
-		}
 
 		// Release the callers of the requests the merge settled, and start the
 		// writes that could not join it. After the merge, so an awaitResult
@@ -6176,25 +6137,34 @@ public class AgentAdapter extends AAdapter {
 	 * @return whether the task parked
 	 */
 	private boolean settleOpenTask(VenueState draft, Agent agent, Map.Entry<Blob, ACell> picked, ACell reply,
-			boolean wakeRequested, long startTs, long parkedAt, List<Runnable> after) {
+			long requestedWake, long startTs, long parkedAt, List<Runnable> after) {
 		Blob taskId = picked.getKey();
 		ACell row = agent.getTasks().get(taskId);
 		if (row == null || agent.getResolved().get(taskId) != null) return false;
 		long wake = Task.wakeTime(row);
-		boolean comesBack = wakeRequested
-			|| (wake > 0 && !spentWake(wake, Task.wakeTime(picked.getValue()), startTs))
+		// A wake installed while the transition ran (for example by park-task)
+		// supersedes the one picked. Only a wake already due at pick was spent.
+		boolean updateWake = wake == Task.wakeTime(picked.getValue())
+			&& (requestedWake > 0 || (wake > 0 && wake <= startTs));
+		boolean comesBack = (updateWake ? requestedWake : wake) > 0
 			|| agent.hasPendingFor(taskId)
 			|| Task.hasUnshownInput(row)
 			|| agent.hasSessionWorkFor(row);
-		if (comesBack) return agent.tasks().task(taskId).park(Task.revision(picked.getValue()), parkedAt);
+		if (comesBack) {
+			boolean parked = agent.tasks().task(taskId).park(Task.revision(picked.getValue()), parkedAt);
+			if (updateWake) mergeWake(draft, agent, Agent.ThreadKind.TASK, taskId, requestedWake, after);
+			return parked;
+		}
 		ACell removed = agent.resolveTask(taskId, -1, replyCompletion(taskId, row, reply));
 		if (reconcileTaskWake(draft, agent, removed)) after.add(engine.gridScheduler()::scheduleChanged);
 		return false;
 	}
 
-	/** Whether {@code wake} is the one that was due when the cycle starting at {@code startTs} took its thread: that cycle spent it. */
-	private static boolean spentWake(long wake, long wakeAtPick, long startTs) {
-		return wakeAtPick > 0 && wakeAtPick <= startTs && wakeAtPick == wake;
+	/** Commit the thread, event and handle with the cycle. Only the committed run reports the due time. */
+	private void mergeWake(VenueState draft, Agent agent, Agent.ThreadKind kind, Blob id,
+			long wake, List<Runnable> after) {
+		draft.setAgentThreadWakeTime(agent.getOwner(), agent.getAgentId(), kind, id, wake);
+		after.add(engine.gridScheduler()::scheduleChanged);
 	}
 
 	/**

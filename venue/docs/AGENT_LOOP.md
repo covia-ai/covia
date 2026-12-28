@@ -1436,12 +1436,13 @@ so a sleep on one session never delays another; the agent record's own
 `wakeTime` holds only a trigger's wake, due when it is written. A session or task
 record may carry `wakeTime` (absolute millis): "this thread wants to wake at
 T". Only the framework writes it, never the `n/`, `c/` or `t/` scratch
-namespaces. On merge, `mergeAndPostProcess` installs the `wakeTime` a
-transition returns on the thread it picked. When the transition returns
-none, it clears the wake the cycle spent: a session's, or a task's that was
-due when the cycle took it. A task's wake still to come stands, as does one
-set during the cycle by `agent:park-task`. The last writer wins, with no
-min-merge, so a short retry cannot clobber an explicit long sleep. Intake
+namespaces. The cycle commits the returned `wakeTime`, the agent's scheduled
+event and its handle together with the timeline and any parked task. A
+restart can therefore recover the wake as soon as it sees the completed cycle.
+When the transition returns no wake, the cycle clears the session wake it
+picked or a task wake that was already due when it picked the task. A future
+task wake stands. If the thread's wake changed while the transition ran,
+the merge preserves that edit, including a wake set by `agent:park-task`. Intake
 operations write `pending` or `tasks`, never `wakeTime`: new work runs at once
 through `hasWork`.
 
