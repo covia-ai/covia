@@ -435,6 +435,16 @@ it received (`ModelDeclinedException`), whose code and info its own job then
 records. In an agent's session the declined content is not sent again
 ([AGENT_CONTEXT.md §1.4](AGENT_CONTEXT.md#14-entries-a-model-provider-declined)).
 
+An image in a user message is a content block, `{type: "image", source}`, whose
+source is stored content, `{type: "asset", ref}`, or `{type: "base64",
+mediaType, data}`. Either may add `detail`, which says how closely the model
+looks at that image: `low`, `auto` or `high`, anything else being refused.
+Without it the request says `low`, the cheapest, which can be too coarse for
+small print. It is sent as the image's `detail` in OpenAI's formats, both Chat
+Completions and Responses, and what the provider makes of it is the provider's
+affair. Anthropic's API and Ollama's own have no such setting: there a valid
+`detail` changes nothing.
+
 Every call is streamed from its provider, and its result is the whole reply,
 as if it had not been. With `stream: true` the operation publishes the reply as
 its Job's `progress` while it is written, a few times a second at most:

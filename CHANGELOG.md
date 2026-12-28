@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
+- An image in a message to a model takes `detail` (`low`, `auto` or `high`) in its `source`, for providers with OpenAI's API (#930).
 - `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
 - A model definition's `responsesApi` option also calls xAI, DeepSeek, Mistral, OpenRouter and Ollama models through their Responses API; their defaults are unchanged (`venue/docs/MODELS.md` §5.5).
@@ -75,6 +76,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- A2A answers and agent cards are `application/json`, as A2A 1.0 specifies for JSON-RPC, instead of `application/a2a+json` (#953).
 - A2A agent cards say how to sign in, and whether a caller has to, and no longer carry `preferredTransport`, which A2A 1.0 removed (#947).
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
@@ -134,6 +136,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Fixed
 
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
+- `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - A store from 0.11 or earlier holding an empty session id now upgrades.
 - A venue that fails to start always closes its store, so the same process can open it again.
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
