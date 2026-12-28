@@ -105,6 +105,9 @@ public class ConvexAdapter extends AAdapter {
 	/** Why a call fails when no connection to its peer opens; the peer follows. */
 	public static final String PEER_UNREACHABLE = "Could not connect to the Convex peer ";
 
+	/** The {@code errorCode} of a call that never reached its peer, so nothing was submitted. */
+	public static final String NOT_SENT = "convex:not-sent";
+
 	/** Why a call ends when its thread is interrupted while it waits on its peer; the peer follows. */
 	public static final String INTERRUPTED = "Interrupted waiting for the Convex peer ";
 
@@ -474,13 +477,13 @@ public class ConvexAdapter extends AAdapter {
 	private Convex connect(URI endpoint) throws InterruptedException {
 		if (EMBEDDED.equals(endpoint)) {
 			if (engine.getAdapter(ConvexPeerAdapter.NAME) instanceof ConvexPeerAdapter peer) return peer.connect();
-			throw new UnavailableException(ConvexPeerAdapter.NOT_RUNNING);
+			throw new UnavailableException(ConvexPeerAdapter.NOT_RUNNING).recording(NOT_SENT, null);
 		}
 		try {
 			return Convex.connect(endpoint);
 		} catch (IOException | TimeoutException e) {
 			// The client's own text names local sockets and hosts, not the peer's answer
-			throw new UnavailableException(PEER_UNREACHABLE + endpoint, e);
+			throw new UnavailableException(PEER_UNREACHABLE + endpoint, e).recording(NOT_SENT, null);
 		}
 	}
 

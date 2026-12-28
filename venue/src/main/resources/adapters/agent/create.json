@@ -52,6 +52,11 @@
 									"type": "boolean",
 									"description": "Whether the agent takes tasks: agent_request, and the complete_task, fail_task and park_task tools. Defaults to false: requests to the agent are refused and its context carries no task tools. The standard templates other than minimal set it to true."
 								},
+								"maxToolIterations": {
+									"type": "integer",
+									"minimum": 1,
+									"description": "Most rounds of tool calls in one turn, after which the turn fails; a reply asking for several tools is one round. Defaults to the venue's maxToolIterations (100). A goal-tree agent counts each goal by itself, 50 when this is absent."
+								},
 								"recordToolCalls": {
 									"type": "boolean",
 									"description": "Record every tool call as a job from the start. Defaults to the venue's recordToolCalls (false): a call is then recorded only if it outlasts toolCallTimeoutMs, when the agent is told the job it runs as."

@@ -2067,6 +2067,11 @@ public class AgentAdapterTest {
 			assertEquals(3, inferences.count(), runtime + ": " + inferences);
 			assertNull(RT.getIn(inferences.get(1), Fields.TOOLS),
 				runtime + " emitted a per-inference tools delta");
+			assertNull(RT.getIn(inferences.get(0), Fields.CALLS, CVMLong.ZERO, Fields.OPERATION),
+				runtime + " named an operation for a tool of the harness");
+			assertEquals(Strings.create("v/test/ops/echo"),
+				RT.getIn(inferences.get(1), Fields.CALLS, CVMLong.ZERO, Fields.OPERATION),
+				runtime + " does not record what the added tool ran: " + inferences.get(1));
 			ACell session = agent.getSessions().entrySet().iterator().next().getValue();
 			assertTrue(GoalTreeContext.activeConversation(RT.ensureMap(RT.getIn(session, Fields.FRAMES, CVMLong.ZERO))).toString().contains("toolAddition"),
 				runtime + " did not persist appended tool state");
@@ -7630,14 +7635,16 @@ public class AgentAdapterTest {
 	}
 
 	@Test
-	public void compactKeepMustBeAWholeNumber() {
+	public void agentLimitsMustBeWholeNumbers() {
 		RequestContext alice = RequestContext.of(ALICE_DID);
-		for (ACell keep : new ACell[] { CVMLong.create(-1), Strings.create("five") }) {
+		for (AMap<AString, ACell> bad : List.<AMap<AString, ACell>>of(
+				Maps.of("compactKeep", CVMLong.create(-1)), Maps.of("compactKeep", "five"),
+				Maps.of("maxToolIterations", CVMLong.ZERO), Maps.of("maxToolIterations", "50"))) {
 			Job create = engine.jobs().invokeOperation("v/ops/agent/create",
-				Maps.of(Fields.AGENT_ID, "bad-keep-agent", Fields.CONFIG, Maps.of(
-					Fields.OPERATION, "v/ops/llmagent/chat", "compactKeep", keep)), alice);
+				Maps.of(Fields.AGENT_ID, "bad-limit-agent", Fields.CONFIG,
+					bad.assoc(Fields.OPERATION, Strings.create("v/ops/llmagent/chat"))), alice);
 			assertThrows(Exception.class, () -> create.awaitResult(5000));
-			assertEquals(Status.FAILED, create.getStatus(), "compactKeep " + keep + " is refused");
+			assertEquals(Status.FAILED, create.getStatus(), bad + " is refused");
 		}
 	}
 

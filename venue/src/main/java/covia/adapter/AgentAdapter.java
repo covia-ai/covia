@@ -167,6 +167,8 @@ public class AgentAdapter extends AAdapter {
 	/** Refusal of a request whose {@code outputPath} is in the request's own scratch, which goes when the request ends. */
 	public static final String OUTPUT_PATH_OWN_SCRATCH =
 		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
+	/** Why an agent config refused its limit on rounds of tool calls: the value's type. */
+	public static final String MAX_TOOL_ITERATIONS_INVALID = "config.maxToolIterations must be a whole number, 1 or more; got %s";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
 	/** Why {@code agent:compactSession} refuses a {@code keepLoads}; what it was given goes in. */
@@ -6903,6 +6905,7 @@ public class AgentAdapter extends AAdapter {
 		if (value instanceof AMap<?,?>) return "map";
 		if (value instanceof AVector<?>) return "array";
 		if (value instanceof AString) return "string";
+		if (value instanceof CVMLong) return value.toString();
 		return value.getClass().getSimpleName();
 	}
 
@@ -6935,6 +6938,10 @@ public class AgentAdapter extends AAdapter {
 		requireConfigType(config, K_API_KEY, AString.class, "a string secret reference");
 		requireConfigType(config, K_DEFAULT_TOOLS, CVMBool.class, "a boolean");
 		requireConfigType(config, K_ACCEPT_TASKS, CVMBool.class, "a boolean");
+		ACell iterations = config.get(AbstractLLMAdapter.K_MAX_TOOL_ITERATIONS);
+		if (iterations != null && !(iterations instanceof CVMLong n && n.longValue() >= 1)) {
+			throw new InvalidInputException(MAX_TOOL_ITERATIONS_INVALID.formatted(configValueType(iterations)));
+		}
 		ACell compactKeep = config.get(AbstractLLMAdapter.K_COMPACT_KEEP);
 		if (compactKeep != null && !(compactKeep instanceof CVMLong n && n.longValue() >= 0)) {
 			throw new InvalidInputException(COMPACT_KEEP_INVALID.formatted(
