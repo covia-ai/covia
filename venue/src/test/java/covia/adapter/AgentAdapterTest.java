@@ -4523,6 +4523,9 @@ public class AgentAdapterTest {
 			assertEquals(1, agent.getTimeline().count());
 			ACell entry = agent.getTimeline().get(0);
 			assertEquals(CVMBool.TRUE, RT.getIn(entry, Fields.CANCELLED));
+			for (AString key : new AString[] {Fields.FAILED, Fields.ERROR_CODE, Fields.INFO}) {
+				assertNull(RT.getIn(entry, key), "a stopped cycle did not fail: " + entry);
+			}
 			assertEquals(detail, RT.getIn(entry, Fields.RESULT));
 			assertEquals(agent.getRecord().get(Agent.KEY_SUSPENSION), RT.getIn(entry, Agent.KEY_SUSPENSION));
 			for (var session : agent.getSessions().entrySet()) {
