@@ -139,8 +139,9 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 					// {server, toolName, arguments} form; explicit
 					// input.arguments always wins for back-compat.
 					AMap<AString,ACell> toolArguments=RT.getIn(input, Fields.ARGUMENTS);
-					if (toolArguments == null
-							&& RT.getIn(meta, Fields.OPERATION, Fields.REMOTE_TOOL_NAME) != null) {
+					boolean toolsOwnInput = toolArguments == null
+						&& RT.getIn(meta, Fields.OPERATION, Fields.REMOTE_TOOL_NAME) != null;
+					if (toolsOwnInput) {
 						toolArguments = (input instanceof AMap)
 							? (AMap<AString,ACell>) input : Maps.empty();
 					}
@@ -152,7 +153,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 					// metadata's auth reference (secret ref, possibly
 					// DID-qualified) resolved at call time — never persisted
 					// as a raw value in the bridged asset.
-					String bearer = inputBearer(ctx, input, serverUrl);
+					String bearer = inputBearer(ctx, input, serverUrl, toolsOwnInput);
 					String accessToken = (bearer != null) ? bearer
 						: resolveAuthRef(ctx, RT.ensureString(
 							RT.getIn(meta, Fields.OPERATION, K_AUTH)), serverUrl);
@@ -172,7 +173,7 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 					serverUrl = Strings.create(engine.outboundUrl(ctx, serverUrl.toString()));
 
 					// List the MCP tools, with the input's bearer if it names one
-					return listMCPTools(ctx, serverUrl, inputBearer(ctx, input, serverUrl));
+					return listMCPTools(ctx, serverUrl, inputBearer(ctx, input, serverUrl, false));
 				}, VIRTUAL_EXECUTOR);
 			} else {
 				throw new UnsupportedException("Unsupported tools function: " + function);
@@ -273,10 +274,13 @@ public class MCPAdapter extends AAdapter implements TokenAccessPoint {
 	 * bearer itself, or {@code bearerSecret}, a secret holding it, used with
 	 * the caller's authority for this call and sent only to {@code serverUrl}.
 	 * Null when the input names neither.
+	 *
+	 * @param toolsOwnInput whether the input is a bridged tool's arguments, where
+	 *        a field of either name that isn't text is the tool's own
 	 */
-	private String inputBearer(RequestContext ctx, ACell input, AString serverUrl) {
-		AString token = Credentials.input(input, Fields.TOKEN);
-		AString secret = Credentials.input(input, Fields.BEARER_SECRET);
+	private String inputBearer(RequestContext ctx, ACell input, AString serverUrl, boolean toolsOwnInput) {
+		AString token = toolsOwnInput ? RT.ensureString(RT.getIn(input, Fields.TOKEN)) : Credentials.input(input, Fields.TOKEN);
+		AString secret = toolsOwnInput ? RT.ensureString(RT.getIn(input, Fields.BEARER_SECRET)) : Credentials.input(input, Fields.BEARER_SECRET);
 		if (token != null && secret != null) throw new InvalidInputException(BEARER_BOTH);
 		if (secret == null) return (token == null) ? null : Credentials.sendable(token.toString(), null);
 		String ref = secret.toString();
