@@ -143,10 +143,6 @@ the venue's store — including **encrypted Etch v3**:
   Convex's `EtchConfig` unchanged. A v3 store keeps only what its last flush
   wrote, and one that crashes with writes since that flush needs repair before
   it opens ([PERSISTENCE.md](PERSISTENCE.md)).
-- An encrypted store's reads can fail with "Etch mapping changed during
-  encrypted read" at the moment its file grows (Convex 0.8.21, Java 22 or
-  later). Nothing is damaged, and the same read then works.
-  `"mapping": "mapped-byte-buffer"` avoids it.
 - `key` is Covia-side: the 32-byte store encryption key as hex, sourced from
   `{"env": "VAR"}`, `{"file": "path"}` (operator-secured file, such as a
   mounted Kubernetes Secret), or an inline hex string (dev/test only — never
