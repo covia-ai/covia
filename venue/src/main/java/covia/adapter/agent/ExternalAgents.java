@@ -185,7 +185,8 @@ public final class ExternalAgents {
 		boolean chat = CHAT.equals(kept(parent, KIND));
 		Consumer<Job> listener = j -> {
 			try {
-				if (chat && !j.isFinished() && adapter.asksNextTurn(j)) {
+				// A cancelled chat's backend job is left to be cancelled
+				if (chat && !j.isFinished() && !parent.isFinished() && adapter.asksNextTurn(j)) {
 					// Completing it calls this listener again, to end the turn
 					j.completeWith(j.getData().get(Fields.OUTPUT));
 					return;

@@ -337,6 +337,8 @@ class AgentFacetTest {
         final com.sun.net.httpserver.HttpServer server;
         volatile AMap<AString, ACell> result;
         volatile ACell received;
+        /** The last message it was sent, whatever else has been called since. */
+        volatile ACell sent;
         /** Answered in place of {@code result} when set. */
         volatile ACell error;
         /** The {@code A2A-Version} header of the last call. */
@@ -348,6 +350,7 @@ class AgentFacetTest {
             server.createContext("/rpc", exchange -> {
                 ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                 received = body;
+                if (RT.getIn(body, "params", "message") != null) sent = body;
                 version = exchange.getRequestHeaders().getFirst("A2A-Version");
                 byte[] reply = convex.core.util.JSON.toString(Maps.of("jsonrpc", "2.0", "id", RT.getIn(body, "id"),
                     (error == null) ? "result" : "error", (error == null) ? this.result : error)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -440,6 +443,45 @@ class AgentFacetTest {
             peer.result = a2aTask("TASK_STATE_COMPLETED", "booked");
             run("message", target().assoc(Fields.TASK_ID, job.getID()).assoc(Fields.MESSAGE, Strings.create("Lisbon")));
             assertEquals(Strings.create("booked"), RT.getIn(job.awaitResult(5000), Fields.OUTPUT));
+        }
+    }
+
+    /** Cancelling a turn that waits for an answer cancels its task, which later turns leave alone. */
+    @Test void a2aCancelledQuestionIsNotContinued() throws Exception {
+        try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+            run("create", target().assoc(Agent.KEY_AGENT, peer.facet()));
+            Job job = engine.jobs().invokeOperation("v/ops/agent/request", target().assoc(Fields.INPUT, Maps.of("task", "book")), ctx);
+            TestEngine.awaitJob(job, j -> Status.INPUT_REQUIRED.equals(j.getStatus()), 5000, () -> "nothing asked");
+            job.cancel();
+            peer.result = Maps.of("message", a2aMessage(Maps.of("text", "hello")));
+            run("chat", target().assoc(Fields.SESSION_ID, job.getData().get(Fields.SESSION_ID)).assoc(Fields.MESSAGE, Strings.create("again")));
+            // The cancellation may reach the peer last
+            ACell sent = peer.sent;
+            assertNull(RT.getIn(sent, "params", "message", "taskId"));
+            assertEquals(Strings.create("provider-context"), RT.getIn(sent, "params", "message", "contextId"));
+        }
+    }
+
+    /** A chat cancelled as the question arrives stays cancelled, and so does its backend job. */
+    @Test void a2aQuestionArrivingAsTheChatIsCancelled() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            try (A2APeer peer = new A2APeer(a2aTask("TASK_STATE_INPUT_REQUIRED", "which city?"))) {
+                run("create", target().assoc(Fields.AGENT_ID, Strings.create("racer-" + i)).assoc(Agent.KEY_AGENT, peer.facet()));
+                Job job = engine.jobs().invokeOperation("v/ops/agent/chat",
+                    target().assoc(Fields.AGENT_ID, Strings.create("racer-" + i)).assoc(Fields.MESSAGE, Strings.create("go")), ctx);
+                ACell child = RT.getIn(engine.jobs().adapterData(job), ExternalAgents.CHILD);
+                java.util.concurrent.locks.LockSupport.parkNanos(i * 200_000L);
+                job.cancel();
+                TestEngine.awaitJob(job, Job::isFinished, 5000, () -> "chat left open");
+                // None kept for a chat that ended before it could be cancelled
+                Job backend = (child == null) ? null : engine.jobs().getJob(Job.parseID(child));
+                if (backend != null) TestEngine.awaitJob(backend, Job::isFinished, 5000, () -> "backend job left open");
+                // A cancel that overtakes the start of the turn frees the session just after it returns
+                Session session = agent("racer-" + i).session(Ids.stored(job.getData().get(Fields.SESSION_ID)));
+                long deadline = System.currentTimeMillis() + 5000;
+                while (session.externalJob() != null && System.currentTimeMillis() < deadline) Thread.sleep(1);
+                assertNull(session.externalJob(), "the session is free");
+            }
         }
     }
 

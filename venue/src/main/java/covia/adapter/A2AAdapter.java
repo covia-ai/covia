@@ -243,13 +243,13 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	}
 
 	/**
-	 * The A2A context, with the Task when that waits for an answer. A turn that
-	 * answers a Task and fails keeps the context it was sent in and lets the
-	 * Task go, so a Task the remote no longer takes answers for fails one turn.
+	 * The A2A context, with the Task when the turn ended with its question. A
+	 * turn that fails or is cancelled keeps the context and lets the Task go,
+	 * so one the remote no longer takes answers for fails one turn.
 	 */
 	@Override public ACell agentSession(Job job) {
 		ACell context = RT.getIn(job.getData(), Fields.OUTPUT, K_CONTEXT_ID);
-		if (asks(job)) return Maps.of(K_CONTEXT_ID, context, Fields.TASK_ID, RT.getIn(job.getData(), Fields.OUTPUT, Fields.ID));
+		if (Status.COMPLETE.equals(job.getStatus()) && asks(job)) return Maps.of(K_CONTEXT_ID, context, Fields.TASK_ID, RT.getIn(job.getData(), Fields.OUTPUT, Fields.ID));
 		return (context != null) ? context : RT.getIn(job.getData(), Fields.INPUT, Fields.MESSAGE, K_CONTEXT_ID);
 	}
 
