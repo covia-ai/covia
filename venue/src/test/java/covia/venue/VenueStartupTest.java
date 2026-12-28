@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,10 +22,12 @@ import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.etch.EtchStore;
 import covia.adapter.AAdapter;
 import covia.api.Fields;
+import covia.exception.ConfigurationException;
 import covia.grid.Job;
 import covia.grid.Status;
 import covia.venue.server.VenueServer;
@@ -309,6 +312,77 @@ public class VenueStartupTest {
 		assertEquals(Status.PAUSED, hookJob.get().getStatus(), "failed launch must suspend work started by the hook");
 		try (EtchStore reopened = EtchStore.create(file)) {
 			assertNotNull(reopened);
+		}
+	}
+
+	/**
+	 * An Error, such as running out of memory in the upgrade, closes the store
+	 * like any failure: an embedder in this process can open it again, or put
+	 * its copy back. The error reaches the caller as it was thrown.
+	 */
+	@Test
+	public void anErrorWhileStartingReleasesTheStore() throws Exception {
+		EtchStore store = TestTemp.etch("startup-error");
+		java.io.File file = store.getFile();
+		OutOfMemoryError failure = new OutOfMemoryError("injected");
+		VenueClock failing = new VenueClock() {
+			@Override public CVMLong get() { throw failure; }
+			@Override public Future<?> schedule(long delayMillis, Runnable task) { throw failure; }
+		};
+		assertSame(failure, assertThrows(OutOfMemoryError.class,
+			() -> VenueServer.launch(config(AKeyPair.generate(), 0), store, List.of(), null, failing)));
+		assertReleased(file);
+	}
+
+	@Test
+	public void aRefusedSettingReleasesTheStore() throws Exception {
+		AMap<AString, ACell> cfg = config(AKeyPair.generate(), 0);
+		// The first is refused once the engine is up, the second before anything is.
+		List<AMap<AString, ACell>> refused = List.of(
+			cfg.assoc(Config.AUTH, Maps.of("oauth", Maps.of("provider", Maps.of("enabled", true)))),
+			cfg.assoc(Config.PORT, Strings.create("not a port")));
+		for (AMap<AString, ACell> bad : refused) {
+			EtchStore store = TestTemp.etch("startup-refused");
+			java.io.File file = store.getFile();
+			assertThrows(ConfigurationException.class, () -> VenueServer.launch(bad, store));
+			assertReleased(file);
+		}
+	}
+
+	private static void assertReleased(java.io.File file) throws Exception {
+		try (EtchStore reopened = EtchStore.create(file)) {
+			assertNotNull(reopened);
+		}
+	}
+
+	/**
+	 * Covia's upgrade is saved before the launch hook runs, so a hook that
+	 * fails leaves an upgraded store: an embedder going back to an older version
+	 * needs its copy from before the launch. The next launch carries on.
+	 */
+	@Test
+	public void aFailedHookLeavesTheStoreUpgraded() throws Exception {
+		AKeyPair key = AKeyPair.generate();
+		EtchStore store = TestTemp.etch("startup-hook-upgraded");
+		java.io.File file = store.getFile();
+		CoviaApplication application = TestEngine.application(store, key);
+		application.venue(key.getAccountKey()).cursor().set(convex.core.data.Index.<convex.core.data.Keyword, ACell>none()
+			.assoc(covia.lattice.Covia.VERSION, CVMLong.create(VenueState.CURRENT_VERSION - 1)));
+		application.sync();
+		application.host().sync();
+		application.host().flush();
+
+		IllegalStateException failure = new IllegalStateException(HOOK_FAILURE);
+		assertSame(failure, assertThrows(IllegalStateException.class, () -> VenueServer.launch(config(key, 0), store,
+			List.of(), engine -> { throw failure; })));
+		EtchStore reopened = EtchStore.create(file);
+		assertEquals(VenueState.CURRENT_VERSION,
+			VenueState.peekVersions(reopened, key.getAccountKey()).orElseThrow().venue());
+		VenueServer server = VenueServer.launch(config(key, 0), reopened);
+		try {
+			assertTrue(server.getEngine().isStarted());
+		} finally {
+			server.close();
 		}
 	}
 
