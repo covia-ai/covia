@@ -5488,7 +5488,9 @@ public class AgentAdapter extends AAdapter {
 			K_END, CVMLong.create(endTs),
 			Fields.OP, transitionOp,
 			Fields.RESULT, result);
-		if (leanError != null) timelineEntry = withFailureCode(timelineEntry, transitionResult);
+		if (leanError != null) {
+			timelineEntry = withFailureCode(timelineEntry.assoc(Fields.FAILED, CVMBool.TRUE), transitionResult);
+		}
 		// Only include non-empty collections to avoid bloat. The timeline is a
 		// view outside the runtime, so routes stay out of it
 		if (formattedTasks != null && formattedTasks.count() > 0) {

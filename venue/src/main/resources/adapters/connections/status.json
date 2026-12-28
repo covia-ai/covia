@@ -31,7 +31,7 @@
 									"properties": {
 										"ref": { "type": "string" },
 										"configured": { "type": "boolean" },
-										"source": { "type": "string", "enum": ["user", "public"] }
+										"source": { "type": "string", "enum": ["user", "oauth"], "description": "Where it is kept: this caller's secrets, or an account this caller connected." }
 									},
 									"required": ["ref", "configured"],
 									"additionalProperties": false

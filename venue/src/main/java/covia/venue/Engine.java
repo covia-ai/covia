@@ -6631,7 +6631,7 @@ public class Engine {
 			// the missing capability, never echo the credential-bearing target.
 			String reason = e.getMessage().replace(url, OUTBOUND_DESTINATION);
 			if (e instanceof covia.exception.CapabilityDeniedException denied) {
-				throw new covia.exception.CapabilityDeniedException(reason, denied.getResource(), denied.getAbility(), denied.getAuthority());
+				throw denied.withMessage(reason);
 			}
 			throw new covia.exception.AuthException(reason);
 		}

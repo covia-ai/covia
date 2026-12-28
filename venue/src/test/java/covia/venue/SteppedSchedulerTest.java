@@ -590,6 +590,7 @@ class SteppedSchedulerTest {
 		TestEngine.awaitJob(expiring, Job::isFinished, 10_000, () -> "the request expires at its time");
 		assertEquals(Status.FAILED, expiring.getStatus());
 		assertEquals(Strings.create(HITLAdapter.REQUEST_EXPIRED), expiring.getData().get(Fields.ERROR));
+		assertEquals(HITLAdapter.EXPIRED_CODE, expiring.getErrorCode());
 		User owner = engine.getVenueState().users().user(ctx.getUserDID());
 		assertEquals(Hitl.EXPIRED, owner.inbox().get(expiring.getID()).get(Hitl.STATUS));
 		assertFalse(agent.getPending().containsKey(expiring.getID()));

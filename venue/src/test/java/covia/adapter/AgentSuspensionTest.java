@@ -13,6 +13,8 @@ import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.prim.CVMBool;
+import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
@@ -158,6 +160,9 @@ public class AgentSuspensionTest {
 		assertEquals(Agent.SLEEPING, awaitRest(agent, owner));
 		assertNull(agent.getError());
 		assertEquals(0, agent.getTasks().count());
+		for (ACell cycle : agent.getTimeline()) {
+			assertEquals(CVMBool.TRUE, RT.getIn(cycle, Fields.FAILED), "a failure's text is not taken for a reply");
+		}
 	}
 
 	@Test

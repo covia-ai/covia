@@ -465,7 +465,7 @@ public class HTTPAdapter extends AAdapter {
 		if (redactions.isEmpty()) return e;
 		String message = redact(e.getMessage(), redactions);
 		if (e instanceof CapabilityDeniedException denied) {
-			return new CapabilityDeniedException(message, denied.getResource(), denied.getAbility(), denied.getAuthority());
+			return denied.withMessage(message);
 		}
 		return new AuthException(message);
 	}
