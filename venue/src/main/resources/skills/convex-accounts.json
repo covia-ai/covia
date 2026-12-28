@@ -1,0 +1,15 @@
+{
+	"name": "convex-accounts",
+	"description": "Identify the sender, check signing authority, generate a key or create and fund a Convex account.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Which account can sign?\nQuery as the intended sender. Replace the example address with theirs.\n```json\n{\"address\":\"#11\",\"source\":\"[*address* *key* *balance* (:sequence (account *address*))]\"}\n```\nRead the address, public key, copper balance and transaction sequence in order. For an unknown sender, omit `address` and query `(account? #123)`. If false, check the number and network. A DID identifies a key or principal, while `#123` selects an account on this ledger.\n\n- Compare the public key with the expected `accountKey`. A missing key can indicate an actor. On `SIGNATURE` verify the current account key. Generating a replacement gives a different key.\n- For transact use the held key's `did:key` as `key`. The bare DID selects the acting agent's own keyring. For a different holder use the authorised `<holder DID>/x/crypto/keys/<key>` path. Request `key/sign/convex` on that key if denied. Alternatively supply only `seed` with an accessible `s/<name>` reference. Never expose a seed or request raw signing access for a ledger transaction.\n- On `SEQUENCE` check pending submissions and the expected effect with the sender. The client sets the sequence. Never put a sequence in the input or blindly resend.\n\n### New account\nOnly when requested, call crypto generate-key with `{\"keyring\":true,\"label\":\"Convex\"}` or `{\"name\":\"CONVEX_SIGNER\"}` for a stored secret. Keep the returned `did` or `secret` and public `accountKey`. This creates no ledger account.\nAn authorised, funded existing sender can create one. Replace `PUBLIC_KEY` with the full returned 0x-prefixed public key in `(create-account PUBLIC_KEY)`. Preview by query, then transact as the existing sender. Record the actual returned address. Check its public key and use `convex-transfers` to fund it if authorised. A preview address is temporary. Without a funded sender ask the network operator or account owner for provisioning."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/convex/query",
+			"v/ops/convex/transact",
+			"v/ops/crypto/generate-key"
+		]
+	}
+}

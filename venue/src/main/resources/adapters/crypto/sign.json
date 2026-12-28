@@ -1,6 +1,6 @@
 {
   "name": "Sign bytes with Ed25519",
-  "description": "Sign exact bytes with a secret-backed Ed25519 key. No implicit hash or CAD3 conversion. Returns a detached 64-byte signature.",
+  "description": "Sign approved bytes with a held key or secret reference. Returns a detached Ed25519 signature over the exact bytes. Strings default to hex. Use utf8 for text. For Convex transactions use convex:transact directly.",
   "operation": {
     "adapter": "crypto:sign",
     "secretRefs": ["seed"],

@@ -1,0 +1,14 @@
+{
+	"name": "convex-tokens",
+	"description": "Read fungible token balances and decimals, transfer base units or simulate issuing a fixed supply.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Fungible tokens\nA token has its own actor address and units. `@convex.fungible` is the library. Verify the token address with the issuer on the selected network. A ticker alone is ambiguous.\n\nTry this query. It creates a temporary token and returns `[0 1000 1000]` for decimals, total supply and the creator's balance. It leaves no token behind.\n```json\n{\"source\":\"(let [t (deploy (@convex.fungible/build-token {:supply 1000}))] [(@convex.fungible/decimals t) (@convex.fungible/total-supply t) (@convex.fungible/balance t *address*)])\"}\n```\n- Existing token? Replace #123 with the token and #456 with the holder. Query `(@convex.fungible/decimals #123)` and `(@convex.fungible/balance #123 #456)`. If the library or precision is missing, verify the network and token standard. Never assume the native coin scale.\n- Multiply display amounts by 10 raised to the decimals value. With 2 decimals, 1.25 tokens is 125 base units. Require an exact integer. For that example, preview `(@convex.fungible/transfer #123 #789 125)` as the holder with the confirmed recipient in place of #789. Check both the token balance and native coins for fees.\n- Issuing a new token? Preview `(deploy (@convex.fungible/build-token {:supply 1000}))` alone. This example creates 1000 whole units with zero decimals. Verify the desired supply and who will hold it.\n- Only transact the authorised form once. Check `errorCode` before using the returned deployment address or reporting a transfer. Read back supply and balances on the same ledger. A lost reply is an uncertain outcome. Never deploy or pay again automatically."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/convex/query",
+			"v/ops/convex/transact"
+		]
+	}
+}

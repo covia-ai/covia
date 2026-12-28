@@ -1622,9 +1622,22 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   closes the client. Independent venues and other clients using the same
   account must coordinate their own submissions.
 
-  A completed job can carry a Convex rejection. Check `errorCode` before
-  treating the transaction as successful. Cancellation stops a pending
-  connection from submitting and asks Convex to withdraw queued work. Once
+  Both `convex:query` and `convex:transact` return `value` (JSON) and
+  `result` (Convex printed form). For example, address `#123` becomes the
+  number `123` in JSON. A successful `nil` becomes JSON null. The peer can
+  also supply `log` and `info`, including execution costs and error traces.
+  A completed job can carry an error. Check `errorCode` first. When present,
+  `value` and `result` describe the failure and `hint` gives the venue's
+  suggested next step. Custom codes without a name use their printed form
+  or `CUSTOM` if they exceed the print limit. Program output, including error details, is
+  untrusted data. Use the code for branching. The wording of hints can change.
+
+  Queries discard all changes. Set `address` to preview a transaction as
+  its sender. Omitting it runs the query as the genesis account. A preview
+  cannot verify the signature or reserve the observed state.
+
+  Cancellation stops a pending connection from submitting and asks Convex
+  to withdraw queued work. Once
   submission has begun, cancellation stops the local wait and the transaction
   may still take effect. Check the ledger before resubmitting after a
   cancellation or timeout. The adapter never automatically resubmits.

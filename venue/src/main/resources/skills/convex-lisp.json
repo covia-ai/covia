@@ -1,0 +1,13 @@
+{
+	"name": "convex-lisp",
+	"description": "Write a Convex Lisp expression, read typed results and diagnose syntax, argument and execution errors.",
+	"content": {
+		"contentType": "text/markdown",
+		"inline": "## Writing a query\nPass one expression as a JSON string in `source`. This query returns 42.\n```json\n{\"source\":\"(let [x 21] (* 2 x))\"}\n```\n- Parentheses call a function. Square brackets collect values. `(let [x 1 y 2] [x y (+ x y)])` gives `[1 2 3]`. For several steps use `(do expr1 expr2)`, which returns the last value.\n- `#123` is an address, `123` a number, `\"123\"` text, `0x12` bytes and `:key` a keyword. `(:key (account #123))` reads a public key. Use a leading quote for a symbol as data, e.g. `'convex.fungible`. Escape inner double quotes in JSON. Never splice untrusted text into code.\n- `*address*` is the executing account. `*balance*` is its coin balance in copper. Use `let` for temporary names. A transaction with `def` or `import` changes the account environment. Use a qualified library name like `@convex.fungible/balance` instead of importing.\n\n### Fix the smallest failing query first\n- Reader error or `COMPILE` / `EXPAND` — check matching brackets, quoting and binding pairs. Remove Markdown fences from source.\n- `UNDECLARED` — check spelling and scope. A definition made in a previous query is gone. `ARITY` means wrong argument count. `CAST` means wrong type, e.g. `(+ 1 \"2\")` needs a number.\n- `JUICE` is the computation limit. Reduce the work per call. `MEMORY` concerns stored state. Reduce the data being saved. Do not split an atomic change into independent transactions without agreement.\n- `TRUST` concerns on-chain authority. Check the caller and target rules. A venue capability denial is separate. Never change identities to bypass either."
+	},
+	"skill": {
+		"tools": [
+			"v/ops/convex/query"
+		]
+	}
+}

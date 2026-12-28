@@ -1,6 +1,6 @@
 {
   "name": "Embedded Convex peer stop",
-  "description": "Stop the embedded peer and permanently discard its temporary ledger. First check convex-peer/status and confirm the network to discard. Requires convex-peer/manage on <venue DID>/convex-peer.",
+  "description": "Stop the embedded peer and permanently discard its temporary ledger. Only after explicit approval for the exact networkId from status. Never retry with a different ID. Requires convex-peer/manage on <venue DID>/convex-peer.",
   "operation": {
     "adapter": "convex-peer:stop",
     "toolName": "convex_peer_stop",

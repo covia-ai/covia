@@ -1,6 +1,6 @@
 {
 	"name": "Convex Sign",
-	"description": "Deprecated: use crypto:sign, which also signs with a held key; it reads hex unless given encoding: utf8. Sign UTF-8 text or hexadecimal bytes with an Ed25519 seed held in the caller's secret store. Returns only the public account key and signature.",
+	"description": "Deprecated. Signs message as UTF-8 by default using a secret reference. For new detached signatures use crypto:sign with data and explicit encoding. To submit a ledger transaction use convex:transact directly.",
 	"operation": {
 		"adapter": "convex:sign",
 		"secretRefs": ["seed"],

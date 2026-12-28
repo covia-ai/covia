@@ -1,6 +1,6 @@
 {
   "name": "Generate Ed25519 key",
-  "description": "Generate a secure random Ed25519 seed directly into the encrypted secret store. Returns its reference, public AccountKey and DID. Compatible with Convex signing and ECIES.",
+  "description": "Generate an Ed25519 key for signing or ECIES. Choose keyring true for a held key, or name for an encrypted secret. Returns the public accountKey and did, plus secret for a named seed. A new key does not create, fund or recover a Convex account.",
   "operation": {
     "adapter": "crypto:generate-key",
     "readOnly": false,

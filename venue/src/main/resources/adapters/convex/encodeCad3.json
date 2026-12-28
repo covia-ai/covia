@@ -1,6 +1,6 @@
 {
 	"name": "Encode CAD3",
-	"description": "Encode a native Convex value as a complete, self-contained hexadecimal CAD3 message. Large values include all required child cells for decode-cad3.",
+	"description": "Convert data to CAD3, the Convex binary format, locally. Pass the value itself, e.g. the number 42. Strings stay text. Use the returned encoding with decode-cad3 to recover the value.",
 	"operation": {
 		"adapter": "convex:encode-cad3",
 		"readOnly": true,
@@ -8,7 +8,7 @@
 			"type": "object",
 			"properties": {
 				"value": {
-					"description": "The value to encode"
+					"description": "A data value, including null for nil. Convex Lisp source supplied as a string is stored verbatim."
 				}
 			},
 			"required": ["value"],

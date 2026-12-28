@@ -1,6 +1,6 @@
 {
 	"name": "Decode CAD3",
-	"description": "Decode a complete hexadecimal CAD3 encoding into its native Convex data structure. Accepts both single-cell and self-contained multi-cell encodings.",
+	"description": "Read Convex binary data locally. Pass the full hex encoding returned by encode-cad3. Returns the decoded value directly. If a child cell is missing, request the complete message from the sender. A hash alone cannot recover the data.",
 	"operation": {
 		"adapter": "convex:decode-cad3",
 		"readOnly": true,

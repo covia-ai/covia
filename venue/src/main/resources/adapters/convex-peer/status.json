@@ -1,6 +1,6 @@
 {
   "name": "Embedded Convex peer status",
-  "description": "Inspect the venue's embedded Convex consensus peer, including its network ID, public peer key, ledger progress and inbound TCP connections. The temporary ledger is independent of Protonet. Requires convex-peer/read on <venue DID>/convex-peer.",
+  "description": "Inspect the venue's embedded Convex consensus peer, including its network ID, public peer key, ledger progress and inbound TCP connections. Use this before start or stop. This separate test network may be running even when the client points elsewhere. Requires convex-peer/read on <venue DID>/convex-peer.",
   "operation": {
     "adapter": "convex-peer:status",
     "toolName": "convex_peer_status",

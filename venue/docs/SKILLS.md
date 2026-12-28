@@ -447,6 +447,16 @@ Venue-installed skills ship as classpath resources registered by an adapter via 
 
 **Module adapters ship their own skills the same way**: `readResource` resolves against the adapter's own classloader, so a venue module jar (see `venue/docs/REFERENCE.md` §Module Adapters and `venue/docs/CONFIG.md` §Venue modules) carries its skill JSONs alongside its op definitions and calls `installSkill` in `installAssets` — the skill appears in `v/skills` when the module is loaded, and the static library list never has to know. covia-sql's `sql` skill is the reference example.
 
+For the Convex ledger, load `covia` to discover `v/skills/convex`. Its
+`convex-peer` skill covers temporary network administration. Its `convex`
+skill teaches queries, signing and result handling and opens
+`v/skills/convex-guides`. Load `convex-lisp` for syntax and error diagnosis,
+`convex-accounts` for keys and provisioning, `convex-transfers` for native
+coins, `convex-tokens` for fungible assets, `convex-actors` for contract
+calls and deployment, or `convex-cns` for names and control. Each guide
+opens with a runnable query. The embedded peer tests execute the published
+examples without using a public network.
+
 **The venue skill library** ships this way, one resource per skill under `venue/src/main/resources/skills/`, and **each skill is owned by the adapter it teaches**: an adapter calls `installSkill("<name>", "/skills/<name>.json")` in its `installAssets()` (`GridAdapter` ships `grid`, `HITLAdapter` ships `hitl`, `FileAdapter` ships `files`, …), so the skill is published when the adapter is first activated. Like the adapter's operations, it stays in `v/skills` when the adapter is disabled or unloaded, and the tools it teaches fail until the adapter is back; only the adapter's own `v/adapters/<name>/skills` copy is withdrawn. `SkillsAdapter.LIBRARY` holds only the platform skills that are about Covia and the venue as a whole: `covia`, `venue`, `discovery`, `provenance`, `lattice`, `skills`, and the `building` family it opens — `skill-authoring` (shape, body, storage) and `skill-import` (SKILL.md files, in place or imported). The root `skills` skill teaches discovery and loading only; format-specific material lives one load deeper, so the always-on index and the root body stay small and an agent pays for the SKILL.md details only when it has such files to bring in. Bodies live in `content.inline`; each declares the operations it teaches. General templates (`minimal`, `skilled`, `goaltree`, `full`) index the complete `v/skills` directory. Specialist templates use stable single-skill paths such as `v/skills/models` to keep their discovery indexes role-focused. Every template keeps `w/skills` first, so user-authored skills remain visible and shadow same-named venue skills. `SkillsLibraryTest` drift-guards materialisation, bodies, declared tool resolution, compact rendering, and the curated template sources.
 
 ---

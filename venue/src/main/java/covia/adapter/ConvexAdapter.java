@@ -19,8 +19,10 @@ import org.slf4j.LoggerFactory;
 
 import convex.api.Convex;
 import convex.core.Constants;
+import convex.core.ErrorCodes;
 import convex.core.cpos.CPoSConstants;
 import convex.core.cvm.CVMEncoder;
+import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -31,6 +33,7 @@ import convex.core.data.Blobs;
 import convex.core.data.Cells;
 import convex.core.data.Format;
 import convex.core.data.Hash;
+import convex.core.data.Keyword;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
@@ -92,7 +95,7 @@ public class ConvexAdapter extends AAdapter {
 
 	private static final AString LOCAL = Strings.intern("local");
 	private static final URI EMBEDDED = URI.create("local:embedded");
-	static final String LOCAL_NOT_SELECTED = "Only the operator can select the embedded Convex peer with adapters.convex.peer";
+	static final String LOCAL_NOT_SELECTED = "The embedded ledger is not selected. Ask the operator to check adapters.convex.peer before using local";
 
 	/** How long a call waits for its peer's result when the operator sets no timeoutMillis: the Convex client's default. */
 	public static final long DEFAULT_TIMEOUT_MILLIS = convex.peer.Config.DEFAULT_CLIENT_TIMEOUT;
@@ -102,13 +105,13 @@ public class ConvexAdapter extends AAdapter {
 
 	/** Why a call naming another peer is refused while relaying is off. */
 	public static final String OTHER_PEER =
-		"is not this venue's Convex peer, and the operator has not enabled relaying to other peers (adapters.convex.anyPeer)";
+		"is not this venue's Convex peer, and the operator has not enabled relaying to other peers (adapters.convex.anyPeer). Confirm the intended network before omitting peer to use the venue default";
 
 	/** Why a peer value is refused before any policy applies. */
 	public static final String NOT_A_PEER = "must be local or a Convex peer endpoint: host:port, tcp://host:port or tls://host:port";
 
 	/** Why a call fails when no connection to its peer opens; the peer follows. */
-	public static final String PEER_UNREACHABLE = "Could not connect to the Convex peer ";
+	public static final String PEER_UNREACHABLE = "No request was sent. Check the endpoint and peer availability with the operator. Could not connect to ";
 
 	/** Why a call ends when its thread is interrupted while it waits on its peer; the peer follows. */
 	public static final String INTERRUPTED = "Interrupted waiting for the Convex peer ";
@@ -144,7 +147,7 @@ public class ConvexAdapter extends AAdapter {
 
 	@Override
 	public String getDescription() {
-		return "Convex network access, CAD3 data conversion, and secret-backed Ed25519 signing";
+		return "Query the Convex ledger, submit signed transactions and convert CAD3 data. Load the convex skill for examples.";
 	}
 
 	@Override
@@ -179,8 +182,11 @@ public class ConvexAdapter extends AAdapter {
 
 	@Override
 	protected void installAssets() {
-		// The adapter's own skill: v/skills/convex lives and dies with this adapter.
 		installSkill("convex/convex", "/skills/convex.json");
+		for (String guide : new String[] {"convex-lisp", "convex-accounts", "convex-transfers",
+				"convex-tokens", "convex-actors", "convex-cns"}) {
+			installSkill("convex-guides/" + guide, "/skills/" + guide + ".json");
+		}
 		QUERY_OPERATION        = installAsset("convex/query",        "/adapters/convex/query.json");
 		TRANSACT_OPERATION     = installAsset("convex/transact",     "/adapters/convex/transact.json");
 		GENERATE_KEY_OPERATION = installAsset("convex/generate-key", "/adapters/convex/generateKey.json");
@@ -233,13 +239,13 @@ public class ConvexAdapter extends AAdapter {
 	private record Transaction(Address address, AKeyPair keyPair, ACell code) {}
 
 	/** Why a query or transaction without its source is refused. */
-	public static final String NO_SOURCE = "source must be a string of Convex Lisp";
+	public static final String NO_SOURCE = "Give source as a string containing one Convex Lisp expression, e.g. (+ 20 22)";
 
 	/** Why a source that does not read as one Convex Lisp form is refused; the reader's reason follows. */
-	public static final String UNREADABLE_SOURCE = "source must be one Convex Lisp form: ";
+	public static final String UNREADABLE_SOURCE = "Give one Convex Lisp expression in source. Check brackets and quotes, remove Markdown fences and combine steps with (do ...). Reader error: ";
 
 	/** Why an address that names no account, or a transaction without one, is refused. */
-	public static final String NOT_AN_ADDRESS = "address must be a Convex account address, such as #13";
+	public static final String NOT_AN_ADDRESS = "Give address as a Convex account number, e.g. #13. For a transaction use the sender here and put the recipient in source";
 
 	/** A query without an address is sent without one: Convex runs it as the genesis account, and a query changes nothing either way. */
 	private Query query(ACell input) {
@@ -258,7 +264,7 @@ public class ConvexAdapter extends AAdapter {
 		ACell named = RT.getIn(input, Fields.ADDRESS);
 		if (named == null) return null;
 		Address address = Address.parse(named);
-		if (address == null) throw new InvalidInputException(NOT_AN_ADDRESS + ", got: " + named);
+		if (address == null) throw new InvalidInputException(NOT_AN_ADDRESS);
 		return address;
 	}
 
@@ -277,13 +283,57 @@ public class ConvexAdapter extends AAdapter {
 		}
 	}
 
-	private static ACell resultCell(Result result) {
-		return RT.cvm(result.toJSON());
+	static final AString K_HINT = Strings.intern("hint");
+	static final String CHECK_OUTCOME = "Do not resubmit automatically. Check the intended effect on the same ledger first.";
+	static final String UNKNOWN_OUTCOME = "The transaction may still take effect. " + CHECK_OUTCOME;
+	static final String QUERY_INTERRUPTED = "The read-only query can be repeated once the peer is available.";
+	static final String CHECK_FAILURE = "Check the returned value, any info.trace and the called program's rules.";
+	private static final Set<Keyword> CONNECTION_ERRORS = Set.of(ErrorCodes.TIMEOUT, ErrorCodes.IO,
+		ErrorCodes.CONNECT, ErrorCodes.CLOSED, ErrorCodes.INTERRUPTED, ErrorCodes.PEER);
+	private static final Map<Keyword, String> REPAIRS = Map.ofEntries(
+		Map.entry(ErrorCodes.UNDECLARED, "Check the name and scope. Bind temporary names in the same query with let. Earlier queries save nothing."),
+		Map.entry(ErrorCodes.ARITY, "Check the function's expected argument count and order."),
+		Map.entry(ErrorCodes.COMPILE, "Check the failing expression in info.trace. Test a smaller form with query and check the binding syntax."),
+		Map.entry(ErrorCodes.EXPAND, "Check macro arguments and quoting. Try the smallest failing expression with query."),
+		Map.entry(ErrorCodes.STATE, "Query the current state of the target. Check the operation's preconditions before changing anything."),
+		Map.entry(ErrorCodes.CAST, "Check argument types in source. #123 is an address, 123 a number and \"123\" text."),
+		Map.entry(ErrorCodes.NOBODY, "Check the network and account numbers. Query (account? #123) with the actual number and omit address."),
+		Map.entry(ErrorCodes.TRUST, "Check the on-chain caller and controller. Ask the controller for authorisation."),
+		Map.entry(ErrorCodes.SIGNATURE, "Compare the signer's public key with (:key (account #123)) using the actual sender number."),
+		Map.entry(ErrorCodes.SEQUENCE, "Check outstanding transactions from this account and query its current sequence. The client selects the sequence."),
+		Map.entry(ErrorCodes.FUNDS, "Check balances, units and fees. Native amounts use integer copper. Tokens have their own precision."),
+		Map.entry(ErrorCodes.JUICE, "The computation exceeded its budget. Preview a smaller computation with query."),
+		Map.entry(ErrorCodes.MEMORY, "Check the account's memory allowance and reduce the state being stored."));
+
+	private static final AString CUSTOM_ERROR = Strings.intern("CUSTOM");
+
+	/** Advice is local and never interpolates actor-supplied text. */
+	static ACell resultCell(Result result, boolean transaction) {
+		if (!result.isError()) return RT.cvm(result.toJSON());
+		ACell code = result.getErrorCode();
+		// CVM fail accepts any non-nil code. Convex 0.8.21 Result.toJSON requires a name.
+		if (RT.name(code) == null) {
+			AString printed = RT.print(code);
+			result = Result.fromData(result.assoc(Keywords.ERROR, printed == null ? CUSTOM_ERROR : printed));
+		}
+		AMap<AString, ACell> answer = RT.ensureMap(RT.cvm(result.toJSON()));
+		String hint;
+		if (CONNECTION_ERRORS.contains(code)) {
+			hint = transaction ? UNKNOWN_OUTCOME : QUERY_INTERRUPTED;
+		} else {
+			hint = REPAIRS.get(code);
+			if (hint == null) {
+				String description = code instanceof Keyword keyword ? ErrorCodes.getDescription(keyword) : null;
+				hint = description == null ? CHECK_FAILURE : description + ". " + CHECK_FAILURE;
+			}
+			if (transaction) hint += " " + CHECK_OUTCOME;
+		}
+		return answer.assoc(K_HINT, Strings.create(hint));
 	}
 
-	public static final String NAME_REQUIRED = "name is required";
+	public static final String NAME_REQUIRED = "Give the new seed a secret name, e.g. CONVEX_SIGNER. Use crypto:generate-key for new keys";
 	public static final String OVERWRITE_NOT_BOOLEAN = "overwrite must be a boolean";
-	public static final String MESSAGE_REQUIRED = "message is required";
+	public static final String MESSAGE_REQUIRED = "Give message as a string. For crypto:sign use data and set encoding explicitly";
 	public static final String SIGN_ENCODING = "encoding must be 'utf8' or 'hex'";
 
 	private ACell generateKey(RequestContext ctx, ACell input) {
@@ -308,7 +358,8 @@ public class ConvexAdapter extends AAdapter {
 	private ACell sign(RequestContext ctx, ACell input) {
 		AString message = RT.ensureString(RT.getIn(input, Fields.MESSAGE));
 		if (message == null) throw new InvalidInputException(MESSAGE_REQUIRED);
-		AString encodingValue = RT.ensureString(RT.getIn(input, K_ENCODING));
+		ACell encodingValue = RT.getIn(input, K_ENCODING);
+		if (encodingValue != null && !(encodingValue instanceof AString)) throw new InvalidInputException(SIGN_ENCODING);
 		String encoding = (encodingValue != null) ? encodingValue.toString() : "utf8";
 		Blob bytes = switch (encoding) {
 			case "utf8" -> Blob.wrap(message.toString().getBytes(StandardCharsets.UTF_8));
@@ -324,12 +375,12 @@ public class ConvexAdapter extends AAdapter {
 
 	public static final String CAD3_TOO_LARGE = "CAD3 encoding exceeds the maximum message size of "
 		+ CPoSConstants.MAX_MESSAGE_LENGTH + " bytes";
-	public static final String NOT_CAD3 = "encoding must be a hexadecimal CAD3 blob";
+	public static final String NOT_CAD3 = "Give encoding as the complete hexadecimal CAD3 message returned by encode-cad3, including all child cells";
 	/** Why an encoding that refers to a cell it does not carry is refused; the cell's hash follows. */
-	public static final String CAD3_INCOMPLETE = "Incomplete CAD3 encoding; missing referenced cell ";
+	public static final String CAD3_INCOMPLETE = "Request the full CAD3 message from the sender. Missing referenced cell ";
 	/** Why an encoding Convex cannot decode is refused; Convex's reason follows. */
-	public static final String CAD3_INVALID = "Invalid CAD3 encoding: ";
-	public static final String NO_VALUE = "encode-cad3 requires a 'value' field";
+	public static final String CAD3_INVALID = "Check that encoding contains a complete CAD3 message. Decoder error: ";
+	public static final String NO_VALUE = "Give the data in value, e.g. {\"value\":42}. Use null for nil";
 	public static final String NO_ROUND_TRIP = "CAD3 value did not round-trip exactly";
 	public static final String VALUE_TOO_LARGE = "Value exceeds the maximum complete CAD3 message size";
 
@@ -378,22 +429,22 @@ public class ConvexAdapter extends AAdapter {
 		return Maps.of(K_ENCODING, Strings.create("0x" + encoding.toHexString()));
 	}
 
-	public static final String KEY_OR_SEED = "Give either seed or key, not both";
+	public static final String KEY_OR_SEED = "Choose one signer. Give key for a held key or seed for an s/<name> reference. Remove the other field";
 
 	/** Why a transaction with neither a seed nor a key is refused. */
-	public static final String NO_SIGNER = "Give seed or key to sign the transaction";
+	public static final String NO_SIGNER = "Give key with the sender's held did:key (requires key/sign/convex) or seed with an s/<name> reference. Never paste a private seed";
 
 	/** Why a signing call without a seed is refused. */
 	public static final String NO_SEED = "seed is required: an s/<name> secret reference holding an Ed25519 seed";
 
 	/** Why a seed reference that resolves to no secret is refused; the reference follows. */
-	public static final String SEED_UNAVAILABLE = "No secret is available for the seed reference ";
+	public static final String SEED_UNAVAILABLE = "Check the secret name and access with its owner. No seed was available at ";
 
 	public static final String SEED_REF_REQUIRED = "seed must be an s/<name> secret reference";
-	public static final String WRONG_SEED_LENGTH = "Ed25519 seed must be exactly " + AKeyPair.SEED_LENGTH + " bytes";
+	public static final String WRONG_SEED_LENGTH = "Check that the referenced secret holds an Ed25519 seed of exactly " + AKeyPair.SEED_LENGTH + " bytes";
 
 	/** Why a value that is not hexadecimal is refused; follows the field's name. */
-	public static final String NOT_HEX = "must be a hexadecimal blob";
+	public static final String NOT_HEX = "must represent bytes in hexadecimal, two digits per byte";
 
 	/** A transaction's signer: a held {@code key}, used under {@code key/sign/convex}, or its {@code seed}. */
 	private AKeyPair transactionKeyPair(RequestContext ctx, ACell input) {
@@ -516,7 +567,7 @@ public class ConvexAdapter extends AAdapter {
 				} finally {
 					release(origin, client);
 				}
-				pending.complete(resultCell(result));
+				pending.complete(resultCell(result, tx != null));
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				pending.cancel(false);

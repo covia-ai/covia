@@ -57,8 +57,8 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 	static final String BAD_KEY = "adapters.convex-peer.genesisKey must be a 64-digit hexadecimal public key";
 	static final String OFF = "The operator must enable adapters.convex-peer.testNetwork first";
 	static final String STOP_FIRST = "Stop the temporary Convex network before changing its settings";
-	static final String DISCARD_REQUIRED = "To discard this temporary ledger, pass its current networkId as discardNetwork";
-	static final String NOT_RUNNING = "The venue's embedded Convex peer is not running";
+	static final String DISCARD_REQUIRED = "Ledger preserved. Check status and obtain approval for that exact networkId before passing it as discardNetwork. Never substitute a changed ID";
+	static final String NOT_RUNNING = "The embedded Convex peer is not running. Check convex-peer/status with the operator. Starting a stopped peer creates a new ledger";
 	static final String START_FAILED = "Could not start the embedded Convex peer. Check the configured loopback port";
 	static final String INTERRUPTED = "Interrupted starting the embedded Convex peer";
 	static final String UNKNOWN_OPERATION = "Unknown convex-peer operation: ";

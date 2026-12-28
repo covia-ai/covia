@@ -14,6 +14,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Convex adds guides for Lisp, accounts, transfers, tokens, actors and CNS, plus recovery hints on query and transaction errors.
 - Owners can write private descriptions and handling instructions for tokens and agents with `identity/set`. Authorised local agents can look them up with `identity/get` and `identity/read`.
 - `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
 - Bundled model catalogue adds GLM as Mistral serves it, `zai-glm-5-4`, `zai-glm-5-3` and `zai-glm-5-3-flash`.

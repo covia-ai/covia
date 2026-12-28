@@ -14,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
+import convex.core.ErrorCodes;
+import convex.core.Result;
 import convex.core.crypto.AKeyPair;
 import convex.core.crypto.ASignature;
 import convex.core.data.ACell;
@@ -22,6 +24,7 @@ import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Cells;
 import convex.core.data.Format;
+import convex.core.data.Keyword;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
@@ -62,6 +65,29 @@ class ConvexAdapterLocalTest {
 	private static final String TRANSACT = "v/ops/convex/transact";
 	/** A literal seed; these calls are refused before it is used. */
 	private static final String SEED = "0xB5232CF710Aaa222F2C898105d06d58283f91173D668C313b72dD90f0175E622";
+
+	@Test
+	void hintsKeepPeerDataSeparateAndDistinguishReadsFromWrites() {
+		Result timeout = Result.error(ErrorCodes.TIMEOUT, "peer message");
+		ACell query = ConvexAdapter.resultCell(timeout, false);
+		assertEquals(ConvexAdapter.QUERY_INTERRUPTED, RT.getIn(query, ConvexAdapter.K_HINT).toString());
+		ACell transaction = ConvexAdapter.resultCell(timeout, true);
+		assertEquals(ConvexAdapter.UNKNOWN_OUTCOME, RT.getIn(transaction, ConvexAdapter.K_HINT).toString());
+		assertEquals(RT.cvm(timeout.toJSON()), RT.ensureMap(transaction).dissoc(ConvexAdapter.K_HINT));
+
+		Result custom = Result.error(Keyword.create("CUSTOM"), "arbitrary actor text");
+		ACell answer = ConvexAdapter.resultCell(custom, false);
+		assertEquals(ConvexAdapter.CHECK_FAILURE, RT.getIn(answer, ConvexAdapter.K_HINT).toString());
+		assertEquals(RT.cvm(custom.toJSON()), RT.ensureMap(answer).dissoc(ConvexAdapter.K_HINT));
+		Result success = Result.create(null, null);
+		assertEquals(RT.cvm(success.toJSON()), ConvexAdapter.resultCell(success, true));
+	}
+
+	@Test
+	void signingRefusesAnAmbiguousEncodingBeforeUsingTheKey() {
+		assertEquals(ConvexAdapter.SIGN_ENCODING, refusal("v/ops/convex/sign",
+			Maps.of(Fields.MESSAGE, "ff", "encoding", 42L)));
+	}
 
 	// A refused source or address fails the call before any peer is dialled
 

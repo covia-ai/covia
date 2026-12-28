@@ -28,6 +28,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.init.Init;
 import convex.core.lang.RT;
+import convex.core.util.JSON;
 import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
@@ -172,6 +173,60 @@ class ConvexPeerAdapterTest {
 	private static ACell lookup(Engine engine, String source) throws Exception {
 		return RT.getIn(run(engine, QUERY, Maps.of(Fields.ADDRESS, Init.GENESIS_ADDRESS.toString(),
 			Fields.SOURCE, source), engine.venueContext()), Fields.VALUE);
+	}
+
+	/** Run the JSON examples as published, including the parent-to-child discovery path. */
+	private static ACell example(Engine engine, String path) throws Exception {
+		var skill = Skills.resolveRef(engine, engine.venueContext(), Strings.create(path));
+		assertTrue(skill.toolOps().contains(Strings.create("v/ops/" + QUERY)), path);
+		String json = skill.body().split("```json\n", 2)[1].split("\n```", 2)[0];
+		ACell answer = run(engine, QUERY, JSON.parse(json), engine.venueContext());
+		assertNull(RT.getIn(answer, Fields.ERROR_CODE), () -> path + " " + answer);
+		assertNull(RT.getIn(answer, ConvexAdapter.K_HINT));
+		return RT.getIn(answer, Fields.VALUE);
+	}
+
+	@IntegrationTest @Test void publishedGuidesWorkOnAnUnmodifiedLedger() throws Exception {
+		AKeyPair signer = AKeyPair.generate();
+		Engine engine = ledger(signer);
+		try {
+			String parent = "v/skills/convex/convex";
+			var skill = Skills.resolveRef(engine, engine.venueContext(), Strings.create(parent));
+			assertEquals(CVMLong.create(42), example(engine, parent));
+			assertEquals(Vectors.of("v/skills/convex-guides"), skill.skillsets());
+			String guide = skill.skillsets().get(0) + "/convex-";
+			assertEquals(CVMLong.create(42), example(engine, guide + "lisp"));
+			var sender = RT.ensureVector(example(engine, guide + "accounts"));
+			assertEquals(Strings.create(signer.getAccountKey().toString()), sender.get(1));
+			var transfer = RT.ensureVector(example(engine, guide + "transfers"));
+			assertEquals(sender.get(2), transfer.get(0));
+			assertEquals(CVMBool.TRUE, transfer.get(1));
+			assertEquals(CVMBool.FALSE, transfer.get(2));
+			var cns = RT.ensureVector(example(engine, guide + "cns"));
+			assertNotNull(cns.get(0));
+			assertEquals(cns.get(0), RT.ensureVector(cns.get(1)).get(0));
+			assertEquals(CVMLong.ONE, example(engine, guide + "actors"));
+			assertEquals(Vectors.of(0L, 1000L, 1000L), example(engine, guide + "tokens"));
+			assertEquals(sender, example(engine, guide + "accounts"));
+
+			ACell missing = run(engine, QUERY, Maps.of(Fields.SOURCE, "(*registry*/read 'missing.name)"), engine.venueContext());
+			assertEquals(Strings.create("nil"), RT.getIn(missing, Fields.RESULT));
+			assertNull(RT.getIn(missing, ConvexAdapter.K_HINT));
+			ACell denied = run(engine, QUERY, Maps.of(Fields.SOURCE, "(*registry*/create 'my.name #11 *address*)"), engine.venueContext());
+			assertEquals(Strings.create("TRUST"), RT.getIn(denied, Fields.ERROR_CODE));
+			assertNotNull(RT.getIn(denied, ConvexAdapter.K_HINT));
+			ACell custom = run(engine, QUERY, Maps.of(Fields.SOURCE, "(fail 404 \"absent\")"), engine.venueContext());
+			assertEquals(Strings.create("404"), RT.getIn(custom, Fields.ERROR_CODE));
+			assertEquals(Strings.create("absent"), RT.getIn(custom, Fields.VALUE));
+			assertEquals(ConvexAdapter.CHECK_FAILURE, RT.getIn(custom, ConvexAdapter.K_HINT).toString());
+			Job job = submit(engine, signer, "(inc)");
+			ACell failed = job.awaitResult(10000);
+			assertEquals(Status.COMPLETE, job.getStatus());
+			assertEquals(Strings.create("ARITY"), RT.getIn(failed, Fields.ERROR_CODE));
+			assertTrue(RT.getIn(failed, ConvexAdapter.K_HINT).toString().endsWith(ConvexAdapter.CHECK_OUTCOME));
+		} finally {
+			engine.close();
+		}
 	}
 
 	@IntegrationTest @Test void overlappingTransactionsShareSequencingUntilTheLastReply() throws Exception {
