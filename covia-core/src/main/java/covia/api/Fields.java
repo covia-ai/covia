@@ -20,6 +20,10 @@ public class Fields {
 	 *  {@code reason} fields. */
 	public static final StringShort UNAVAILABLE_TOOLS = Strings.intern("unavailableTools");
 	public static final StringShort REASON = Strings.intern("reason");
+	/** What a refused use was of, as a capability's {@code with} names it. */
+	public static final StringShort RESOURCE = Strings.intern("resource");
+	/** What a refused use would have done, as a capability's {@code can} names it. */
+	public static final StringShort ABILITY = Strings.intern("ability");
 	public static final StringShort INPUT = Strings.intern("input");
 	public static final StringShort OUTPUT = Strings.intern("output");
 	/** Optional destination for structurally handing off an operation result. */
@@ -279,6 +283,8 @@ public class Fields {
 	public static final StringShort INCLUDE_TERMINATED = Strings.intern("includeTerminated");
 	public static final StringShort TASK_ID = Strings.intern("taskId");
 	public static final StringShort CANCELLED = Strings.intern("cancelled");
+	/** On an agent's timeline entry: the cycle failed, so its {@code result} is why. */
+	public static final StringShort FAILED = Strings.intern("failed");
 	public static final StringShort DELETED = Strings.intern("deleted");
 	/** Path-write results: whether a value was already at the path, and whether missing parents were built. */
 	public static final StringShort EXISTED = Strings.intern("existed");

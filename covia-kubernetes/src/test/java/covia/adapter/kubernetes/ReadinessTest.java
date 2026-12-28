@@ -157,4 +157,31 @@ class ReadinessTest {
 			 "containerStatuses":[{"name":"app","ready":true,"state":{"running":{}}}]}}"""));
 		assertTrue(gated != null && gated.contains("ReadinessGatesNotReady"), gated);
 	}
+
+	/** A pod whose container {@code c}, of {@code kind}, has ended with {@code exitCode} after {@code restarts} restarts. */
+	private static ACell ended(String kind, String podPolicy, String ownPolicy, int exitCode, int restarts) {
+		return JSON.parse("""
+			{"spec":{"restartPolicy":"%s","%s":[{"name":"c"%s}]},
+			 "status":{"phase":"Running","%s":[{"name":"c","ready":false,"restartCount":%d,
+			  "state":{"terminated":{"reason":"%s","exitCode":%d}}}]}}""".formatted(podPolicy, kind,
+			ownPolicy == null ? "" : ",\"restartPolicy\":\"" + ownPolicy + "\"", kind.replaceFirst("s$", "Statuses"),
+			restarts, exitCode == 0 ? "Completed" : "Error", exitCode));
+	}
+
+	@Test
+	void aContainerBetweenTheRunsOfACrashLoopIsFailingOutright() {
+		// As Kubernetes 1.37 shows it: ended, with no CrashLoopBackOff until just before the next run
+		String problem = Readiness.failingOutright(ended("containers", "Always", null, 3, 5));
+		assertTrue(problem != null && problem.contains("c" + Readiness.WAITS_TO_RESTART) && problem.contains("exit code 3")
+			&& problem.contains("5"), problem);
+		assertTrue(Readiness.failingOutright(ended("containers", "Always", null, 0, 5)) != null, "ending well is no better under Always");
+		assertTrue(Readiness.failingOutright(ended("containers", "OnFailure", null, 1, 2)) != null);
+		assertTrue(Readiness.failingOutright(ended("initContainers", "Always", null, 1, 2)) != null);
+		assertTrue(Readiness.failingOutright(ended("initContainers", "Never", "Always", 0, 2)) != null, "a sidecar");
+		// Its first end is restarted at once, and these are not restarted at all
+		assertNull(Readiness.failingOutright(ended("containers", "Always", null, 1, 0)));
+		assertNull(Readiness.failingOutright(ended("containers", "OnFailure", null, 0, 2)));
+		assertNull(Readiness.failingOutright(ended("containers", "Never", null, 1, 2)));
+		assertNull(Readiness.failingOutright(ended("initContainers", "Always", null, 0, 2)));
+	}
 }

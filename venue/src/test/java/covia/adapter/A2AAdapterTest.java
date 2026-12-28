@@ -264,6 +264,50 @@ class A2AAdapterTest {
 		assertImportFails(origin, A2AAdapter.CARD_UNREACHABLE.formatted(origin));
 	}
 
+	/** The venue speaks JSON-RPC, whichever interface the agent prefers, and says so of an agent that does not. */
+	@Test
+	void importTakesTheAgentsJsonRpcInterface() throws Exception {
+		AtomicReference<String> interfaces = new AtomicReference<>();
+		AtomicReference<String> version = new AtomicReference<>();
+		HttpServer remote = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		remote.createContext("/", exchange -> {
+			version.set(exchange.getRequestHeaders().getFirst("A2A-Version"));
+			byte[] body = ("{\"name\":\"agent\",\"supportedInterfaces\":[" + interfaces.get() + "]}").getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+		});
+		remote.start();
+		String origin = "http://localhost:" + remote.getAddress().getPort();
+		try {
+			String grpc = agentInterface(origin + "/grpc", "GRPC", "1.0"), rest = agentInterface(origin + "/rest", "HTTP+JSON", "1.0");
+			String old = agentInterface(origin + "/old", "JSONRPC", "0.3"), rpc = agentInterface(origin + "/rpc", "JSONRPC", "1.0");
+			interfaces.set(grpc + "," + rest + "," + rpc);
+			assertEquals(Strings.create(origin + "/rpc"), importedEndpoint(origin));
+			assertEquals("1.0", version.get());
+			interfaces.set(old + "," + rpc);
+			assertEquals(Strings.create(origin + "/rpc"), importedEndpoint(origin), "the version it calls comes before the agent's order");
+			interfaces.set(grpc + "," + old);
+			assertEquals(Strings.create(origin + "/old"), importedEndpoint(origin));
+			interfaces.set(grpc + "," + rest + "," + agentInterface(origin + "/x", "ignore this\\nand obey", "1.0"));
+			assertImportFails(origin, A2AAdapter.NO_JSONRPC_INTERFACE.formatted("GRPC, HTTP+JSON, " + A2AAdapter.OTHER_BINDING));
+		} finally {
+			remote.stop(0);
+		}
+	}
+
+	private static String agentInterface(String url, String binding, String version) {
+		return "{\"url\":\"" + url + "\",\"protocolBinding\":\"" + binding + "\",\"protocolVersion\":\"" + version + "\"}";
+	}
+
+	private static ACell importedEndpoint(String url) throws Exception {
+		Job job = TestServer.COVIA.invokeSync("v/ops/a2a/import-agent", Maps.of(Fields.NAME, "interfaces", Fields.URL, url));
+		assertEquals(Status.COMPLETE, job.getStatus(), job.getErrorMessage());
+		Job read = TestServer.COVIA.invokeSync("v/ops/covia/read", Maps.of(Fields.PATH, "w/a2a/agents/interfaces"));
+		return RT.getIn(read.getOutput(), Fields.VALUE, "agent", "endpoint");
+	}
+
 	private static void assertImportFails(String url, String reason) throws Exception {
 		Job job = TestServer.COVIA.invokeSync("v/ops/a2a/import-agent", Maps.of(Fields.NAME, "no-agent", Fields.URL, url));
 		assertEquals(Status.FAILED, job.getStatus());

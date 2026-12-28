@@ -36,7 +36,11 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A person is notified when a human request to them opens and when it expires unanswered.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
-- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
+- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter`, and a `reason` such as `no-api-key`, `rate-limited` or `context-too-large` (#785, #792).
+- A job refused for want of authority has `errorCode` `capability:denied`, or `capability:refused-by-rule`, and `info` `{resource, ability}`.
+- A request to a person that is declined or expires has `errorCode` `hitl:rejected` or `hitl:expired`.
+- An agent's timeline marks a failed cycle's entry `failed: true`.
+- `job:cancel` takes a `reason`, which becomes the job's error, as the REST route does.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.6). Not yet tried with real providers (#860).
 - A response or tool schema reaches the model with its properties in the order `required` lists them (#861).
@@ -88,7 +92,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
 - **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
-- **Breaking:** an agent made from an imported A2A agent answers with its reply's text, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply without text is still given whole.
+- **Breaking:** an agent made from an imported A2A agent answers with its reply's text or data, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply with neither, such as a file, is still given whole.
 - **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
 - Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
@@ -144,6 +148,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
+- `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.
@@ -180,6 +186,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
+- A structured `agent:request` to an imported A2A agent sends its `task` as text, with the whole input as data when it has other fields: an agent that reads only text got no instructions.
+- `a2a:import-agent` takes the agent's JSON-RPC interface wherever its card lists it, and refuses an agent that has none. It took the first interface, whatever its protocol.
+- Outbound A2A requests send `A2A-Version: 1.0`, as A2A 1.0 requires.
 - An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
 - A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
@@ -215,6 +224,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Creating a drive or an agent for another user follows `users.autoCreate`: an owner with no account at the venue is registered only where it is on.
 - **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
 - The skill-authoring, skill-import, http, auth and adapters skills no longer give outdated advice on child skills, live index lines, identity across venues, identity token lifetime and disabled adapters.
+- An endpoint the operator configured at a private address passes the address policy however its port is written (`https://10.0.0.1:443`).
 
 ## [0.12.1] - 2026-11-23
 

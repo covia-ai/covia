@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -102,7 +103,7 @@ final class KubeClient implements AutoCloseable {
 	public static final String SETUP_FAILED = "Could not set up the connection to cluster '%s': %s";
 	public static final String UNREACHABLE = "Could not reach cluster '%s' at %s: %s";
 	public static final String SAYS = " Kubernetes says: %s";
-	public static final String BAD_REQUEST = "Cluster '%s' refused to %s: the request is malformed.";
+	public static final String BAD_REQUEST = "Cluster '%s' refused to %s as a bad request.";
 	public static final String CREDENTIALS_REFUSED = "Cluster '%s' refused the venue's credentials (HTTP 401); the venue operator must fix adapters.kubernetes.clusters.%s.";
 	public static final String FORBIDDEN = "Cluster '%s' does not let the venue's Kubernetes account %s (its RBAC refused it).";
 	public static final String NOT_FOUND = "Cluster '%s' has no %s.";
@@ -220,12 +221,16 @@ final class KubeClient implements AutoCloseable {
 	 * Watches the collection at {@code path}, narrowed by {@code query}, which
 	 * carries {@code watch=true} and the {@code timeoutSeconds} after which the
 	 * server ends the watch. Each event ({@code {type, object}}) goes to
-	 * {@code event} until it returns true or the server ends the watch.
+	 * {@code event} until it returns true or the server ends the watch. When
+	 * {@code ended} completes first, the watch is cut off and fails as an
+	 * unreachable server does.
 	 *
 	 * @return Whether {@code event} ended the watch
 	 */
-	boolean watch(RequestContext ctx, String path, List<Pair> query, String action, Predicate<ACell> event) {
+	boolean watch(RequestContext ctx, String path, List<Pair> query, String action,
+			CompletableFuture<?> ended, Predicate<ACell> event) {
 		Call call = call("GET", path, query, null, null, JSON_TYPE, action);
+		ended.whenComplete((result, error) -> call.cancel());
 		CALLER.set(ctx);
 		try (Response response = call.execute()) {
 			if (!response.isSuccessful()) {
@@ -415,6 +420,11 @@ final class KubeClient implements AutoCloseable {
 		}
 		if (t == null) throw c.unknown(spec.name(), kind, apiVersion);
 		return t;
+	}
+
+	/** Has the next call discover the cluster's kinds afresh, after a change to what it serves. */
+	void forgetCatalog() {
+		catalog = null;
 	}
 
 	/** The server's version, such as {@code v1.35.2}. */

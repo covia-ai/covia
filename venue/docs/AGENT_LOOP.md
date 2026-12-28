@@ -178,11 +178,14 @@ Supported definitions:
 
 `agent:chat` and `agent:request` preserve their existing result envelopes: the
 agent's answer is `response` or `output`. An `a2a` agent's answer is its reply's
-text: a Message's text parts, or those of a Task's artifacts, or of its status
-message when the artifacts have none, joined by line breaks. A reply without
-text is given whole, as the A2A Message or Task. Either way `reply` holds the
-Message or Task as the remote sent it, with its files and data; the session
-keeps only the answer.
+text, joined by line breaks, or the value of a reply that is one data part. A
+Task's reply is in its artifacts, or in its status message when they give no
+answer. A reply with neither, such as a file, is given whole, as the A2A Message
+or Task. Either way `reply` holds the Message or Task as the remote sent it, with
+every part; the session keeps only the answer. What the agent is sent is the
+turn's text: a string, or an object's `task` and then its `text`, each as a text
+part. An object with more than one field, or with neither of those, follows
+whole as a data part.
 The common dispatcher checks normal agent admission. Asking the backend is the
 agent's harness at work, as calling the model is a native agent's: it acts in
 its controller's frame as it stands, which the agent's `config.caps` do not
@@ -256,6 +259,8 @@ inferences that ran before it, and a stopped cycle's entry says it was stopped
 | `result` | any | The cycle's response, or its error, or for a stopped cycle why it stopped. |
 | `taskResults` | index? | Task completions by the task's job id: `{status, output}` or `{status, error}`. |
 | `cancelled` | boolean? | `true` for a stopped cycle (§2.5.1). |
+| `failed` | boolean? | `true` for a cycle that failed, whose `result` is its error. Entries written before 0.13.0 don't have it. |
+| `errorCode`, `info` | string?, map? | A failed cycle's code and facts, when its failure has them ([JOBS.md](JOBS.md#optional-adapter-specific-error-codes)). |
 | `suspension` | map? | On a stopped cycle, the `agent:suspend` that stopped it. |
 
 An inference record:

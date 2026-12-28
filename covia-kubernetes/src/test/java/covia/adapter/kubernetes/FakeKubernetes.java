@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,7 +36,8 @@ import com.sun.net.httpserver.HttpServer;
  * discovery for a few core and apps kinds, objects kept in memory, list as
  * a plain list or a server-side Table, server-side apply (create or merge,
  * dry run), JSON merge patch, create, delete, the scale subresource of
- * Deployments and StatefulSets, pod logs, watches of one object, and the
+ * Deployments, StatefulSets and ReplicaSets, pod logs, watches of one object,
+ * kinds added by a CustomResourceDefinition, and the
  * error statuses a real server returns (401 for a wrong token, 403 for
  * namespace {@code locked}, 404, 409 for an object annotated
  * {@code fake/conflict}, a stale {@code resourceVersion} or a create of an
@@ -55,7 +57,7 @@ public final class FakeKubernetes implements AutoCloseable {
 		}
 
 		boolean scalable() {
-			return kind.equals("Deployment") || kind.equals("StatefulSet");
+			return kind.equals("Deployment") || kind.equals("StatefulSet") || kind.equals("ReplicaSet");
 		}
 	}
 
@@ -80,6 +82,7 @@ public final class FakeKubernetes implements AutoCloseable {
 		new Kind("discovery.k8s.io", "v1", "endpointslices", "EndpointSlice", true),
 		new Kind("networking.k8s.io", "v1", "ingresses", "Ingress", true, "ing"),
 		new Kind("storage.k8s.io", "v1", "storageclasses", "StorageClass", false, "sc"),
+		new Kind("apiextensions.k8s.io", "v1", "customresourcedefinitions", "CustomResourceDefinition", false, "crd"),
 		new Kind("cert-manager.io", "v1", "certificates", "Certificate", true, "cert"),
 		new Kind("metrics.k8s.io", "v1beta1", "nodes", "NodeMetrics", false),
 		new Kind("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", true));
@@ -100,6 +103,8 @@ public final class FakeKubernetes implements AutoCloseable {
 	private final List<Watcher> watchers = new CopyOnWriteArrayList<>();
 	/** API groups whose backing service does not answer, as an aggregated API's may not. */
 	private final Set<String> down = ConcurrentHashMap.newKeySet();
+	/** The kinds served: {@link #KINDS}, and those that applied CustomResourceDefinitions add. */
+	private final List<Kind> served = new CopyOnWriteArrayList<>(KINDS);
 
 	public FakeKubernetes() throws IOException {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -202,6 +207,11 @@ public final class FakeKubernetes implements AutoCloseable {
 		onWatch.put(path, action);
 	}
 
+	/** Whether a watch of the object at {@code path} is open. */
+	public boolean isWatched(String path) {
+		return watchers.stream().anyMatch(w -> w.path().equals(path));
+	}
+
 	/** Makes the service behind an API group fail, or answer again. */
 	public void setDown(String group, boolean isDown) {
 		if (isDown) down.add(group);
@@ -221,8 +231,8 @@ public final class FakeKubernetes implements AutoCloseable {
 		return e.toString();
 	}
 
-	static Kind kindOf(String kind) {
-		for (Kind k : KINDS) if (k.kind().equals(kind)) return k;
+	private Kind kindOf(String kind) {
+		for (Kind k : served) if (k.kind().equals(kind)) return k;
 		throw new IllegalArgumentException("fake has no kind " + kind);
 	}
 
@@ -281,11 +291,11 @@ public final class FakeKubernetes implements AutoCloseable {
 	}
 
 	/** The API groups beyond the core one, each served at one version. */
-	private static String groups() {
+	private String groups() {
 		JsonArray groups = new JsonArray();
-		Map<String, String> served = new LinkedHashMap<>();
-		for (Kind k : KINDS) if (!k.group().isEmpty()) served.put(k.group(), k.version());
-		for (var g : served.entrySet()) {
+		Map<String, String> byGroup = new LinkedHashMap<>();
+		for (Kind k : served) if (!k.group().isEmpty()) byGroup.put(k.group(), k.version());
+		for (var g : byGroup.entrySet()) {
 			JsonObject v = new JsonObject();
 			v.addProperty("groupVersion", g.getKey() + "/" + g.getValue());
 			v.addProperty("version", g.getValue());
@@ -304,15 +314,15 @@ public final class FakeKubernetes implements AutoCloseable {
 	}
 
 	/** The group whose discovery document {@code path} asks for ({@code /apis/<group>/<version>}), or null. */
-	private static String discoveryGroup(String path) {
+	private String discoveryGroup(String path) {
 		String[] parts = path.split("/");
 		if (parts.length != 4 || !parts[1].equals("apis")) return null;
-		return KINDS.stream().anyMatch(k -> k.group().equals(parts[2]) && k.version().equals(parts[3])) ? parts[2] : null;
+		return served.stream().anyMatch(k -> k.group().equals(parts[2]) && k.version().equals(parts[3])) ? parts[2] : null;
 	}
 
-	private static String discovery(String group, String version) {
+	private String discovery(String group, String version) {
 		JsonArray resources = new JsonArray();
-		for (Kind k : KINDS) {
+		for (Kind k : served) {
 			if (!k.group().equals(group)) continue;
 			JsonObject r = new JsonObject();
 			r.addProperty("name", k.plural());
@@ -380,7 +390,7 @@ public final class FakeKubernetes implements AutoCloseable {
 			return;
 		}
 		Kind kind = null;
-		for (Kind k : KINDS) if (k.group().equals(group) && k.plural().equals(plural)) kind = k;
+		for (Kind k : served) if (k.group().equals(group) && k.plural().equals(plural)) kind = k;
 		if (kind == null) {
 			status(ex, 404, "NotFound", "the server could not find the requested resource");
 			return;
@@ -407,8 +417,18 @@ public final class FakeKubernetes implements AutoCloseable {
 		String objectPath = path(kind, ns, name);
 		if ("log".equals(sub)) {
 			String text = logs.get(ns + "/" + name);
-			if (text == null) {
+			boolean exists = text != null || objects.containsKey(objectPath);
+			if (!exists) {
 				status(ex, 404, "NotFound", "pods \"" + name + "\" not found");
+				return;
+			}
+			// A container with nothing to read yet, or no earlier run, is a bad request to a real server
+			if ("true".equals(query.get("previous"))) {
+				status(ex, 400, "BadRequest", "previous terminated container \"app\" in pod \"" + name + "\" not found");
+				return;
+			}
+			if (text == null) {
+				status(ex, 400, "BadRequest", "container \"app\" in pod \"" + name + "\" is waiting to start: ContainerCreating");
 				return;
 			}
 			if (query.containsKey("tailLines")) {
@@ -470,7 +490,7 @@ public final class FakeKubernetes implements AutoCloseable {
 		JsonObject patch = JsonParser.parseString(body).getAsJsonObject();
 		JsonObject meta = patch.getAsJsonObject("metadata");
 		if (meta.has("annotations") && meta.getAsJsonObject("annotations").has("fake/conflict")) {
-			status(ex, 409, "Conflict", "Apply failed with 1 conflict: conflict with \"kubectl-client-side-apply\" using apps/v1: .spec.replicas");
+			status(ex, 409, "Conflict", "Apply failed with 1 conflict: conflict with \"covia-scale\" with subresource \"scale\" using apps/v1: .spec.replicas");
 			return;
 		}
 		if (kind.kind().equals("Deployment") && (!patch.has("spec") || !patch.getAsJsonObject("spec").has("selector"))) {
@@ -488,6 +508,7 @@ public final class FakeKubernetes implements AutoCloseable {
 		}
 		JsonObject result = existing == null ? new JsonObject() : existing.deepCopy();
 		merge(result, patch);
+		if (kind.kind().equals("Secret")) storeStringData(result);
 		JsonObject rm = result.getAsJsonObject("metadata");
 		if (ns != null) rm.addProperty("namespace", ns);
 		rm.addProperty("uid", "uid-" + name);
@@ -496,8 +517,29 @@ public final class FakeKubernetes implements AutoCloseable {
 		if (!dryRun) {
 			objects.put(objectPath, result);
 			changed(objectPath, existing == null ? "ADDED" : "MODIFIED", result);
+			if (kind.kind().equals("CustomResourceDefinition")) define(result.getAsJsonObject("spec"));
 		}
 		json(ex, existing == null ? 201 : 200, withManagedFields(result).toString());
+	}
+
+	/** Serves the kind a CustomResourceDefinition describes, at its first version. */
+	private void define(JsonObject spec) {
+		JsonObject names = spec.getAsJsonObject("names");
+		Kind kind = new Kind(spec.get("group").getAsString(),
+			spec.getAsJsonArray("versions").get(0).getAsJsonObject().get("name").getAsString(),
+			names.get("plural").getAsString(), names.get("kind").getAsString(),
+			spec.get("scope").getAsString().equals("Namespaced"));
+		if (served.stream().noneMatch(k -> k.group().equals(kind.group()) && k.kind().equals(kind.kind()))) served.add(kind);
+	}
+
+	/** A Secret's {@code stringData} is write-only: a real server keeps it as {@code data}. */
+	private static void storeStringData(JsonObject secret) {
+		if (!(secret.remove("stringData") instanceof JsonObject text)) return;
+		if (!secret.has("data")) secret.add("data", new JsonObject());
+		for (Map.Entry<String, JsonElement> e : text.entrySet()) {
+			secret.getAsJsonObject("data").addProperty(e.getKey(),
+				Base64.getEncoder().encodeToString(e.getValue().getAsString().getBytes(StandardCharsets.UTF_8)));
+		}
 	}
 
 	/** The scale subresource: read, or set by merge patch. */
@@ -620,6 +662,7 @@ public final class FakeKubernetes implements AutoCloseable {
 			status(ex, 400, "BadRequest", "resourceVersion should not be set on objects to be created");
 			return;
 		}
+		if (kind.kind().equals("Secret")) storeStringData(o);
 		if (ns != null) meta.addProperty("namespace", ns);
 		meta.addProperty("uid", "uid-" + name);
 		meta.addProperty("resourceVersion", Long.toString(versions.incrementAndGet()));

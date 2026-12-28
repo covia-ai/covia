@@ -10,7 +10,20 @@ import convex.core.data.AString;
 @SuppressWarnings("serial")
 public class RuleRefusedException extends CapabilityDeniedException {
 
+	/** The {@code errorCode} of a use a rule on the resource refused. */
+	public static final String CODE = "capability:refused-by-rule";
+
 	public RuleRefusedException(String message, AString resource, AString ability, AString authority) {
 		super(message, resource, ability, authority);
+	}
+
+	@Override
+	public RuleRefusedException withMessage(String message) {
+		return new RuleRefusedException(message, getResource(), getAbility(), getAuthority());
+	}
+
+	@Override
+	public String failureCode() {
+		return CODE;
 	}
 }

@@ -18,6 +18,7 @@ import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Hash;
 import convex.core.data.Maps;
+import convex.core.data.StringShort;
 import convex.core.data.Strings;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
@@ -190,6 +191,19 @@ public class LangChainAdapter extends AAdapter {
 	public static final String NO_RESPONSE = "model:no-response";
 	/** The {@code errorCode} of a call the provider answered with an HTTP error, whose status is in {@code info}. */
 	public static final String PROVIDER_ERROR = "model:provider-error";
+
+	// The {@code reason} in a failure's info, where the venue recognises one a caller can act on
+
+	/** No API key was given or stored for the provider. */
+	public static final StringShort REASON_NO_KEY = Strings.intern("no-api-key");
+	/** The provider did not accept the API key. */
+	public static final StringShort REASON_KEY_REFUSED = Strings.intern("api-key-refused");
+	/** The provider has no such model, or the url names no model API. */
+	public static final StringShort REASON_NO_MODEL = Strings.intern("model-not-found");
+	/** The provider limits how often it is asked. */
+	public static final StringShort REASON_RATE_LIMITED = Strings.intern("rate-limited");
+	/** The request is larger than the model's context. */
+	public static final StringShort REASON_CONTEXT = Strings.intern("context-too-large");
 
 	// Each names the provider and model and what failed. Where the provider
 	// answered, the %s after the model takes providerNote: its status and its
@@ -489,7 +503,7 @@ public class LangChainAdapter extends AAdapter {
 					: "<no apiKey or operation.secretKey configured>";
 			return CompletableFuture.failedFuture(
 				new CannotContinueException("API key not found for provider '" + provider + "' at " + hint, null)
-			);
+					.recording(NOT_SENT, noKeyInfo(provider, finalModelName)));
 		}
 		if (finalModelName == null || finalModelName.isBlank()) {
 			return CompletableFuture.failedFuture(
@@ -792,6 +806,7 @@ public class LangChainAdapter extends AAdapter {
 		Integer status = httpStatus(e);
 		String note = providerNote(status, e);
 		CoviaException failure;
+		AString reason = null;
 		String code = (status != null) ? PROVIDER_ERROR : null;
 		if (isConnectFailure(e)) {
 			code = NOT_SENT;
@@ -807,16 +822,20 @@ public class LangChainAdapter extends AAdapter {
 			failure = new UnavailableException(REPLY_CUT_SHORT.formatted(provider, model));
 		} else if (e instanceof StreamedChatModel.StreamError error) {
 			code = PROVIDER_ERROR;
+			if (RATE_LIMIT_ERROR.equals(streamErrorType(error.body()))) reason = REASON_RATE_LIMITED;
 			failure = streamFailure(provider, model, error.body());
 		} else if (e instanceof dev.langchain4j.model.ollama.OllamaStreamingException) {
 			code = PROVIDER_ERROR;
 			failure = new UnavailableException(PROVIDER_FAILED.formatted(provider, model, " (" + e.getMessage() + ")"));
 		} else if (e instanceof dev.langchain4j.exception.AuthenticationException) {
 			// langchain4j maps 401 and 403 alike; only a 401 says the key was not accepted.
-			String refused = Integer.valueOf(403).equals(status) ? REQUEST_REFUSED
+			boolean keyRefused = !Integer.valueOf(403).equals(status);
+			if (keyRefused) reason = REASON_KEY_REFUSED;
+			String refused = !keyRefused ? REQUEST_REFUSED
 				: operatorKey ? OPERATOR_KEY_REFUSED : CALLER_KEY_REFUSED;
 			failure = new ConfigurationException(refused.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.RateLimitException) {
+			reason = REASON_RATE_LIMITED;
 			failure = new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.TimeoutException) {
 			if (status == null) code = NO_RESPONSE;
@@ -834,6 +853,7 @@ public class LangChainAdapter extends AAdapter {
 		} else if (e instanceof dev.langchain4j.exception.InternalServerException) {
 			failure = new UnavailableException(PROVIDER_FAILED.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.ModelNotFoundException) {
+			reason = REASON_NO_MODEL;
 			failure = new ConfigurationException(MODEL_NOT_FOUND.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.UnsupportedFeatureException) {
 			failure = new UnsupportedException(FEATURE_NOT_SUPPORTED.formatted(provider, model));
@@ -841,7 +861,9 @@ public class LangChainAdapter extends AAdapter {
 			code = null; // a decline has a code and info of its own
 			failure = new ModelDeclinedException(ProviderStop.DECLINED.formatted(provider, model, ""), provider, model, null);
 		} else if (e instanceof dev.langchain4j.exception.InvalidRequestException) {
-			failure = mentionsContextSize(e)
+			boolean tooLarge = mentionsContextSize(e);
+			if (tooLarge) reason = REASON_CONTEXT;
+			failure = tooLarge
 				? new InvalidInputException(PROVIDER_CONTEXT_TOO_LARGE.formatted(provider, model, note))
 				: new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
 		} else if (e instanceof dev.langchain4j.exception.JsonReadException
@@ -858,7 +880,9 @@ public class LangChainAdapter extends AAdapter {
 			return e;
 		}
 		failure.initCause(e);
-		return (code == null) ? failure : failure.recording(code, failureInfo(provider, model, status, retryAfter, e));
+		if (code == null) return failure;
+		AMap<AString, ACell> info = failureInfo(provider, model, status, retryAfter, e);
+		return failure.recording(code, (reason == null) ? info : info.assoc(Fields.REASON, reason));
 	}
 
 	private static final AString K_PARAM = Strings.intern("param");
@@ -871,6 +895,12 @@ public class LangChainAdapter extends AAdapter {
 	static boolean refusesStreaming(Throwable e) {
 		if (!Integer.valueOf(400).equals(httpStatus(e))) return false;
 		return Fields.STREAM.equals(RT.getIn(errorDetail(jsonObject(httpFailure(e).getMessage())), K_PARAM));
+	}
+
+	/** What a call with no API key records: who would have been asked. */
+	private static AMap<AString, ACell> noKeyInfo(String provider, String model) {
+		AMap<AString, ACell> info = Maps.of(Fields.PROVIDER, Strings.create(provider), Fields.REASON, REASON_NO_KEY);
+		return (model == null || model.isBlank()) ? info : info.assoc(Fields.MODEL, Strings.create(model));
 	}
 
 	/** What a failed call records beside its code: who was asked, and what a provider that answered said. */
@@ -920,6 +950,8 @@ public class LangChainAdapter extends AAdapter {
 		return errorNote("HTTP " + status, body);
 	}
 
+	private static final String RATE_LIMIT_ERROR = "rate_limit_error";
+
 	/**
 	 * The failure for an error the provider reported inside its stream, once it
 	 * had begun to answer: the request was accepted, so a refusal of its content
@@ -927,13 +959,17 @@ public class LangChainAdapter extends AAdapter {
 	 */
 	private static CoviaException streamFailure(String provider, String model, String body) {
 		String note = errorNote(null, body);
-		AMap<AString, ACell> answer = jsonObject(body);
-		AString type = RT.ensureString(RT.getIn(answer, Fields.ERROR, K_TYPE));
-		return switch ((type != null) ? type.toString() : "") {
-			case "rate_limit_error" -> new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
+		return switch (streamErrorType(body)) {
+			case RATE_LIMIT_ERROR -> new UnavailableException(PROVIDER_RATE_LIMITED.formatted(provider, model, note));
 			case "invalid_request_error" -> new ResponseException(REQUEST_REFUSED.formatted(provider, model, note));
 			default -> new UnavailableException(PROVIDER_FAILED.formatted(provider, model, note));
 		};
+	}
+
+	/** The type of an error a provider reported part-way through its reply, or empty when it gave none. */
+	private static String streamErrorType(String body) {
+		AString type = RT.ensureString(RT.getIn(jsonObject(body), Fields.ERROR, K_TYPE));
+		return (type != null) ? type.toString() : "";
 	}
 
 	/** " (status, code: message)" from a provider's error body, without the status when there is none. */
