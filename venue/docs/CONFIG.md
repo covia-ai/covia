@@ -1611,6 +1611,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
   secrets constrain the whole chain to their granted destinations, even if a
   redirect removes them. A loop or a longer chain fails the request naming
   the chain.
+- `http.maxResponseBytes` — the longest response body `http:*` takes, in bytes
+  (default `33554432`, 32 MiB; at most 1 GiB). A longer one fails the request.
 - `convex.peer` — the Convex peer that `convex:query` and `convex:transact` use
   (default `peer.convex.live:18888`). Choose `local` for the
   [embedded peer](#embedded-convex-peer-adaptersconvex-peer), or
@@ -4062,6 +4064,11 @@ is configured separately.
 
 Convex can dial nodes learned from peers. `v/ops/p2p/peers` reads the
 venue's peer snapshot and requires `p2p/read` on `<venue DID>/p2p`.
+It lists at most 200 nodes, connected ones first, then those that declare a
+relay, then the latest updated, and counts all it knows in `total`. A name or
+version that isn't one line of at most 64 characters, or an address that isn't
+written as a DID or URL of at most 256, is left out, and at most eight
+transports are shown.
 `v/ops/p2p/connect` needs `p2p/manage` on the same resource and adds a
 peer to dial for the life of the node, unless its job is cancelled before it
 connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
