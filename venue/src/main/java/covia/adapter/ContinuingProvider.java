@@ -3,7 +3,9 @@ package covia.adapter;
 import java.util.List;
 import java.util.function.Function;
 
+import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,8 +43,9 @@ abstract class ContinuingProvider extends OpenAiFormatProvider implements ModelH
 	/** The member that carries what was kept, between LangChain4j and the transport. */
 	private static final String KEPT = "covia_kept";
 
-	/** Numbers keep the digits they came with. */
-	private static final ObjectMapper JSON_BODIES = JsonMapper.builder()
+	/** Numbers keep the digits they came with, and a string may be as long as the file it holds. */
+	private static final ObjectMapper JSON_BODIES = JsonMapper.builder(JsonFactory.builder()
+			.streamReadConstraints(StreamReadConstraints.builder().maxStringLength(Integer.MAX_VALUE).build()).build())
 		.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
 		.nodeFactory(JsonNodeFactory.withExactBigDecimals(true)).build();
 

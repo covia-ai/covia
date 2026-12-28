@@ -60,7 +60,8 @@ final class OpenAiResponsesBody implements ModelHttpClientBuilder.BodyEditor {
 	public String request(String body) {
 		AMap<AString, ACell> request = OpenAiResponsesItems.inOrder(RT.ensureMap(JSON.parse(body)));
 		String complete = JSON.print(provider.apply(Models.layer(request, fields))).toString();
-		return inOrderOf(ContinuingProvider.parse(body), ContinuingProvider.parse(complete)).toString();
+		JsonNode ordered = inOrderOf(ContinuingProvider.parse(body), ContinuingProvider.parse(complete));
+		return (ordered == null) ? complete : ordered.toString();
 	}
 
 	/**

@@ -1,6 +1,7 @@
 package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -104,6 +105,22 @@ public class PdfContentTest {
 			assertEquals("input_file", RT.getIn(content, 0L, "type").toString(), provider);
 			assertEquals(URI, RT.getIn(content, 0L, "file_data").toString(), provider);
 			assertEquals("input_text", RT.getIn(content, 1L, "type").toString(), provider);
+		}
+	}
+
+	/** Jackson reads no string of over 20 million characters unless told to, and a file is one string. */
+	@Test
+	public void aLargePdfGoesOutInTheSameForm() {
+		String data = "A".repeat(21_000_000);
+		ACell large = Maps.of("type", "document", "source", Maps.of("type", "base64", "mediaType", "application/pdf", "data", data));
+		ask("mistral", large);
+		ask("openai", true, large);
+		assertEquals(2, requests.size());
+		for (String type : List.of("document_url", "input_file")) {
+			String request = requests.remove(0);
+			assertTrue(request.contains("\"type\":\"" + type + "\""), type);
+			assertTrue(request.contains(data), type);
+			assertFalse(request.contains("stream_options"), type);
 		}
 	}
 
