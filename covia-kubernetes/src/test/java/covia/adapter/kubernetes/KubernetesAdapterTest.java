@@ -12,6 +12,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -325,6 +328,24 @@ class KubernetesAdapterTest {
 	}
 
 	@Test
+	void anObjectOfAKindJustDefinedCanBeAppliedNext() {
+		AMap<AString, ACell> ring = Maps.of("apiVersion", "example.org/v1", "kind", "Ring", "metadata", Maps.of("name", "one", "namespace", "shop"));
+		assertThrows(InvalidInputException.class, () -> adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", ring)));
+		adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", """
+			apiVersion: apiextensions.k8s.io/v1
+			kind: CustomResourceDefinition
+			metadata: {name: rings.example.org}
+			spec:
+			  group: example.org
+			  scope: Namespaced
+			  names: {plural: rings, singular: ring, kind: Ring}
+			  versions: [{name: v1, served: true, storage: true}]
+			"""));
+		adapter.apply(OWNER_CTX, in("cluster", "dev", "manifest", ring));
+		assertEquals("Ring", str(adapter.get(OWNER_CTX, in("cluster", "dev", "name", "rings/one")), "kind"));
+	}
+
+	@Test
 	void anInvalidObjectCarriesWhatKubernetesSaid() {
 		InvalidInputException e = assertThrows(InvalidInputException.class, () -> adapter.apply(OWNER_CTX, in("cluster", "dev",
 			"manifest", Maps.of("apiVersion", "apps/v1", "kind", "Deployment", "metadata", Maps.of("name", "broken")))));
@@ -382,6 +403,16 @@ class KubernetesAdapterTest {
 		assertEquals("web-2", str(chosen, "pod"), "the newest ready pod, not the newer pending one");
 		assertEquals("[\"web-1\",\"web-3\"]", JSON.toString(RT.getIn(chosen, KubeFields.OTHER_PODS)));
 		assertTrue(fake.requests().stream().anyMatch(r -> r.contains("/pods/web-2/log") && r.contains("limitBytes=")));
+	}
+
+	@Test
+	void logsNotThereYetAreRefusedInKubernetesWords() {
+		InvalidInputException waiting = assertThrows(InvalidInputException.class,
+			() -> adapter.logs(OWNER_CTX, in("cluster", "dev", "pod", "web-3")));
+		assertTrue(waiting.getMessage().endsWith(KubeClient.SAYS.formatted(
+			"container \"app\" in pod \"web-3\" is waiting to start: ContainerCreating")), waiting.getMessage());
+		assertThrows(InvalidInputException.class,
+			() -> adapter.logs(OWNER_CTX, in("cluster", "dev", "pod", "web-1", "previous", true)));
 	}
 
 	/** A key's value as the cluster stores it. */
@@ -573,7 +604,7 @@ class KubernetesAdapterTest {
 		InvalidInputException kind = assertThrows(InvalidInputException.class,
 			() -> adapter.scale(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "settings", "replicas", 1)));
 		assertEquals(KubernetesAdapter.NOT_SCALABLE.formatted("ConfigMap \"settings\" in namespace \"shop\"", "dev", "configmaps",
-			"Deployment, StatefulSet"), kind.getMessage());
+			"Deployment, ReplicaSet, StatefulSet"), kind.getMessage());
 		InvalidInputException count = assertThrows(InvalidInputException.class,
 			() -> adapter.scale(OWNER_CTX, in("cluster", "dev", "name", "deployment/web")));
 		assertEquals(KubernetesAdapter.REPLICAS_REQUIRED.formatted("Deployment \"web\" in namespace \"shop\""), count.getMessage());
@@ -618,7 +649,7 @@ class KubernetesAdapterTest {
 			"{\"observedGeneration\":2,\"replicas\":3,\"updatedReplicas\":3,\"availableReplicas\":3}");
 		fake.put(deployment("rollout", 3, "{\"observedGeneration\":2,\"replicas\":4,\"updatedReplicas\":1,\"availableReplicas\":3}"));
 		fake.onNextWatch(deploymentPath("rollout"), () -> fake.put(done));
-		ACell result = adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/rollout"));
+		ACell result = waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/rollout"));
 		assertEquals(CVMBool.TRUE, RT.getIn(result, KubeFields.MET));
 		assertEquals("ready", str(result, "for"));
 		assertEquals(detail(done), str(result, "state"));
@@ -632,7 +663,7 @@ class KubernetesAdapterTest {
 			"{\"observedGeneration\":2,\"replicas\":1,\"updatedReplicas\":1,\"availableReplicas\":1}");
 		fake.put(deployment("between", 1, "{\"observedGeneration\":1}"));
 		fake.afterNextRead(deploymentPath("between"), () -> fake.put(done));
-		ACell result = adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/between", "timeout", "1m"));
+		ACell result = waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/between", "timeout", "1m"));
 		assertEquals(detail(done), str(result, "state"));
 	}
 
@@ -642,18 +673,18 @@ class KubernetesAdapterTest {
 		fake.put("""
 			{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"leaving","namespace":"shop",
 			 "deletionTimestamp":"2026-01-01T00:00:00Z","finalizers":["example.com/cleanup"]}}""");
-		UnavailableException now = assertThrows(UnavailableException.class, () -> adapter.waitUntil(OWNER_CTX,
+		UnavailableException now = assertThrows(UnavailableException.class, () -> waitUntil(OWNER_CTX,
 			in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted", "timeout", 0)));
 		assertTrue(now.getMessage().contains("example.com/cleanup"), now.getMessage());
 
 		fake.onNextWatch(path, () -> fake.remove(path));
-		ACell gone = adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted"));
+		ACell gone = waitUntil(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted"));
 		assertEquals(CVMBool.TRUE, RT.getIn(gone, KubeFields.MET));
 		assertEquals("deleted", str(gone, "for"));
 		// Counts only this object's watches: other tests watch the shared fake concurrently
 		java.util.function.Predicate<String> watchingIt = r -> r.contains("watch=true") && r.contains("leaving");
 		long watches = fake.requests().stream().filter(watchingIt).count();
-		adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted"));
+		waitUntil(OWNER_CTX, in("cluster", "dev", "kind", "cm", "name", "leaving", "for", "deleted"));
 		assertEquals(watches, fake.requests().stream().filter(watchingIt).count(), "an object already gone needs no watch");
 	}
 
@@ -668,7 +699,7 @@ class KubernetesAdapterTest {
 			  "state":{"waiting":{"reason":"ImagePullBackOff","message":"Back-off pulling image \\"nginx:nope\\""}}}]}}""";
 		fake.put(deployment);
 		fake.put(pod);
-		UnavailableException e = assertThrows(UnavailableException.class, () -> adapter.waitUntil(OWNER_CTX,
+		UnavailableException e = assertThrows(UnavailableException.class, () -> waitUntil(OWNER_CTX,
 			in("cluster", "dev", "name", "deployment/badimage", "namespace", "rollouts", "timeout", 0)));
 		assertEquals(KubernetesAdapter.NOT_YET.formatted("Deployment \"badimage\" in namespace \"rollouts\"", "ready",
 			detail(deployment))
@@ -685,7 +716,7 @@ class KubernetesAdapterTest {
 			  "message":"ReplicaSet \\"stuck-1\\" has timed out progressing."}]}""");
 		fake.put(stuck);
 		InvalidStateException e = assertThrows(InvalidStateException.class,
-			() -> adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/stuck")));
+			() -> waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/stuck")));
 		assertEquals(KubernetesAdapter.WILL_NOT_BE.formatted("Deployment \"stuck\" in namespace \"shop\"", "ready", detail(stuck)),
 			e.getMessage());
 	}
@@ -694,13 +725,37 @@ class KubernetesAdapterTest {
 	void waitForAConditionOrAnUnknownGoal() {
 		fake.put(deployment("available", 1, """
 			{"observedGeneration":2,"conditions":[{"type":"Available","status":"True","reason":"MinimumReplicasAvailable"}]}"""));
-		ACell met = adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/available", "until", "condition=available"));
+		ACell met = waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/available", "until", "condition=available"));
 		assertEquals("available=True", str(met, "for"));
 		InvalidInputException goal = assertThrows(InvalidInputException.class,
-			() -> adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/available", "for", "healthy")));
+			() -> waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/available", "for", "healthy")));
 		assertEquals(Readiness.BAD_FOR, goal.getMessage());
-		assertThrows(NotFoundException.class, () -> adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/absent")));
-		assertThrows(AuthException.class, () -> adapter.waitUntil(OTHER_CTX, in("cluster", "dev", "name", "deployment/available")));
+		assertThrows(NotFoundException.class, () -> waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/absent")));
+		assertThrows(AuthException.class, () -> waitUntil(OTHER_CTX, in("cluster", "dev", "name", "deployment/available")));
+	}
+
+	private static ACell waitUntil(RequestContext ctx, ACell input) {
+		return adapter.waitUntil(ctx, input, new CompletableFuture<>());
+	}
+
+	@Test
+	void cancellingAWaitEndsItsWatch() throws Exception {
+		String path = deploymentPath("staying");
+		fake.put(deployment("staying", 1, "{\"observedGeneration\":1}"));
+		CountDownLatch watching = new CountDownLatch(1);
+		fake.onNextWatch(path, watching::countDown);
+		Job job = engine.jobs().invokeOperation("v/ops/kubernetes/wait",
+			in("cluster", "dev", "name", "deployment/staying", "for", "deleted"), OWNER_CTX);
+		assertTrue(watching.await(10, TimeUnit.SECONDS));
+		engine.jobs().cancelJob(job.getID(), OWNER_CTX);
+		assertEquals(Status.CANCELLED, job.getStatus());
+		// The server learns that a watcher has gone when it next has something to send
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (fake.isWatched(path) && System.nanoTime() < deadline) {
+			fake.put(deployment("staying", 1, "{\"observedGeneration\":1}"));
+			Thread.sleep(20);
+		}
+		assertFalse(fake.isWatched(path));
 	}
 
 	@Test
@@ -709,7 +764,7 @@ class KubernetesAdapterTest {
 		fake.put(deployment("vanishing", 1, "{\"observedGeneration\":1}"));
 		fake.onNextWatch(path, () -> fake.remove(path));
 		NotFoundException e = assertThrows(NotFoundException.class,
-			() -> adapter.waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/vanishing")));
+			() -> waitUntil(OWNER_CTX, in("cluster", "dev", "name", "deployment/vanishing")));
 		assertEquals(KubernetesAdapter.GONE_WHILE_WAITING.formatted("Deployment \"vanishing\" in namespace \"shop\"", "ready"),
 			e.getMessage());
 	}
@@ -721,6 +776,16 @@ class KubernetesAdapterTest {
 		InvalidInputException e = assertThrows(InvalidInputException.class,
 			() -> adapter.get(OWNER_CTX, in("kind", "deploy", "name", "web")));
 		assertEquals(KubernetesAdapter.CLUSTER_REQUIRED.formatted("badtoken, dev, down, limited"), e.getMessage());
+	}
+
+	@Test
+	void aRefusalNamesTheLeastThatWouldDo() {
+		RequestContext stranger = RequestContext.of(Strings.create("did:test:kubernetes:stranger"));
+		ForbiddenException none = assertThrows(ForbiddenException.class, () -> adapter.list(stranger, in("kind", "pods")));
+		assertEquals(KubernetesAdapter.NO_CLUSTER_KNOWN, none.getMessage());
+		CapabilityDeniedException named = assertThrows(CapabilityDeniedException.class,
+			() -> adapter.list(stranger, in("cluster", "dev", "kind", "pods", "namespace", "kitchen")));
+		assertTrue(named.getMessage().contains(OWNER + "/kubernetes/dev/kitchen"), named.getMessage());
 	}
 
 	@Test

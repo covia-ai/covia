@@ -217,6 +217,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
 - Creating a drive or an agent for another user follows `users.autoCreate`: an owner with no account at the venue is registered only where it is on.
 - **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
+- An endpoint the operator configured at a private address passes the address policy however its port is written (`https://10.0.0.1:443`).
 
 ## [0.12.1] - 2026-11-23
 
