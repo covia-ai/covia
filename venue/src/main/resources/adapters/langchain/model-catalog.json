@@ -114,6 +114,7 @@
 				{"id": "mistral-small-latest", "tags": ["economical"]},
 				{"id": "mistral-5-flash"},
 				{"id": "mistral-5-nano"},
+				{"id": "zai-glm-5-4"},
 				{"id": "zai-glm-5-3"},
 				{"id": "zai-glm-5-3-flash"},
 				{"id": "magistral-medium-latest", "tags": ["previous"]},

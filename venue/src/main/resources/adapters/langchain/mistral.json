@@ -1,7 +1,7 @@
 {
 	"name": "Mistral Chat",
 	"creator": "Mike Anderson",
-	"description": "Chat with Mistral models through Mistral's OpenAI-compatible endpoint. mistral-large-latest is the default, for quality, code and reasoning too; mistral-small-latest for economy. Mistral also serves GLM: zai-glm-5-3 and zai-glm-5-3-flash. The -latest aliases track Mistral's current release of each family.",
+	"description": "Chat with Mistral models through Mistral's OpenAI-compatible endpoint. mistral-large-latest is the default, for quality, code and reasoning too; mistral-small-latest for economy. Mistral also serves GLM: zai-glm-5-4, zai-glm-5-3 and zai-glm-5-3-flash. The -latest aliases track Mistral's current release of each family.",
 	"dateCreated": "2026-08-17T00:00:00Z",
 	"dateModified": "2026-08-17T00:00:00Z",
 	"keywords": [

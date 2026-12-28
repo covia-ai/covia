@@ -15,7 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
-- Bundled model catalogue adds GLM as Mistral serves it, `zai-glm-5-3` and `zai-glm-5-3-flash`.
+- Bundled model catalogue adds GLM as Mistral serves it, `zai-glm-5-4`, `zai-glm-5-3` and `zai-glm-5-3-flash`.
 - An image in a message to a model takes `detail` (`low`, `auto` or `high`) in its `source`, for providers with OpenAI's API (#930).
 - `dlfs:renameDrive` (`v/ops/dlfs/rename-drive`) renames a drive.
 - `langchain:openai` calls GPT-6 models through OpenAI's Responses API.
