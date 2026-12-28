@@ -241,3 +241,7 @@ a report.
 | MCP | A tool result marked `isError` carrying the reason | A tool result marked `isError` carrying the report | [OPERATIONS.md](OPERATIONS.md#mcp-exposure) |
 | A2A | The JSON-RPC error the situation maps to; a task that did not complete says why in its status message | `INTERNAL` with the report | [A2A_AGENTS.md](A2A_AGENTS.md#errors) |
 | Other HTTP routes (sign-in, OAuth, WebDAV, embedder routes) | The route's own answer; a refusal it does not answer itself is a 400 with the reason | 500 with the report, which names the request id; HTML for a browser, Javalin's JSON otherwise | [CONFIG.md](CONFIG.md) for request ids |
+
+On every HTTP route, what a handler throws after its response has started closes
+the connection, since its status is sent and an error written there would end up in
+the body ([EMBEDDING.md](EMBEDDING.md#routes)).

@@ -152,6 +152,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `VenueServer.launchAsync`, and `launch` called from a virtual thread, no longer hang on Java 21 to 23 with few processors.
 - A venue whose port is taken refuses to start before it upgrades its store or resumes any work.
 - MCP servers in the config are contacted together at startup, so several that do not answer cost one wait rather than one each.
+- A download or other response that fails after it has started is cut off, so its caller sees that it is not whole; it ended as a normal 200, sometimes with the error's text in it (#963).
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - A rejected `user:create` with a conflicting authentication key leaves no partial account.
 - Deleting a session or settling a parked task preserves the next wake for the agent's remaining work.

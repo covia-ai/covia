@@ -64,6 +64,7 @@ import covia.venue.JobManager;
 import covia.venue.RequestContext;
 import covia.venue.server.AuthMiddleware;
 import covia.venue.server.SseServer;
+import covia.venue.server.StreamedBody;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.BadRequestResponse;
 import io.javalin.http.Context;
@@ -858,7 +859,7 @@ public class CoviaAPI extends ACoviaAPI {
 		if (fileName instanceof AString fn) {
 			ctx.header("filename",fn.toString());
 		}
-		ctx.result(resolved.content().getInputStream());
+		StreamedBody.send(ctx, resolved.content().getInputStream());
 		ctx.status(200);
 	}
 	

@@ -1255,6 +1255,7 @@ public class VenueServer {
 
 		routes.exception(HttpResponseException.class, (e, ctx) -> {
 			// A status a route raised itself, such as BadRequestResponse
+			if (!StreamedBody.replaceable(ctx, e)) return;
 			if (VenueRouteFeature.isRestApi(ctx.routeRoles())) ApiErrors.write(ctx, e.getStatus(), e.getMessage());
 			else renderHttpError(e, ctx);
 		});
@@ -1272,6 +1273,7 @@ public class VenueServer {
 			CoviaException reported = FaultException.within(
 				REQUEST.formatted(ctx.method(), ctx.path(), requestId), FaultException.VENUE, e);
 			boolean fault = CoviaException.isVenueFailure(reported);
+			if (!StreamedBody.replaceable(ctx, reported)) return;
 			if (VenueRouteFeature.isRestApi(ctx.routeRoles())) {
 				ApiErrors.write(ctx, fault ? 500 : 400, reported.getMessage());
 				return;
