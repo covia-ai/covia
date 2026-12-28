@@ -94,6 +94,15 @@ where the backend supports delivery (A2A and Covia task proxies). Claude run tur
 reject delivery, and idle notifications are unsupported. Once a turn finishes,
 continue with another chat or request using the same Covia `sessionId`.
 
+**When an A2A agent asks.** A Task in `TASK_STATE_INPUT_REQUIRED` ends an
+`agent:chat` with the question as `response`, and the session's next chat or
+request answers it, on the same Task. An answer the agent refuses fails that turn
+and lets the Task go: the next turn starts a new one in the same A2A context. An
+`agent:request` stays open, since a question is not its result: its job is
+`INPUT_REQUIRED` with the question as its progress, and `agent:message` with its
+`taskId` answers. A Task in `TASK_STATE_AUTH_REQUIRED` leaves either open in the
+same way, as the agent may go on by itself once it is authorised.
+
 **Cancellation and recovery.** Ordinary Job cancellation requests cancellation of
 the backend task; it does not erase the conversation or prove remote cessation.
 On restart, the parent reattaches to its recorded backend Job, and the provider
