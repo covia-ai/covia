@@ -75,8 +75,7 @@ public class A2ATest {
 	public void agentCard_returns200WithSpecShape() throws Exception {
 		HttpResponse<String> resp = get("/.well-known/agent-card.json");
 		assertEquals(200, resp.statusCode());
-		assertTrue(resp.headers().firstValue("Content-Type").orElse("").contains("a2a+json")
-				|| resp.headers().firstValue("Content-Type").orElse("").contains("json"));
+		assertEquals("application/json", resp.headers().firstValue("Content-Type").orElse(null));
 
 		AgentCard card = JsonUtil.OBJECT_MAPPER.fromJson(resp.body(), AgentCard.class);
 		assertNotNull(card);
@@ -391,6 +390,8 @@ public class A2ATest {
 	private Map<String, Object> rpcCall(String id, String method, Object params) throws Exception {
 		HttpResponse<String> resp = post("/a2a", rpcEnvelope(id, method, params));
 		assertEquals(200, resp.statusCode(), "HTTP status: " + resp.statusCode() + " body: " + resp.body());
+		// Results and errors alike (A2A 1.0 §9.1)
+		assertEquals("application/json", resp.headers().firstValue("Content-Type").orElse(null));
 		return parseMap(resp.body());
 	}
 
