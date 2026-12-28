@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -222,6 +223,21 @@ public class ProviderContinuationTest {
 				[{"type":"thinking","thinking":[{"type":"text","text":"one two"}]},{"type":"text","text":"I'll look"}]"""),
 				RT.getIn(provider.sent(1), "content"));
 			assertNotNull(RT.getIn(provider.sent(1), "tool_calls"));
+		}
+	}
+
+	/** Some of its models take only ids of nine letters and digits, and a call must still pair with its result. */
+	@Test
+	public void mistralGetsCallIdsItTakes() throws Exception {
+		try (Provider provider = Provider.whole("mistral", "{\"role\":\"assistant\",\"content\":\"ok\"}", "stop")) {
+			for (String id : new String[] {"context-0123456789abcdef0123456789abcdef01234567", "toolu_01AbC", "D681PevKs"}) {
+				ACell call = json("{\"role\":\"assistant\",\"toolCalls\":[{\"id\":\"" + id + "\",\"name\":\"lookup\",\"arguments\":{}}]}");
+				provider.ask("m", TOOLS, HELLO, call, result(id));
+				String sent = RT.getIn(provider.sent(1), "tool_calls", 0L, "id").toString();
+				assertTrue(sent.matches("[A-Za-z0-9]{9}"), sent);
+				assertEquals(sent, RT.getIn(provider.sent(2), "tool_call_id").toString());
+				if (id.length() == 9) assertEquals(id, sent, "its own ids go back as they came");
+			}
 		}
 	}
 

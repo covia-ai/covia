@@ -419,7 +419,7 @@ in `providerOptions` under any of these names a provider has is sent in place of
 `maxTokens`. Most providers count a model's hidden reasoning towards the limit,
 so a low one can end a reply before it has any text; the reply's
 `finishReason` is then `length`. That matters most for a model that always
-reasons, as Mistral Large 4 and the GLM 5.3 models Mistral serves do: leave
+reasons, as Mistral Large 4 and the GLM models Mistral serves do: leave
 `maxTokens` out, or allow for a few thousand tokens of reasoning beside the
 answer. Less reasoning is asked for in the provider's own terms, for Mistral
 `providerOptions: {"reasoning_effort": "low"}`.
@@ -591,8 +591,13 @@ The binding policy uses LangChain4j's public beta-header and custom-parameter
 facilities. It merges `thinking.block_binding` with `providerOptions`, with the
 explicit model option taking precedence; existing effort settings remain intact.
 The adapter exposes `inputTransformations` from the SDK's raw response metadata
-for diagnostics. Supported single-block thinking replays on both tool-use and final-answer turns,
-including blocks with an empty thinking string and a nonempty signature.
+for diagnostics. Thinking replays on both tool-use and final-answer turns,
+including blocks with an empty thinking string and a nonempty signature. A reply
+may open with several blocks in a row, and each goes back as it came, in order.
+Thinking that follows the result of a tool Anthropic itself ran is left out, as
+that result is. A message stored by an earlier version with two blocks joined
+into one goes back without its thinking, since Anthropic refuses the joined
+signature.
 
 `thinkingPrefixMismatch` applies only with adaptive thinking. Explicit
 `providerOptions.thinking` modes such as Sonnet 5.5's `between_tools` and
@@ -625,8 +630,9 @@ replay of arbitrary signed block sequences.
 
 [Upstream fix #7187](https://github.com/langchain4j/langchain4j/pull/7187) proposes
 ordered assistant-block retention for synchronous, streaming and batch responses.
-Covia still uses the released SDK's supported single-thinking-block codec;
-the reserved `preserveThinking` option remains disabled pending upstream support.
+Until it is released Covia reads several blocks from the raw response, and puts
+them into the request itself. The reserved `preserveThinking` option remains
+disabled pending upstream support.
 
 The SDK also ignores cache attributes on native mid-conversation system
 messages; [upstream fix #7186](https://github.com/langchain4j/langchain4j/pull/7186)
@@ -674,6 +680,10 @@ Some gaps in LangChain4j 1.23.0 affect how a response is read:
    which does both.
 5. Its OpenAI-format model always sends `stream_options`, which Mistral's API
    does not define. Covia leaves it out of requests to Mistral.
+   Two more rules of Mistral's are kept for it. A system message can't follow a
+   tool's result, so its serving operation declares `systemMessages: "single"`.
+   Some of its models take only tool-call ids of nine letters and digits, so an
+   id of another form, which the venue or another model made, goes out as one.
 6. That model reads a message's `content` only as a string, so Mistral's list
    fails it; it drops the members of a tool call it doesn't know, Gemini's
    `extra_content` among them; and it sends no empty `reasoning_content`, which

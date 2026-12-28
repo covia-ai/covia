@@ -207,9 +207,8 @@ without interpretation. A provider edge may restore it only when both
 changes, malformed state and unknown block types ignore it. Which providers
 use it, and for what, is in [MODELS.md §5.4](MODELS.md): for Anthropic, signed
 and redacted thinking blocks on all assistant turns, including final answers and
-signed blocks with empty text. The current SDK represents one thinking block
-followed by redacted blocks; arbitrary original block ordering still requires
-upstream support (MODELS.md). It is not assistant content and is not duplicated in `renderedContext`;
+signed blocks with empty text, however many a reply opens with, each as it
+came. It is not assistant content and is not duplicated in `renderedContext`;
 `agent:history` returns it with the rest of the stored entry and the legacy
 `agent:sessionRead` leaves it out. Compaction keeps it in
 the exact archived `items` but does not replay archived state through the
