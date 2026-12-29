@@ -229,8 +229,9 @@ Observation := {
 }
 ```
 
-**Every kind.** An entry never changes once appended (the 0.14 design below lets an
-application change its own two fields). What is learnt of one later is kept beside
+**Every kind.** An entry never changes once appended (in the 0.14 design an
+application can change an entry's `custom` and `renderer`, and nothing else: §1.3,
+*Lattice components*). What is learnt of one later is kept beside
 the history, as `declined` is (§1.4). A reader keeps fields
 it does not know. Appending checks a summary's `historyRange` and no other part
 of an entry's shape, so whatever writes an entry must keep to this definition. Of
@@ -269,10 +270,11 @@ rendered. An entry with a `renderer`, the path of a Covia operation, reads as th
 operation says. Any other entry reads as the default for its kind, in the table
 above.
 
-- **Who sets it.** Only an application that runs the venue, from Java, when it
-  appends an entry or later through the entry's component (§1.3, *Lattice
-  components*). No operation, message, agent config or tool definition sets one,
-  and Covia drops one that arrives in what a model operation returned.
+- **Who sets it.** Only an application that runs the venue, from Java, through the
+  entry's component (§1.3, *Lattice components*): in the transaction that appends
+  the entry, or later. Appending stores none, so a `renderer` in a message, a
+  tool's result or what a model operation returned has no effect, and no
+  operation, agent config or tool definition sets one.
 - **What it should be.** A pure function of the entry: the same entry always gives
   the same text, and it reads, changes and calls nothing else. This is advice.
   Covia has no way to check it, so an application names only an operation it knows.
@@ -291,6 +293,10 @@ above.
   rendered, and again when that rendering is replaced or the entry's `custom` or
   `renderer` changes. A changed text loses the provider's cached prefix from that
   entry on. With prefix caching off nothing is kept, and each request asks again.
+- **A repeat.** An entry a compaction repeats (`repeatOf`, §5.6) carries neither
+  `custom` nor `renderer`. It reads as its original does, found by following
+  `repeatOf`, as it is declined where its original is (§1.4). A change to the
+  original therefore shows wherever the entry is repeated.
 
 **Custom content (a design for 0.14, not built).** An application that runs a
 venue can put content of its own in a conversation, for its users to see. It goes
@@ -314,9 +320,10 @@ CustomContent := {          // standing alone, with no message
   model to know more sets a `renderer`, or says it in the message.
 - The application adds either form, and may change an entry's `custom` later, as
   when a card goes from waiting to saved, through the components of §1.3.
-- A message with `custom` is a turn in every way. A compaction that repeats it
-  repeats `custom` with it, so an application showing the history passes over
-  entries with `repeatOf`, as it does for any message. Content standing alone is
+- A message with `custom` is a turn in every way. A compaction repeats the message
+  without its `custom`, which stays with the original (*Rendering an entry*, above),
+  and an application showing the history passes over entries with `repeatOf`, as it
+  does for any message. Content standing alone is
   not a turn: it counts as none and is no part of an exchange, and a compaction
   leaves it where it is and does not repeat it.
 - Appending an entry with both `role` and `summary`, or with none of `role`,
@@ -366,7 +373,9 @@ The representation has these invariants:
    same-config reload clears `renderedContext`; a declarative config change makes
    it inapplicable by equality. Ephemeral assembly has no invalidation concept:
    it simply resolves the current snapshot on each inference.
-4. History changes only by appending entries. Compaction appends too: a summary
+4. History changes only by appending entries (and, in the 0.14 design, by an
+   application changing the `custom` or `renderer` of one: §1.3, *Lattice
+   components*). Compaction appends too: a summary
    that names the range it replaces, then the exchanges it keeps (§5.6). It also
    moves `contextStart` to the summary, clears
    `renderedContext` and the old observation baseline, and invalidates the
@@ -708,28 +717,49 @@ history; subsequent page reads use immutable vector slices. There is no external
 cursor registry, child-history navigation or REST endpoint in this preview.
 
 **Lattice components (a design for 0.14, not built).** Covia's lattice components
-stop at `Session` today. Below it a history is plain values: the functions of
+stop at `Session` today. Below it a frame is a plain value: the functions of
 `GoalTreeContext` take and return whole frames, each caller builds its entries as
 maps, and a cycle puts back a whole frame it holds. So nothing checks an entry's
 shape, an application has only `Session.appendRootTurn`, and an entry changed while
 a tool runs makes the reply fail as a rewrite of history.
 
 An entity is a collection and its entries
-([GRID_LATTICE_DESIGN.md §4.6](GRID_LATTICE_DESIGN.md)), so a history becomes two
-components:
+([GRID_LATTICE_DESIGN.md §4.6](GRID_LATTICE_DESIGN.md)), so a frame and the
+entries of its history become two components. Each is made on its parent's cursor
+and holds nothing else, so it works alike on a live session, in a transaction and
+on a frame held as a local value, as a run with no session holds one:
 
 | Component | Reached by | Reads | Changes |
 |-----------|------------|-------|---------|
-| `History`, of one frame | `Session.history()` for the root frame | `size`, `contextStart`, and a snapshot to page through (`ConversationHistory`) | `append(entry)`, which gives the entry's position; `compact` |
-| `HistoryEntry` | `History.entry(position)` | its kind and the fields of §1.1 | `setCustom`, `setRenderer` |
+| `Frame` | `Session.frame(depth)`; the root frame, at depth 0, holds the conversation | `size`, `contextStart`, and a snapshot to page through (`ConversationHistory`) | `append(entry)`, which gives the entry's position; `compact`; the runtime's changes to the frame's other fields |
+| `HistoryEntry` | `Frame.entry(position)` | its kind and the fields of §1.1 | `setCustom`, `setRenderer` |
 
-- **One place for the definition.** `HistoryEntry` builds each kind of entry, and
-  `append` refuses one that §1.1 does not allow. The rules now in `GoalTreeContext`
-  for appending, compacting and migrating a history move into `History`.
-- **One way to write.** The runtime adds its own entries through `append` too,
-  in place of putting back a frame.
+- **The frame holds its history.** The history is the frame's own vector, and
+  `append` is one update of the frame. Compacting changes `contextStart`, the
+  loads, the observations and `renderedContext` with the history (§1.1, invariant
+  4), so the frame is the smallest component that holds all that its operations
+  change. The vector may move to a Convex component for a list or vector, once
+  Convex has one; the operations here stay as they are.
+- **One place for the definition.** `HistoryEntry` builds each kind of entry and
+  says what is wrong with one that §1.1 does not allow, and `append` refuses that
+  one. The rules now in `GoalTreeContext` for appending, compacting and migrating a
+  history move into `Frame`.
+- **One way to write.** The runtime makes its own changes through these operations
+  too, each on the frame as it then is. No caller puts back a frame it read
+  earlier, which would refuse or lose a change made meanwhile.
 - **What happened never changes.** `custom` and `renderer` are the application's
   and can be set later. Nothing else of an entry can, and none is removed or moved.
+  Each setter is one update of the frame: it changes the entry and drops the text
+  kept for it (§1.1, *Rendering an entry*). An entry a compaction repeats carries
+  neither, so setting one on it is refused: they are set on its original.
+- **Only `setRenderer` sets a renderer.** `append` stores none, whoever calls it
+  (§1.1, *Rendering an entry*).
+- **The session's part.** `Session` makes its frames. An entry added to the root
+  frame is counted in the session's `meta` in the same update, and a cycle makes its
+  changes under its claim on the session.
+- **Depth.** A goal tree's child frames come and go, so a `Frame` at a depth other
+  than 0 is whichever frame is then at that depth. Only the runtime, which adds and
+  removes them, uses one.
 - **Transactions.** Both work inside a transaction, so an application saves an entry
   and its own record together (`User.transact`).
 - **While a cycle runs,** an entry an application appends waits, and is added after
