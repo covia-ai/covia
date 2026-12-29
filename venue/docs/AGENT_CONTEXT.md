@@ -100,6 +100,7 @@ shape:
   live:         Long,                    // end index of the initial live band
   labels:       String?,                 // selected label dialect
   pinnedSkills: Map<String, Hash>?,      // the version of each pinned skill in it, by load key (SKILLS.md §5.3)
+  entryTexts:   Map<Long, {of: Hash, text: String}>?,  // a design for 0.14, not built: what renderers said (§1.1, Rendering an entry)
   sourceConfig: Map                      // required; declarative rebuild key
 }
 
@@ -289,19 +290,20 @@ above.
   since some providers' state holds the original text. When the operation returns
   null or fails, the default is used, and a failure is logged.
 - **The text is kept** with the frame's cached rendering, never in the history:
-  `renderedContext.entryTexts` maps an entry's position to `{entry, text}`, the
-  text with the entry it was made from. The operation is asked once for an entry,
-  when it is first rendered, and again when that rendering is replaced or the entry
-  no longer equals the one kept, as after a change to its `custom` or `renderer`.
-  So nothing is cleared when an entry changes, as equality with `sourceConfig`
-  decides for the prefix. A changed text loses the provider's cached prefix from
-  that entry on: an application that wants the model told of a change when it
-  happens adds an entry instead. With prefix caching off nothing is kept, and each
-  request asks again.
+  `renderedContext.entryTexts` maps the position of the entry the operation was
+  given to `{of, text}`, the text with the hash of that entry. The operation is
+  asked once for an entry, when it is first rendered, and again when that rendering
+  is replaced or the entry's hash is no longer the one kept, as after a change to
+  its `custom` or `renderer`. So nothing is cleared when an entry changes, as
+  equality with `sourceConfig` decides for the prefix. A changed text loses the
+  provider's cached prefix from that entry on: an application that wants the model
+  told of a change when it happens adds an entry instead. With prefix caching off
+  nothing is kept, and each request asks again.
 - **A repeat.** An entry a compaction repeats (`repeatOf`, §5.6) carries neither
   `custom` nor `renderer`. It reads as its original does, found by following
-  `repeatOf`, as it is declined where its original is (§1.4). A change to the
-  original therefore shows wherever the entry is repeated.
+  `repeatOf`, as it is declined where its original is (§1.4): the operation is
+  given the original, and the text is kept at the original's position. A change to
+  the original therefore shows wherever the entry is repeated.
 
 **Custom content (a design for 0.14, not built).** An application that runs a
 venue can put content of its own in a conversation, for its users to see. It goes
@@ -321,8 +323,9 @@ CustomContent := {          // standing alone, with no message
 ```
 
 - The application draws it from the entry, which `agent:history` returns whole.
-  Covia's default never gives `custom` to a model: an application that wants the
-  model to know more sets a `renderer`, or says it in the message.
+  Covia's default never gives `custom` to a model, in the entry's own rendering or
+  in a goal tree's ancestor context: an application that wants the model to know
+  more sets a `renderer`, or says it in the message.
 - The application adds either form, and may change an entry's `custom` later, as
   when a card goes from waiting to saved, through the components of §1.3.
 - A message with `custom` is a turn in every way. A compaction repeats the message
@@ -496,8 +499,10 @@ section says how the history of §1.1 is kept, selected and read. The shapes are
 those of §1.1. It does not require full execution replay.
 
 **History.** Retained history consists of ordered, append-only sequences of
-immutable entries. Original messages, tool calls/results, recorded context
-inputs and summaries remain accessible after compaction. Summaries are
+immutable entries (in the 0.14 design, immutable but for an application's `custom`
+and `renderer`: *Lattice components*, below). Original messages, tool
+calls/results, recorded context inputs and summaries remain accessible after
+compaction. Summaries are
 distinct entries with explicit references to the history they cover; a reader
 never has to infer summary provenance from rendered text. Positions are scoped
 to a history/branch and remain stable through append and compaction. Neither a
@@ -751,7 +756,8 @@ on a frame held as a local value, as a run with no session holds one:
   history move into `Frame`.
 - **One way to write.** The runtime makes its own changes through these operations
   too, each on the frame as it then is. No caller puts back a frame it read
-  earlier, which would refuse or lose a change made meanwhile.
+  earlier, which would refuse or lose a change made meanwhile, so the check that a
+  frame put back keeps its retained history (*Storage migration*, below) goes.
 - **What happened never changes.** `custom` and `renderer` are the application's
   and can be set later. Nothing else of an entry can, and none is removed or moved.
   `HistoryEntry` is bound to the entry's own place in the history, and each setter
@@ -771,11 +777,14 @@ on a frame held as a local value, as a run with no session holds one:
   and its own record together (`User.transact`).
 - **While a cycle runs,** an application's entry is added at once, as at any other
   time, and `append` gives its position: content that a tool call is waiting on is
-  in the history while the call waits. The history keeps the order of arrival. An
-  entry that lies between a tool call and its results is given to the model after
-  those results, since a provider takes a call's results directly after the call.
-  A frame's model is never called between the two, so what it was given earlier
-  does not change. `setCustom` and `setRenderer` take effect at once.
+  in the history while the call waits. It is not input for the agent, so it does
+  not wait in the session's `pending`, which holds what a later cycle is woken for.
+  The history keeps the order of arrival. An entry that lies between a tool call
+  and its results is given to the model after those results, since a provider
+  takes a call's results directly after the call. A frame's own model is not called
+  between the two, as a cycle closes a call left open before it calls the model
+  again, so nothing the model was already given is reordered (*Pure rendering and
+  prefix stability*, above). `setCustom` and `setRenderer` take effect at once.
 - **No new paths.** A read by path gives the stored values as it does now, and no
   path operation changes a history.
 
