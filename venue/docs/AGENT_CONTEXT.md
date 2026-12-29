@@ -288,11 +288,16 @@ above.
   rendered text is sent without its `providerState`, as after a change of model,
   since some providers' state holds the original text. When the operation returns
   null or fails, the default is used, and a failure is logged.
-- **The text is kept** with the frame's cached rendering (`renderedContext`), never
-  in the history. The operation is asked once for an entry, when it is first
-  rendered, and again when that rendering is replaced or the entry's `custom` or
-  `renderer` changes. A changed text loses the provider's cached prefix from that
-  entry on. With prefix caching off nothing is kept, and each request asks again.
+- **The text is kept** with the frame's cached rendering, never in the history:
+  `renderedContext.entryTexts` maps an entry's position to `{entry, text}`, the
+  text with the entry it was made from. The operation is asked once for an entry,
+  when it is first rendered, and again when that rendering is replaced or the entry
+  no longer equals the one kept, as after a change to its `custom` or `renderer`.
+  So nothing is cleared when an entry changes, as equality with `sourceConfig`
+  decides for the prefix. A changed text loses the provider's cached prefix from
+  that entry on: an application that wants the model told of a change when it
+  happens adds an entry instead. With prefix caching off nothing is kept, and each
+  request asks again.
 - **A repeat.** An entry a compaction repeats (`repeatOf`, §5.6) carries neither
   `custom` nor `renderer`. It reads as its original does, found by following
   `repeatOf`, as it is declined where its original is (§1.4). A change to the
@@ -749,9 +754,11 @@ on a frame held as a local value, as a run with no session holds one:
   earlier, which would refuse or lose a change made meanwhile.
 - **What happened never changes.** `custom` and `renderer` are the application's
   and can be set later. Nothing else of an entry can, and none is removed or moved.
-  Each setter is one update of the frame: it changes the entry and drops the text
-  kept for it (§1.1, *Rendering an entry*). An entry a compaction repeats carries
-  neither, so setting one on it is refused: they are set on its original.
+  `HistoryEntry` is bound to the entry's own place in the history, and each setter
+  is one update of that entry alone: a text kept for it stops being used because
+  the entry no longer equals the one it was made from (§1.1, *Rendering an entry*).
+  An entry a compaction repeats carries neither, so setting one on it is refused:
+  they are set on its original.
 - **Only `setRenderer` sets a renderer.** `append` stores none, whoever calls it
   (§1.1, *Rendering an entry*).
 - **The session's part.** `Session` makes its frames. An entry added to the root
@@ -762,9 +769,13 @@ on a frame held as a local value, as a run with no session holds one:
   removes them, uses one.
 - **Transactions.** Both work inside a transaction, so an application saves an entry
   and its own record together (`User.transact`).
-- **While a cycle runs,** an entry an application appends waits, and is added after
-  the cycle's reply, since one placed between a tool call and its result would break
-  the exchange. `setCustom` and `setRenderer` take effect at once.
+- **While a cycle runs,** an application's entry is added at once, as at any other
+  time, and `append` gives its position: content that a tool call is waiting on is
+  in the history while the call waits. The history keeps the order of arrival. An
+  entry that lies between a tool call and its results is given to the model after
+  those results, since a provider takes a call's results directly after the call.
+  A frame's model is never called between the two, so what it was given earlier
+  does not change. `setCustom` and `setRenderer` take effect at once.
 - **No new paths.** A read by path gives the stored values as it does now, and no
   path operation changes a history.
 
