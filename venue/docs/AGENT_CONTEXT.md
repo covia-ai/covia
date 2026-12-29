@@ -168,9 +168,9 @@ else the entry holds:
 | `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | The line "Custom content shown to user" |
 
 Two more things are designed for 0.14 and not built. A turn may carry `custom`
-too: it is still a turn, and the model gets its message. And an entry of any kind
-may name a `renderer`, an operation that says how it reads to the model in place of
-the default (*Rendering an entry*, below).
+too: it is still a turn, and the model gets its message. And an application may give
+an entry of any kind a `renderer`, an operation that says how it reads to the model
+in place of the default (*Rendering an entry*, below).
 
 ```text
 Turn := {
@@ -229,8 +229,9 @@ Observation := {
 }
 ```
 
-**Every kind.** An entry never changes once appended. What is learnt of one
-later is kept beside the history, as `declined` is (§1.4). A reader keeps fields
+**Every kind.** An entry never changes once appended (the 0.14 design below lets an
+application change its own two fields). What is learnt of one later is kept beside
+the history, as `declined` is (§1.4). A reader keeps fields
 it does not know. Appending checks a summary's `historyRange` and no other part
 of an entry's shape, so whatever writes an entry must keep to this definition. Of
 the turns a runtime operation returns, those with no `role` are dropped.
@@ -264,34 +265,32 @@ and its summaries hold the entries they replaced under `items`, in place of
 
 **Rendering an entry (a design for 0.14, not built).** The history holds what
 happened, and how an entry reads to the model is decided when the context is
-rendered. Any entry is rendered by the first of these that gives a text for it:
+rendered. An entry with a `renderer`, the path of a Covia operation, reads as that
+operation says. Any other entry reads as the default for its kind, in the table
+above.
 
-1. The entry's own `renderer`, the path of a Covia operation.
-2. The `renderer` in the agent's config, also an operation, which overrides the
-   default for every entry.
-3. Covia's default for the kind of entry, as in the table above.
-
-- **The operation** gets the entry as its input and returns the text. It is called
-  as one in `config.context` is (§6.2): as the agent's controller, with the same
-  time limit, and not if it declares `readOnly: false`. When it returns null or
-  fails, the next in the list renders the entry, so an operation can answer for
-  some entries and leave the rest. A failure is logged.
+- **Who sets it.** Only an application that runs the venue, from Java, when it
+  appends an entry or later through the entry's component (§1.3, *Lattice
+  components*). No operation, message, agent config or tool definition sets one,
+  and Covia drops one that arrives in what a model operation returned.
+- **What it should be.** A pure function of the entry: the same entry always gives
+  the same text, and it reads, changes and calls nothing else. This is advice.
+  Covia has no way to check it, so an application names only an operation it knows.
+  It is called with no capabilities, since a pure function needs none, which limits
+  what another kind of operation could reach.
 - **The text** takes the place of the entry's own text: a turn's `content` or
   `structuredContent`, or a `summary`. Custom content standing alone gives a user
   message. The role, tool calls and ids stay, so a call keeps its result. The
-  labels Covia adds stay too, such as who a message came from (§1.2), so a renderer
-  can't change them. A declined entry gives its notice (§1.4) and is not passed to
-  an operation. A reply with a rendered text is sent without its `providerState`,
-  as after a change of model, since some providers' state holds the original text.
+  labels Covia adds stay too, such as who a message came from (§1.2). A declined
+  entry gives its notice (§1.4) and is not passed to the operation. A reply with a
+  rendered text is sent without its `providerState`, as after a change of model,
+  since some providers' state holds the original text. When the operation returns
+  null or fails, the default is used, and a failure is logged.
 - **The text is kept** with the frame's cached rendering (`renderedContext`), never
-  in the history. An operation is asked once for an entry, when it is first
-  rendered, so the entry reads the same in every request and the provider's cached
-  prefix holds. It is asked again when that rendering is replaced, as by a change of
-  config or `agent:reloadContext`. With prefix caching off nothing is kept, and
-  each request asks again.
-- **Only the application's Java code sets an entry's `renderer`.** The operation is
-  called with the controller's authority, so Covia drops one that arrives in a
-  message or in what a model operation returned.
+  in the history. The operation is asked once for an entry, when it is first
+  rendered, and again when that rendering is replaced or the entry's `custom` or
+  `renderer` changes. A changed text loses the provider's cached prefix from that
+  entry on. With prefix caching off nothing is kept, and each request asks again.
 
 **Custom content (a design for 0.14, not built).** An application that runs a
 venue can put content of its own in a conversation, for its users to see. It goes
@@ -312,11 +311,9 @@ CustomContent := {          // standing alone, with no message
 
 - The application draws it from the entry, which `agent:history` returns whole.
   Covia's default never gives `custom` to a model: an application that wants the
-  model to know more names a `renderer`, or says it in the message.
-- The application adds either form from Java, inside a transaction of its own if it
-  has one. One added while a cycle runs waits, and is appended after the cycle's
-  reply. How a message the runtime writes itself, such as a tool's result, would
-  get a `custom` or a `renderer` of its own is not designed yet.
+  model to know more sets a `renderer`, or says it in the message.
+- The application adds either form, and may change an entry's `custom` later, as
+  when a card goes from waiting to saved, through the components of §1.3.
 - A message with `custom` is a turn in every way. A compaction that repeats it
   repeats `custom` with it, so an application showing the history passes over
   entries with `repeatOf`, as it does for any message. Content standing alone is
@@ -709,6 +706,37 @@ authorisation. `agent:history` is its authorised tool surface.
 Entry counts do not bound bytes or tokens. Opening may inspect the entire frame
 history; subsequent page reads use immutable vector slices. There is no external
 cursor registry, child-history navigation or REST endpoint in this preview.
+
+**Lattice components (a design for 0.14, not built).** Covia's lattice components
+stop at `Session` today. Below it a history is plain values: the functions of
+`GoalTreeContext` take and return whole frames, each caller builds its entries as
+maps, and a cycle puts back a whole frame it holds. So nothing checks an entry's
+shape, an application has only `Session.appendRootTurn`, and an entry changed while
+a tool runs makes the reply fail as a rewrite of history.
+
+An entity is a collection and its entries
+([GRID_LATTICE_DESIGN.md §4.6](GRID_LATTICE_DESIGN.md)), so a history becomes two
+components:
+
+| Component | Reached by | Reads | Changes |
+|-----------|------------|-------|---------|
+| `History`, of one frame | `Session.history()` for the root frame | `size`, `contextStart`, and a snapshot to page through (`ConversationHistory`) | `append(entry)`, which gives the entry's position; `compact` |
+| `HistoryEntry` | `History.entry(position)` | its kind and the fields of §1.1 | `setCustom`, `setRenderer` |
+
+- **One place for the definition.** `HistoryEntry` builds each kind of entry, and
+  `append` refuses one that §1.1 does not allow. The rules now in `GoalTreeContext`
+  for appending, compacting and migrating a history move into `History`.
+- **One way to write.** The runtime adds its own entries through `append` too,
+  in place of putting back a frame.
+- **What happened never changes.** `custom` and `renderer` are the application's
+  and can be set later. Nothing else of an entry can, and none is removed or moved.
+- **Transactions.** Both work inside a transaction, so an application saves an entry
+  and its own record together (`User.transact`).
+- **While a cycle runs,** an entry an application appends waits, and is added after
+  the cycle's reply, since one placed between a tool call and its result would break
+  the exchange. `setCustom` and `setRenderer` take effect at once.
+- **No new paths.** A read by path gives the stored values as it does now, and no
+  path operation changes a history.
 
 Immutable sequence prefixes and active context inputs can be shared by future
 forks, with independent appends after the branch point. History access or a
