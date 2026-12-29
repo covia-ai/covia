@@ -165,10 +165,10 @@ entry holds:
 |------|-----------|---------------------|
 | `Turn` | `role` | The message (*What the model gets of a turn*, below) |
 | `CompactedSegment` | `summary`, with `historyRange` | The summary, in place of the entries it covers |
-| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | The text its adapter gives for it, or a fixed line |
+| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | What the operation set for its `type` returns, or a fixed line |
 
 A turn may carry `custom` too (also for 0.14). It is still a turn, and the model
-gets its message, unless the adapter gives a text for it.
+gets its message, unless an operation is set for that `type`.
 
 ```text
 Turn := {
@@ -265,8 +265,8 @@ stands alone:
 
 ```text
 Custom := {
-  type:  String,            // "<adapter>:<name>": the adapter it belongs to, and its name for this
-  data?: Any                // the adapter's own; Covia never reads it
+  type:  String,            // the application's name for what this is
+  data?: Any                // the application's own; Covia never reads it
 }
 
 CustomContent := {          // standing alone, with no message
@@ -275,25 +275,33 @@ CustomContent := {          // standing alone, with no message
 }
 ```
 
-The history holds the content itself, and nothing about how it is shown. There
-are two views of it, both the application's to decide:
+The history holds the content itself, and nothing about how it is shown. What a
+user sees is drawn by the application from the entry, which `agent:history`
+returns whole. What the model gets is decided when the context is rendered, by an
+operation the agent's config may name for the `type`:
 
-- **What a user sees** is drawn by the application from the entry, which
-  `agent:history` returns whole.
-- **What the model gets** is decided each time the context is rendered. Covia asks
-  the adapter named in `type`, giving it the entry, and the adapter answers with a
-  text or with nothing. This is how an adapter already words its route records
-  (`AAdapter.routeText`, [ADAPTERS.md](ADAPTERS.md)).
+```json
+"customRenderers": { "com.example/key-box": "v/ops/example/describe-key-box" }
+```
 
-A text becomes the content of the one message the entry gives: in place of the
-turn's own content, with its role and call ids unchanged, or as a user message for
-content standing alone. When the adapter answers with nothing, is not loaded or
-fails, a turn gives its own message as ever, and content standing alone gives
-"Custom content shown to user". Covia never sends `custom` itself to a model.
+- **With an operation**, its input is the entry and its output is the text the
+  model gets. It can be any operation that does not declare `readOnly: false`, and
+  is called as one in `config.context` is (§6.2): as the agent's controller, with
+  the same time limit, and a result that is not text is given as JSON5 (§6.4).
+- **By default**, a turn gives its own message as ever, and content standing alone
+  gives "Custom content shown to user". The default also stands in when the
+  operation fails or returns null.
 
-The answer should depend on the entry alone, so that an entry reads the same in
-every request. When an answer changes, as after an update of the application, the
-provider's cached prefix is lost from that entry on.
+Either way an entry gives one message: the text takes the place of a turn's
+`content`, with its role and call ids unchanged, and is a user message for content
+standing alone. Covia never sends `custom` itself to a model.
+
+An operation may answer differently each time, so it is not asked for every
+request. It runs when the entry is first rendered, and the text is kept with the
+frame's cached rendering (`renderedContext`), never in the history. It is asked
+again when that rendering is replaced, as by a change of config or
+`agent:reloadContext`. With prefix caching off nothing is kept, and each request
+asks again.
 
 - The application adds either form from Java, inside a transaction of its own if it
   has one. One added while a cycle runs waits, and is appended after the cycle's
