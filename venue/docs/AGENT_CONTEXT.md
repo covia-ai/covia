@@ -158,14 +158,17 @@ conversation turns, tool results and load events likewise never enter the
 stamp; they use the append-only surfaces defined below.
 
 A `ConversationEntry`, an entry of a frame's `history`, is one of these kinds.
-The field that marks the kind decides which part of the entry the model may get,
-whatever else the entry holds:
+The field that marks the kind decides what the model gets, whatever else the
+entry holds:
 
 | Kind | Marked by | What the model gets |
 |------|-----------|---------------------|
 | `Turn` | `role` | The message (*What the model gets of a turn*, below) |
 | `CompactedSegment` | `summary`, with `historyRange` | The summary, in place of the entries it covers |
-| `CustomContent` (a design for 0.14, not built) | `custom` | One line of text, never the application's data |
+| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | One fixed line of text |
+
+A turn may carry `custom` too (also for 0.14). It is still a turn, and the model
+gets its message: `custom` is for the application, and never sent to a model.
 
 ```text
 Turn := {
@@ -195,7 +198,10 @@ Turn := {
   finishReason?:      String,          // assistant: why the model stopped, when it said
   providerFinishReason?: String,       // assistant: the provider's own word for that
   interrupted?:       true,            // assistant: the reply broke off (§1.5)
-  repeatOf?:          Long             // position of the entry a compaction repeated (§5.6)
+  repeatOf?:          Long,            // position of the entry a compaction repeated (§5.6)
+
+  // for the application (a design for 0.14, not built)
+  custom?:            Custom           // what the application shows with this message
 }
 
 ProviderState := {
@@ -254,29 +260,38 @@ and its summaries hold the entries they replaced under `items`, in place of
 `historyRange` (§1.3).
 
 **Custom content (a design for 0.14, not built).** An application that runs a
-venue can put content of its own in a conversation, for its users to see:
+venue can put content of its own in a conversation, for its users to see. It
+goes on a message, or stands alone:
 
 ```text
-CustomContent := {
-  custom: {
-    type:       String,   // the application's name for what this is
-    data?:      Any,      // the application's own; Covia never reads it
-    modelText?: String    // the line the model gets
-  },
-  ts: Long
+Custom := {
+  type:  String,            // the application's name for what this is
+  data?: Any                // the application's own; Covia never reads it
+}
+
+CustomContent := {          // standing alone: no message for the model
+  custom: Custom,
+  ts:     Long
 }
 ```
 
-- `custom` alone marks the kind. Covia requires a `type`, never acts on it, and
-  never interprets `data`: how an entry is shown is the application's business.
-- The model gets one line in the entry's place, as a user message: `modelText`,
-  or "Custom content shown to user" when there is none.
-- The application adds it from Java, inside a transaction of its own if it has one.
-  One added while a cycle runs waits, and is appended after the cycle's reply.
-- It is not a turn: it counts as none and is no part of an exchange. A
-  compaction leaves it where it is and does not repeat it.
-- Appending an entry that is none of the three kinds, or more than one, is
-  refused.
+- `role` and `content` are for the model, and `custom` is for the application.
+  Neither depends on the other: Covia requires a `type`, never acts on it, and
+  never interprets `data`. How it is shown is the application's business.
+- An application that wants the model to know what was shown says so in the
+  message's `content`. For content standing alone the model gets the line
+  "Custom content shown to user", as a user message.
+- The application adds either from Java, inside a transaction of its own if it has
+  one. One added while a cycle runs waits, and is appended after the cycle's
+  reply. How a message the runtime writes itself, such as a tool's result, would
+  get a `custom` is not designed yet.
+- A message with `custom` is a turn in every way. A compaction that repeats it
+  repeats `custom` with it, so an application showing the history passes over
+  entries with `repeatOf`, as it does for any message. Content standing alone is
+  not a turn: it counts as none and is no part of an exchange, and a compaction
+  leaves it where it is and does not repeat it.
+- Appending an entry with both `role` and `summary`, or with none of `role`,
+  `summary` and `custom`, is refused.
 
 An observation's map key is its stable declaration identity:
 `config.context:<index>` or `loads:<effective-load-key>`. `value` excludes
