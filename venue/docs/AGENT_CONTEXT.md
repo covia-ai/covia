@@ -158,17 +158,19 @@ conversation turns, tool results and load events likewise never enter the
 stamp; they use the append-only surfaces defined below.
 
 A `ConversationEntry`, an entry of a frame's `history`, is one of these kinds.
-The field that marks the kind decides what the model gets, whatever else the
-entry holds:
+The field that marks the kind decides what the model gets by default, whatever
+else the entry holds:
 
-| Kind | Marked by | What the model gets |
-|------|-----------|---------------------|
+| Kind | Marked by | What the model gets by default |
+|------|-----------|--------------------------------|
 | `Turn` | `role` | The message (*What the model gets of a turn*, below) |
 | `CompactedSegment` | `summary`, with `historyRange` | The summary, in place of the entries it covers |
-| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | What the operation set for its `type` returns, or a fixed line |
+| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | The line "Custom content shown to user" |
 
-A turn may carry `custom` too (also for 0.14). It is still a turn, and the model
-gets its message, unless an operation is set for that `type`.
+Two more things are designed for 0.14 and not built. A turn may carry `custom`
+too: it is still a turn, and the model gets its message. And an entry of any kind
+may name a `renderer`, an operation that says how it reads to the model in place of
+the default (*Rendering an entry*, below).
 
 ```text
 Turn := {
@@ -200,8 +202,9 @@ Turn := {
   interrupted?:       true,            // assistant: the reply broke off (§1.5)
   repeatOf?:          Long,            // position of the entry a compaction repeated (§5.6)
 
-  // for the application (a design for 0.14, not built)
-  custom?:            Custom           // application content that goes with this message
+  // a design for 0.14, not built
+  custom?:            Custom,          // application content that goes with this message
+  renderer?:          String           // on an entry of any kind: the operation that renders it
 }
 
 ProviderState := {
@@ -259,9 +262,40 @@ make the `From` element (§1.2), `source` marks a late outcome (§5.7), and
 and its summaries hold the entries they replaced under `items`, in place of
 `historyRange` (§1.3).
 
+**Rendering an entry (a design for 0.14, not built).** The history holds what
+happened, and how an entry reads to the model is decided when the context is
+rendered. Any entry is rendered by the first of these that gives a text for it:
+
+1. The entry's own `renderer`, the path of a Covia operation.
+2. The `renderer` in the agent's config, also an operation, which overrides the
+   default for every entry.
+3. Covia's default for the kind of entry, as in the table above.
+
+- **The operation** gets the entry as its input and returns the text. It is called
+  as one in `config.context` is (§6.2): as the agent's controller, with the same
+  time limit, and not if it declares `readOnly: false`. When it returns null or
+  fails, the next in the list renders the entry, so an operation can answer for
+  some entries and leave the rest. A failure is logged.
+- **The text** takes the place of the entry's own text: a turn's `content` or
+  `structuredContent`, or a `summary`. Custom content standing alone gives a user
+  message. The role, tool calls and ids stay, so a call keeps its result. The
+  labels Covia adds stay too, such as who a message came from (§1.2), so a renderer
+  can't change them. A declined entry gives its notice (§1.4) and is not passed to
+  an operation. A reply with a rendered text is sent without its `providerState`,
+  as after a change of model, since some providers' state holds the original text.
+- **The text is kept** with the frame's cached rendering (`renderedContext`), never
+  in the history. An operation is asked once for an entry, when it is first
+  rendered, so the entry reads the same in every request and the provider's cached
+  prefix holds. It is asked again when that rendering is replaced, as by a change of
+  config or `agent:reloadContext`. With prefix caching off nothing is kept, and
+  each request asks again.
+- **Only the application's Java code sets an entry's `renderer`.** The operation is
+  called with the controller's authority, so Covia drops one that arrives in a
+  message or in what a model operation returned.
+
 **Custom content (a design for 0.14, not built).** An application that runs a
-venue can put content of its own in a conversation. It goes on a message, or
-stands alone:
+venue can put content of its own in a conversation, for its users to see. It goes
+on a message, or stands alone:
 
 ```text
 Custom := {
@@ -270,43 +304,19 @@ Custom := {
 }
 
 CustomContent := {          // standing alone, with no message
-  custom: Custom,
-  ts:     Long
+  custom:    Custom,
+  ts:        Long,
+  renderer?: String
 }
 ```
 
-The history holds the content itself, and nothing about how it is shown. What a
-user sees is drawn by the application from the entry, which `agent:history`
-returns whole. What the model gets is decided when the context is rendered, by an
-operation the agent's config may name for the `type`:
-
-```json
-"customRenderers": { "com.example/key-box": "v/ops/example/describe-key-box" }
-```
-
-- **With an operation**, its input is the entry and its output is the text the
-  model gets. It can be any operation that does not declare `readOnly: false`, and
-  is called as one in `config.context` is (§6.2): as the agent's controller, with
-  the same time limit, and a result that is not text is given as JSON5 (§6.4).
-- **By default**, a turn gives its own message as ever, and content standing alone
-  gives "Custom content shown to user". The default also stands in when the
-  operation fails or returns null.
-
-Either way an entry gives one message: the text takes the place of a turn's
-`content`, with its role and call ids unchanged, and is a user message for content
-standing alone. Covia never sends `custom` itself to a model.
-
-An operation may answer differently each time, so it is not asked for every
-request. It runs when the entry is first rendered, and the text is kept with the
-frame's cached rendering (`renderedContext`), never in the history. It is asked
-again when that rendering is replaced, as by a change of config or
-`agent:reloadContext`. With prefix caching off nothing is kept, and each request
-asks again.
-
+- The application draws it from the entry, which `agent:history` returns whole.
+  Covia's default never gives `custom` to a model: an application that wants the
+  model to know more names a `renderer`, or says it in the message.
 - The application adds either form from Java, inside a transaction of its own if it
   has one. One added while a cycle runs waits, and is appended after the cycle's
   reply. How a message the runtime writes itself, such as a tool's result, would
-  get a `custom` is not designed yet.
+  get a `custom` or a `renderer` of its own is not designed yet.
 - A message with `custom` is a turn in every way. A compaction that repeats it
   repeats `custom` with it, so an application showing the history passes over
   entries with `repeatOf`, as it does for any message. Content standing alone is
