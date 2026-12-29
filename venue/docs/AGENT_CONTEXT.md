@@ -165,10 +165,10 @@ entry holds:
 |------|-----------|---------------------|
 | `Turn` | `role` | The message (*What the model gets of a turn*, below) |
 | `CompactedSegment` | `summary`, with `historyRange` | The summary, in place of the entries it covers |
-| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | One fixed line of text |
+| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | The text its adapter gives for it, or a fixed line |
 
 A turn may carry `custom` too (also for 0.14). It is still a turn, and the model
-gets its message: `custom` is for the application, and never sent to a model.
+gets its message, unless the adapter gives a text for it.
 
 ```text
 Turn := {
@@ -201,7 +201,7 @@ Turn := {
   repeatOf?:          Long,            // position of the entry a compaction repeated (§5.6)
 
   // for the application (a design for 0.14, not built)
-  custom?:            Custom           // what the application shows with this message
+  custom?:            Custom           // application content that goes with this message
 }
 
 ProviderState := {
@@ -260,29 +260,43 @@ and its summaries hold the entries they replaced under `items`, in place of
 `historyRange` (§1.3).
 
 **Custom content (a design for 0.14, not built).** An application that runs a
-venue can put content of its own in a conversation, for its users to see. It
-goes on a message, or stands alone:
+venue can put content of its own in a conversation. It goes on a message, or
+stands alone:
 
 ```text
 Custom := {
-  type:  String,            // the application's name for what this is
-  data?: Any                // the application's own; Covia never reads it
+  type:  String,            // "<adapter>:<name>": the adapter it belongs to, and its name for this
+  data?: Any                // the adapter's own; Covia never reads it
 }
 
-CustomContent := {          // standing alone: no message for the model
+CustomContent := {          // standing alone, with no message
   custom: Custom,
   ts:     Long
 }
 ```
 
-- `role` and `content` are for the model, and `custom` is for the application.
-  Neither depends on the other: Covia requires a `type`, never acts on it, and
-  never interprets `data`. How it is shown is the application's business.
-- An application that wants the model to know what was shown says so in the
-  message's `content`. For content standing alone the model gets the line
-  "Custom content shown to user", as a user message.
-- The application adds either from Java, inside a transaction of its own if it has
-  one. One added while a cycle runs waits, and is appended after the cycle's
+The history holds the content itself, and nothing about how it is shown. There
+are two views of it, both the application's to decide:
+
+- **What a user sees** is drawn by the application from the entry, which
+  `agent:history` returns whole.
+- **What the model gets** is decided each time the context is rendered. Covia asks
+  the adapter named in `type`, giving it the entry, and the adapter answers with a
+  text or with nothing. This is how an adapter already words its route records
+  (`AAdapter.routeText`, [ADAPTERS.md](ADAPTERS.md)).
+
+A text becomes the content of the one message the entry gives: in place of the
+turn's own content, with its role and call ids unchanged, or as a user message for
+content standing alone. When the adapter answers with nothing, is not loaded or
+fails, a turn gives its own message as ever, and content standing alone gives
+"Custom content shown to user". Covia never sends `custom` itself to a model.
+
+The answer should depend on the entry alone, so that an entry reads the same in
+every request. When an answer changes, as after an update of the application, the
+provider's cached prefix is lost from that entry on.
+
+- The application adds either form from Java, inside a transaction of its own if it
+  has one. One added while a cycle runs waits, and is appended after the cycle's
   reply. How a message the runtime writes itself, such as a tool's result, would
   get a `custom` is not designed yet.
 - A message with `custom` is a turn in every way. A compaction that repeats it
