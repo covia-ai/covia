@@ -39,6 +39,8 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import com.sun.net.httpserver.HttpServer;
 
+import covia.exception.ResponseException;
+
 /**
  * Requests are answered, time out and are cancelled while Java's shared
  * thread pool is busy. Isolated, because the pool is the whole JVM's.
@@ -160,6 +162,38 @@ public class HttpClientsTest {
 		} catch (SocketException e) {
 			// Closed with part of the answer unread
 		}
+	}
+
+	/** A body is read whole up to its limit, and not beyond it. */
+	@Test void aBodyOverItsLimitFailsTheRequest() throws Exception {
+		HttpClient client = HttpClients.newBuilder().build();
+		String body = client.send(get(base + "/"), BodyHandlers.ofString()).body();
+		assertEquals(body, client.sendAsync(get(base + "/"), HttpClients.limited(BodyHandlers.ofString(), body.length()))
+			.get(WAIT_S, TimeUnit.SECONDS).body());
+		Throwable refused = failure(client.sendAsync(get(base + "/"), HttpClients.limited(BodyHandlers.ofString(), body.length() - 1)));
+		// JDK 27 wraps it once more
+		while (!(refused instanceof ResponseException) && refused.getCause() != null) refused = refused.getCause();
+		assertEquals(HttpClients.TOO_LARGE.formatted(body.length() - 1), refused.getMessage());
+	}
+
+	/** A request with a limit on the whole exchange ends, and closes its connection, however its body stalls. */
+	@Test void aStalledBodyEndsAtTheLimitOfTheExchange() throws Exception {
+		occupyPool();
+		HttpClient client = HttpClients.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+		try (ServerSocket server = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+			var answer = HttpClients.sendAsync(client, get("http://127.0.0.1:" + server.getLocalPort() + "/"),
+				BodyHandlers.ofString(), Duration.ofMillis(300));
+			try (Socket socket = server.accept()) {
+				socket.setSoTimeout(WAIT_S * 1000);
+				socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nfirst".getBytes(StandardCharsets.UTF_8));
+				assertInstanceOf(HttpTimeoutException.class, failure(answer));
+				while (socket.getInputStream().read() >= 0) { /* the request, then the end of the connection */ }
+			} catch (SocketException e) {
+				// Closed with part of the answer unread
+			}
+		}
+		assertEquals(200, HttpClients.sendAsync(client, get(base + "/"), BodyHandlers.ofString(), Duration.ofSeconds(WAIT_S))
+			.get(WAIT_S, TimeUnit.SECONDS).statusCode());
 	}
 
 	/** Failures are those of the JDK's client. */

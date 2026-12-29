@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import com.sun.net.httpserver.HttpServer;
@@ -549,6 +550,51 @@ class RemoteDelegationTest {
 			second.jobs().recoverJobs();
 			received.await("a poll carrying the rotated secret", () -> authorizations.contains("Bearer second-token"));
 			assertFalse(second.jobs().getJob(backend.getID(), user).isFinished());
+		} finally { second.close(); peer.stop(0); }
+	}
+
+	/** A question an imported A2A agent asks after a restart ends the chat, and the next turn answers it. */
+	@Test void anImportedAgentsQuestionEndsItsChatAfterARestart() throws Exception {
+		AtomicBoolean asks = new AtomicBoolean();
+		AtomicReference<ACell> sent = new AtomicReference<>();
+		HttpServer peer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		peer.createContext("/a2a", exchange -> {
+			ACell body = convex.core.util.JSON.parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			if (RT.getIn(body, "params", "message") != null) sent.set(body);
+			String status = asks.get() ? "{\"state\":\"TASK_STATE_INPUT_REQUIRED\",\"message\":{\"messageId\":\"q\","
+				+ "\"role\":\"ROLE_AGENT\",\"parts\":[{\"text\":\"which city?\"}]}}" : "{\"state\":\"TASK_STATE_WORKING\"}";
+			byte[] response = ("{\"jsonrpc\":\"2.0\",\"id\":\"reply\",\"result\":{\"task\":{\"id\":\"agent-task\","
+				+ "\"contextId\":\"ctx\",\"status\":" + status + "}}}").getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(200, response.length);
+			try (var out = exchange.getResponseBody()) { out.write(response); }
+		});
+		peer.start();
+		TestEngine.Restartable venue = TestEngine.restartable(Maps.of(Config.SHUTDOWN, Maps.of(Config.GRACE_MS, 0),
+			Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.ADAPTERS, Maps.of("http", Maps.of("allowedHosts", Vectors.of("127.0.0.1")))));
+		RequestContext user = RequestContext.of(Strings.create(covia.grid.auth.UcanTokens.did(AKeyPair.generate())));
+		Engine first = venue.start();
+		Engine.addDemoAssets(first);
+		Job chat;
+		try {
+			first.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "partner", "agent",
+				Maps.of(Fields.ADAPTER, "a2a", "endpoint", "http://127.0.0.1:" + peer.getAddress().getPort() + "/a2a", "card", Maps.empty())),
+				user).awaitResult(TestSignal.TIMEOUT_MS);
+			chat = first.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, "partner", Fields.MESSAGE, "book a hotel"), user);
+			ACell child = RT.getIn(first.jobs().adapterData(chat), covia.adapter.agent.ExternalAgents.CHILD);
+			awaitRemoteId(first.jobs().getJob(Job.parseID(child), user));
+		} finally { first.close(); }
+		asks.set(true);
+		Engine second = venue.start();
+		try {
+			Engine.addDemoAssets(second);
+			second.jobs().recoverJobs();
+			ACell asked = second.jobs().getJob(chat.getID(), user).awaitResult(TestSignal.TIMEOUT_MS);
+			assertEquals(Strings.create("which city?"), RT.getIn(asked, Fields.RESPONSE));
+			second.jobs().invokeOperation("v/ops/agent/chat", Maps.of(Fields.AGENT_ID, "partner",
+				Fields.SESSION_ID, RT.getIn(asked, Fields.SESSION_ID), Fields.MESSAGE, "Lisbon"), user).awaitResult(TestSignal.TIMEOUT_MS);
+			assertEquals(Strings.create("agent-task"), RT.getIn(sent.get(), "params", "message", "taskId"));
 		} finally { second.close(); peer.stop(0); }
 	}
 

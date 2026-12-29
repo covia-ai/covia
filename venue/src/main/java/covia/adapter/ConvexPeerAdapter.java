@@ -186,7 +186,7 @@ public final class ConvexPeerAdapter extends AAdapter implements AutoCloseable {
 
 	/** New uncredentialed client per call, with no fallback to a different network. */
 	synchronized Convex connect() {
-		if (server == null || !server.isLive()) throw new UnavailableException(NOT_RUNNING);
+		if (server == null || !server.isLive()) throw new UnavailableException(NOT_RUNNING).recording(ConvexAdapter.NOT_SENT, null);
 		return Convex.connect(server);
 	}
 

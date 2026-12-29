@@ -8,7 +8,7 @@ agents, and participates in the federated network.
 
 **Main Entry Point:** `covia.venue.MainVenue`
 **Core Engine:** `covia.venue.Engine`
-**Stack:** Java 21, Maven, Convex Lattice, Javalin
+**Stack:** Java 25 (source targets 21), Maven, Convex Lattice, Javalin
 
 ## Project Structure
 

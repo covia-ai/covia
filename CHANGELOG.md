@@ -27,10 +27,13 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Access tokens show when each was last used, to the hour: `lastUsed` in `token:list`, `mcp:list-tokens` and at `x/token` (#765).
 - `mcp:tools-list` includes each tool's `annotations` (#772).
 - A call a remote MCP server refuses for its credential fails with `errorCode` `mcp:credential-refused` and `info` `{server, httpStatus}` (#771).
+- A call to a tool on a remote MCP server that ends without an answer says whether the tool may have run: `errorCode` `mcp:not-sent` or `mcp:no-response`, with `info` `{server}`.
+- Cancelling the job of a call to a tool on a remote MCP server ends the call, and tells the server with `notifications/cancelled`.
+- `mcp.outboundToolCallTimeout`: the most a venue waits for a tool on a remote MCP server, an hour by default.
 - Opt-in temporary Convex peer with scoped agent controls, in-process queries and transactions, and optional loopback TCP.
 - Relay for embedders: a venue nothing can connect to keeps a link open to a public server and answers requests passed down it, MCP included (`venue/docs/RELAY.md`) (#608).
 - Embedders can supply the MCP server their venue serves at `/mcp`, adding tools to the venue's or replacing them.
-- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches only the tasks it started there.
+- Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches the tasks it started there and those its caps let it read.
 - An access token may read, follow, continue and cancel what it asked an agent without any `job` ability; the job's record names the token in `askedWith`.
 - What is done through a callable says so and who called it: `calledThrough` on job records, notifications, `auth:whoami` and audit events (`venue/docs/CALLABLES.md`).
 - The `notify` adapter keeps shared notification history with subscriptions, polling, session digests and independent read and archive actions (`venue/docs/AGENT_NOTIFICATIONS.md`).
@@ -38,7 +41,14 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A person is notified when a human request to them opens and when it expires unanswered.
 - `websocket` adapter: agents and users keep WebSockets open to other servers (`websocket:connect`, `send`, `receive`, `list`, `close`); messages can wake the agent session that opened the socket, run an operation each, or wait to be read. Abilities `websocket/manage`, `websocket/send` and `outbound/websocket`; setting `adapters.websocket.maxPerUser`.
 - A failed job may carry `info`, an optional map of structured facts beside `error` and `errorCode`, and a failed `/run` returns its job's `errorCode` and `info`.
-- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter` (#785, #792).
+- A failed model call says whether the provider got it, as `errorCode` `model:not-sent`, `model:no-response` or `model:provider-error`, and `info` holds the provider's `httpStatus`, `providerCode`, `providerMetadata` and `retryAfter`, and a `reason` such as `no-api-key`, `rate-limited` or `context-too-large` (#785, #792).
+- A job refused for want of authority has `errorCode` `capability:denied`, or `capability:refused-by-rule`, and `info` `{resource, ability}`.
+- A request to a person that is declined or expires has `errorCode` `hitl:rejected` or `hitl:expired`.
+- An agent's timeline marks a failed cycle's entry `failed: true`.
+- A recorded tool call, and the live `tool:start` event, name the `operation` they ran, for a tool that runs one.
+- A `convex` call that never reached its peer, or was refused it, has `errorCode` `convex:not-sent`.
+- `dlfs:renameDrive` refusals have `errorCode` `dlfs:drive-exists` or `dlfs:drive-configured`.
+- `job:cancel` takes a `reason`, which becomes the job's error, as the REST route does.
 - Agents' live events show a reply as it is written: `inference:progress` carries the text so far, and says that the model is still working while there is none (#651).
 - A user message to a model may hold a PDF, as a `document` block with inline or stored content; a provider that takes none fails the call (`venue/docs/MODELS.md` §5.6). Not yet tried with real providers (#860).
 - A response or tool schema reaches the model with its properties in the order `required` lists them (#861).
@@ -51,14 +61,14 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `GET /api/v1/status` reports `venueVersion`, the venue's schema version (#790).
 - Bundled model catalogue adds `claude-opus-5-6`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6-luna`, and OpenRouter's `anthropic/claude-opus-5.6`, `anthropic/claude-sonnet-5.6`, `openai/gpt-6.3-astra` and `openai/gpt-6.2-sol`.
 - Bundled model catalogue adds `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, `deepseek-flash`, `grok-4.7`, `mistral-5-flash` and `mistral-5-nano`, and OpenRouter's `google/gemini-helium`, `deepseek/deepseek-v4.1-flash` and `mistralai/mistral-large-4-0`.
+- The model catalogue's `mistralai/mistral-medium-latest`, which OpenRouter doesn't list, is now `mistralai/mistral-medium-3-5`.
 - Bundled model catalogue drops `grok-build-0.1`, which xAI no longer serves, and recommends `grok-4.7` for coding in its place. Mistral's coding and reasoning recommendations are `mistral-large-latest`: Mistral is retiring Codestral and Magistral.
 - OpenRouter's `anthropic/claude-sonnet-5.5` has the 400,000-byte context budget of the other Claude models there. It had 128,000.
 - Bundled model catalogue adds `claude-sonnet-5-6` and `claude-fable-5-2` (long-running), updates OpenRouter's Claude entry to `anthropic/claude-sonnet-5.5`, and defaults Ollama to `qwen2.5` (#788).
 - Rules: a user places a requirement on a resource of its own, a gate operation or a url prefix, that every use of it must satisfy whatever grant let the request in: the user's agents and access tokens are bound, the user acting directly is not (`rule:create`, `update`, `delete`, `list`, needing `rule/manage` from the user acting directly; view at `x/rule`; `venue/docs/RULES.md`).
 - Standard gate `v/ops/rule/gates/owner` passes a request the owner of the resource makes in person, through an access token of their own unless `present: "direct"`, and callers it lists; a capability gives its gate settings as `nb.args`.
 - `token:create` and `mcp:create-token` take `issuer`, the principal the token acts as: a user names one of their agents, and the token is that agent, bounded by its caps and never the user in person (`venue/docs/ACCESS_TOKENS.md`).
-- A rule that lists an agent lists that agent alone. Only the agent itself, or the owner acting directly, makes, changes, rotates or reads back a token that acts as the agent.
-- **Breaking:** the same is needed to change a callable an agent created (`callable:update`), and to name an agent other than the caller as an agent's `controller` (`agent:create`, `update`, `fork`).
+- A rule that lists an agent lets through whatever acts as it: its access tokens, calls of its callables and agents it controls. The owner says who may make those with rules of their own (`venue/docs/RULES.md`, Listing an agent).
 - **Breaking:** changing a token that acts as a user (`token:update`, `mcp:update-token`) needs the user in person, as receiving its bearer does: an agent or a delegate under `admin/sudo` no longer changes one.
 - Rules bind whatever state the `rule` adapter is in: stopping it, or its failing to start, lifts none.
 - A gate is told `request.inPerson` and `request.direct`: whether the request's authority is a user present in person, and whether that user acts directly.
@@ -82,6 +92,10 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- An agent's turn may take 100 rounds of tool calls, not 30, unless the venue's or the agent's `maxToolIterations` says otherwise; a value that is not a whole number from 1 is refused on create and update (`venue/docs/CONFIG.md`) (#694).
+- **Breaking:** `file:copy` refuses a folder that holds anything. It made an empty folder and reported success.
+- An expired connection says to connect again only when the provider refused to renew it; after any other failure it says to try again.
+- Java 25 (25.0.3 or later) is the recommended Java, and the one Covia is tested on. A venue on Java 21 to 24 still runs, logs a warning at startup, and is not maintained: on Java 21 to 23 a busy venue can stall.
 - **Breaking:** `maxTokens` limits the reply with every provider, not Anthropic alone. A call or agent that already sets it for another one, which ignored it, is now held to it, and with most, Mistral included, hidden reasoning counts: a low limit can end a reply (`finishReason` `length`) before it has any text. Leave `maxTokens` out for the provider's own limit, or allow for the reasoning (`venue/docs/MODELS.md` §5.3). Not yet tried with real providers (#862).
 - A model setting its provider cannot take fails the call with the reason before anything is sent, and `agent:create`, `agent:update` and `agent:updateSession` warn about it, as they do about one with an invalid value (`venue/docs/MODELS.md` §5.3) (#862).
 - A2A answers and agent cards are `application/json`, as A2A 1.0 specifies for JSON-RPC, instead of `application/a2a+json` (#953).
@@ -89,6 +103,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A2A agent cards list skills: `a2a.agentInfo.skills` for the venue, `a2a.skills` in an agent's config, otherwise one made from the name and description (#947).
 - **Breaking:** a venue's extended A2A card lists the venue's own skills before the caller's agents; an agent's entry has the tag `covia-agent` (#947).
 - **Breaking:** A2A `SendMessage` waits for the task's answer, up to 120 seconds, as A2A 1.0 specifies. To be answered at once, send `"configuration": {"returnImmediately": true}` (#946).
+- **Breaking:** an agent made from an imported A2A agent answers with its reply's text or data, as other agents do: `response` in `agent:chat` and `output` in `agent:request` held the whole A2A message or task, which is now in `reply` beside them. A reply with neither, such as a file, is still given whole.
 - **Breaking:** A2A `SendMessage` answers `{"task": {...}}`, as A2A 1.0 specifies, instead of the task itself: read `result.task`. `GetTask` and `CancelTask` are unchanged.
 - The venue's built-in default model is `claude-sonnet-5-6`, at the price of `claude-sonnet-5-5`; its reasoning effort starts at `medium`, not `high`. An agent that names a model keeps it.
 - Default models: OpenAI `gpt-6.1-terra`, Gemini `gemini-helium`, DeepSeek `deepseek-flash`, Mistral `mistral-large-latest`. The recommended models follow, among them `claude-opus-5-6`, `gpt-6.2-sol`, `gpt-6-luna` and `grok-4.7`.
@@ -141,6 +156,9 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `agent:request` refuses an `outputPath` in the request's own scratch (a `t/` path on a request made outside any job or task), where the result would go as the request ended.
 - Requires Convex 0.8.21. Rebuild adapter modules with the venue.
 - Logback 1.6.10.
+- The document of a `did:web` identity must arrive whole within 5 seconds and be at most 64 KiB; its first 32 signing keys count.
+- **Breaking:** `http:*` fails on a response body over 32 MiB unless `adapters.http.maxResponseBytes` allows more.
+- `p2p/peers` lists at most 200 nodes, with the number known in `total`, and leaves out names and addresses that aren't plain text.
 
 ### Fixed
 
@@ -154,22 +172,37 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Deleting an agent removes bots it created. Stopped bots cannot act as a replacement or as their owner.
 - Deleted Telegram bots and their conversations stay deleted when cleanup of an old workspace fails.
 - Webhook receipt pruning publishes one change per batch.
+- An admin operation refused because a capability's gate did not pass says so, with the gate's reason.
+- An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
+- `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
+- A call to a tool on a remote MCP server is no longer cut off after 10 seconds: it waits for as long as the tool runs, and an agent that made it carries on after its `toolCallTimeoutMs` and is given the outcome later, as with any tool.
+- A call to a remote MCP server that has restarted since the venue last used it fails saying the server no longer holds the session, and whether a tool call may have run, instead of as an unexplained failure of the venue.
+- `mcp.toolCallTimeout`, `anonymousToolCallTimeout`, `keepAliveInterval` and `maxConcurrentToolCalls` are no longer reported as unknown configuration fields, which `strictConfig` refused to start with.
 - A2A `SendMessage`, `SendStreamingMessage` and `GetTask` honour `historyLength` (#949).
 - `http`, `mcp` and `a2a` operations refuse a `bearerSecret` that is not text, instead of sending the request without a credential (#906).
 - An agent on Mistral can load a skill, and go on from context the venue loaded or tool calls another model made.
 - A tool call whose arguments give a key twice in one object goes back to the model to correct. The last value won and the others were lost.
 - Several thinking blocks in one Claude reply go back to Claude as they came. They were joined into one, which Anthropic refuses (#826).
 - A store from 0.11 or earlier holding an empty session id now upgrades.
-- A venue that fails to start closes its store, so the same process can open it again.
+- A venue that fails to start closes its store, whatever its clean-up meets, so the same process can open it again.
 - `VenueServer.launchAsync`, and `launch` called from a virtual thread, no longer hang on Java 21 to 23 with few processors.
+- A venue whose port is taken refuses to start before it upgrades its store or resumes any work.
+- MCP servers in the config are contacted together at startup, so several that do not answer cost one wait rather than one each.
+- A failed request to a remote MCP server no longer breaks other callers' requests to it that are still running.
+- `grid:run` and `remoteagent` calls to another venue fail when this venue refuses to send them, such as to a caller without `outbound/http/post`, or the target answers only HTTP 429; the job stayed `STARTED`.
+- A download or other response that fails after it has started is cut off, so its caller sees that it is not whole; it ended as a normal 200, sometimes with the error's text in it (#963).
 - MCP and A2A clients inside a web page can use a venue: CORS allows the headers their specifications have them send, and exposes `WWW-Authenticate`.
 - A rejected `user:create` with a conflicting authentication key leaves no partial account.
 - Deleting a session or settling a parked task preserves the next wake for the agent's remaining work.
+- An agent's parked task comes back when due, even after its wake event is triggered early or a session's wake that a transition asked for has come. It waited until the venue restarted.
 - A restart immediately after an agent cycle preserves the wake requested by its transition.
 - An in-flight user transaction cannot write to a replacement account with the same DID.
 - A store failure during publication leaves a committed multi-venue change visible at every participating venue.
 - `dlfs:read`, `vault:read` and `file:read` answer a binary file in the caller's own drive with a content `ref` that works, instead of a WebDAV `url` that did not open it. The `url` is still given to the venue's public identity where WebDAV is on.
 - A refusal from OpenAI fails the call with `model:declined`. It was an empty reply.
+- An unexpected failure while the venue starts scheduled events no longer loses events that are due or stops the scheduler until the next event is added.
+- A failure of the venue's store during an agent's turn fails that turn's work and leaves the agent running, rather than suspending it.
+- A failure of the venue's store while a venue starts no longer leaves an adapter off until it is restarted.
 - A scheduled event that an embedder's own transaction cancels as it comes due stays cancelled. A recurring one could come back.
 - A Claude 5 model the catalogue doesn't list runs with its family's options.
 - `langchain:models` reports a provider `ready` to an agent when the agent's own model calls find its key.
@@ -184,6 +217,14 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - A `p2p:connect` that fails stops the venue dialling the peer, and says why it failed.
 - The DEBUG log no longer holds the text of messages, replies, tool calls or tool results: it shows roles, sizes and tool names (#863).
 - The venue closes its connections to a remote MCP server after five unused minutes, and when the server is removed or refreshed (#770).
+- A structured `agent:request` to an imported A2A agent sends its `task` as text, with the whole input as data when it has other fields: an agent that reads only text got no instructions.
+- `a2a:import-agent` takes the agent's JSON-RPC interface wherever its card lists it, and refuses an agent that has none. It took the first interface, whatever its protocol.
+- **Breaking:** `a2a:import-agent` with `auth` takes an endpoint on another origin than the address given only if `auth.origin` names it, and an import from an `https` address refuses an `http` endpoint.
+- A chat with or request to an imported A2A agent fails when the agent can't be reached, breaks off or answers with a server error, and `errorCode` says whether it may have the message: `a2a:not-sent` or `a2a:no-response`. The job stayed open for good. The same goes for a `remoteagent` agent, with `remoteagent:no-response`.
+- `a2a:send` fails with `a2a:not-sent` when it can't connect to the agent, instead of leaving its job open.
+- `job:message` refuses a job of a native agent, which takes messages through `agent:message`. It reported success and dropped the message.
+- **Breaking:** a question from an imported A2A agent ends the `agent:chat` it answers, as its `response`, and the session's next turn continues the same task. The chat stayed open without showing the question, and only `agent:message` answered it. An `agent:request` stays open with the question as its progress.
+- Outbound A2A requests send `A2A-Version: 1.0`, as A2A 1.0 requires.
 - An A2A agent that can't be reached, or whose Agent Card is missing or malformed, is reported in plain words (#630).
 - A venue on Java 21 to 23 could stop for good under load, while it recorded work delegated to another venue, or received a webhook or a message from a chat platform.
 - DeepSeek and Gemini get back the reasoning and tool-call signatures they require, so their agents can go on after a tool call (#826).
@@ -218,6 +259,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - The Jira connection skill takes the user's Atlassian site from `w/connections/jira` in their workspace, and searches at Jira's current address. `connections:status` answers the site to call as `site.baseUrl` once it has checked it is an address of the service, and Jira counts as configured only with both a site and a credential.
 - Creating a drive or an agent for another user follows `users.autoCreate`: an owner with no account at the venue is registered only where it is on.
 - **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
+- The skill-authoring, skill-import, http, auth and adapters skills no longer give outdated advice on child skills, live index lines, identity across venues, identity token lifetime and disabled adapters.
+- An endpoint the operator configured at a private address passes the address policy however its port is written (`https://10.0.0.1:443`).
 
 ## [0.12.1] - 2026-11-23
 

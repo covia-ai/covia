@@ -1013,7 +1013,10 @@ public class Engine {
 		application.unmounted(this);
 	}
 
-	/** Releases resources in the reverse of {@link #start()} acquisition order. */
+	/**
+	 * Releases resources in the reverse of {@link #start()} acquisition order.
+	 * Whatever one release throws, the rest still happen.
+	 */
 	private void closeStartedResources(boolean flush, Throwable startupFailure) {
 		jobManager.closeAdmission();
 		// Already closed outside the monitor by close(); this covers a failed start
@@ -1024,7 +1027,7 @@ public class Engine {
 			if (!(adapter instanceof AutoCloseable closeable)) continue;
 			try {
 				closeable.close();
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure,
 					"Failed to close adapter " + adapter.getName(), e);
 			}
@@ -1034,7 +1037,7 @@ public class Engine {
 			if (!(adapter instanceof AutoCloseable closeable)) continue;
 			try {
 				closeable.close();
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure,
 					"Failed to close disabled adapter " + adapter.getName(), e);
 			}
@@ -1045,7 +1048,7 @@ public class Engine {
 		for (int i = loaded.size() - 1; i >= 0; i--) {
 			try {
 				loaded.get(i).loader().close();
-			} catch (Exception e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure, "Failed to close module classloader", e);
 			}
 		}
@@ -1055,7 +1058,7 @@ public class Engine {
 			for (Modules.Discovered module : launchModules) {
 				try {
 					module.loader().close();
-				} catch (Exception e) {
+				} catch (Throwable e) {
 					recordCloseFailure(startupFailure, "Failed to close module classloader", e);
 				}
 			}
@@ -1067,14 +1070,14 @@ public class Engine {
 		// lattice writes can race with that barrier.
 		try {
 			gridScheduler.shutdown();
-		} catch (RuntimeException e) {
+		} catch (Throwable e) {
 			recordCloseFailure(startupFailure, "Failed to stop scheduler", e);
 		}
 
 		if (flush && venueState != null) {
 			try {
 				flushNow();
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure, "Final persistence flush failed during close", e);
 			}
 		}
@@ -1084,7 +1087,7 @@ public class Engine {
 		if (storage != null) {
 			try {
 				storage.close();
-			} catch (RuntimeException e) {
+			} catch (Throwable e) {
 				recordCloseFailure(startupFailure, "Failed to close content storage", e);
 			}
 		}
@@ -1092,7 +1095,10 @@ public class Engine {
 
 	private static void recordCloseFailure(Throwable startupFailure, String message, Throwable failure) {
 		if (startupFailure != null) {
-			startupFailure.addSuppressed(failure);
+			// One error can come from both, and none can suppress itself
+			if (failure != startupFailure) startupFailure.addSuppressed(failure);
+		} else if (failure instanceof Error) {
+			log.error(message, failure);
 		} else {
 			log.warn(message, failure);
 		}
@@ -1409,9 +1415,12 @@ public class Engine {
 		if (!(serversCell instanceof AMap)) return;
 		@SuppressWarnings("unchecked")
 		AMap<AString, ACell> servers = (AMap<AString, ACell>) serversCell;
+		// All at once, so that servers which do not answer cost one wait between them
+		java.util.Map<AString, CompletableFuture<ACell>> bridged = new java.util.LinkedHashMap<>();
 		for (var entry : servers.entrySet()) {
 			AString name = entry.getKey();
 			ACell spec = entry.getValue();
+			CompletableFuture<ACell> added;
 			try {
 				AMap<AString, ACell> input = Maps.of(
 					Fields.NAME, name,
@@ -1419,15 +1428,23 @@ public class Engine {
 					Strings.intern("scope"), Strings.intern("venue"));
 				ACell auth = RT.getIn(spec, "auth");
 				if (auth != null) input = input.assoc(Strings.intern("auth"), auth);
-				jobManager.invokeInternal(Strings.create("v/ops/mcp/add-server"),
-					input, venueContext()).join();
+				added = jobManager.invokeInternal(Strings.create("v/ops/mcp/add-server"),
+					input, venueContext());
+			} catch (Exception e) {
+				added = CompletableFuture.failedFuture(e);
+			}
+			bridged.put(name, added);
+		}
+		bridged.forEach((name, added) -> {
+			try {
+				added.join();
 				log.info("Bridged config-declared MCP server '{}'", name);
 			} catch (Exception e) {
 				log.warn("Could not bridge config-declared MCP server '{}' at boot: {} — "
 					+ "the last-known catalog (if any) remains; run v/ops/mcp/refresh "
 					+ "when the server is reachable", name, e.getMessage());
 			}
-		}
+		});
 	}
 
 	/**
@@ -6003,27 +6020,6 @@ public class Engine {
 		return actsDirectlyAs(ctx, owner);
 	}
 
-	/** Refusal to make another way to act as an agent; the agent's DID follows, twice. */
-	public static final String NOT_ITS_OWN = "Only %s itself, or its owner acting directly, makes another way to act as %s";
-
-	/**
-	 * Why {@code ctx} may not make another way to act as {@code principal},
-	 * such as an access token that is it, an agent it controls or a change to
-	 * what a token or callable of its does, or null when it may. A rule may list an agent, and whatever acts as that agent is
-	 * then let through too, so making such a way for an agent the request is
-	 * not itself is as much as changing its account's rules and needs the same
-	 * ({@link #mayChangeRulesOf}): no broad grant makes an unlisted principal
-	 * a listed one (RULES.md). A user is listed by no rule that its agents and
-	 * tokens do not pass already, so this refuses none for one; what guards a
-	 * user's own bearer is its adapter's.
-	 */
-	public String standInDenial(RequestContext ctx, AString principal) {
-		if (principal == null || !covia.grid.Principals.isAgentDID(principal)) return null;
-		if (ctx != null && principal.equals(actingPrincipal(ctx))) return null;
-		if (mayChangeRulesOf(ctx, accountOf(principal))) return null;
-		return NOT_ITS_OWN.formatted(principal, principal);
-	}
-
 	/** The rule adapter's state in the venue, bound on first use: where every account's own rules are read from. */
 	private volatile AdapterState ruleState;
 
@@ -6485,10 +6481,18 @@ public class Engine {
 	 * @throws covia.exception.AuthException when the caller lacks the authority
 	 */
 	public void requireVenueAuthority(RequestContext ctx, String resource, AString ability) {
-		if (hasVenueAuthority(ctx, resource, ability)) return;
-		throw new covia.exception.AuthException(VENUE_AUTHORITY_DENIED + ": requires " + ability
-			+ " on " + getDIDString() + "/" + resource + " from the venue (call as the venue, as one of "
-			+ "its agents whose caps include it, or present a venue-issued delegation)");
+		AString target = venuePathPrefix.append(resource);
+		try {
+			requireAuthority(ctx, target, ability, null);
+		} catch (covia.exception.RuleRefusedException e) {
+			throw e; // no grant lifts it, so what to be granted is no help
+		} catch (covia.exception.CapabilityDeniedException e) {
+			// A gate that did not pass is the reason, not a missing grant
+			String gate = e.getMessage().startsWith(CapabilityChecker.DENIED_BY_GATE) ? ". " + e.getMessage() : "";
+			throw RequestContext.denied(ctx, VENUE_AUTHORITY_DENIED + ": requires " + ability
+				+ " on " + target + " from the venue (call as the venue, as one of "
+				+ "its agents whose caps include it, or present a venue-issued delegation)" + gate, target, ability);
+		}
 	}
 
 	/**
@@ -6588,7 +6592,7 @@ public class Engine {
 	/**
 	 * Authorises opening a WebSocket to an address the caller chose, or sending
 	 * on one open to it: {@link Abilities#OUTBOUND_WEBSOCKET} on the caller's
-	 * {@code outbound}, whose {@code nb.url} is a {@code wss} address, and the
+	 * {@code outbound}, whose {@code nb.url} is a {@code ws} or {@code wss} address, and the
 	 * address policy.
 	 *
 	 * @return the address to connect to
@@ -6607,7 +6611,7 @@ public class Engine {
 		java.net.URI destination;
 		try { destination = java.net.URI.create(covia.utils.HTTPURLs.httpForm(url)); }
 		catch (IllegalArgumentException e) { throw new InvalidInputException(covia.utils.HTTPURLs.INVALID_URL); }
-		String origin = covia.utils.HTTPURLs.normalize(destination.getScheme() + "://" + destination.getRawAuthority() + "/").toString();
+		String origin = covia.utils.HTTPURLs.origin(destination);
 		try {
 			requireAuthority(ctx, Abilities.OUTBOUND, ability, Strings.create(url));
 		} catch (covia.exception.AuthException e) {
@@ -6615,7 +6619,7 @@ public class Engine {
 			// the missing capability, never echo the credential-bearing target.
 			String reason = e.getMessage().replace(url, OUTBOUND_DESTINATION);
 			if (e instanceof covia.exception.CapabilityDeniedException denied) {
-				throw new covia.exception.CapabilityDeniedException(reason, denied.getResource(), denied.getAbility(), denied.getAuthority());
+				throw denied.withMessage(reason);
 			}
 			throw new covia.exception.AuthException(reason);
 		}
@@ -6626,8 +6630,7 @@ public class Engine {
 	private static String configuredOrigin(String configured) {
 		if (configured == null) return null;
 		try {
-			java.net.URI endpoint = java.net.URI.create(configured);
-			return covia.utils.HTTPURLs.normalize(endpoint.getScheme() + "://" + endpoint.getRawAuthority() + "/").toString();
+			return covia.utils.HTTPURLs.origin(java.net.URI.create(configured));
 		} catch (IllegalArgumentException | covia.exception.CoviaException e) {
 			return null;
 		}
@@ -6928,7 +6931,7 @@ public class Engine {
 					case "public" -> publicDID;
 					default -> expandPrincipal(userKey);
 				};
-				user = venueState.users().ensure(targetDID);
+				user = StoreAttempts.run(() -> venueState.users().ensure(targetDID));
 			} catch (Exception e) {
 				log.warn("Could not resolve user '{}' for configured secrets: {}",
 					userKeyStr, e.getMessage());
@@ -6947,7 +6950,7 @@ public class Engine {
 					continue;
 				}
 				try {
-					user.secrets().store(name, value, secretKeys);
+					StoreAttempts.run(() -> user.secrets().store(name, value, secretKeys));
 					provisioned++;
 				} catch (Exception e) {
 					log.warn("Failed to provision secret '{}' for user '{}': {}",

@@ -972,6 +972,8 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 		requireRelocatableEndpoints(sourceTarget.base(), destinationTarget.base(),
 			source, target, fromArg, toArg);
 
+		requireCopyable(source, fromArg);
+
 		// Direct NIO dispatch, never a Covia/model-context byte round-trip.
 		Files.copy(source, target);
 		return Maps.of(
@@ -979,6 +981,18 @@ public class FileAdapter extends AAdapter implements covia.venue.storage.Content
 			"from", sourceTarget.resource(),
 			"to", destinationTarget.resource()
 		);
+	}
+
+	/** Refusal: a copy of a folder that holds something, since a copy takes no contents; {@code %s} is the folder. */
+	public static final String COPY_FOLDER_NOT_EMPTY = "%s is a folder with something in it, and copy doesn't copy what a folder holds:"
+		+ " copy the files one at a time, or move the folder";
+
+	/** Refuses to copy a folder with contents, which would make an empty one. */
+	private static void requireCopyable(Path source, String fromArg) throws IOException {
+		if (!Files.isDirectory(source)) return;
+		try (DirectoryStream<Path> entries = Files.newDirectoryStream(source)) {
+			if (entries.iterator().hasNext()) throw new InvalidInputException(COPY_FOLDER_NOT_EMPTY.formatted(fromArg));
+		}
 	}
 
 	/** Shared validation for move/copy before invoking the filesystem provider. */

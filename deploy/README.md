@@ -89,9 +89,11 @@ sudo apt update
 
 ## Install Java
 
-The venue requires Java 21 or later, but not JDK 25 before 25.0.3: that has
-JDK-8370887, under which timeouts fire tens of seconds late and jobs stall (the
-venue logs a warning at startup on one). For example:
+Run the venue on Java 25, the version Covia recommends and is tested on, at
+25.0.3 or later: before that JDK 25 has JDK-8370887, under which timeouts fire
+tens of seconds late and jobs stall. Java 21 to 24 still runs the venue, but is
+not maintained, and on Java 21 to 23 a busy venue can stall. The venue logs a
+warning at startup on any of these. For example:
 
 ```
 sudo apt-get install -y openjdk-25-jdk

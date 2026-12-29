@@ -1,6 +1,6 @@
 {
 	"name": "Raw A2A Agent Card",
-	"description": "Diagnostic escape hatch: fetch an Agent Card directly from a URL with per-call Bearer authentication. Prefer importing an A2A agent asset.",
+	"description": "Fetch an Agent Card directly from a URL, storing nothing: use it to look at an agent before importing it. Once it is imported, v/ops/a2a/agent-card reads the stored card.",
 	"operation": {
 		"adapter": "a2a:rawAgentCard",
 		"readOnly": true,

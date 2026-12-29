@@ -70,10 +70,10 @@ public class ConfigTest {
 
 	@Test
 	public void testMaxToolIterationsDefaultAndOverride() {
-		// Unset → 30; operator-configured value wins; malformed known values fail.
-		assertEquals(30, new Config(null).getMaxToolIterations());
-		assertEquals(100, new Config(Maps.of(
-			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(100)))
+		// Unset → the default; operator-configured value wins; malformed known values fail.
+		assertEquals(Config.DEFAULT_MAX_TOOL_ITERATIONS, new Config(null).getMaxToolIterations());
+		assertEquals(17, new Config(Maps.of(
+			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(17)))
 			.getMaxToolIterations());
 		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
 			Config.MAX_TOOL_ITERATIONS, convex.core.data.prim.CVMLong.create(0))));
@@ -150,6 +150,23 @@ public class ConfigTest {
 		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
 			Config.STRICT_CONFIG, CVMBool.TRUE,
 			Config.RATE_LIMIT, Maps.of(Strings.create("rsp"), 10L))));
+	}
+
+	@Test
+	public void testMcpBlock() {
+		assertEquals(Config.DEFAULT_OUTBOUND_TOOL_CALL_TIMEOUT, new Config(null).getMCPOutboundToolCallTimeout());
+		assertEquals(Config.DEFAULT_OUTBOUND_TOOL_CALL_TIMEOUT, new Config(Maps.of(Config.MCP, Maps.empty())).getMCPOutboundToolCallTimeout());
+
+		// Every documented key is known, so strictConfig accepts it
+		Config set = new Config(Maps.of(Config.STRICT_CONFIG, CVMBool.TRUE, Config.MCP, Maps.of(
+			"toolCallTimeout", 60_000, "anonymousToolCallTimeout", 10_000, "keepAliveInterval", 5_000,
+			"maxConcurrentToolCalls", 4, Config.OUTBOUND_TOOL_CALL_TIMEOUT, 7_200_000)));
+		assertEquals(7_200_000, set.getMCPOutboundToolCallTimeout());
+
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
+			Config.MCP, Maps.of(Config.OUTBOUND_TOOL_CALL_TIMEOUT, 0))));
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
+			Config.MCP, Maps.of(Config.OUTBOUND_TOOL_CALL_TIMEOUT, Strings.create("1h")))));
 	}
 
 	@Test

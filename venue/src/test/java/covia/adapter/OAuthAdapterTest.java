@@ -78,6 +78,8 @@ public class OAuthAdapterTest {
 	static final class FakeProvider implements AutoCloseable {
 		final HttpServer server;
 		volatile long expiresIn = 3600;
+		/** When set, the error every refresh is answered with, as a 400 or, for {@code server_error}, a 500. */
+		volatile String refreshError;
 		volatile String expectedChallenge;
 		final AtomicInteger issued = new AtomicInteger();
 		final List<Map<String, String>> tokenRequests = new CopyOnWriteArrayList<>();
@@ -116,7 +118,11 @@ public class OAuthAdapterTest {
 					if (ok) body = token(true);
 					else { status = 400; body = "{\"error\":\"invalid_grant\",\"error_description\":\"bad exchange\"}"; }
 				} else if ("refresh_token".equals(form.get("grant_type"))) {
-					if ("refresh-1".equals(form.get("refresh_token")) && "shh".equals(form.get("client_secret"))) body = token(false);
+					String refusal = refreshError;
+					if (refusal != null) {
+						status = "server_error".equals(refusal) ? 500 : 400;
+						body = "{\"error\":\"" + refusal + "\"}";
+					} else if ("refresh-1".equals(form.get("refresh_token")) && "shh".equals(form.get("client_secret"))) body = token(false);
 					else { status = 400; body = "{\"error\":\"invalid_grant\"}"; }
 				} else {
 					status = 400;
@@ -319,6 +325,15 @@ public class OAuthAdapterTest {
 				assertEquals("Bearer access-4", RT.getIn(ok(run(engine, "v/ops/http/get",
 					Maps.of("url", fake.base() + "/api/me", "bearerSecret", "oauth/fake"), alice)), "body").toString(),
 					"still refreshable with the retained refresh token");
+				// Only the provider's refusal of the refresh token means connecting again
+				ACell me = Maps.of("url", fake.base() + "/api/me", "bearerSecret", "oauth/fake");
+				fake.refreshError = "server_error";
+				String passing = failed(run(engine, "v/ops/http/get", me, alice));
+				assertTrue(passing.contains("fake token endpoint returned 500"), passing);
+				assertFalse(passing.contains(OAuthAdapter.REFRESH_REFUSED.formatted("fake")), passing);
+				fake.refreshError = "invalid_grant";
+				assertTrue(failed(run(engine, "v/ops/http/get", me, alice)).contains(OAuthAdapter.REFRESH_REFUSED.formatted("fake")));
+				fake.refreshError = null;
 
 				// disconnect revokes at the provider and forgets the grant.
 				ACell gone = ok(run(engine, "v/ops/oauth/disconnect", Maps.of("provider", "fake"), alice));

@@ -33,10 +33,10 @@ They are omitted from token listings and grant no authority.
   token is then that agent. It is bounded by the agent's own caps as well as
   its own, is deleted with the agent, is never the user in person, and passes
   a rule that lists the agent ([RULES.md](RULES.md)). That is the token to
-  hand to another program, in preference to one that acts as the user. Its
-  bearer goes to that agent itself, and otherwise only to the user acting
-  directly: no other agent or token of the account, of any caps, makes,
-  changes, rotates or reads back a token that is an agent it is not.
+  hand to another program, in preference to one that acts as the user.
+  Whatever holds the agent's authority and the ability to manage the token
+  makes, changes, rotates or reads it back; the user's own rules say who
+  else may not ([RULES.md](RULES.md#listing-an-agent)).
 - **Authority.** A request through a token may do what the token's caps allow
   within the issuer's authority, both read at each point of action
   (`Engine.tokenContext`). The caps are fixed on the token, while the issuer's
@@ -107,10 +107,9 @@ a delegate under `admin/sudo` acts as the user), and may itself do all that the 
 caps allow, as they are and as they become. So a request through a token can
 change any of its issuer's tokens within its own caps, itself included, and
 none wider. Whoever holds a token's bearer is given what a change gives, so
-a change is also refused to a request that could not be handed the bearer
-for who it is: a user's token is changed by the user in person (below), and
-an agent's by that agent or the user acting directly. Deleting a token only
-narrows, so it needs none of these.
+a change to a user's token is also refused to a request that could not be
+handed its bearer for who it is: it is changed by the user in person
+(below). Deleting a token only narrows, so it does not need that.
 
 **A user's bearer is the user's alone.** A request through a token a user
 issued is that user in person
@@ -121,9 +120,9 @@ it and reading its bearer again each need the user in person
 tokens is: a delegate acting as the user under `admin/sudo`, a callable's
 call, work the venue carries on and an agent of any caps are refused, an
 agent with all of the user's authority that names the user as `issuer`
-included. An agent's token is never in person, but it is that agent wherever
-a rule lists it, so its bearer goes to the agent itself or to the user
-acting directly ([RULES.md](RULES.md#listing-an-agent)).
+included. An agent's token is never in person, so whatever manages it and
+holds the agent's authority may receive its bearer. It is that agent
+wherever a rule lists it ([RULES.md](RULES.md#listing-an-agent)).
 
 | Ability on `x/token/<name>` | Permits |
 |------------------------------|---------|

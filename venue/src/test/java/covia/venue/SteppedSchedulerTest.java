@@ -117,6 +117,89 @@ class SteppedSchedulerTest {
 		assertNull(venue.schedule().find(remaining));
 	}
 
+	/** No cycle follows a session's wake, so its event itself makes the one for the wake after it. */
+	@Test
+	void aSessionWakeThatHasComeIsFollowedByTheNext(TestInfo info) throws Exception {
+		RequestContext ctx = user(engine, info);
+		AString owner = ctx.getUserDID();
+		VenueState venue = engine.getVenueState();
+		Agent agent = TestAgents.ensure(venue.users().user(owner), "wake-next", Maps.of("operation", "v/ops/json/merge"), null);
+		Blob first = Blob.fromHex("aa");
+		Blob second = Blob.fromHex("bb");
+		agent.sessions().create(first, owner, null);
+		agent.sessions().create(second, owner, null);
+		long due = CLOCK.millis() + 1000;
+		engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, first, due);
+		engine.gridScheduler().setThreadWakeTime(owner, agent, Agent.ThreadKind.SESSION, second, due + 1000);
+
+		CLOCK.advance(1000);
+		application.update().get(10, TimeUnit.SECONDS);
+		assertEquals(0, agent.session(first).wakeTime());
+		assertEquals(due + 1000, agent.session(second).wakeTime());
+		assertEquals(due + 1000, Schedule.timeOf(venue.schedule().find(agent.wakeHandle()).rec()));
+
+		CLOCK.advance(1000);
+		application.update().get(10, TimeUnit.SECONDS);
+		assertEquals(0, agent.session(second).wakeTime());
+		assertNull(agent.wakeHandle());
+	}
+
+	/** A transition may ask for its session to wake with the reply; a task parked after that wake still comes back. */
+	@Test
+	void aSessionWakeThatHasComeDoesNotHideATaskWake(TestInfo info) throws Exception {
+		RequestContext ctx = user(engine, info);
+		AString owner = ctx.getUserDID();
+		AString id = Strings.create(TestEngine.uniqueName("wake-hidden"));
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id,
+			Fields.CONFIG, TestEngine.unrestricted(Maps.of(Fields.OPERATION, "v/test/ops/wakeresponse", "acceptTasks", true)),
+			Agent.KEY_STATE, Maps.of(Fields.WAKE_TIME, CVMLong.create(CLOCK.millis() + 1000))), ctx).awaitResult(5000);
+		Agent agent = engine.getVenueState().users().user(owner).agent(id);
+		try (var loop = AgentWatch.open(engine, owner, id)) {
+			engine.jobs().invokeOperation("v/ops/agent/chat",
+				Maps.of(Fields.AGENT_ID, id, Fields.MESSAGE, "hello"), ctx).awaitResult(5000);
+			loop.awaitRest(1);
+			CLOCK.advance(1000);
+			application.update().get(10, TimeUnit.SECONDS);
+
+			engine.jobs().invokeOperation("v/ops/agent/update", Maps.of(Fields.AGENT_ID, id,
+				Fields.CONFIG, Maps.of(Fields.OPERATION, "v/test/ops/step")), ctx).awaitResult(5000);
+			Job task = engine.jobs().invokeOperation("v/ops/agent/request",
+				Maps.of(Fields.AGENT_ID, id, Fields.INPUT, "park:5000"), ctx);
+			loop.awaitRest(2);
+			assertTrue(Task.isParked(agent.getTasks().get(task.getID())));
+			for (long step : new long[] {1000, 4000}) { // the first is before the task's time
+				CLOCK.advance(step);
+				application.update().get(10, TimeUnit.SECONDS);
+			}
+			task.awaitResult(5000);
+		}
+	}
+
+	/** Triggering an agent's wake early uses its event up, not the wake: the parked task still comes back in its time. */
+	@Test
+	void anAgentWakeTriggeredEarlyIsStillToCome(TestInfo info) throws Exception {
+		RequestContext ctx = user(engine, info);
+		AString owner = ctx.getUserDID();
+		AString id = Strings.create(TestEngine.uniqueName("wake-early"));
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id, Fields.CONFIG,
+			TestEngine.unrestricted(Maps.of(Fields.OPERATION, "v/test/ops/step", "acceptTasks", true))), ctx).awaitResult(5000);
+		Agent agent = engine.getVenueState().users().user(owner).agent(id);
+		try (var loop = AgentWatch.open(engine, owner, id)) {
+			long due = CLOCK.millis() + 5000;
+			Job task = engine.jobs().invokeOperation("v/ops/agent/request",
+				Maps.of(Fields.AGENT_ID, id, Fields.INPUT, "park:5000"), ctx);
+			loop.awaitRest(1);
+			Blob event = agent.wakeHandle();
+			engine.jobs().invokeOperation("v/ops/scheduler/trigger",
+				Maps.of("handle", event.toHexString()), ctx).awaitResult(5000);
+			assertNotEquals(event, agent.wakeHandle());
+			assertEquals(due, Schedule.timeOf(engine.getVenueState().schedule().find(agent.wakeHandle()).rec()));
+			CLOCK.advance(5000);
+			application.update().get(10, TimeUnit.SECONDS);
+			task.awaitResult(5000);
+		}
+	}
+
 	private static void deleteSession(RequestContext ctx, Agent agent, Blob sid) {
 		engine.jobs().invokeOperation("v/ops/agent/delete-session",
 			Maps.of(Fields.AGENT_ID, agent.getAgentId(), Fields.SESSION_ID, sid.toHexString()), ctx).awaitResult(5000);
@@ -507,6 +590,7 @@ class SteppedSchedulerTest {
 		TestEngine.awaitJob(expiring, Job::isFinished, 10_000, () -> "the request expires at its time");
 		assertEquals(Status.FAILED, expiring.getStatus());
 		assertEquals(Strings.create(HITLAdapter.REQUEST_EXPIRED), expiring.getData().get(Fields.ERROR));
+		assertEquals(HITLAdapter.EXPIRED_CODE, expiring.getErrorCode());
 		User owner = engine.getVenueState().users().user(ctx.getUserDID());
 		assertEquals(Hitl.EXPIRED, owner.inbox().get(expiring.getID()).get(Hitl.STATUS));
 		assertFalse(agent.getPending().containsKey(expiring.getID()));

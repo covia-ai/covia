@@ -151,13 +151,13 @@ public class A2AAccessTokenTest {
 	}
 
 	/**
-	 * A token's calls on a task by id reach the tasks that token started and no
-	 * other, whatever its caps let it do with jobs: one the owner or another
-	 * token started on the same agent is as unknown as an id that is no job.
-	 * Its own it reads, follows, continues and cancels with no job ability.
+	 * A token's calls on a task by id reach the tasks that token started and
+	 * those its caps let it read: without a job ability, one the owner or
+	 * another token started on the same agent is as unknown as an id that is no
+	 * job. Its own it reads, follows, continues and cancels with no job ability.
 	 */
 	@Test
-	public void aTokenReachesTheTasksItStartedAndNoOthers() throws Exception {
+	public void aTokenReachesTheTasksItStartedAndThoseItsCapsCover() throws Exception {
 		AString ownerDid = Strings.create(engine.getDIDString() + ":u:a2atask-" + UUID.randomUUID());
 		RequestContext ownerCtx = RequestContext.of(ownerDid);
 		AString agentId = Strings.create("gated-" + UUID.randomUUID());
@@ -187,11 +187,12 @@ public class A2AAccessTokenTest {
 			TestEngine.awaitJob(ownersJob, j -> j.getData().containsKey(Fields.ADDRESS), 10_000, () -> "the owner's task was not taken");
 			String owners = ownersJob.getID().toHexString();
 
-			for (String bearer : List.of(second, jobs)) {
-				assertUnknown(endpoint, bearer, own);
-				assertUnknown(endpoint, bearer, owners);
-			}
+			assertUnknown(endpoint, second, own);
+			assertUnknown(endpoint, second, owners);
 			assertUnknown(endpoint, first, owners);
+			// A token given the jobs reads them, whoever started them
+			assertEquals(own, get(endpoint, jobs, own).id());
+			assertEquals(owners, get(endpoint, jobs, owners).id());
 			assertUnknown(endpoint, first, Blob.createRandom(new java.util.Random(), 16).toHexString());
 			assertFalse(job.isFinished() || ownersJob.isFinished(), "a task another token named was touched");
 

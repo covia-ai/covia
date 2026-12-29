@@ -26,6 +26,11 @@ public final class ExternalAgents {
 	public static final String UNSUPPORTED = "Operation is not supported for external agents: ";
 	public static final String SESSION_BUSY = "External agent session has an active turn; continue or cancel that job first";
 	public static final String UNKNOWN_SESSION = "Unknown sessionId; omit sessionId to start a new session";
+	/** A turn whose backend job cannot tell whether the agent took it. Takes where it was sent. */
+	public static final String NO_RESPONSE = "The agent at %s did not confirm this message, so it may have received it;"
+		+ " it will not be sent again, so check with the agent before you repeat it";
+	/** After the backend adapter's name, the error code of a turn that fails with {@link #NO_RESPONSE}. */
+	public static final String NO_RESPONSE_CODE = ":no-response";
 	public static final String MISSING_CHILD = "External agent backend job is unavailable; submission will not be replayed";
 	public static final String IMMUTABLE_DEFINITION = "Changing agent metadata requires creating a new agent";
 	public static final String NO_ACTIVE_TURN = "External agent message requires an active task or session turn";
@@ -34,6 +39,7 @@ public final class ExternalAgents {
 	public static final AString CHILD = Strings.intern("agentBackendJob");
 	/** In the adapter's data: the asking operation, {@code chat} or {@code request}. */
 	public static final AString KIND = Strings.intern("agentInteraction");
+	private static final AString CHAT = Strings.intern("chat");
 	/** In the adapter's data: the DID of the user whose agent it is. */
 	public static final AString OWNER = Strings.intern("agentOwner");
 	/**
@@ -179,10 +185,29 @@ public final class ExternalAgents {
 		return TurnProvenance.element(Labels.BRACKET, engine, harness, turn);
 	}
 
+	/** Where a backend job's work was sent, as a message may name it: a URL's origin, or a venue's DID. */
+	private String at(Job child) {
+		AString target = engine.remoteJobs().target(child);
+		String origin = (target == null) ? null : AAdapter.origin(target.toString());
+		return (origin != null) ? origin : String.valueOf(target);
+	}
+
 	private void attach(Job parent, Job child, Agent agent, Blob sid, ARemoteAgentAdapter<?> adapter) {
 		AtomicBoolean settled = new AtomicBoolean();
+		boolean chat = CHAT.equals(kept(parent, KIND));
 		Consumer<Job> listener = j -> {
 			try {
+				if (!j.isFinished() && RemoteJobs.acceptanceUnknown(j)) {
+					// Nobody waits on the backend job itself. Failing it calls this listener again, to fail the turn
+					j.fail(adapter.getName() + NO_RESPONSE_CODE, NO_RESPONSE.formatted(at(j)));
+					return;
+				}
+				// A cancelled chat's backend job is left to be cancelled
+				if (chat && !j.isFinished() && !parent.isFinished() && adapter.asksNextTurn(j)) {
+					// Completing it calls this listener again, to end the turn
+					j.completeWith(j.getData().get(Fields.OUTPUT));
+					return;
+				}
 				if (j.isFinished()) {
 					if (!settled.compareAndSet(false, true)) return;
 					ACell response = Status.COMPLETE.equals(j.getStatus()) ? adapter.agentOutput(j) : null;
@@ -191,12 +216,14 @@ public final class ExternalAgents {
 						AMap<AString, ACell> data = parent.getData();
 						AMap<AString, ACell> result = Maps.of(Fields.AGENT_ID, data.get(Fields.AGENT_ID),
 							Fields.ADDRESS, data.get(Fields.ADDRESS), Fields.SESSION_ID, data.get(Fields.SESSION_ID));
-						if (Strings.create("chat").equals(kept(parent, KIND))) {
+						if (chat) {
 							result = result.assoc(Fields.RESPONSE, response);
 						} else {
 							result = result.assoc(Fields.ID, parent.getID())
 								.assoc(Fields.STATUS, Status.COMPLETE).assoc(Fields.OUTPUT, response);
 						}
+						ACell reply = adapter.agentReply(j);
+						if (reply != null) result = result.assoc(Fields.REPLY, reply);
 						parent.completeWith(result);
 					} else if (Status.CANCELLED.equals(j.getStatus())) parent.cancel();
 					else parent.fail(j.getErrorCode(), j.getErrorMessage() == null ? MISSING_CHILD : j.getErrorMessage(), j.getInfo());

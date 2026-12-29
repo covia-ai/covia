@@ -124,8 +124,9 @@ final class VenueBootstrapMaterializer {
 					continue;
 				}
 				try {
-					draft.execute(sub -> new VenueBootstrapMaterializer(engine, sub, names, started)
-						.writeRegistration(adapter, store, publish));
+					// Discarded writes would leave the adapter failed until it is restarted
+					StoreAttempts.run(() -> draft.execute(sub -> new VenueBootstrapMaterializer(engine, sub, names, started)
+						.writeRegistration(adapter, store, publish)));
 				} catch (RuntimeException | Error failure) {
 					failed.put(adapter, failure);
 				}

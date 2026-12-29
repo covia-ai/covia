@@ -13,8 +13,8 @@ public final class HTTPURLs {
 
 	public static final String INVALID_URL = "URL must be an absolute HTTP(S) URL with a valid host and port";
 	public static final String AMBIGUOUS_PATH = "URL path has ambiguous separators, encoding or dot parameters";
-	public static final String INVALID_SOCKET_URL = "A WebSocket URL must be an absolute wss URL with a valid host and port, "
-		+ "without user information or a fragment; ws is only for this machine";
+	public static final String INVALID_SOCKET_URL = "A WebSocket URL must be an absolute ws or wss URL with a valid host and port, "
+		+ "without user information or a fragment";
 	public static final String ABOVE_ROOT = "URL path traverses above its root";
 	private static final String UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
 
@@ -36,9 +36,9 @@ public final class HTTPURLs {
 	}
 
 	/**
-	 * {@link #normalize(String)} for a WebSocket's address: {@code wss}, or
-	 * {@code ws} to this machine, since a plain socket elsewhere would carry
-	 * its credentials and messages in the clear.
+	 * {@link #normalize(String)} for a WebSocket's address, {@code ws} or
+	 * {@code wss}. Which hosts either reaches is the venue's address policy,
+	 * as for {@code http} and {@code https}.
 	 */
 	public static URI normalizeSocket(String url) {
 		URI uri;
@@ -49,14 +49,10 @@ public final class HTTPURLs {
 		}
 		boolean secure = "wss".equalsIgnoreCase(uri.getScheme());
 		if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null || uri.getPort() > 65535
-				|| !(secure || ("ws".equalsIgnoreCase(uri.getScheme()) && loopback(uri.getHost())))) {
+				|| !(secure || "ws".equalsIgnoreCase(uri.getScheme()))) {
 			throw new InvalidInputException(INVALID_SOCKET_URL);
 		}
 		return URI.create((secure ? "wss" : "ws") + normalize(httpForm(uri.toString())).toString().substring(secure ? 5 : 4));
-	}
-
-	private static boolean loopback(String host) {
-		return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
 	}
 
 	/**
@@ -68,6 +64,20 @@ public final class HTTPURLs {
 		if (url.regionMatches(true, 0, "ws://", 0, 5)) return "http" + url.substring(2);
 		if (url.regionMatches(true, 0, "wss://", 0, 6)) return "https" + url.substring(3);
 		return url;
+	}
+
+	/**
+	 * The origin of {@code uri} with {@code /} as its path, in one form however
+	 * the address is written: the scheme and host in lower case, and no port
+	 * where it is the scheme's own, which clients leave out of what they send.
+	 */
+	public static String origin(URI uri) {
+		URI root = normalize(uri.getScheme() + "://" + uri.getRawAuthority() + "/");
+		String user = root.getRawUserInfo();
+		int port = root.getPort();
+		boolean implied = port == -1 || port == (root.getScheme().equals("https") ? 443 : 80);
+		return root.getScheme() + "://" + (user == null ? "" : user + "@") + root.getHost().toLowerCase(Locale.ROOT)
+			+ (implied ? "" : ":" + port) + "/";
 	}
 
 	public static URI normalize(URI uri) {

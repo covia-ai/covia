@@ -18,7 +18,7 @@ We don't have a formal code of conduct. We expect **professional, good-faith beh
 
 ## Prerequisites
 
-- **Java 21 to 24, or 25.0.3 and later**. To run a venue on x64, use 21.0.13.1, 25.0.5.1, 27.0.1.1 or a later update ([CVE-2026-114938](deploy/README.md#install-java))
+- **Java 25**, at 25.0.3 or later, which CI and releases use and Covia recommends. Java 21 to 24 builds and runs a venue, with a warning at startup, but is not maintained. To run a venue on x64, use 25.0.5.1, 27.0.1.1, 21.0.13.1 or a later update ([CVE-2026-114938](deploy/README.md#install-java))
 - **Maven 3.7+** (enforced by `maven-enforcer-plugin`)
 - **Git**
 - For the documentation sites: **Node.js 18+** and **pnpm**

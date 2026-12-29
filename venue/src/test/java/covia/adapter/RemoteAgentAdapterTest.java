@@ -209,6 +209,29 @@ class RemoteAgentAdapterTest {
 		}
 	}
 
+	/** A turn whose agent's venue does not confirm it fails, saying it may have been received, and is sent once. */
+	@Test void agentFacadeFailsATurnThatIsNotConfirmed() throws Exception {
+		try (Peer peer = new Peer()) {
+			peer.loseAck = true;
+			TestEngine.Restartable venue = TestEngine.restartable(Maps.of(Config.SHUTDOWN, Maps.of(Config.GRACE_MS, 0),
+				Config.ADAPTERS, Maps.of("http", Maps.of("allowedHosts", Vectors.of("127.0.0.1")))));
+			Engine engine = venue.start();
+			try {
+				Engine.addDemoAssets(engine);
+				engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(Fields.AGENT_ID, "proxy",
+					"agent", peer.input().dissoc(Fields.INPUT).assoc(Fields.ADAPTER, Strings.create("remoteagent"))),
+					engine.venueContext()).awaitResult(5000);
+				Job turn = engine.jobs().invokeOperation("v/ops/agent/request",
+					Maps.of(Fields.AGENT_ID, "proxy", Fields.INPUT, Maps.empty()), engine.venueContext());
+				await(turn, Job::isFinished);
+				String origin = "http://127.0.0.1:" + peer.server.getAddress().getPort();
+				assertEquals(covia.adapter.agent.ExternalAgents.NO_RESPONSE.formatted(origin), turn.getErrorMessage());
+				assertEquals("remoteagent" + covia.adapter.agent.ExternalAgents.NO_RESPONSE_CODE, turn.getErrorCode());
+				assertEquals(1, peer.submits.get());
+			} finally { engine.close(); }
+		}
+	}
+
 	@Test void agentFacadeRecoversParentAndChildWithoutResubmission() throws Exception {
 		try (Peer peer = new Peer()) {
 			// The venue's own agent dials the loopback peer, and agents pass the
@@ -296,8 +319,10 @@ class RemoteAgentAdapterTest {
 			Job cancelled = second.jobs().getJob(waited.getID(), ctx);
 			Job waiting = second.jobs().getJob(taskOf(waited), ctx);
 			assertFalse(waiting.isFinished());
-			assertDoesNotThrow(() -> second.jobs().deliverMessage(cancelled.getID(), Maps.of("content", "still there?"), ctx),
-				"a message reaches the task as the call's caller");
+			var refused = assertThrows(covia.exception.UnsupportedException.class,
+				() -> second.jobs().deliverMessage(cancelled.getID(), Maps.of("content", "still there?"), ctx),
+				"a message reaches the task as the call's caller, and its agent takes none this way");
+			assertEquals(covia.venue.JobManager.JOB_NO_MESSAGES + waiting.getID(), refused.getMessage());
 			cancelled.cancel();
 			assertEquals(Status.CANCELLED, waiting.getStatus(), "cancelling the call reaches its task");
 

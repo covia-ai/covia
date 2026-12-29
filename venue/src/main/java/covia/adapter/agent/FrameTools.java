@@ -111,6 +111,7 @@ class FrameTools {
 		return new ToolCycleEngine.Registry<FrameTools>()
 			.offered((name, ignored) -> offers(name))
 			.activityLabels((name, ignored) -> activityLabel(name))
+			.operations((call, ignored) -> operation(call))
 			// The framework's task boundary (TaskTools): a task resolved here
 			// reaches its job at tool time.
 			.register(TaskTools.COMPLETE, (call, ignored) -> tasks.complete(call, turnText))
@@ -257,6 +258,12 @@ class FrameTools {
 	AString operation(String name) {
 		AString operation = ToolPalette.operation(loadToolIndex, name);
 		return (operation != null) ? operation : ToolPalette.operation(toolIndex, name);
+	}
+
+	/** The operation a call runs, through {@code invoke_tool} too; null for one that runs none. */
+	private AString operation(ToolCycleEngine.ToolCall call) {
+		boolean routed = HarnessTools.INVOKE_TOOL.equals(call.name()) && offers(call.name());
+		return operation(routed ? HarnessTools.invocation(call.input()).name() : call.name());
 	}
 
 	String activityLabel(String name) {

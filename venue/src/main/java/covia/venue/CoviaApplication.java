@@ -339,7 +339,7 @@ public final class CoviaApplication
 		});
 		// The root has committed. Adopt it in every claimed copy without a
 		// fallible store write between copies. Publication persists them later.
-		for (Mounted venue : venues) venue.state().reconcileRecord();
+		for (Mounted venue : venues) StoreAttempts.run(() -> venue.state().reconcileRecord());
 		return result;
 	}
 

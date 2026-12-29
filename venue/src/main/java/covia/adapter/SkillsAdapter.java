@@ -171,11 +171,11 @@ public class SkillsAdapter extends AAdapter {
 	 *
 	 * <p>Every other skill belongs to its adapter: each adapter calls
 	 * {@link #installSkill} for its own {@code /skills/<name>.json} in
-	 * {@code installAssets()}, so the skill is published exactly when the
-	 * adapter is active — disable or unload the adapter and its skill goes with
-	 * it — and modules ship theirs from their own jars (covia-sql's {@code sql},
-	 * covia-telegram's {@code telegram}). Because grouping is decided by the
-	 * owning adapter, a skillset only ever lists what is actually active.</p>
+	 * {@code installAssets()}, so the skill is published when the adapter is
+	 * first active, and modules ship theirs from their own jars (covia-sql's
+	 * {@code sql}, covia-telegram's {@code telegram}). It stays in
+	 * {@code v/skills} when the adapter is disabled or unloaded, as the
+	 * adapter's operations do.</p>
 	 *
 	 * <p>{@code v/skills} holds SKILLSETS, never skills. Agent templates declare
 	 * {@code skillsets: ["w/skills", "v/skills/root"]}, so out-of-the-box agents

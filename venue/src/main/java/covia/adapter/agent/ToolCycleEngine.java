@@ -222,6 +222,7 @@ final class ToolCycleEngine {
 		private final Map<String, ToolHandler<C>> handlers = new HashMap<>();
 		private ToolHandler<C> fallback;
 		private java.util.function.BiFunction<String, C, String> activityLabels;
+		private java.util.function.BiFunction<ToolCall, C, AString> operations;
 		private java.util.function.BiPredicate<String, C> offered = (name, context) -> true;
 
 		Registry<C> register(String name, ToolHandler<C> handler) {
@@ -243,6 +244,16 @@ final class ToolCycleEngine {
 		Registry<C> activityLabels(java.util.function.BiFunction<String, C, String> resolver) {
 			activityLabels = resolver;
 			return this;
+		}
+
+		/** Which operation a call runs, null for one that runs none. */
+		Registry<C> operations(java.util.function.BiFunction<ToolCall, C, AString> resolver) {
+			operations = resolver;
+			return this;
+		}
+
+		AString operation(ToolCall call, C context) {
+			return (operations != null) ? operations.apply(call, context) : null;
 		}
 
 		String activityLabel(String name, C context) {
@@ -275,8 +286,8 @@ final class ToolCycleEngine {
 	/** A decoded call, with an argument-parse failure (if any) as its outcome. */
 	private record Decoded(ToolCall call, ToolOutcome early) {}
 
-	/** A call that reached its handler: the outcome and wall-clock millis. */
-	private record Executed(ToolCall call, ToolOutcome outcome, long millis) {}
+	/** A call that reached its handler: the operation it ran, null for none, the outcome and wall-clock millis. */
+	private record Executed(ToolCall call, AString operation, ToolOutcome outcome, long millis) {}
 
 	/**
 	 * Executes one provider tool-call batch with the shared wire invariants —
@@ -333,7 +344,7 @@ final class ToolCycleEngine {
 
 			for (Executed e : results) {
 				sink.recordCall(e.call(), e.outcome(), e.millis());
-				if (record != null) record.recordCall(e.call(), e.outcome(), e.millis());
+				if (record != null) record.recordCall(e.call(), e.operation(), e.outcome(), e.millis());
 
 				if (e.outcome().aborted()) {
 					appendEvents(sink, deferredEvents);
@@ -398,12 +409,13 @@ final class ToolCycleEngine {
 		}
 	}
 
-	/** @param operation what a stop of the call alone ends, or null when only its turn is stopped */
+	/** @param running what a stop of the call alone ends, or null when only its turn is stopped */
 	private static <C> Executed run(Decoded d, Registry<C> registry, C context,
-			AgentEvents.Cycle tap, RunningOperation operation, int depth, Logger log) {
+			AgentEvents.Cycle tap, RunningOperation running, int depth, Logger log) {
 		ToolCall call = d.call();
+		AString operation = registry.operation(call, context); // before the call, which may change the tools
 		if (tap != null) tap.toolStart(call.id(), call.name(),
-			registry.activityLabel(call.name(), context), call.input(), depth);
+			registry.activityLabel(call.name(), context), operation, call.input(), depth);
 		long started = System.nanoTime();
 		ToolOutcome outcome = d.early();
 		if (outcome == null) {
@@ -411,7 +423,7 @@ final class ToolCycleEngine {
 			// operation it invokes can report progress against it. A subgoal's
 			// calls run nested on this same thread; each restores the one it found.
 			Running outer = RUNNING.get();
-			RUNNING.set(new Running(tap, call.id(), call.name(), depth, operation));
+			RUNNING.set(new Running(tap, call.id(), call.name(), depth, running));
 			try {
 				outcome = registry.dispatch(call, context);
 				if (outcome == null) {
@@ -431,7 +443,7 @@ final class ToolCycleEngine {
 			tap.toolResult(call.id(), call.name(), millis,
 				CycleRecord.isErrorResult(outcome.result()), outcome.result(), depth);
 		}
-		return new Executed(call, outcome, millis);
+		return new Executed(call, operation, outcome, millis);
 	}
 
 	/**
@@ -460,13 +472,13 @@ final class ToolCycleEngine {
 				out.add(futures.get(k).get());
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
-				out.add(failed(call, "Error: interrupted while waiting for " + call.name(), tap, depth));
+				out.add(failed(call, registry.operation(call, context), "Error: interrupted while waiting for " + call.name(), tap, depth));
 			} catch (ExecutionException e) {
 				// execute() turns handler exceptions into outcomes; only an Error
 				// escapes to here. Report it like any other failed call.
 				String detail = AbstractLLMAdapter.toolFailure(e, call.name(), FaultException.VENUE);
 				log.warn("Tool call {} failed outside its handler: {}", call.name(), detail);
-				out.add(failed(call, "Error: " + detail, tap, depth));
+				out.add(failed(call, registry.operation(call, context), "Error: " + detail, tap, depth));
 			}
 		}
 		return out;
@@ -474,10 +486,10 @@ final class ToolCycleEngine {
 
 	/** A call that failed outside its handler: the error as its outcome, and
 	 *  its {@code tool:result} on the tap so every announced start is paired. */
-	private static Executed failed(ToolCall call, String message, AgentEvents.Cycle tap, int depth) {
+	private static Executed failed(ToolCall call, AString operation, String message, AgentEvents.Cycle tap, int depth) {
 		AString result = Strings.create(message);
 		if (tap != null) tap.toolResult(call.id(), call.name(), 0, true, result, depth);
-		return new Executed(call, ToolOutcome.result(result), 0);
+		return new Executed(call, operation, ToolOutcome.result(result), 0);
 	}
 
 	/**

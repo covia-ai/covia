@@ -2,6 +2,8 @@ package covia.utils;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.net.URI;
+
 import org.junit.jupiter.api.Test;
 
 import covia.exception.InvalidInputException;
@@ -40,5 +42,15 @@ class HTTPURLsTest {
 			assertFalse(error.getMessage().contains("private"));
 			assertNull(error.getCause(), "a parser cause could contain an inline credential");
 		}
+	}
+
+	@Test
+	void anOriginIsTheSameHoweverItsPortAndCaseAreWritten() {
+		for (String same : new String[] { "https://10.43.0.1:443", "https://10.43.0.1/api/v1?limit=1", "HTTPS://10.43.0.1:443/x" }) {
+			assertEquals("https://10.43.0.1/", HTTPURLs.origin(URI.create(same)), same);
+		}
+		assertEquals("http://host.test/", HTTPURLs.origin(URI.create("http://HOST.test:80/a")));
+		assertEquals("https://host.test:80/", HTTPURLs.origin(URI.create("https://host.test:80")), "another scheme's port is kept");
+		assertEquals("https://[::1]:6443/", HTTPURLs.origin(URI.create("https://[::1]:6443/version")));
 	}
 }

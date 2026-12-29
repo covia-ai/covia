@@ -248,7 +248,9 @@ timeout status, by design (see Waiting below).
 `INPUT_REQUIRED` and `AUTH_REQUIRED` mean the caller owes the job more input;
 `STARTED` means the caller is waiting on the job. So when the far end of a
 mirrored interaction asks a question, the job moves to `INPUT_REQUIRED` and
-the caller's reply is delivered to it; the question is never the job's result.
+the caller's reply is delivered to it, and an A2A agent's question is the job's
+progress. The question is not the job's result, except for `agent:chat`, whose
+turn it ends (AGENT_SESSIONS.md §2.2).
 
 What each terminal status means, as the venue actually emits them:
 
@@ -263,8 +265,9 @@ Denials stay `FAILED` because
 nested jobs make a status-level distinction impossible — a child sub-job's
 denial surfaces as a `FAILED` parent, so a partial denial status would be wrong
 at exactly that boundary. The error message names the withheld resource and
-ability for the caller; denials have no error code by default. `REJECTED` is
-reserved for the A2A protocol mapping.
+ability for the caller, and the job carries them as a code and `info`
+([below](#optional-adapter-specific-error-codes)). `REJECTED` is reserved for
+the A2A protocol mapping.
 
 Agent task/chat job records additionally carry `tokens: {input, output,
 total}` when the cycle's LLM calls reported usage (#217) — provider-measured
@@ -298,7 +301,15 @@ or `model:provider-error` when the call failed
 so do the agent task, chat, query or summary that made the call. An MCP
 operation, bridged ones included, supplies `mcp:credential-refused`, with
 `info: {server, httpStatus}`, when the remote server refused the credential it
-was sent; `server` is the server's origin. Other agent
+was sent; `server` is the server's origin. A tool call that ends without the
+server's answer, or with a gateway's HTTP error in its place, supplies `mcp:not-sent` or `mcp:no-response`, with
+`info: {server}`, which say whether the tool may have run
+([CONFIG.md](./CONFIG.md#mcp-tool-bridging)). A job refused for want of authority
+fails with `capability:denied`, or with `capability:refused-by-rule` when a rule
+on the resource refused a use its authority covers ([RULES.md](./RULES.md)),
+which no wider grant lifts; `info` is `{resource, ability}`, what a grant would
+have to cover. A request to a person fails with `hitl:rejected` when they
+declined it and `hitl:expired` when nobody answered in time. Other agent
 failures carry no code; `agent:message` can create a missing session and does not reject it on that
 basis.
 
@@ -904,8 +915,12 @@ Submissions do not require a repeatable key. Grid submits once to `/invoke`;
 A2A requests `returnImmediately`. If acceptance cannot be established, the
 local job stays non-terminal and the venue stops following it
 (`acceptance-unknown`, and `delegation.notFollowed` on the record). It is not
-automatically resubmitted, including after restart. A definite protocol rejection can fail
-the local submission. Optional receiver-side deduplication is a later protocol
+automatically resubmitted, including after restart. When the job serves a turn of
+an external agent, that turn and the job fail instead, since nobody follows the
+job itself (AGENT_SESSIONS.md §2.2). An A2A send that could not connect was not
+received, and fails with `a2a:not-sent`. A definite protocol rejection can fail
+the local submission, and so does a refusal before anything is sent, such as a
+caller without `outbound/http/post` for the target. Optional receiver-side deduplication is a later protocol
 extension, described in [REMOTE_JOBS_DESIGN.md](REMOTE_JOBS_DESIGN.md).
 
 Recorded delegations checkpoint intent before submission and the handle before

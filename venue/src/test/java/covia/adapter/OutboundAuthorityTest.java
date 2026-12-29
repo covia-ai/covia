@@ -29,6 +29,7 @@ import covia.grid.Status;
 import covia.lattice.Cap;
 import covia.venue.Config;
 import covia.venue.Engine;
+import covia.venue.RemoteJobs;
 import covia.venue.RequestContext;
 import covia.venue.TestEngine;
 import covia.venue.TestServer;
@@ -81,6 +82,29 @@ class OutboundAuthorityTest {
 		assertFalse(engine.outboundUnrestricted(engine.venueContext().withCaps(Vectors.of(Capability.create(Abilities.OUTBOUND, Strings.create("outbound/any"))))));
 		assertTrue(Cap.urlCovers("https://venue.example/", "https://venue.example/api/asset/o%2Fname"));
 		assertFalse(Cap.urlCovers("https://venue.example/api", "https://venue.example/api/asset/o%2Fname"));
+	}
+
+	@Test void workForAnotherVenueRefusedHereFailsWithNothingSent(TestInfo info) throws Exception {
+		AtomicInteger requests = new AtomicInteger();
+		HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+		server.createContext("/", exchange -> {
+			requests.incrementAndGet(); exchange.sendResponseHeaders(500, -1); exchange.close();
+		});
+		server.start();
+		try {
+			String base = "http://localhost:" + server.getAddress().getPort();
+			RequestContext noEgress = owner(info).withCaps(Vectors.of(Maps.of(Capability.CAN, Abilities.INVOKE)));
+			ACell input = Maps.of("task", "Hello");
+			for (Job refused : new Job[] {
+				run("v/ops/grid/run", Maps.of(Fields.VENUE, base, Fields.OPERATION, "v/ops/remote/work", Fields.INPUT, input), noEgress),
+				run("v/ops/remoteagent/request", Maps.of(Fields.VENUE, base, Fields.AGENT_ID, "worker", Fields.INPUT, input), noEgress)
+			}) {
+				assertEquals(Status.FAILED, refused.getStatus());
+				assertTrue(refused.getErrorMessage().contains(Abilities.OUTBOUND_HTTP_POST.toString()), refused.getErrorMessage());
+				assertNull(RemoteJobs.descriptor(refused), "nothing was sent, so there is no remote work to report");
+			}
+			assertEquals(0, requests.get());
+		} finally { server.stop(0); }
 	}
 
 	@Test void redirectsNeedTheNewDestinationAndMethod(TestInfo info) throws Exception {
@@ -235,6 +259,18 @@ class OutboundAuthorityTest {
 		} finally {
 			venue.close();
 			server.stop(0);
+		}
+	}
+
+	@Test void anOperatorsPrivateAddressPassesHoweverItsPortIsWritten() {
+		Engine guarded = TestEngine.ENGINE;
+		RequestContext user = guarded.venueContext().withCaps(Vectors.of(Capability.create(Abilities.OUTBOUND, Abilities.OUTBOUND)));
+		// A Kubernetes pod is told its cluster's address with the port; an HTTP client sends it without
+		guarded.requireOutboundHttp(user, "GET", "https://10.43.0.1/version", "https://10.43.0.1:443");
+		guarded.requireOutboundHttp(user, "GET", "https://10.43.0.1:443/version", "https://10.43.0.1");
+		for (String other : new String[] { "https://10.43.0.1:6443/version", "http://10.43.0.1/version", "https://10.43.0.2/version" }) {
+			assertThrows(covia.exception.InvalidInputException.class,
+				() -> guarded.requireOutboundHttp(user, "GET", other, "https://10.43.0.1:443"), other);
 		}
 	}
 }

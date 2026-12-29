@@ -158,8 +158,8 @@ door, is `{"task": {...}}`, A2A's `SendMessageResponse`; that of `GetTask` and
 and on a later `GetTask`. The per-agent by-id methods — `GetTask`,
 `CancelTask`, `SubscribeToTask` and a `SendMessage` carrying a `taskId` —
 reach only the asker's own Jobs whose recorded agent address is this agent's,
-and through an access token only those it started, whatever its caps;
-anything else is "not found", in one wording (`A2A.AGENT_TASK_NOT_FOUND`), so
+and through an access token those it started and those its caps let it read
+([JOBS.md](JOBS.md)); anything else is "not found", in one wording (`A2A.AGENT_TASK_NOT_FOUND`), so
 the endpoint discloses nothing about other jobs. This account boundary applies
 to live and retained Jobs alike; an `owner` lookup hint cannot widen it, even
 when the caller could read the other account's Job through the general Job API.
@@ -241,10 +241,26 @@ caller-owned binding at `w/a2a/agents/<name>`. The normal `agent-card`, `send`,
 input. Raw URL/credential-bearing variants remain under `v/ops/a2a/raw/*` for
 diagnostics and migration, but are not advertised to agents as normal tools.
 
+`v/ops/a2a/raw/agent-card {url, bearerSecret?}` is also the supported way to read
+an agent's card before importing it: it fetches the card from the address
+`import-agent` would, and stores nothing. It needs `outbound/http/get` for that
+address, and `secret/use` for it with a `bearerSecret`. An import fetches the card again, and
+may find that it has changed.
+
 An imported profile may point to either:
 
 - a standard A2A base URL (`url`); or
 - a Covia agent (`coviaAgent`) at a specified local or remote `venue`.
+
+An import takes the card's first JSON-RPC interface for A2A 1.0, or else its
+first JSON-RPC interface, and fails for an agent that offers neither, naming what
+it does offer. Every request says `A2A-Version: 1.0`.
+
+With `auth`, the endpoint must have the origin (scheme, host and port) of the
+`url` or `venue` given, or the one named in `auth.origin`; otherwise the import
+is refused, naming the endpoint's origin. With or without `auth`, an import from
+an `https` address refuses an `http` endpoint. The endpoint is fixed at import:
+an agent that moves is imported again, under the same checks.
 
 The Covia form accepts the local shorthand `g/<agentId>` or a complete
 `<ownerDID>/g/<agentId>` grid address, and derives the standard per-agent A2A
@@ -253,6 +269,24 @@ endpoint described above. A local shorthand defaults to the venue's configured
 introduce a Covia-specific A2A wire extension. Native Grid calls remain
 preferable for Covia-to-Covia work; the profile form allows the same agent Asset
 to participate when standard A2A interop is specifically required.
+
+An import is reached in one of two ways, under different authority:
+
+- **As an agent.** `agent:create` with the binding as `definition` makes an agent
+  that `agent:chat` and `agent:request` reach like any other. The asker needs
+  `agent/message` or `agent/request` on it, or its admission. Reaching the
+  endpoint is the agent's harness at work, under its controller's authority, so
+  the asker needs no outbound or secret grant.
+- **Directly.** The `a2a` operations act as their caller, who needs `crud/read`
+  on the binding, `secret/use` on the secret when the import has `auth`, and
+  `outbound/http/post` on `outbound`, except for `agent-card`, which reads the
+  stored snapshot and sends nothing. Bind the last two to the endpoint with
+  `nb.url`.
+
+Importing needs `outbound/http/get` on `outbound` for the card's address,
+`asset/store` on `a/` and `crud/write` on the binding. With `auth` it also needs
+`secret/use` for the endpoint, and for the card's address when a direct bearer
+opens the card.
 
 Authentication is also part of the imported profile. Assets retain only a
 caller-owned SecretStore reference (`s/NAME`), never the secret value. The

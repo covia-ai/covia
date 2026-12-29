@@ -157,15 +157,54 @@ notices and audit metadata. Inbox messages, tasks and their response schemas, pe
 conversation turns, tool results and load events likewise never enter the
 stamp; they use the append-only surfaces defined below.
 
-A `ConversationEntry` is one of:
+A `ConversationEntry`, an entry of a frame's `history`, is one of these kinds.
+The field that marks the kind decides what the model gets by default, whatever
+else the entry holds:
+
+| Kind | Marked by | What the model gets by default |
+|------|-----------|--------------------------------|
+| `Turn` | `role` | The message (*What the model gets of a turn*, below) |
+| `CompactedSegment` | `summary`, with `historyRange` | The summary, in place of the entries it covers |
+| `CustomContent` (a design for 0.14, not built) | `custom`, with neither of the above | The line "Custom content shown to user" |
+
+Two more things are designed for 0.14 and not built. A turn may carry `custom`
+too: it is still a turn, and the model gets its message. And an application may give
+an entry of any kind a `renderer`, an operation that says how it reads to the model
+in place of the default (*Rendering an entry*, below).
 
 ```text
 Turn := {
   role: "system" | "user" | "assistant" | "tool",
-  content?, structuredContent?, toolCalls?, id?, name?, isError?,
-  toolAddition?, toolRemoval?,
-  providerState?,
-  ts?, source?, caller?, jobId?, tokens?
+
+  // what was said or done
+  content?:           Any,             // text, or any value; absent from a reply of tool calls alone
+  toolCalls?:         Vector<{id, name, arguments}>,  // assistant
+  id?:                String,          // tool: the call this answers
+  name?:              String,          // tool: the tool called
+  structuredContent?: Map | Vector,    // tool: a typed result, in place of content
+  isError?:           true,            // tool: the call failed
+  toolAddition?:      Vector<ToolDefinition>,  // system: tools now available
+  toolRemoval?:       Vector<String>,  // system: names of tools no longer available
+  providerState?:     ProviderState,   // assistant
+
+  // where it came from
+  ts?:                Long,            // milliseconds, when it was recorded
+  source?:            "chat" | "request" | "toolOutcome" | "transition" | "tool",
+  caller?:            String,          // user: DID of the principal that asked
+  route?:             Vector,          // user: how the request came (AUTHORITY.md, Provenance)
+  authentication?:    Map,             // user: in records stored before routes, in place of route
+  jobId?:             Blob,            // user: the chat or request job it came from
+
+  // about the entry
+  tokens?:            {input?, output?, total?},  // assistant: usage of the call that produced it
+  finishReason?:      String,          // assistant: why the model stopped, when it said
+  providerFinishReason?: String,       // assistant: the provider's own word for that
+  interrupted?:       true,            // assistant: the reply broke off (§1.5)
+  repeatOf?:          Long,            // position of the entry a compaction repeated (§5.6)
+
+  // a design for 0.14, not built
+  custom?:            Custom,          // application content that goes with this message
+  renderer?:          String           // on an entry of any kind: the operation that renders it
 }
 
 ProviderState := {
@@ -176,9 +215,9 @@ ProviderState := {
 
 CompactedSegment := {
   summary: String,
-  turns: Long,
+  turns: Long,                            // turns it stands for, through earlier summaries too
   historyRange: [start: Long, end: Long], // backward half-open range in the same frame
-  ... optional non-rendered provenance
+  created?: Long, caller?: String, jobId?: Blob   // an owner's compaction: when, by whom, in which job
 }
 
 Loads := Map<String, LoadSpec>
@@ -190,12 +229,104 @@ Observation := {
 }
 ```
 
+**Every kind.** An entry never changes once appended (the 0.14 design below lets an
+application change its own two fields). What is learnt of one later is kept beside
+the history, as `declined` is (§1.4). A reader keeps fields
+it does not know. Appending checks a summary's `historyRange` and no other part
+of an entry's shape, so whatever writes an entry must keep to this definition. Of
+the turns a runtime operation returns, those with no `role` are dropped.
+
+**Where a turn came from.** `source` says what put it there:
+
+| `source` | The turn |
+|----------|----------|
+| `chat` | A message to the session. In a session with an external agent, that agent's reply too |
+| `request` | A task's input |
+| `toolOutcome` | The late outcome of a tool call (§5.7) |
+| `transition` | What the runtime wrote in a cycle: the agent's replies, watched values, diagnostics |
+| `tool` | A tool's result |
+
+A child frame's turns may have no `source`. A model reply is stored with
+whatever other fields its model operation returned.
+
+**What the model gets of a turn** is its `role`, `content`, `toolCalls`, `id`,
+`name`, `structuredContent`, `isError`, `toolAddition` and `toolRemoval`, and
+`providerState` as below. A `content` that is not text is given as JSON, except
+that a user message holding a `content` list of text and image blocks gives
+those blocks. A long tool failure is cut. Three other things affect what is
+sent, and are never sent as they are: `caller` and `route` (or `authentication`)
+make the `From` element (§1.2), `source` marks a late outcome (§5.7), and
+`interrupted` adds its notice (§1.5). A declined entry is shown as its notice
+(§1.4).
+
+**Older frames.** One not yet migrated holds the same entries in `conversation`,
+and its summaries hold the entries they replaced under `items`, in place of
+`historyRange` (§1.3).
+
+**Rendering an entry (a design for 0.14, not built).** The history holds what
+happened, and how an entry reads to the model is decided when the context is
+rendered. An entry with a `renderer`, the path of a Covia operation, reads as that
+operation says. Any other entry reads as the default for its kind, in the table
+above.
+
+- **Who sets it.** Only an application that runs the venue, from Java, when it
+  appends an entry or later through the entry's component (§1.3, *Lattice
+  components*). No operation, message, agent config or tool definition sets one,
+  and Covia drops one that arrives in what a model operation returned.
+- **What it should be.** A pure function of the entry: the same entry always gives
+  the same text, and it reads, changes and calls nothing else. This is advice.
+  Covia has no way to check it, so an application names only an operation it knows.
+  It is called with no capabilities, since a pure function needs none, which limits
+  what another kind of operation could reach.
+- **The text** takes the place of the entry's own text: a turn's `content` or
+  `structuredContent`, or a `summary`. Custom content standing alone gives a user
+  message. The role, tool calls and ids stay, so a call keeps its result. The
+  labels Covia adds stay too, such as who a message came from (§1.2). A declined
+  entry gives its notice (§1.4) and is not passed to the operation. A reply with a
+  rendered text is sent without its `providerState`, as after a change of model,
+  since some providers' state holds the original text. When the operation returns
+  null or fails, the default is used, and a failure is logged.
+- **The text is kept** with the frame's cached rendering (`renderedContext`), never
+  in the history. The operation is asked once for an entry, when it is first
+  rendered, and again when that rendering is replaced or the entry's `custom` or
+  `renderer` changes. A changed text loses the provider's cached prefix from that
+  entry on. With prefix caching off nothing is kept, and each request asks again.
+
+**Custom content (a design for 0.14, not built).** An application that runs a
+venue can put content of its own in a conversation, for its users to see. It goes
+on a message, or stands alone:
+
+```text
+Custom := {
+  type:  String,            // the application's name for what this is
+  data?: Any                // the application's own; Covia never reads it
+}
+
+CustomContent := {          // standing alone, with no message
+  custom:    Custom,
+  ts:        Long,
+  renderer?: String
+}
+```
+
+- The application draws it from the entry, which `agent:history` returns whole.
+  Covia's default never gives `custom` to a model: an application that wants the
+  model to know more sets a `renderer`, or says it in the message.
+- The application adds either form, and may change an entry's `custom` later, as
+  when a card goes from waiting to saved, through the components of §1.3.
+- A message with `custom` is a turn in every way. A compaction that repeats it
+  repeats `custom` with it, so an application showing the history passes over
+  entries with `repeatOf`, as it does for any message. Content standing alone is
+  not a turn: it counts as none and is no part of an exchange, and a compaction
+  leaves it where it is and does not repeat it.
+- Appending an entry with both `role` and `summary`, or with none of `role`,
+  `summary` and `custom`, is refused.
+
 An observation's map key is its stable declaration identity:
 `config.context:<index>` or `loads:<effective-load-key>`. `value` excludes
 timestamps and other ambient audit fields. `messages` contains those fields and
-is the exact immutable vector whose entries were appended. At compaction the
-old observation index is archived with the conversation and removed from the
-live frame; the ordinary pre-inference observation pass then resolves current
+is the exact immutable vector whose entries were appended. Compaction removes
+the index from the frame, and the entries it appended stay in the history; the ordinary pre-inference observation pass then resolves current
 values and establishes a new baseline. This index is application state in the
 frame lattice cell, not a Java-side cache or a second transcript.
 
@@ -210,9 +341,8 @@ and redacted thinking blocks on all assistant turns, including final answers and
 signed blocks with empty text, however many a reply opens with, each as it
 came. It is not assistant content and is not duplicated in `renderedContext`;
 `agent:history` returns it with the rest of the stored entry and the legacy
-`agent:sessionRead` leaves it out. Compaction keeps it in
-the exact archived `items` but does not replay archived state through the
-provider-visible summary.
+`agent:sessionRead` leaves it out. Compaction leaves the original entry, with it,
+where it is in the history; neither the summary nor a repeated answer carries it.
 
 The entry grammar for `LoadSpec` is §6; §7 defines the runtime ownership stamps
 and scope-chain semantics. This document deliberately defines each of those
@@ -222,10 +352,11 @@ The representation has these invariants:
 
 1. Provider input is always
    `taskTools ++ initial.tools` plus
-   `initial.messages ++ render(frame.conversation) ++ workingTurn ++ inferenceTail`,
+   `initial.messages ++ render(active conversation) ++ workingTurn ++ inferenceTail`,
    where `taskTools` are the task tools the cycle offers (§3.2.3), if any.
    With caching, `initial` is the applicable `renderedContext`; without it,
-   `initialise(spec)` produces the same shape ephemerally. Conversation remains
+   `initialise(spec)` produces the same shape ephemerally. The active conversation
+   is the history from `contextStart` on (§1.3). History remains
    the sole durable transcript; there is no hidden cache object or second transcript.
 2. With caching, equal `sourceConfig` reuses the exact persisted `tools`, `toolIndex` and
    `messages` cells. A missing or unequal stamp causes the next inference to
@@ -235,8 +366,9 @@ The representation has these invariants:
    same-config reload clears `renderedContext`; a declarative config change makes
    it inapplicable by equality. Ephemeral assembly has no invalidation concept:
    it simply resolves the current snapshot on each inference.
-4. Conversation changes append canonical entries. Compaction is the explicit
-   exception: it nests the exact replaced vector under `items`, clears
+4. History changes only by appending entries. Compaction appends too: a summary
+   that names the range it replaces, then the exchanges it keeps (§5.6). It also
+   moves `contextStart` to the summary, clears
    `renderedContext` and the old observation baseline, and invalidates the
    derived fields of active agent-managed loads. The next inference then uses
    the ordinary initial-load path to materialise a new prefix from current sources.
@@ -346,8 +478,8 @@ model sees, never the recorded caller or whether the element appears.
 ### 1.3 Append-only history and active context (#597)
 
 **History is append-only; context is a selection; rendering is pure.** This
-section defines the direction for the common history foundation. It does not
-change the persisted schema in §1.1 yet, or require full execution replay.
+section says how the history of §1.1 is kept, selected and read. The shapes are
+those of §1.1. It does not require full execution replay.
 
 **History.** Retained history consists of ordered, append-only sequences of
 immutable entries. Original messages, tool calls/results, recorded context
@@ -390,7 +522,7 @@ The agreed selection fields are:
 ```text
 Frame
   historyVersion: Long (= 1)      // storage format; independent of renderVersion
-  history: Vector<HistoryEntry>   // complete append-only sequence
+  history: Vector<ConversationEntry>   // complete append-only sequence (§1.1)
   contextStart: Long              // first entry included in current model context
   description, loads?, observations?, renderedContext?, ...
 ```
@@ -574,6 +706,37 @@ authorisation. `agent:history` is its authorised tool surface.
 Entry counts do not bound bytes or tokens. Opening may inspect the entire frame
 history; subsequent page reads use immutable vector slices. There is no external
 cursor registry, child-history navigation or REST endpoint in this preview.
+
+**Lattice components (a design for 0.14, not built).** Covia's lattice components
+stop at `Session` today. Below it a history is plain values: the functions of
+`GoalTreeContext` take and return whole frames, each caller builds its entries as
+maps, and a cycle puts back a whole frame it holds. So nothing checks an entry's
+shape, an application has only `Session.appendRootTurn`, and an entry changed while
+a tool runs makes the reply fail as a rewrite of history.
+
+An entity is a collection and its entries
+([GRID_LATTICE_DESIGN.md §4.6](GRID_LATTICE_DESIGN.md)), so a history becomes two
+components:
+
+| Component | Reached by | Reads | Changes |
+|-----------|------------|-------|---------|
+| `History`, of one frame | `Session.history()` for the root frame | `size`, `contextStart`, and a snapshot to page through (`ConversationHistory`) | `append(entry)`, which gives the entry's position; `compact` |
+| `HistoryEntry` | `History.entry(position)` | its kind and the fields of §1.1 | `setCustom`, `setRenderer` |
+
+- **One place for the definition.** `HistoryEntry` builds each kind of entry, and
+  `append` refuses one that §1.1 does not allow. The rules now in `GoalTreeContext`
+  for appending, compacting and migrating a history move into `History`.
+- **One way to write.** The runtime adds its own entries through `append` too,
+  in place of putting back a frame.
+- **What happened never changes.** `custom` and `renderer` are the application's
+  and can be set later. Nothing else of an entry can, and none is removed or moved.
+- **Transactions.** Both work inside a transaction, so an application saves an entry
+  and its own record together (`User.transact`).
+- **While a cycle runs,** an entry an application appends waits, and is added after
+  the cycle's reply, since one placed between a tool call and its result would break
+  the exchange. `setCustom` and `setRenderer` take effect at once.
+- **No new paths.** A read by path gives the stored values as it does now, and no
+  path operation changes a history.
 
 Immutable sequence prefixes and active context inputs can be shared by future
 forks, with independent appends after the branch point. History access or a

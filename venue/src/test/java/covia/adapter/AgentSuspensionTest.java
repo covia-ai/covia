@@ -13,6 +13,8 @@ import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.prim.CVMBool;
+import convex.core.lang.RT;
 import covia.api.Fields;
 import covia.grid.Job;
 import covia.grid.Status;
@@ -158,6 +160,9 @@ public class AgentSuspensionTest {
 		assertEquals(Agent.SLEEPING, awaitRest(agent, owner));
 		assertNull(agent.getError());
 		assertEquals(0, agent.getTasks().count());
+		for (ACell cycle : agent.getTimeline()) {
+			assertEquals(CVMBool.TRUE, RT.getIn(cycle, Fields.FAILED), "a failure's text is not taken for a reply");
+		}
 	}
 
 	@Test
@@ -172,6 +177,23 @@ public class AgentSuspensionTest {
 			assertFalse(waiting.isFinished(), "a suspended agent keeps its queue");
 			assertEquals(suspendedNote(agent), progress(waiting));
 		});
+	}
+
+	/** The next unit of work may well find the store working, so the agent carries on with it. */
+	@Test
+	public void aStoreFailureFailsOnlyThatWork(TestInfo info) throws Exception {
+		RequestContext owner = RequestContext.of(TestEngine.uniqueDID(info));
+		Agent agent = createTaskAgent(owner, "store-failure", "store");
+		TestLogs.quiet(covia.exception.FaultException.class, () -> {
+			for (String ask : new String[] {"first", "second"}) {
+				Job job = request(owner, "store-failure", ask);
+				assertThrows(Exception.class, () -> job.awaitResult(10_000));
+				assertEquals(Status.FAILED, job.getStatus());
+				assertEquals(Agent.SLEEPING, awaitRest(agent, owner));
+			}
+		});
+		assertEquals(0, agent.getTasks().count());
+		assertEquals(2, timelineCount(agent), "each failed cycle ran once");
 	}
 
 	@Test

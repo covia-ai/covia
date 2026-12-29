@@ -10,15 +10,19 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
+import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.spec.A2AMethods;
+import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
 import org.a2aproject.sdk.spec.Task;
+import org.a2aproject.sdk.spec.TransportProtocol;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -29,6 +33,7 @@ import convex.core.data.AVector;
 import convex.core.data.Hash;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
+import convex.core.data.Vectors;
 import convex.core.exceptions.ParseException;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
@@ -103,11 +108,19 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	private static final AString K_ENDPOINT = Strings.intern("endpoint");
 	private static final AString K_SECRET = Strings.intern("secret");
 	private static final AString K_SCHEME = Strings.intern("scheme");
+	/** The instructions in an {@code agent:request}'s input. */
+	private static final AString K_TASK = Strings.intern("task");
 	private static final AString K_KIND = Strings.intern("kind");
 	private static final AString K_TARGET = Strings.intern("target");
+	private static final AString K_CONTEXT_ID = Strings.intern("contextId");
+	private static final AString K_STATE = Strings.intern("state");
+	private static final AString INPUT_REQUIRED_STATE =
+		Strings.intern(org.a2aproject.sdk.spec.TaskState.TASK_STATE_INPUT_REQUIRED.name());
 	private static final AString K_COVIA_AGENT = Strings.intern("coviaAgent");
 	private static final AString K_VENUE = Strings.intern("venue");
 	private static final AString K_SUPPORTED_INTERFACES = Strings.intern("supportedInterfaces");
+	private static final AString K_PROTOCOL_BINDING = Strings.intern("protocolBinding");
+	private static final AString K_PROTOCOL_VERSION = Strings.intern("protocolVersion");
 	/** The numeric code of a JSON-RPC error object. */
 	private static final AString K_RPC_CODE = Strings.intern("code");
 	private static final AString K_SECURITY_SCHEMES = Strings.intern("securitySchemes");
@@ -201,17 +214,73 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 			ACell content, ACell session) {
 		if (!"chat".equals(operation) && !"request".equals(operation))
 			return super.agentInvocation(operation, definition, content, session);
-		AMap<AString, ACell> part = content instanceof AString
-			? Maps.of(Fields.TYPE, "text", Fields.TEXT, content)
-			: Maps.of(Fields.TYPE, "data", "data", content);
-		AMap<AString, ACell> message = Maps.of("parts", convex.core.data.Vectors.of(part));
-		if (session != null) message = message.assoc(Strings.intern("contextId"), session);
-		return new AgentInvocation("send", Maps.of(K_AGENT, Maps.of(K_AGENT, definition), Fields.MESSAGE, message));
+		AMap<AString, ACell> message = Maps.of("parts", turnParts(content));
+		// The context alone, or with the Task whose question this turn answers
+		ACell task = RT.getIn(session, Fields.TASK_ID);
+		ACell context = (task == null) ? session : RT.getIn(session, K_CONTEXT_ID);
+		if (context != null) message = message.assoc(K_CONTEXT_ID, context);
+		AMap<AString, ACell> send = Maps.of(K_AGENT, Maps.of(K_AGENT, definition), Fields.MESSAGE, message);
+		return new AgentInvocation("send", (task == null) ? send : send.assoc(Fields.TASK_ID, task));
 	}
 
-	@Override public ACell agentSession(Job job) {
-		return RT.getIn(job.getData(), Fields.OUTPUT, "contextId");
+	/**
+	 * A turn as message parts: its words as text, which every agent reads, then
+	 * the whole of a structured turn as data when it holds more than its words.
+	 * An object's words are its {@code task}, the instructions of a request, and
+	 * its {@code text}, each a part of its own.
+	 */
+	private static AVector<ACell> turnParts(ACell content) {
+		if (content instanceof AString words) return Vectors.of(textPart(words));
+		AVector<ACell> parts = Vectors.empty();
+		if (RT.getIn(content, K_TASK) instanceof AString task) parts = parts.conj(textPart(task));
+		if (RT.getIn(content, Fields.TEXT) instanceof AString text) parts = parts.conj(textPart(text));
+		boolean wordsAlone = !parts.isEmpty() && RT.ensureMap(content).count() == 1;
+		return wordsAlone ? parts : parts.conj(Maps.of(Fields.TYPE, "data", "data", content));
 	}
+
+	private static AMap<AString, ACell> textPart(AString text) {
+		return Maps.of(Fields.TYPE, "text", Fields.TEXT, text);
+	}
+
+	/**
+	 * The A2A context, with the Task when the turn ended with its question. A
+	 * turn that fails or is cancelled keeps the context and lets the Task go,
+	 * so one the remote no longer takes answers for fails one turn. One that
+	 * never reached the remote changes nothing, so the next answers its question.
+	 */
+	@Override public ACell agentSession(Job job) {
+		if (NOT_SENT_CODE.equals(job.getErrorCode())) return null;
+		ACell context = RT.getIn(job.getData(), Fields.OUTPUT, K_CONTEXT_ID);
+		if (Status.COMPLETE.equals(job.getStatus()) && asks(job)) return Maps.of(K_CONTEXT_ID, context, Fields.TASK_ID, RT.getIn(job.getData(), Fields.OUTPUT, Fields.ID));
+		return (context != null) ? context : RT.getIn(job.getData(), Fields.INPUT, Fields.MESSAGE, K_CONTEXT_ID);
+	}
+
+	/** An agent that needs authorisation may go on by itself once it has it, so only a question ends a turn. */
+	@Override public boolean asksNextTurn(Job job) {
+		return Status.INPUT_REQUIRED.equals(job.getStatus()) && asks(job);
+	}
+
+	/** Whether the Task a mirror Job shows waits for input. */
+	private static boolean asks(Job job) {
+		AString state = RT.ensureString(RT.getIn(job.getData(), Fields.OUTPUT, Fields.STATUS, K_STATE));
+		return INPUT_REQUIRED_STATE.equals(state);
+	}
+
+	/**
+	 * The reply's text or data, as a native agent answers; a reply with neither
+	 * is given whole. A Task that waits for input answers with its question.
+	 */
+	@Override public ACell agentOutput(Job job) {
+		if (asks(job)) {
+			ACell question = A2ACodec.replyAnswer(RT.getIn(job.getOutput(), Fields.STATUS, Fields.MESSAGE));
+			if (question != null) return question;
+		}
+		ACell answer = A2ACodec.replyAnswer(job.getOutput());
+		return (answer != null) ? answer : job.getOutput();
+	}
+
+	/** The Message or Task as the remote sent it, with every part of it. */
+	@Override public ACell agentReply(Job job) { return job.getOutput(); }
 
 	@Override
 	protected void startInteraction(Job job, RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
@@ -362,6 +431,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 			AMap<AString, ACell> card = (AMap<AString, ACell>) cardCell;
 			String endpoint = endpointFromCard(card);
 			endpoint = engine.outboundUrl(ctx, endpoint);
+			requireEndpointFor(normaliseAgentCardUrl(cardBase), endpoint, storedAuth);
 			// Validate the stored scheme and secret now, while importing, so a bad
 			// binding cannot become a dormant asset that fails only during a task.
 			resolveAssetAuth(storedAuth, card, ctx, endpoint);
@@ -413,8 +483,43 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		if (kind != null && !"bearer".equalsIgnoreCase(kind.toString())) {
 			throw new UnsupportedException("Unsupported direct auth kind '" + kind + "'; supported: bearer");
 		}
-		return auth;
+		ACell named = auth.get(Fields.ORIGIN);
+		return (named == null) ? auth : auth.assoc(Fields.ORIGIN, Strings.create(namedOrigin(named)));
 	}
+
+	/** The origin of the URL a caller names in {@code auth.origin}, whatever path it has. */
+	private static String namedOrigin(ACell named) {
+		try {
+			return origin(covia.utils.HTTPURLs.normalize(String.valueOf(RT.ensureString(named))).toString());
+		} catch (InvalidInputException e) {
+			throw new InvalidInputException(INVALID_AUTH_ORIGIN);
+		}
+	}
+
+	/**
+	 * Refuse an import whose endpoint is not one its caller asked for: plain
+	 * http when the card came over https, or, when the import has {@code auth},
+	 * an origin that is neither the card's nor the one named in
+	 * {@code auth.origin}. Takes normalised URLs.
+	 */
+	static void requireEndpointFor(String cardUrl, String endpoint, AMap<AString, ACell> auth) {
+		URI card = URI.create(cardUrl), target = URI.create(endpoint);
+		if ("https".equals(card.getScheme()) && !"https".equals(target.getScheme())) {
+			throw new InvalidInputException(ENDPOINT_NOT_HTTPS.formatted(remoteName(cardUrl), remoteName(endpoint)));
+		}
+		if (auth == null || HTTPAdapter.sameOrigin(card, target)) return;
+		AString named = RT.ensureString(auth.get(Fields.ORIGIN));
+		if (named != null && HTTPAdapter.sameOrigin(URI.create(named.toString()), target)) return;
+		throw new InvalidInputException(ENDPOINT_ELSEWHERE.formatted(remoteName(cardUrl), remoteName(endpoint)));
+	}
+
+	public static final String INVALID_AUTH_ORIGIN = "auth.origin must be an http or https origin, such as https://agents.example.com";
+	/** Takes the origin the card came from, then the endpoint's. */
+	public static final String ENDPOINT_NOT_HTTPS =
+		"The agent at %s takes calls at %s, which is not https; ask its operator for an https endpoint";
+	/** Takes the origin the card came from, then the endpoint's. */
+	public static final String ENDPOINT_ELSEWHERE =
+		"The agent at %s takes calls at %s; to use auth there, name that origin in auth.origin";
 
 	private static String normaliseCoviaAgentAddress(String value, RequestContext ctx) {
 		String address = value;
@@ -544,21 +649,52 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		return Credentials.sendable(value, ref);
 	}
 
-	@SuppressWarnings("unchecked")
+	/**
+	 * Where to call the agent: its first JSON-RPC interface for the version of
+	 * A2A this adapter speaks, else its first JSON-RPC interface. An interface
+	 * that names no protocol counts as one.
+	 */
 	private static String endpointFromCard(AMap<AString, ACell> card) {
-		ACell interfacesCell = card.get(K_SUPPORTED_INTERFACES);
-		if (interfacesCell instanceof AVector<?> interfaces && interfaces.count() > 0) {
-			ACell first = interfaces.get(0);
-			if (first instanceof AMap<?, ?> map) {
-				AString url = RT.ensureString(((AMap<AString, ACell>) map).get(Fields.URL));
-				if (url != null) return url.toString();
+		AVector<?> interfaces = RT.ensureVector(card.get(K_SUPPORTED_INTERFACES));
+		if (interfaces != null && !interfaces.isEmpty()) {
+			String usable = null;
+			TreeSet<String> offered = new TreeSet<>();
+			for (long i = 0; i < interfaces.count(); i++) {
+				AMap<AString, ACell> entry = RT.ensureMap(interfaces.get(i));
+				AString url = (entry == null) ? null : RT.ensureString(entry.get(Fields.URL));
+				if (url == null) continue;
+				AString binding = RT.ensureString(entry.get(K_PROTOCOL_BINDING));
+				if (binding != null && !JSONRPC.equalsIgnoreCase(binding.toString())) {
+					offered.add(bindingName(binding.toString()));
+					continue;
+				}
+				AString version = RT.ensureString(entry.get(K_PROTOCOL_VERSION));
+				if (version != null && AgentInterface.CURRENT_PROTOCOL_VERSION.equals(version.toString())) return url.toString();
+				if (usable == null) usable = url.toString();
 			}
+			if (usable != null) return usable;
+			if (!offered.isEmpty()) throw new UnsupportedException(NO_JSONRPC_INTERFACE.formatted(String.join(", ", offered)));
 		}
 		// Compatibility with pre-1.0 cards that advertised one top-level URL.
 		AString legacy = RT.ensureString(card.get(Fields.URL));
 		if (legacy != null) return legacy.toString();
 		throw new ResponseException("Agent Card has no supported interface URL");
 	}
+
+	/** A binding's name for a message: one A2A defines, since a card's own words are never quoted. */
+	private static String bindingName(String binding) {
+		for (TransportProtocol known : TransportProtocol.values()) {
+			if (known.asString().equalsIgnoreCase(binding)) return known.asString();
+		}
+		return OTHER_BINDING;
+	}
+
+	private static final String JSONRPC = TransportProtocol.JSONRPC.asString();
+	/** In {@link #NO_JSONRPC_INTERFACE}: a protocol A2A does not define. */
+	public static final String OTHER_BINDING = "another protocol";
+	/** The card lists no interface this venue can call. Takes the interfaces it lists. */
+	public static final String NO_JSONRPC_INTERFACE =
+		"The agent can't be called: it takes %s, and this venue calls A2A agents over JSON-RPC only";
 
 	// ==================== getAgentCard ====================
 
@@ -589,6 +725,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		String url = engine.outboundUrl(ctx, normaliseAgentCardUrl(baseUrl));
 		HttpRequest.Builder builder = HttpRequest.newBuilder(authUri(url, auth))
 				.GET()
+				.header(A2AHeaders.A2A_VERSION, AgentInterface.CURRENT_PROTOCOL_VERSION)
 				.timeout(Duration.ofSeconds(30));
 		applyAuth(builder, auth);
 		HttpRequest req = builder.build();
@@ -613,6 +750,11 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	/** Takes the HTTP status too. */
 	public static final String CARD_REFUSED = "No Agent Card from %s: it answered HTTP %d; check the url names an A2A agent";
 	public static final String CARD_NOT_JSON = "The Agent Card from %s is not valid JSON; check the url names an A2A agent";
+	/** No connection was made for a send, so the remote received nothing. */
+	public static final String NOT_SENT = "Could not connect to the A2A agent at %s, so it did not receive the message;"
+		+ " check that it is running and retry";
+	/** The error code of a send that fails with {@link #NOT_SENT}. */
+	public static final String NOT_SENT_CODE = "a2a:not-sent";
 	/** The remote did not answer a call. */
 	public static final String RPC_UNREACHABLE = "Could not reach the A2A agent at %s, or it did not answer in time;"
 		+ " check that it is running and retry";
@@ -808,7 +950,9 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 					if (err != null) {
 						Throwable cause = (err instanceof java.util.concurrent.CompletionException && err.getCause() != null)
 								? err.getCause() : err;
-						engine.remoteJobs().submissionUnknown(job, cause);
+						if (McpClientSession.neverConnected(cause)) {
+							job.fail(new UnavailableException(NOT_SENT.formatted(remoteName(rpcUrl)), cause).recording(NOT_SENT_CODE, null));
+						} else engine.remoteJobs().submissionUnknown(job, cause);
 						return;
 					}
 					try { handleSendResponse(job, ctx, rpcUrl, auth, resp); }
@@ -1137,12 +1281,14 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 	}
 
 	/**
-	 * A working remote Task's status message is its progress: recorded on the
-	 * mirror as any Job's is, replacing the last, and cleared once it stops working.
+	 * The status message of a remote Task that works, or waits for the caller,
+	 * is its progress, so whoever follows the Job sees what is asked: recorded on
+	 * the mirror as any Job's is, replacing the last, and cleared otherwise.
 	 */
 	private static void showProgress(Job job, Task remote) {
-		boolean working = remote.status().state() == org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING;
-		job.setProgress(working ? A2ACodec.progressOf(remote.status().message()) : null);
+		var state = remote.status().state();
+		boolean says = state == org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING || state.isInterrupted();
+		job.setProgress(says ? A2ACodec.progressOf(remote.status().message()) : null);
 	}
 
 	private AMap<AString, ACell> cancelRemote(RequestContext ctx, String rpcUrl, String remoteTaskId, RequestAuth auth) throws Exception {
@@ -1190,6 +1336,7 @@ public class A2AAdapter extends ARemoteAgentAdapter<RemoteInteraction> implement
 		String body = JsonUtil.OBJECT_MAPPER.toJson(envelope);
 		HttpRequest.Builder builder = HttpRequest.newBuilder(authUri(rpcUrl, auth))
 				.header("Content-Type", "application/json")
+				.header(A2AHeaders.A2A_VERSION, AgentInterface.CURRENT_PROTOCOL_VERSION)
 				.header("Accept", "application/a2a+json, application/json")
 				.timeout(Duration.ofSeconds(30))
 				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));

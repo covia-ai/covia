@@ -53,7 +53,7 @@ public class P2PAdapterTest {
 
 	private static final AString PEERS = Strings.create("v/ops/p2p/peers");
 	private static final AString CONNECT = Strings.create("v/ops/p2p/connect");
-	private static final long WAIT_MS = 10_000;
+	private static final long WAIT_MS = TestSignal.TIMEOUT_MS;
 
 	/** A venue that joins on loopback and polls fast, so changes show promptly; it listens only if asked. */
 	private static Engine joined(String name, boolean listens) {
@@ -320,6 +320,65 @@ public class P2PAdapterTest {
 			blocker.close();
 			engine.close();
 		}
+	}
+
+	/** What a node says of itself is listed only in the form expected, and a long list keeps the best reached. */
+	@Test
+	public void peersAreListedInPlainTextAndUpToALimit() throws Exception {
+		Engine engine = joined("Venue", false);
+		try {
+			String did = "did:web:venue.example.com%3A8080:u:bob";
+			String url = "wss://[2001:db8::1]:18888/p2p";
+			AMap<AString, ACell> good = published(engine, "Zoë's venue \uD83D\uDE80", did, "0.13.0", Vectors.of(url));
+			assertEquals(Strings.create("Zoë's venue \uD83D\uDE80"), good.get(Fields.NAME));
+			assertEquals(Vectors.of(did), good.get(P2PAdapter.K_ALSO_KNOWN_AS));
+			assertEquals(Strings.create("0.13.0"), good.get(Fields.VERSION));
+			assertEquals(Vectors.of(url), good.get(P2PAdapter.K_TRANSPORTS));
+
+			for (String text : new String[] {"two\nlines", "two\u2028lines", "hidden\u202E", "<html><b>x", "x".repeat(65)}) {
+				AMap<AString, ACell> bad = published(engine, text, "did:web:" + text, text, Vectors.of("tcp://" + text + " y", url));
+				assertNull(bad.get(Fields.NAME), text);
+				assertNull(bad.get(Fields.VERSION), text);
+				assertEquals(Vectors.of(url), bad.get(P2PAdapter.K_TRANSPORTS), text);
+			}
+			AMap<AString, ACell> words = published(engine, "Venue", "did:web:x and some words", "1", Vectors.of("some words", "tcp://" + "x".repeat(300)));
+			assertNull(words.get(P2PAdapter.K_ALSO_KNOWN_AS));
+			assertEquals(Vectors.empty(), words.get(P2PAdapter.K_TRANSPORTS));
+			AVector<ACell> many = Vectors.empty();
+			for (int i = 0; i < 20; i++) many = many.conj(Strings.create("tcp://node.example.com:" + (1000 + i)));
+			assertEquals(P2PAdapter.MAX_TRANSPORTS,
+				RT.ensureVector(published(engine, "Venue", did, "1", many).get(P2PAdapter.K_TRANSPORTS)).count());
+			assertEquals(8L, RT.ensureLong(RT.getIn(peers(engine), P2PAdapter.K_TOTAL)).longValue());
+		} finally {
+			engine.close();
+		}
+
+		AMap<AString, ACell> inbound = peer("a", P2PAdapter.INBOUND, 1), old = peer("b", P2PAdapter.NONE, 1),
+			recent = peer("c", P2PAdapter.NONE, 2), relayed = peer("d", P2PAdapter.VIA_RELAY, 1), outbound = peer("e", P2PAdapter.OUTBOUND, 1);
+		var known = java.util.List.of(inbound, old, recent, relayed, outbound);
+		assertEquals(known, P2PAdapter.listed(known, 5));
+		assertEquals(java.util.List.of(inbound, recent, relayed, outbound), P2PAdapter.listed(known, 4));
+		assertEquals(java.util.List.of(inbound, outbound), P2PAdapter.listed(known, 2));
+	}
+
+	private static AMap<AString, ACell> peer(String did, AString reach, long updated) {
+		return Maps.of(Fields.DID, did, P2PAdapter.K_REACH, reach, P2PAdapter.K_UPDATED, updated);
+	}
+
+	/** The entry listed for a new node that publishes this about itself. */
+	private static AMap<AString, ACell> published(Engine engine, String name, String did, String version, AVector<?> transports) {
+		AKeyPair key = AKeyPair.generate();
+		long now = convex.core.util.Utils.getCurrentTimestamp();
+		var application = engine.findAdapter(P2PAdapter.class).node().getApplication();
+		AVector<AString> urls = Vectors.empty();
+		for (long i = 0; i < transports.count(); i++) urls = urls.conj(Strings.create(transports.get(i).toString()));
+		application.mergeAt(P2PLattice.createSignedEntry(key,
+			P2PLattice.createNodeInfo(urls, Strings.create("test"), Strings.create(version), Vectors.empty(), false, now)),
+			P2PLattice.KEY_P2P, P2PLattice.KEY_NODES);
+		application.mergeAt(P2PLattice.createSignedIdentity(key, P2PLattice.createIdentity(Strings.create(name),
+			Vectors.of(key.getAccountKey()), Maps.of(convex.core.data.Keyword.intern("did"), Strings.create(did)), now)), P2PLattice.KEY_ID);
+		engine.findAdapter(P2PAdapter.class).node().getNodeServer().getHost().sync();
+		return entry(engine, UCAN.toDIDKey(key.getAccountKey()));
 	}
 
 	/** Two outbound-only venues know just the hub. The name and node record can arrive separately. */

@@ -38,9 +38,9 @@ path boundary; `/v1` covers `/v1/messages`, but not `/v10`. Query parameters and
 fragments are not restrictions. An origin-only caveat covers all paths there,
 including protocol-generated identifiers with encoded separators. Path-bound
 caveats refuse ambiguous path encodings. `nb.gate` can additionally inspect
-the invocation's input. A WebSocket's `nb.url` is its `wss` address, matched the
-same way; a grant for an `https` address never covers a `wss` one, nor the
-other way round. These are conditions on a grant, not global deny rules:
+the invocation's input. A WebSocket's `nb.url` is its `wss` or `ws` address,
+matched the same way; a grant for an `https` address never covers a `wss` one,
+nor a `wss` one a `ws` one, nor the other way round. These are conditions on a grant, not global deny rules:
 an independent unconditional covering grant can authorize the same use.
 
 ## Whose authority is used
@@ -129,8 +129,8 @@ through the library's request extension point, carry context explicitly across
 asynchronous dispatch, and keep failures typed as authorization refusals.
 
 `Engine.requireOutboundSocket(ctx, url)` is the same check for a WebSocket: it
-normalises the address, takes only `wss` (or `ws` to the venue's own machine),
-and is called before each opening and each message a caller sends. The JDK
+normalises the address, takes `wss` and `ws` under the same address policy as
+`https` and `http`, and is called before each opening and each message a caller sends. The JDK
 client follows no redirect while opening one. A socket already open is not
 closed when the authority it was opened with narrows; its next opening is
 refused.

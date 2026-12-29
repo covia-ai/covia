@@ -175,6 +175,8 @@ public class LangChainAdapterTest {
 			Maps.of("prompt", "hi"), ctx);
 		covia.venue.TestEngine.awaitJob(noKey, covia.grid.Job::isFinished, 5000, () -> "missing key job");
 		assertEquals(Status.FAILED, noKey.getStatus(), "missing API key must fail the job");
+		assertEquals(LangChainAdapter.NOT_SENT, noKey.getErrorCode());
+		assertEquals(LangChainAdapter.REASON_NO_KEY, RT.getIn(noKey.getInfo(), covia.api.Fields.REASON));
 		assertTrue(noKey.getErrorMessage() != null && noKey.getErrorMessage().contains("API key not found"),
 			"error: " + noKey.getErrorMessage());
 

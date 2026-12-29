@@ -247,8 +247,9 @@ public class TokenAdapter extends AAdapter {
 	 * {@code issuer} names another in the account: one of its agents, so that
 	 * the token is that agent and never the user in person, or its user. The
 	 * request must act with the issuer's authority either way. Its caps lie
-	 * within what the request may do itself ({@link Engine#capsDenial}), and the
-	 * request must be who the token acts as ({@link #requireActsAs}).
+	 * within what the request may do itself ({@link Engine#capsDenial}), and a
+	 * token that acts as a user needs that user in person
+	 * ({@link #requireInPersonFor}).
 	 *
 	 * @param issuer the DID of the principal the token acts as, or null for the request's own
 	 * @param access what the caller asks of each access point, by name
@@ -265,7 +266,7 @@ public class TokenAdapter extends AAdapter {
 		AMap<AString, ACell> asked = askedAccess(access);
 		gate.check(ctx, name, Set.of(), AccessToken.accessPoints(asked));
 		if (!engine.actsWithAuthorityOf(ctx, principal)) throw new AuthException(ISSUER_MAY_NOT_CREATE.formatted(principal));
-		requireActsAs(ctx, owner, principal);
+		requireInPersonFor(ctx, owner, principal);
 		AMap<AString, ACell> entries = entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? Vectors.empty() : engine.expandCaps(Caps.parse(caps));
 		requireGivable(ctx, stored);
@@ -289,8 +290,8 @@ public class TokenAdapter extends AAdapter {
 	 * ({@code rotate}); what is null stays as it is, and {@code access} replaces
 	 * all of its entries. Each needs a request acting with its issuer's
 	 * authority that covers its caps as they are and as they become, so no
-	 * request widens it beyond what it may do itself, and one that is who the
-	 * token acts as ({@link #requireActsAs}).
+	 * request widens it beyond what it may do itself, and a token that acts as
+	 * a user needs that user in person ({@link #requireInPersonFor}).
 	 */
 	public Issued update(RequestContext ctx, AString name, ACell access, ACell caps, ACell expires, boolean rotate, Gate gate) {
 		AString owner = owner(ctx);
@@ -301,7 +302,7 @@ public class TokenAdapter extends AAdapter {
 		gate.check(ctx, name, before, (asked == null) ? before : AccessToken.accessPoints(asked));
 		if (token.id() == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
-		requireActsAs(ctx, owner, token.issuer());
+		requireInPersonFor(ctx, owner, token.issuer());
 		AMap<AString, ACell> entries = (asked == null) ? null : entries(ctx, asked);
 		AVector<ACell> stored = (caps == null) ? null : engine.expandCaps(Caps.parse(caps));
 		if (caps != null) requireGivable(ctx, stored);
@@ -338,18 +339,17 @@ public class TokenAdapter extends AAdapter {
 	}
 
 	/**
-	 * Refuses making, rotating, changing or reading back a token that
-	 * {@code issuer} issued in {@code owner}'s account to a request that is
-	 * not who the token acts as. A request through a user's token is that
-	 * user in person, so its bearer stands for the user's identity, and a
-	 * change gives whoever holds the bearer what it adds: only the user in
-	 * person may ({@link Engine#inPersonDenial}). An agent's is never the
-	 * user in person, but it is that agent wherever a rule lists it, so only
-	 * that agent may, or its owner acting directly
-	 * ({@link Engine#standInDenial}).
+	 * Refuses making, rotating, changing or reading back a token that user
+	 * {@code issuer} issued in {@code owner}'s account, unless the request is
+	 * that user in person ({@link Engine#inPersonDenial}). A request through a
+	 * user's token is that user in person, so its bearer stands for the user's
+	 * identity, and a change gives whoever holds the bearer what it adds. An
+	 * agent's token is never the user in person, so it needs only the
+	 * authority to manage it and to act as its issuer.
 	 */
-	private void requireActsAs(RequestContext ctx, AString owner, AString issuer) {
-		String denial = (Engine.agentIdIn(owner, issuer) == null) ? engine.inPersonDenial(ctx) : engine.standInDenial(ctx, issuer);
+	private void requireInPersonFor(RequestContext ctx, AString owner, AString issuer) {
+		if (Engine.agentIdIn(owner, issuer) != null) return;
+		String denial = engine.inPersonDenial(ctx);
 		if (denial != null) throw new AuthException(denial);
 	}
 
@@ -398,7 +398,7 @@ public class TokenAdapter extends AAdapter {
 		if (!keepRawTokens()) throw new UnsupportedException(RAW_NOT_KEPT);
 		if (token.record() == null) throw new NotFoundException(TOKEN_NOT_FOUND.formatted(name), name.toString());
 		requireCovers(ctx, token);
-		requireActsAs(ctx, owner, token.issuer());
+		requireInPersonFor(ctx, owner, token.issuer());
 		ACell sealed = token.sealedBearer();
 		if (sealed == null) throw new InvalidStateException(RAW_NOT_HELD.formatted(name));
 		return SecretStore.unseal(sealed, sealingKeys());

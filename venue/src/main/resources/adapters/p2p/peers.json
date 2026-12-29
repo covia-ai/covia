@@ -1,6 +1,6 @@
 {
   "name": "P2P peers",
-  "description": "Lists this venue's own node on the Convex P2P network and every other node it knows: each node's did:key, the name and any other DID it publishes (alsoKnownAs, a claim the node signs, not a verified identity), whether it is connected now, how it is reached (outbound or inbound route, through relays it lists, or none), its transport URLs and software version. Entries are open maps; more fields may appear. joined is false, with no peers, when the venue has not joined the network. Venue-owned: requires p2p/read on <venue DID>/p2p.",
+  "description": "Lists this venue's own node on the Convex P2P network and every other node it knows: each node's did:key, the name and any other DID it publishes (alsoKnownAs, a claim the node signs, not a verified identity), whether it is connected now, how it is reached (outbound or inbound route, through relays it lists, or none), its transport URLs and software version. A name or version that isn't plain text of at most 64 characters, or an address not written as a DID or URL, is left out. At most 200 nodes are listed, connected ones first, then those that declare a relay, then the latest updated; total counts all of them. Entries are open maps; more fields may appear. joined is false, with no peers, when the venue has not joined the network. Venue-owned: requires p2p/read on <venue DID>/p2p.",
   "operation": {
     "adapter": "p2p:peers",
     "readOnly": true,
@@ -44,7 +44,8 @@
             },
             "required": ["did", "connected", "reach"]
           }
-        }
+        },
+        "total": { "type": "integer", "description": "How many other nodes are known, listed or not" }
       },
       "required": ["joined", "peers"]
     }

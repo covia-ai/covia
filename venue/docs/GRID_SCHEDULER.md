@@ -223,6 +223,16 @@ launch has finished recovery, and from the moment close begins, it starts
 nothing, so events falling due then stay in the schedule for its next start.
 Its close fails any update still waiting on it with `ShuttingDownException`.
 
+**Failures.** A failure of the venue's store while due events are being claimed
+stops the claiming, not the events. Those already claimed have left the
+schedule, so they still start; the rest stay in it, none is started twice, and
+the scheduler asks its clock for another update a second later, or tries again
+at whichever update comes first. The update it met fails with it. An event the
+store fails three times in a row is claimed as one that cannot start, so that
+it does not hold up the events behind it. A change to the schedule that has been
+made (an event scheduled, cancelled or triggered) is answered as made, even when
+working out what is due next fails: the scheduler looks again a second later.
+
 An event that comes due but cannot start, because its operation no longer
 resolves or its caller is refused, is still claimed and the schedule advances.
 A tracked fire leaves a Job, FAILED with the reason, which `lastJob` names. Its
@@ -436,7 +446,8 @@ and how the run loop treats a fire, are in [AGENT_LOOP.md §4.6](./AGENT_LOOP.md
   loop runs iff there is work (a session message, a ready task, which includes a
   parked task whose `wakeTime` has come, or the agent's own wake from a trigger:
   AGENT_LOOP.md §4.6); it processes what's
-  due. The cycle merge commits any change to the picked thread's wake and
+  due. The claim of the event clears the session wakes that have come, which
+  make no work, and schedules the next. The cycle merge commits any change to the picked thread's wake and
   schedules the next earliest or clears `wakeHandle` if none remain. The
   scheduler reports the next due time after that transaction commits.
 - On boot, `Engine.rebuildSchedulerFromLattice` calls `Scheduler.rescheduleAgentWake` per agent,

@@ -55,6 +55,7 @@ import covia.exception.InvalidInputException;
 import covia.exception.InvalidStateException;
 import covia.exception.JobFailedException;
 import covia.exception.NotFoundException;
+import covia.exception.UnavailableException;
 import covia.exception.UnsupportedException;
 import covia.adapter.agent.ExternalAgents;
 import covia.grid.HexId;
@@ -68,6 +69,7 @@ import covia.venue.Agent;
 import covia.venue.AgentAddress;
 import covia.venue.Session;
 import covia.venue.SettingsChange;
+import covia.venue.StoreAttempts;
 import covia.venue.Task;
 import covia.venue.AgentEvents;
 import covia.venue.Cancellation;
@@ -155,6 +157,9 @@ public class AgentAdapter extends AAdapter {
 	public static final String SUSPENDED_CODE = "agent:suspended";
 	public static final String SUSPEND_REASON_INVALID = "Suspension reason must be a string";
 	public static final String SUSPEND_AGENT_GONE = "Agent was removed or terminated before suspension";
+	/** A session with this many messages waiting takes no more from an adapter until its agent has read some. */
+	public static final int MAX_SESSION_WAITING = 50;
+	public static final String SESSION_FULL = "The session has %d messages waiting, so this one was not added";
 	public static final String TRANSITION_CANCELLED = "Transition cancelled";
 	/** Why an agent operation refused input missing a field it needs: the field named. */
 	public static final String REQUIRED_FIELD = "%s is required";
@@ -163,6 +168,8 @@ public class AgentAdapter extends AAdapter {
 	/** Refusal of a request whose {@code outputPath} is in the request's own scratch, which goes when the request ends. */
 	public static final String OUTPUT_PATH_OWN_SCRATCH =
 		"outputPath names this request's own scratch (t/), which ends with the request, so nothing could read the result there";
+	/** Why an agent config refused its limit on rounds of tool calls: the value's type. */
+	public static final String MAX_TOOL_ITERATIONS_INVALID = "config.maxToolIterations must be a whole number, 1 or more; got %s";
 	/** Why an agent config or a compaction refused its number of exchanges to keep: the field, the value's type. */
 	public static final String COMPACT_KEEP_INVALID = "%s must be a whole number of exchanges, 0 or more; got %s";
 	/** Why {@code agent:compactSession} refuses a {@code keepLoads}; what it was given goes in. */
@@ -464,10 +471,7 @@ public class AgentAdapter extends AAdapter {
 
 	/**
 	 * The {@code controller} an input names, which the request must hold the
-	 * authority of ({@link Engine#holdsAuthorityOf}), or null when it names
-	 * none. An agent acts for its controller wherever a rule lists that
-	 * controller, so naming an agent the request is not itself needs what
-	 * making any other way to act as it does ({@link Engine#standInDenial}).
+	 * authority of ({@link Engine#holdsAuthorityOf}), or null when it names none.
 	 */
 	private AString namedController(RequestContext ctx, ACell input) {
 		ACell named = RT.getIn(input, Fields.CONTROLLER);
@@ -479,8 +483,6 @@ public class AgentAdapter extends AAdapter {
 		if (!engine.holdsAuthorityOf(ctx, controller)) {
 			throw new AuthException(Engine.CONTROLLER_NOT_HELD.formatted(controller));
 		}
-		String denial = engine.standInDenial(ctx, controller);
-		if (denial != null) throw new AuthException(denial);
 		return controller;
 	}
 
@@ -883,7 +885,7 @@ public class AgentAdapter extends AAdapter {
 					// LLM tool loop). Fire-and-forget: start the loop per `force`
 					// and return a status snapshot immediately — `wait` does not
 					// apply here. Mints no session.
-					return CompletableFuture.completedFuture(doKick(ctx, input));
+					return CompletableFuture.completedFuture(StoreAttempts.run(() -> doKick(ctx, input)));
 				}
 				case "list" -> {
 					// Job-free read (#180): shares the /agents route accessor.
@@ -4424,7 +4426,7 @@ public class AgentAdapter extends AAdapter {
 				try {
 					String error = (failure == null) ? null
 						: "Output handoff failed for '" + w.path() + "': " + describeFailure(failure);
-					List<Runnable> released = engine.getVenueState().transact(draft -> {
+					List<Runnable> released = StoreAttempts.run(() -> engine.getVenueState().transact(draft -> {
 						List<Runnable> work = new ArrayList<>();
 						Agent agent = agentIn(draft, ownerDID, agentId);
 						if (agent != null) agent.removeTask(w.taskId());
@@ -4436,7 +4438,7 @@ public class AgentAdapter extends AAdapter {
 								recorded -> recorded.failIn(draft, error), live -> live.fail(error));
 						}
 						return work;
-					});
+					}));
 					outputContexts.remove(w.taskId());
 					released.forEach(Runnable::run);
 				} catch (RuntimeException unsettled) {
@@ -4478,7 +4480,8 @@ public class AgentAdapter extends AAdapter {
 	}
 
 	@Override public void handleMessage(Job job, AMap<AString, ACell> messageRecord) {
-		if (!externalAgents().owns(job)) { super.handleMessage(job, messageRecord); return; }
+		// A native agent takes messages in its sessions and tasks (agent:message), not through its jobs
+		if (!externalAgents().owns(job)) throw new UnsupportedException(JobManager.JOB_NO_MESSAGES + job.getID());
 		Job child = externalAgents().child(job);
 		if (child == null) throw new InvalidStateException(ExternalAgents.MISSING_CHILD);
 		AString owner = externalAgents().owner(job);
@@ -4679,6 +4682,12 @@ public class AgentAdapter extends AAdapter {
 	 *              the run loop executes as
 	 */
 	public CompletableFuture<ACell> wakeAgent(AString ownerDID, AString agentId) {
+		// A wake that is lost leaves the agent asleep with its work queued
+		return StoreAttempts.run(() -> launchLoop(ownerDID, agentId));
+	}
+
+	/** Attaches to the agent's live run loop or launches one, as {@link #wakeAgent(AString, AString)} says. */
+	private CompletableFuture<ACell> launchLoop(AString ownerDID, AString agentId) {
 		Agent agent = engine.getAgent(ownerDID, agentId);
 		if (agent == null) return null;
 		if (externalAgents().isExternal(agent)) return null;
@@ -4773,10 +4782,17 @@ public class AgentAdapter extends AAdapter {
 	 * its route how it came, such as an adapter's own message
 	 * ({@link AAdapter#sourceContext}). The caller owns authorization.
 	 *
-	 * @return whether the session took the message
+	 * @return false when there is no such session
+	 * @throws UnavailableException when {@link #MAX_SESSION_WAITING} messages already wait there
 	 */
 	public boolean deliverSessionMessage(RequestContext from, AString ownerDID, AString agentId, Blob sessionId,
 			ACell message) {
+		Agent agent = engine.getAgent(ownerDID, agentId);
+		Session session = (agent == null) ? null : agent.session(sessionId);
+		AVector<ACell> waiting = (session == null) ? null : session.pending();
+		if (waiting != null && waiting.count() >= MAX_SESSION_WAITING) {
+			throw new UnavailableException(SESSION_FULL.formatted(waiting.count()));
+		}
 		if (!appendSessionMessage(engine.getVenueState().users(), ownerDID, agentId, sessionId,
 				from.getAuthorityDID(), null, message, from.getRoute(), null)) return false;
 		engine.flush();
@@ -4932,7 +4948,7 @@ public class AgentAdapter extends AAdapter {
 		JobManager.whenFinished(job, () -> {
 			if (engine.isClosing()) return;
 			try {
-				if (deliverCallOutcome(ownerDID, agentId, job.getID(), job.getData())) {
+				if (StoreAttempts.run(() -> deliverCallOutcome(ownerDID, agentId, job.getID(), job.getData()))) {
 					engine.flush();
 					wakeAgent(ownerDID, agentId);
 				}
@@ -5241,11 +5257,12 @@ public class AgentAdapter extends AAdapter {
 					(pickedTask != null) ? pickedTask.getKey()
 						: filteredInbox.isEmpty() ? null : Session.chatJob(filteredInbox.get(filteredInbox.count() - 1)));
 				activeSteps.put(key, step);
-				Agent.CycleStart started = agent.beginCycle(
+				Blob claimedSession = (pickedSessionRecord != null) ? pickedSession : null;
+				AVector<ACell> presented = filteredInbox;
+				Agent.CycleStart started = StoreAttempts.run(() -> agent.beginCycle(
 					(pickedTask != null) ? pickedTask.getKey() : null,
 					(pickedTask != null) ? pickedTask.getValue() : null,
-					(pickedSessionRecord != null) ? pickedSession : null,
-					claim, inputTurns, filteredInbox);
+					claimedSession, claim, inputTurns, presented));
 				// Stopped, the top of the loop exits. Moved, what was picked changed
 				// since and nothing was taken, so pick again.
 				if (started == Agent.CycleStart.STOPPED || started == Agent.CycleStart.MOVED) {
@@ -5435,11 +5452,12 @@ public class AgentAdapter extends AAdapter {
 			// No re-check during shutdown: wakeAgent refuses new loops, and the
 			// store may already be closed.
 			if (!engine.isClosing()) {
-				Agent agent = engine.getAgent(ownerDID, agentId);
-				if (agent != null && Agent.SLEEPING.equals(agent.getStatus())
-						&& hasWork(agent)) {
-					wakeAgent(ownerDID, agentId);
-				}
+				// Giving up here would leave queued work waiting for another wake
+				boolean wake = StoreAttempts.run(() -> {
+					Agent agent = engine.getAgent(ownerDID, agentId);
+					return agent != null && Agent.SLEEPING.equals(agent.getStatus()) && hasWork(agent);
+				});
+				if (wake) wakeAgent(ownerDID, agentId);
 			}
 		}
 	}
@@ -5492,7 +5510,9 @@ public class AgentAdapter extends AAdapter {
 			K_END, CVMLong.create(endTs),
 			Fields.OP, transitionOp,
 			Fields.RESULT, result);
-		if (leanError != null) timelineEntry = withFailureCode(timelineEntry, transitionResult);
+		if (leanError != null) {
+			timelineEntry = withFailureCode(timelineEntry.assoc(Fields.FAILED, CVMBool.TRUE), transitionResult);
+		}
 		// Only include non-empty collections to avoid bloat. The timeline is a
 		// view outside the runtime, so routes stay out of it
 		if (formattedTasks != null && formattedTasks.count() > 0) {
@@ -5581,17 +5601,20 @@ public class AgentAdapter extends AAdapter {
 		record Merge(AMap<AString, ACell> record, Handback handback, boolean stopped, boolean parked) {}
 		Map<Blob, WriteContext> writeContexts = new java.util.HashMap<>();
 		AMap<AString, ACell> cycleEntry = timelineEntry;
+		// A stopped cycle did not fail, whatever its transition returned as it ended
+		AMap<AString, ACell> stoppedEntry = timelineEntry.dissoc(Fields.FAILED).dissoc(Fields.ERROR_CODE).dissoc(Fields.INFO);
 		AVector<ACell> cycleTurns = turnsToAppend;
 		// Where a task that parks goes in the queue: to the back, as it is now
 		long parkedAt = (pickedTask != null && leanError == null) ? engine.jobs().nextSequence() : 0L;
 		var notifications = engine.getAdapter(covia.adapter.notify.NotificationAdapter.ADAPTER)
 			instanceof covia.adapter.notify.NotificationAdapter adapter ? adapter.finishCycle(tap) : null;
-		Merge merge = engine.getVenueState().transact(draft -> {
+		// What the cycle did is lost if it cannot be merged, and must not be done again
+		Merge merge = StoreAttempts.run(() -> engine.getVenueState().transact(draft -> {
 			Handback run = new Handback(callerDID, agentId, writeContexts);
 			Agent current = draft.users().at(callerDID).agents().at(agentId);
 			if (!current.holdsClaim(claim)) {
 				AMap<AString, ACell> record = (current.getRecord() == null) ? null : current.recordStoppedCycle(
-					cycleEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
+					stoppedEntry.assoc(Fields.RESULT, stoppedDetail(stop)).assoc(Fields.CANCELLED, CVMBool.TRUE),
 					pickedSession, tap.unfinishedReply());
 				return new Merge(record, run, true, false);
 			}
@@ -5604,8 +5627,11 @@ public class AgentAdapter extends AAdapter {
 				parked = settleOpenTask(draft, current, pickedTask, leanResponse, requestedWake, startTs, parkedAt, run.after);
 			} else if (pickedTask == null && pickedSession != null && leanError == null
 					&& (requestedWake > 0 || sessionWakeAtPick > 0)
-					&& current.session(pickedSession).wakeTime() == sessionWakeAtPick) {
-				// A session cycle spends the wake it picked. Leave a later edit alone.
+					&& (current.session(pickedSession).wakeTime() == sessionWakeAtPick
+						|| (current.session(pickedSession).wakeTime() == 0
+							&& sessionWakeAtPick <= engine.currentTimestamp().longValue()))) {
+				// A session cycle spends the wake it picked, unless that fired and was
+				// spent while the transition ran. Leave a later edit alone.
 				mergeWake(draft, current, Agent.ThreadKind.SESSION, pickedSession, requestedWake, run.after);
 			}
 			Index<Blob, ACell> results = run.taskResults(current);
@@ -5615,7 +5641,7 @@ public class AgentAdapter extends AAdapter {
 			run.settleAll(draft, current);
 			if (leanError == null && notifications != null) notifications.accept(draft);
 			return new Merge(record, run, false, parked);
-		});
+		}));
 		AMap<AString, ACell> merged = merge.record();
 		if (merge.stopped()) {
 			AString detail = Agent.suspensionDetail(merged);
@@ -5738,12 +5764,14 @@ public class AgentAdapter extends AAdapter {
 	 * than that the work it took failed: the transition said so
 	 * ({@link CannotContinueException}), or the failure is the venue's own (a
 	 * fault, or an integrity failure), logged where it happened, which would
-	 * meet every unit of work the same way (AGENT_LOOP.md §3.4). A model that
+	 * meet every unit of work the same way (AGENT_LOOP.md §3.4). A failure of
+	 * the venue's store need not, so it fails only the work. A model that
 	 * cannot be used ({@link ModelUnusableException}) in a session that sets up
 	 * its own ({@code sessionSettings}) meets only that session's work, which
 	 * fails as each unit is taken, so the agent carries on with its others.
 	 */
 	private static boolean agentCannotContinue(Throwable failure, AMap<AString, ACell> sessionSettings) {
+		if (StoreAttempts.isStoreFailure(failure)) return false;
 		if (!isExpectedFailure(failure)) return true;
 		if (ModelUnusableException.find(failure) != null && Models.setsModel(sessionSettings)) return false;
 		return CannotContinueException.find(failure) != null;
@@ -6891,6 +6919,7 @@ public class AgentAdapter extends AAdapter {
 		if (value instanceof AMap<?,?>) return "map";
 		if (value instanceof AVector<?>) return "array";
 		if (value instanceof AString) return "string";
+		if (value instanceof CVMLong) return value.toString();
 		return value.getClass().getSimpleName();
 	}
 
@@ -6923,6 +6952,10 @@ public class AgentAdapter extends AAdapter {
 		requireConfigType(config, K_API_KEY, AString.class, "a string secret reference");
 		requireConfigType(config, K_DEFAULT_TOOLS, CVMBool.class, "a boolean");
 		requireConfigType(config, K_ACCEPT_TASKS, CVMBool.class, "a boolean");
+		ACell iterations = config.get(AbstractLLMAdapter.K_MAX_TOOL_ITERATIONS);
+		if (iterations != null && !(iterations instanceof CVMLong n && n.longValue() >= 1)) {
+			throw new InvalidInputException(MAX_TOOL_ITERATIONS_INVALID.formatted(configValueType(iterations)));
+		}
 		ACell compactKeep = config.get(AbstractLLMAdapter.K_COMPACT_KEEP);
 		if (compactKeep != null && !(compactKeep instanceof CVMLong n && n.longValue() >= 0)) {
 			throw new InvalidInputException(COMPACT_KEEP_INVALID.formatted(

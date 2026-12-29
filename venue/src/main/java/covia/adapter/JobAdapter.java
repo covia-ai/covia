@@ -35,6 +35,7 @@ public class JobAdapter extends AAdapter {
 	public static final String INVALID_DEFAULT_VENUE = "Operation 'venue' must be a string when provided";
 	public static final String INVALID_TIMEOUT = "'timeout' must be a non-negative integer in milliseconds";
 	public static final String INVALID_MESSAGE = "'message' must be an object, for example {content: \"continue\"}";
+	public static final String INVALID_REASON = "reason must be a string";
 	public static final String UNKNOWN_OPERATION = "Unknown job operation: ";
 	public static final String NOT_FOUND = "Job not found: ";
 	public static final String RESULT_TIMEOUT = "job:result timed out after %dms waiting for job %s; the job continues";
@@ -71,7 +72,7 @@ public class JobAdapter extends AAdapter {
 		if (target == null) {
 			return switch (op) {
 				case "status" -> CompletableFuture.completedFuture(found(engine.jobs().getJobData(id, ctx, owner), id));
-				case "cancel" -> CompletableFuture.completedFuture(found(engine.jobs().cancelJob(id, ctx, null, owner), id));
+				case "cancel" -> CompletableFuture.completedFuture(found(engine.jobs().cancelJob(id, ctx, reason(input), owner), id));
 				case "pause" -> CompletableFuture.completedFuture(found(engine.jobs().pauseJob(id, ctx, owner), id));
 				case "resume" -> CompletableFuture.completedFuture(found(engine.jobs().resumeJob(id, ctx, owner), id));
 				case "message" -> {
@@ -228,6 +229,14 @@ public class JobAdapter extends AAdapter {
 		AMap<AString, ACell> message = RT.ensureMap(RT.getIn(input, Fields.MESSAGE));
 		if (message == null) throw new InvalidInputException(INVALID_MESSAGE);
 		return message;
+	}
+
+	/** Why the caller cancels a job, or null when they don't say. */
+	private static String reason(ACell input) {
+		ACell value = RT.getIn(input, Fields.REASON);
+		if (value == null) return null;
+		if (value instanceof AString reason) return reason.toString();
+		throw new InvalidInputException(INVALID_REASON);
 	}
 
 	private static AMap<AString, ACell> controlled(AMap<AString, ACell> response, Blob id) {
