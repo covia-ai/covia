@@ -1692,7 +1692,11 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
 The built-in `CryptoAdapter` uses the pinned Convex crypto implementation; no
 additional provider configuration or dependencies are needed. Disable with
 `adapters.crypto.enabled: false`. Operations live at `v/ops/crypto/<operation>`;
-the agent instruction/tool bundle is `v/skills/crypto/crypto`.
+the agent skill is `v/skills/crypto/crypto`, for keys, which opens one skill per
+algorithm beside it: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`. `bip39` in
+turn opens `bip39-details` and `slip10`, which explain how phrases and derived
+keys are made. `storage-encryption`, also under `v/skills/venue`, explains how a
+venue encrypts its store and secrets.
 
 | Operation | Input | Result |
 |-----------|-------|--------|
@@ -1733,6 +1737,8 @@ the agent instruction/tool bundle is `v/skills/crypto/crypto`.
   `name`, blob mode stores hexadecimal text and reports `encoding: hex`,
   because SecretStore currently stores strings. Explicit `encoding: utf8`
   stores decoded text for downstream operations expecting a text secret.
+- `accountKey` inputs (`verify`, `encrypt`, `jwt-verify`) take the public key as
+  a blob or hexadecimal string, a `did:key` or a multibase key (`z6Mk…`).
 - Ed25519 private seeds and public AccountKeys are 32 bytes; detached signatures
   are 64 bytes. Seeds in the secret store are hexadecimal, compatible with
   `convex:generate-key`, `convex:sign` and `convex:transact`. These are raw keys,
@@ -1805,7 +1811,7 @@ Use that secret with downstream `bearerSecret` inputs, or inspect it locally
 using `tokenSecret: "s/APP_TOKEN"`. Verify/decode require exactly one of `token`
 and `tokenSecret`; token references use the same capability gates as key seeds.
 
-`jwt-verify` requires an independently trusted `accountKey` (Blob or hex).
+`jwt-verify` requires an independently trusted `accountKey`.
 It never obtains a key from `kid`, `jwk`, `jku` or `x5u`. Only EdDSA is accepted;
 critical JOSE extensions and `b64` overrides are rejected. Verification checks
 the signature, registered claim types, and any supplied issuer/audience

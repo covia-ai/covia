@@ -20,7 +20,7 @@
         },
         "accountKey": {
           "type": "string",
-          "description": "Trusted 32-byte Ed25519 AccountKey/blob, or hexadecimal string with optional 0x prefix. Obtain this key independently of the token; token headers never select a verification key."
+          "description": "Trusted Ed25519 public key: a did:key, a multibase public key, or a 32-byte AccountKey as a blob or hexadecimal string (optional 0x prefix). Obtain this key independently of the token; token headers never select a verification key."
         },
         "expectedIssuer": {
           "type": "string",

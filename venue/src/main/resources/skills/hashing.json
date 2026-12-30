@@ -1,0 +1,14 @@
+{
+  "name": "hashing",
+  "description": "Hash bytes or text with SHA-256, SHA-512, SHA3-256 or Keccak-256: checksums, commitments, and how Convex value hashes differ.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "## Hashing\nHash `{data, encoding?, algorithm?}` returns `{algorithm, digest}`. Set `encoding: \"utf8\"` for text; the default is hex. For example `{data: \"abc\", encoding: \"utf8\", algorithm: \"sha256\"}` gives `0xba7816bf…`.\n\nWhich algorithm:\n- `sha256`: published file checksums, and `content.sha256` on Covia assets.\n- `sha512`: when the other side asks for it.\n- `sha3-256` (the default): FIPS SHA-3, which Convex uses.\n- `keccak256`: Ethereum. It is NOT SHA3-256: the same input gives a different digest.\n- SHA-1 and MD5 are deliberately missing.\n\nChecking a checksum: hash the exact bytes and compare the whole digest, ignoring only case and a `0x` prefix. A trailing newline, a byte-order mark or re-serialised JSON changes it. A checksum shows that data is unchanged only if it came from somewhere you trust; to show who made the data, use a signature (ed25519).\n\nHashes that are not a plain hash of text:\n- A Convex value hash, including an asset's `a/<hash>` id, is SHA3-256 of the value's CAD3 encoding. Don't hash its JSON. With the convex skill, the query `(hash (encoding <value>))` gives it.\n\nCommitting to a value now and revealing it later:\n1. Get a random salt. You can't invent one: text you make up is guessable. The `accountKey` of a newly generated key will do; generate it under a throwaway secret name.\n2. Hash `<salt>:<value>` as utf8 and publish only the digest.\n3. To reveal, give the salt and the value; anyone can hash them again and compare.\nWithout a salt, a short or guessable value can be found from its digest by trying candidates. For the same reason, hashing personal data or passwords does not hide them.\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/crypto/hash",
+      "v/ops/crypto/generate-key"
+    ]
+  }
+}
