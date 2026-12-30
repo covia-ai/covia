@@ -87,9 +87,11 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
 - `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
 - `allowedHosts`: the host names a venue answers to. A local venue (loopback bind, no `trustedProxies`) checks `Host` by default and refuses other names with 421, so a DNS-rebinding page cannot reach it.
+- Skills for single cryptographic techniques: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`, in `v/skills/crypto`.
 
 ### Changed
 
+- The `crypto` skill is now in `v/skills/root`, so agents that list it find it. It now brings only the key operations; hashing, signing, encryption, JWT and recovery phrase operations come with the skill for each, which an agent loads next.
 - An agent's turn may take 100 rounds of tool calls, not 30, unless the venue's or the agent's `maxToolIterations` says otherwise; a value that is not a whole number from 1 is refused on create and update (`venue/docs/CONFIG.md`) (#694).
 - **Breaking:** `file:copy` refuses a folder that holds anything. It made an empty folder and reported success.
 - An expired connection says to connect again only when the provider refused to renew it; after any other failure it says to try again.

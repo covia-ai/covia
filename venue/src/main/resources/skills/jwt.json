@@ -1,0 +1,17 @@
+{
+  "name": "jwt",
+  "description": "JSON Web Tokens signed with Ed25519 (EdDSA): sign claims, verify with a trusted key, or inspect a token without trusting it.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "## JWT (EdDSA)\nSign `{key, claims, name?, kid?}`, or with `seed: \"s/<name>\"` instead of `key`:\n- It adds nothing: put in `iss`, `sub`, `aud`, `iat` and `exp` yourself. Always set a short `exp`, since a signed token can't be withdrawn.\n- Times are Unix SECONDS, not milliseconds.\n- The claims are signed, not hidden: anyone holding the token can read them.\n- Give `name` to store the token and get back only `s/<name>`, ready for an operation's `bearerSecret`. Without it the token, which works like a password, is returned into your conversation.\n\nVerify `{token, accountKey, expectedIssuer, expectedAudience, requireExpiration: true}`, or with `tokenSecret: \"s/<name>\"` instead of `token`:\n- `accountKey` must come from somewhere you trust. Keys and key ids inside the token are never used.\n- Without `expectedAudience`, a token meant for another service passes. Without `requireExpiration`, one that never expires passes.\n- It returns `valid: true` with `claims`, or `valid: false` with a `reason`. Rely on claims only when `valid` is true. `exp` and `nbf` are checked with no allowance for clock differences; `iat` is not checked.\n\nDecode `{token}` or `{tokenSecret}` shows the header and claims and always says `verified: false`. Use it to see why a token is refused, never to decide who someone is. For a stored token it leaves out the signature.\n\nOnly EdDSA works: HS256, RS256 and ES256 tokens can be decoded but not verified here.\n\nThese are for your own applications and services. For other tokens:\n- To call another Covia venue as yourself, use the identity token operation in the auth skill.\n- To give or check access to Covia resources, use UCAN grants (capabilities skill).\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/crypto/jwt-sign",
+      "v/ops/crypto/jwt-verify",
+      "v/ops/crypto/jwt-decode",
+      "v/ops/crypto/generate-key",
+      "v/ops/crypto/list-keys"
+    ]
+  }
+}

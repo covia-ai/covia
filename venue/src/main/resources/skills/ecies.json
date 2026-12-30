@@ -1,0 +1,16 @@
+{
+  "name": "ecies",
+  "description": "Encrypt to a public key and decrypt with Convex ECIES (HPKE: X25519, HKDF-SHA256, AES-128-GCM). Load to send or receive confidential data.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "## ECIES encryption\nAnyone can encrypt to a public key; only the holder of its private key can decrypt. It uses the same Ed25519 keys as signing.\n- Encrypt `{accountKey, data, encoding?}` with the RECIPIENT's `accountKey` returns `{ciphertext}`, 48 bytes longer than the data. Set `encoding: \"utf8\"` for text. Each call gives a different ciphertext.\n- Decrypt `{key, ciphertext}`, or with `seed: \"s/<name>\"` instead of `key`, returns `{data}` as hex; `encoding: \"utf8\"` returns text. A wrong key or a changed ciphertext fails with the same message.\n\nKeeping the plaintext out of sight:\n- Decrypting returns the plaintext into the job's record and your conversation. Give `name` to store it as a secret instead and get back only `s/<name>`.\n- With `name`, the secret holds hex unless you set `encoding: \"utf8\"`. A password or API key needs `utf8` to be usable afterwards.\n- Data you encrypt has already been in your conversation, and `data` is not read from a secret reference. To let someone use a stored credential, grant `secret/use` on it (capabilities skill) rather than encrypting it.\n\nWhat it does not do:\n- It does not show who sent it. If that matters, sign first (ed25519 skill) a message that names the recipient, then encrypt the message and signature together.\n- It does not protect old messages: whoever gets the recipient's private key later can read everything ever sent to it.\n- It has no recovery. If the only copy of the key is lost, so is the data. For data that must last, use a key derived from a backed-up phrase (bip39 skill).\n\nGet the recipient's key from somewhere you trust: encrypting to an attacker's key hands them the data. For several recipients, encrypt once for each. The limit is 1 MiB.\n\nCompatibility: RFC 9180 HPKE base mode in Convex's envelope. It can't be exchanged with a libsodium sealed box, PGP, or the secp256k1 \"ECIES\" used by Ethereum tools; the other side needs Convex's.\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/crypto/encrypt",
+      "v/ops/crypto/decrypt",
+      "v/ops/crypto/generate-key",
+      "v/ops/crypto/list-keys"
+    ]
+  }
+}

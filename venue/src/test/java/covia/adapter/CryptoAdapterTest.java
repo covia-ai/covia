@@ -8,6 +8,8 @@ import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +35,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.core.json.schema.JsonSchema;
 import convex.core.util.JSON;
+import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.grid.Job;
@@ -662,6 +665,31 @@ class CryptoAdapterTest {
 		assertFalse(engine.isOwnSecretRef(UCAN.toDIDKey(AKeyPair.generate().getAccountKey()) + "/s/x", ctx));
 		assertFalse(engine.isOwnSecretRef(own + "/w/y/s/x", ctx), "a path under a DID names no store");
 		assertFalse(engine.isOwnSecretRef("s/x", RequestContext.of(engine.publicPrincipal())));
+	}
+
+	/** The crypto skill, an entry point, opens the family, which between it teaches every operation. */
+	@Test void skillFamilyTeachesEveryOperation() {
+		Skills.ResolvedSkill entry = Skills.resolveRef(engine, ctx, Strings.create("v/skills/root/crypto"));
+		AMap<AString, ACell> family = RT.ensureMap(engine.resolvePath(Strings.create("v/skills/crypto"), ctx));
+		assertEquals(Vectors.of(Strings.create("v/skills/crypto")), entry.skillsets());
+		Set<String> taught = new TreeSet<>();
+		for (AString name : family.getKeys()) {
+			Skills.ResolvedSkill skill = Skills.resolveRef(engine, ctx, Strings.create("v/skills/crypto/" + name));
+			assertTrue(skill.id().equals(entry.id()) || entry.body().contains("- " + name + ":"),
+				"the entry point says when to load " + name);
+			for (long i = 0; i < skill.toolOps().count(); i++) taught.add(skill.toolOps().get(i).toString());
+		}
+		Set<String> operations = new TreeSet<>();
+		for (AString op : engine.getAdapter("crypto").getOperations().getKeys()) operations.add("v/ops/crypto/" + op);
+		assertEquals(operations, taught);
+	}
+
+	/** What the hashing skill says of a Convex value's hash. */
+	@Test void convexValueHashIsSha3OfTheEncoding() {
+		AMap<AString, ACell> value = Maps.of("name", "example");
+		assertEquals(value.getHash().toHexString(), hex(run("hash", Maps.of("data", value.getEncoding())), "digest"));
+		assertNotEquals(value.getHash().toHexString(), hex(run("hash", Maps.of("data", JSON.toString(value),
+			"encoding", "utf8")), "digest"));
 	}
 
 	/** On a venue of its own, since it disables the adapter. */

@@ -176,7 +176,12 @@ public class CryptoAdapter extends AAdapter {
 				"jwt-sign", "jwt-verify", "jwt-decode", "add-key", "remove-key", "list-keys"}) {
 			installAsset("crypto/" + op, "/adapters/crypto/" + op + ".json");
 		}
-		installSkill("crypto/crypto", "/skills/crypto.json");
+		// The entry point is at its family path and the root mirror; it opens
+		// the family, one skill per algorithm (SKILLS.md §4.2).
+		installSkill("root/crypto", "/skills/crypto.json");
+		for (String skill : new String[] {"crypto", "hashing", "ed25519", "ecies", "jwt", "bip39"}) {
+			installSkill("crypto/" + skill, "/skills/" + skill + ".json");
+		}
 	}
 
 	@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx,

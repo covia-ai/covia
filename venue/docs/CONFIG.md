@@ -1692,7 +1692,8 @@ See [OUTBOUND.md](OUTBOUND.md), including the breaking `outbound/any` rename.
 The built-in `CryptoAdapter` uses the pinned Convex crypto implementation; no
 additional provider configuration or dependencies are needed. Disable with
 `adapters.crypto.enabled: false`. Operations live at `v/ops/crypto/<operation>`;
-the agent instruction/tool bundle is `v/skills/crypto/crypto`.
+the agent skill is `v/skills/crypto/crypto`, for keys, which opens one skill per
+algorithm beside it: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`.
 
 | Operation | Input | Result |
 |-----------|-------|--------|
