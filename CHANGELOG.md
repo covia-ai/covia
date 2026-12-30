@@ -91,6 +91,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- `crypto:verify`, `crypto:encrypt` and `crypto:jwt-verify` take a `did:key` or multibase key as `accountKey`, besides the raw key.
 - The `crypto` skill is now in `v/skills/root`, so agents that list it find it. It now brings only the key operations; hashing, signing, encryption, JWT and recovery phrase operations come with the skill for each, which an agent loads next.
 - An agent's turn may take 100 rounds of tool calls, not 30, unless the venue's or the agent's `maxToolIterations` says otherwise; a value that is not a whole number from 1 is refused on create and update (`venue/docs/CONFIG.md`) (#694).
 - **Breaking:** `file:copy` refuses a folder that holds anything. It made an empty folder and reported success.

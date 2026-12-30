@@ -1734,6 +1734,8 @@ algorithm beside it: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`.
   `name`, blob mode stores hexadecimal text and reports `encoding: hex`,
   because SecretStore currently stores strings. Explicit `encoding: utf8`
   stores decoded text for downstream operations expecting a text secret.
+- `accountKey` inputs (`verify`, `encrypt`, `jwt-verify`) take the public key as
+  a blob or hexadecimal string, a `did:key` or a multibase key (`z6Mk…`).
 - Ed25519 private seeds and public AccountKeys are 32 bytes; detached signatures
   are 64 bytes. Seeds in the secret store are hexadecimal, compatible with
   `convex:generate-key`, `convex:sign` and `convex:transact`. These are raw keys,
@@ -1806,7 +1808,7 @@ Use that secret with downstream `bearerSecret` inputs, or inspect it locally
 using `tokenSecret: "s/APP_TOKEN"`. Verify/decode require exactly one of `token`
 and `tokenSecret`; token references use the same capability gates as key seeds.
 
-`jwt-verify` requires an independently trusted `accountKey` (Blob or hex).
+`jwt-verify` requires an independently trusted `accountKey`.
 It never obtains a key from `kid`, `jwk`, `jku` or `x5u`. Only EdDSA is accepted;
 critical JOSE extensions and `b64` overrides are rejected. Verification checks
 the signature, registered claim types, and any supplied issuer/audience

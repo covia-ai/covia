@@ -10,7 +10,7 @@
       "properties": {
         "accountKey": {
           "type": "string",
-          "description": "32-byte Ed25519 AccountKey/blob, or its hexadecimal JSON representation (optional 0x prefix). Not PEM or an X25519 key."
+          "description": "Ed25519 public key: a did:key, a multibase public key, or a 32-byte AccountKey as a blob or hexadecimal string (optional 0x prefix). Not PEM or an X25519 key."
         },
         "signature": {
           "type": "string",

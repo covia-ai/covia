@@ -684,6 +684,27 @@ class CryptoAdapterTest {
 		assertEquals(operations, taught);
 	}
 
+	@Test void publicKeyMayBeGivenAsADid() {
+		put("signer", identity.getSeed().toHexString());
+		AString did = UCAN.toDIDKey(identity.getAccountKey());
+		String multibase = did.toString().substring("did:key:".length());
+		ACell signature = RT.getIn(run("sign", Maps.of("seed", "s/signer", "data", "00")), "signature");
+		ACell token = RT.getIn(run("jwt-sign", Maps.of("seed", "s/signer", "claims", Maps.empty())), "token");
+		for (ACell key : new ACell[] {did, Strings.create(multibase), identity.getAccountKey()}) {
+			assertEquals(CVMBool.TRUE, RT.getIn(run("verify", Maps.of("accountKey", key, "signature", signature, "data", "00")), "valid"));
+			assertEquals(CVMBool.TRUE, RT.getIn(run("jwt-verify", Maps.of("accountKey", key, "token", token)), "valid"));
+			ACell sealed = RT.getIn(run("encrypt", Maps.of("accountKey", key, "data", "abcd")), "ciphertext");
+			assertEquals("abcd", hex(run("decrypt", Maps.of("seed", "s/signer", "ciphertext", sealed)), "data"));
+		}
+		AString other = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		assertEquals(CVMBool.FALSE, RT.getIn(run("verify", Maps.of("accountKey", other, "signature", signature, "data", "00")), "valid"));
+		for (String bad : new String[] {did + ":g:helper", did + "x", "did:web:example.com",
+				"did:key:zQ3shokFTS3brHcDQrn82RUDfCZESWL1ZdCEJwekUDPQiYBme", "did:key:z" + "1".repeat(200_000), "00".repeat(31)}) {
+			assertEquals(CryptoAdapter.INVALID_PUBLIC_KEY,
+				failure("encrypt", Maps.of("accountKey", bad, "data", "00")).getErrorMessage());
+		}
+	}
+
 	/** What the hashing skill says of a Convex value's hash. */
 	@Test void convexValueHashIsSha3OfTheEncoding() {
 		AMap<AString, ACell> value = Maps.of("name", "example");

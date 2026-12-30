@@ -67,6 +67,7 @@ public class CryptoAdapter extends AAdapter {
 	public static final String INVALID_BYTES = "Invalid byte encoding";
 	public static final String TOO_LARGE = "Crypto input exceeds 1 MiB";
 	public static final String INVALID_KEY = "Expected a 32-byte Ed25519 seed or account key";
+	public static final String INVALID_PUBLIC_KEY = "Expected an Ed25519 public key: a 32-byte account key, a did:key or a multibase key";
 	public static final String INVALID_SIGNATURE = "Expected a 64-byte Ed25519 signature";
 	public static final String SECRET_REF_REQUIRED = "Expected an s/<name> or <did>/s/<name> secret reference";
 	public static final String SECRET_MISSING = "Referenced crypto secret is not available";
@@ -111,6 +112,8 @@ public class CryptoAdapter extends AAdapter {
 	public static final String CRYPTO_UNAVAILABLE = "Held keys need the crypto adapter, which is not enabled";
 
 	private static final int MAX_BYTES = 1024 * 1024;
+	/** Longer than any form of a public key, so that nothing long is decoded as one. */
+	private static final int MAX_PUBLIC_KEY_TEXT = 128;
 	private static final AString DATA = Strings.intern("data");
 	private static final AString ENCODING = Strings.intern("encoding");
 	private static final AString ACCOUNT_KEY = Strings.intern("accountKey");
@@ -662,6 +665,7 @@ public class CryptoAdapter extends AAdapter {
 
 	/** A public key from a did:key, multibase or hex string; null for anything else. */
 	private static AccountKey publicKeyOf(String s) {
+		if (s.length() > MAX_PUBLIC_KEY_TEXT) return null;
 		try {
 			if (s.matches("did:key:z[1-9A-HJ-NP-Za-km-z]+")) return UCAN.fromDIDKey(Strings.create(s));
 			if (s.matches("z[1-9A-HJ-NP-Za-km-z]+")) return Multikey.decodePublicKey(s);
@@ -749,10 +753,14 @@ public class CryptoAdapter extends AAdapter {
 		return AKeyPair.create(seed);
 	}
 
+	/** The public key {@code accountKey} names, in any form results give one. */
 	private static AccountKey accountKey(ACell input) {
-		Blob key = blob(RT.getIn(input, ACCOUNT_KEY), MAX_BYTES);
-		if (key.count() != 32) throw new InvalidInputException(INVALID_KEY);
-		return AccountKey.wrap(key.getBytes());
+		ACell value = RT.getIn(input, ACCOUNT_KEY);
+		AccountKey key = null;
+		if (value instanceof AString text) key = publicKeyOf(text.toString());
+		else if (value instanceof ABlob blob && blob.count() == AccountKey.LENGTH) key = AccountKey.wrap(blob.getBytes());
+		if (key == null) throw new InvalidInputException(INVALID_PUBLIC_KEY);
+		return key;
 	}
 
 	private static Blob data(ACell input) {
