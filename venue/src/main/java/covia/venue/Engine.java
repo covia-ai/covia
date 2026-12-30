@@ -42,6 +42,8 @@ import convex.core.data.Index;
 import convex.core.cvm.Keywords;
 import convex.core.data.Keyword;
 import convex.core.store.MemoryStore;
+import convex.etch.EtchConfig;
+import convex.etch.EtchStore;
 import convex.lattice.LatticeHost;
 import convex.core.data.Maps;
 import convex.core.data.prim.CVMBool;
@@ -655,6 +657,9 @@ public class Engine {
 			throw new IllegalStateException("Engine cannot start from state " + lifecycle);
 		}
 		JdkCheck.warnOnce();
+		if (config.hasEncryptedEtchPolicy() && !isStoreEncrypted()) {
+			log.warn(STORE_NOT_ENCRYPTED, application.host().store());
+		}
 		lifecycle = Lifecycle.STARTING;
 		try {
 			// Authentication also serves manually assembled engines without a
@@ -1177,10 +1182,19 @@ public class Engine {
 		return control;
 	}
 
-	/** Whether the venue's store is really encrypted, whatever its configuration asks for. */
+	/** Logged at each start on a store that is not encrypted although the config asks for it. */
+	static final String STORE_NOT_ENCRYPTED = "The venue's store is NOT encrypted, although etch.cipher asks for "
+		+ "encryption: {}. A store keeps the encryption it was created with, so what this venue "
+		+ "stores stays unencrypted. Only a new store is created encrypted (CONFIG.md, etch).";
+
+	/**
+	 * Whether the store this venue runs on is encrypted, read from the store
+	 * itself: it keeps the encryption it was created with, whatever the
+	 * configuration asks for.
+	 */
 	public boolean isStoreEncrypted() {
-		StoreControl control = storeControl;
-		return control != null && control.isEncrypted();
+		return application.host().store() instanceof EtchStore etch
+			&& etch.getConfig().getCipherMode() != EtchConfig.CipherMode.NONE;
 	}
 
 	/**

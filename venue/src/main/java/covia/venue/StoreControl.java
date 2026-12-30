@@ -77,14 +77,6 @@ public interface StoreControl {
 		return collect(backupFile);
 	}
 
-	/**
-	 * Whether the open store is encrypted, whatever the configuration asks for:
-	 * a store file keeps the encryption it was created with.
-	 */
-	default boolean isEncrypted() {
-		return false;
-	}
-
 	/** Cancels a running cycle, rolling the store back to its original file; a no-op when none is running. */
 	void cancel() throws IOException;
 }
