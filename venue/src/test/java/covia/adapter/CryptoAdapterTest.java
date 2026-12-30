@@ -8,6 +8,8 @@ import java.security.Signature;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +35,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.core.json.schema.JsonSchema;
 import convex.core.util.JSON;
+import covia.adapter.agent.Skills;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.grid.Job;
@@ -662,6 +665,77 @@ class CryptoAdapterTest {
 		assertFalse(engine.isOwnSecretRef(UCAN.toDIDKey(AKeyPair.generate().getAccountKey()) + "/s/x", ctx));
 		assertFalse(engine.isOwnSecretRef(own + "/w/y/s/x", ctx), "a path under a DID names no store");
 		assertFalse(engine.isOwnSecretRef("s/x", RequestContext.of(engine.publicPrincipal())));
+	}
+
+	/** The crypto skill, an entry point, opens the family, which between it teaches every operation. */
+	@Test void skillFamilyTeachesEveryOperation() {
+		Skills.ResolvedSkill entry = Skills.resolveRef(engine, ctx, Strings.create("v/skills/root/crypto"));
+		AMap<AString, ACell> family = RT.ensureMap(engine.resolvePath(Strings.create("v/skills/crypto"), ctx));
+		assertEquals(Vectors.of(Strings.create("v/skills/crypto")), entry.skillsets());
+		Set<String> taught = new TreeSet<>();
+		for (AString name : family.getKeys()) {
+			Skills.ResolvedSkill skill = Skills.resolveRef(engine, ctx, Strings.create("v/skills/crypto/" + name));
+			assertTrue(skill.id().equals(entry.id()) || entry.body().contains("- " + name + ":"),
+				"the entry point says when to load " + name);
+			for (long i = 0; i < skill.toolOps().count(); i++) taught.add(skill.toolOps().get(i).toString());
+		}
+		Set<String> operations = new TreeSet<>();
+		for (AString op : engine.getAdapter("crypto").getOperations().getKeys()) operations.add("v/ops/crypto/" + op);
+		assertEquals(operations, taught);
+
+		// The internals, each opened by the skill for using the algorithm
+		AMap<AString, ACell> details = RT.ensureMap(engine.resolvePath(Strings.create("v/skills/crypto-details"), ctx));
+		Skills.ResolvedSkill bip39 = Skills.resolveRef(engine, ctx, Strings.create("v/skills/crypto/bip39"));
+		assertEquals(details.count(), bip39.skills().count());
+		for (AString name : details.getKeys()) {
+			assertTrue(bip39.skills().contains(Strings.create("v/skills/crypto-details/" + name)), name.toString());
+			assertTrue(bip39.body().contains("load " + name) || bip39.body().contains("and " + name), name.toString());
+		}
+	}
+
+	@Test void publicKeyMayBeGivenAsADid() {
+		put("signer", identity.getSeed().toHexString());
+		AString did = UCAN.toDIDKey(identity.getAccountKey());
+		String multibase = did.toString().substring("did:key:".length());
+		ACell signature = RT.getIn(run("sign", Maps.of("seed", "s/signer", "data", "00")), "signature");
+		ACell token = RT.getIn(run("jwt-sign", Maps.of("seed", "s/signer", "claims", Maps.empty())), "token");
+		for (ACell key : new ACell[] {did, Strings.create(multibase), identity.getAccountKey()}) {
+			assertEquals(CVMBool.TRUE, RT.getIn(run("verify", Maps.of("accountKey", key, "signature", signature, "data", "00")), "valid"));
+			assertEquals(CVMBool.TRUE, RT.getIn(run("jwt-verify", Maps.of("accountKey", key, "token", token)), "valid"));
+			ACell sealed = RT.getIn(run("encrypt", Maps.of("accountKey", key, "data", "abcd")), "ciphertext");
+			assertEquals("abcd", hex(run("decrypt", Maps.of("seed", "s/signer", "ciphertext", sealed)), "data"));
+		}
+		AString other = UCAN.toDIDKey(AKeyPair.generate().getAccountKey());
+		assertEquals(CVMBool.FALSE, RT.getIn(run("verify", Maps.of("accountKey", other, "signature", signature, "data", "00")), "valid"));
+		for (String bad : new String[] {did + ":g:helper", did + "x", "did:web:example.com",
+				"did:key:zQ3shokFTS3brHcDQrn82RUDfCZESWL1ZdCEJwekUDPQiYBme", "did:key:z" + "1".repeat(200_000), "00".repeat(31)}) {
+			assertEquals(CryptoAdapter.INVALID_PUBLIC_KEY,
+				failure("encrypt", Maps.of("accountKey", bad, "data", "00")).getErrorMessage());
+		}
+	}
+
+	/** What the hashing skill says of a Convex value's hash. */
+	@Test void convexValueHashIsSha3OfTheEncoding() {
+		AMap<AString, ACell> value = Maps.of("name", "example");
+		assertEquals(value.getHash().toHexString(), hex(run("hash", Maps.of("data", value.getEncoding())), "digest"));
+		assertNotEquals(value.getHash().toHexString(), hex(run("hash", Maps.of("data", JSON.toString(value),
+			"encoding", "utf8")), "digest"));
+	}
+
+	/** The bytes the ed25519 skill gives for checking Convex signed data. */
+	@Test void convexSignedDataVerifiesAsTheSkillSays() {
+		AKeyPair pair = AKeyPair.generate();
+		String key = pair.getAccountKey().toHexString();
+		AMap<AString, ACell> small = Maps.of("name", "example");
+		assertTrue(small.isEmbedded());
+		assertEquals(CVMBool.TRUE, RT.getIn(run("verify", Maps.of("accountKey", key,
+			"signature", pair.signData(small).getSignature().toHexString(),
+			"data", small.getEncoding().toHexString())), "valid"));
+		AString large = Strings.create("x".repeat(141));
+		assertFalse(large.isEmbedded());
+		assertEquals(CVMBool.TRUE, RT.getIn(run("verify", Maps.of("accountKey", key,
+			"signature", pair.signData(large).getSignature().toHexString(),
+			"data", "20" + large.getHash().toHexString())), "valid"));
 	}
 
 	/** On a venue of its own, since it disables the adapter. */

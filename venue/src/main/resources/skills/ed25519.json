@@ -1,0 +1,17 @@
+{
+  "name": "ed25519",
+  "description": "Ed25519 signatures: sign text or bytes with a stored key, verify a signature, and choose safely what to sign.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "## Ed25519 signatures\n- Sign `{key, data, encoding?}`, or with `seed: \"s/<name>\"` instead of `key`, returns `{signature, accountKey, did}`. The signature is 64 bytes and separate from the message. Signing the same bytes again gives the same signature.\n- Verify `{accountKey, signature, data, encoding?}` returns `{valid}`. A mismatch is `valid: false`; a malformed key or signature fails the call.\n- Set `encoding: \"utf8\"` for text on both sides; the default is hex.\n\nThe bytes must match exactly:\n- Nothing is hashed or tidied first. Send the exact text you signed along with the signature, and verify that text, not JSON you parsed and wrote out again.\n\nWhat to sign:\n- Say in the message what it is for, who it is for and when it was made, with an id if it must count only once: `\"example-app approval v1; to: bob; invoice: 1234; at: 2027-01-05T10:00Z; id: 7f3a\"`. A bare \"approved\" can be replayed anywhere.\n- Never sign bytes someone gives you without knowing what they mean. A raw signature can be a valid login token, a grant of your access or a transaction.\n- Where an operation signs its own format, use that instead of raw signing: Convex transactions (convex skill, `v/ops/convex/transact`), access grants (capabilities skill, `v/ops/ucan/issue`) and JWTs (jwt skill). Each takes a held `key`. Transactions and grants also need only `key/sign/convex` or `key/sign/grant` on it; raw signing and JWTs need `key/sign/raw`, which can produce any of them.\n\nWhat a valid signature shows:\n- Only that the holder of that key signed those bytes, not who they are, when, or that it's still wanted. Get the `accountKey` from somewhere you trust, never from the signed message itself. For a Convex account, `(:key (account #13))` with the convex skill gives its current key.\n- Then check the purpose, recipient, time and id in the message.\n\nCompatibility: plain Ed25519 (RFC 8032), not the prehashed variant, with raw 32-byte keys rather than PEM. Convex signed data is a signature over the value's encoding when that is short enough to be embedded (140 bytes or less), and otherwise over the byte `20` followed by the value's 32-byte hash (hashing skill). Pass those bytes as the hex `data`.\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/crypto/sign",
+      "v/ops/crypto/verify",
+      "v/ops/crypto/public-key",
+      "v/ops/crypto/generate-key",
+      "v/ops/crypto/list-keys"
+    ]
+  }
+}
