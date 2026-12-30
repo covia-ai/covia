@@ -10,7 +10,8 @@
 			"v/ops/covia/read"
 		],
 		"skills": [
-			"v/skills/convex/convex"
+			"v/skills/convex/convex",
+			"v/skills/convex/convex-peer"
 		]
 	}
 }
