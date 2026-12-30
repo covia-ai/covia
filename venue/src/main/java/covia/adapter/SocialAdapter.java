@@ -1,0 +1,415 @@
+package covia.adapter;
+
+import static covia.adapter.RoomHistory.hex;
+import static convex.auth.ucan.Capability.CRUD_READ;
+import static covia.api.Abilities.ADMIN_SOCIAL_ROOM;
+import static covia.api.Abilities.SOCIAL_ROOM_CREATE;
+import static covia.api.Abilities.SOCIAL_ROOM_POST;
+import static covia.api.Fields.*;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+import convex.core.cvm.Keywords;
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.AVector;
+import convex.core.data.Blob;
+import convex.core.data.Index;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.data.Vectors;
+import convex.core.data.prim.CVMLong;
+import convex.core.lang.RT;
+import convex.lattice.cursor.AForkableCursor;
+import convex.lattice.cursor.Cursors;
+import convex.social.Room;
+import convex.social.RoomLattice;
+import convex.social.RoomManager;
+import convex.social.Rooms;
+import covia.adapter.token.AccessToken;
+import covia.api.Fields;
+import covia.exception.AuthException;
+import covia.exception.ConflictException;
+import covia.exception.InvalidInputException;
+import covia.exception.NotFoundException;
+import covia.exception.UnavailableException;
+import covia.lattice.Covia;
+import covia.venue.AdapterState;
+import covia.venue.RequestContext;
+
+/** Local signed conversations. Only the filtered summary and post projections
+ * leave the adapter. See docs/adapters/SOCIAL.md. */
+public final class SocialAdapter extends AAdapter implements AutoCloseable {
+	public static final String NAME = "social";
+	public static final String VIEW_PATH = "x/social/room";
+	private static final AString ROOT = Strings.intern(VIEW_PATH);
+	private static final AString READ = Strings.intern("read");
+	private static final AString POST = Strings.intern("post");
+	private static final Pattern ROOM_ID = Pattern.compile("[0-9a-f]{32}");
+	private static final Pattern POST_ID = Pattern.compile("[0-7][0-9a-f]{79}");
+	private static final String NO_PRINCIPAL = "Room operations require a principal";
+	private static final String NOT_FOUND = "No room with ID %s";
+	private static final String NOT_OWNER = "Only the owner of room %s moderates it";
+	private static final String CHANGED = "Room ownership or public rights changed during this request";
+	private static final String UNKNOWN = "Unknown social operation: ";
+	private static final String INVALID_ROOM = "room must be a 32-digit lowercase hexadecimal room ID";
+	private static final String INVALID_POST = "%s must be an 80-digit lowercase hexadecimal post ID";
+	private static final String INVALID_STRING = "%s must be a nonblank string of at most %d UTF-8 bytes";
+	private static final String INVALID_DESCRIPTION = "description must be a string of at most 4000 UTF-8 bytes";
+	private static final String INVALID_NUMBER = "%s must be an integer from %d to %d";
+	private static final String INVALID_PUBLIC = "public must be an array of distinct read or post rights";
+	private static final String BAD_REPLY = "replyTo must identify an existing post in this room";
+	private static final String REUSED = "requestId was already used for a different post";
+	private static final String REJECTED = "Social could not admit this actor or post";
+	private static final String STOPPED = "Social adapter is stopped";
+
+	@Override public String getName() { return NAME; }
+	@Override public String getDescription() {
+		return "Local collaboration rooms with signed posts, replies, history and waits for new posts.";
+	}
+
+	@Override protected void installAssets() {
+		for (String op : List.of("create", "list", "post", "read", "wait", "update", "delete")) {
+			installAsset("social/room/" + op, "/adapters/social/room/" + op + ".json");
+		}
+	}
+
+	@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
+		try {
+			AdapterState state = state(ctx);
+			String op = getSubOperation(meta);
+			if ("room/list".equals(op)) {
+				return CompletableFuture.completedFuture(Maps.of(ROOMS, summaries(ctx, state).values()));
+			}
+			if ("room/create".equals(op)) return CompletableFuture.completedFuture(create(ctx, state, input));
+			AString id = string(input, ROOM, 32, true);
+			checkID(id);
+			if ("room/wait".equals(op)) return await(ctx, state, id, input);
+			ACell result = switch (op) {
+				case "room/read" -> readable(ctx, state, id).read(ctx, string(input, OBSERVATION, 128, false),
+					postID(input, BEFORE), limit(input));
+				case "room/post" -> post(ctx, state, id, input);
+				case "room/update", "room/delete" -> moderate(ctx, state, id, input, op.equals("room/delete"));
+				default -> throw new InvalidInputException(UNKNOWN + op);
+			};
+			return CompletableFuture.completedFuture(result);
+		} catch (RuntimeException e) {
+			return CompletableFuture.failedFuture(e);
+		}
+	}
+
+	private AdapterState state(RequestContext ctx) {
+		if (ctx == null || ctx.isAnonymous()) throw new AuthException(NO_PRINCIPAL);
+		engine.requireStanding(ctx);
+		return adapterState(ctx.getUserDID()).withDefault(Maps.empty());
+	}
+
+	// Both the Social collection and private local policy belong to one atomic root.
+	private static Rooms rooms(AdapterState state) {
+		return new Rooms(Covia.entry(state.cursor(), ROOMS));
+	}
+
+	private static AMap<AString, ACell> policies(AdapterState state) {
+		return RT.ensureHashMap(RT.getIn(state.get(), ROOM));
+	}
+
+	private static AMap<AString, ACell> policy(AdapterState state, AString id) {
+		AMap<AString, ACell> data = RT.ensureMap(policies(state).get(id));
+		if (data == null) throw new NotFoundException(NOT_FOUND.formatted(id), id.toString());
+		return data;
+	}
+
+	private static void save(AdapterState draft, AString id, AMap<AString, ACell> data) {
+		AMap<AString, ACell> all = policies(draft);
+		Covia.entry(draft.cursor(), ROOM).set(data == null ? all.dissoc(id) : all.assoc(id, data));
+	}
+
+	/** Never run capability gates inside a retryable transaction. Check that the
+	 * exact policy they authorised still applies, preserving intervening posts. */
+	private static AMap<AString, ACell> checked(AdapterState draft, AString id, AMap<AString, ACell> seen) {
+		var now = policy(draft, id);
+		if (!now.get(OWNER).equals(seen.get(OWNER)) || !now.get(PUBLIC).equals(seen.get(PUBLIC))) {
+			throw new ConflictException(CHANGED);
+		}
+		return now;
+	}
+
+	private static AString resource(AString id, AMap<AString, ACell> data) {
+		return Strings.create(data.get(PRINCIPAL) + "/" + VIEW_PATH + "/" + id);
+	}
+
+	private boolean admitted(RequestContext ctx, AMap<AString, ACell> data, AString path, AString ability) {
+		AVector<ACell> rights = RT.ensureVector(data.get(PUBLIC));
+		return rights.contains(ability.equals(CRUD_READ) ? READ : POST) && engine.admissionCovers(ctx, path, ability);
+	}
+
+	private void require(RequestContext ctx, AMap<AString, ACell> data, AString id, AString ability) {
+		AString path = resource(id, data);
+		if (admitted(ctx, data, path, ability)) engine.requireRules(ctx, path, ability, null);
+		else engine.requireLocalAccess(ctx, path, ability);
+	}
+
+	private static AVector<ACell> rights(ACell input) {
+		ACell value = RT.getIn(input, PUBLIC);
+		if (value == null) return null;
+		AVector<ACell> rights = RT.ensureVector(value);
+		if (rights == null || rights.count() > 2) throw new InvalidInputException(INVALID_PUBLIC);
+		for (ACell right : rights) {
+			if (!READ.equals(right) && !POST.equals(right)) throw new InvalidInputException(INVALID_PUBLIC);
+		}
+		if (rights.count() == 2 && rights.get(0).equals(rights.get(1))) throw new InvalidInputException(INVALID_PUBLIC);
+		return rights;
+	}
+
+	private void requireOpened(RequestContext ctx, AString path, AVector<ACell> rights) {
+		if (rights == null) return;
+		if (rights.contains(READ)) engine.requireAuthority(ctx, path, CRUD_READ);
+		if (rights.contains(POST)) engine.requireAuthority(ctx, path, SOCIAL_ROOM_POST);
+	}
+
+	private ACell create(RequestContext ctx, AdapterState state, ACell input) {
+		engine.requireAuthority(ctx, ROOT, SOCIAL_ROOM_CREATE);
+		AString name = string(input, Fields.NAME, 256, true);
+		AString description = string(input, DESCRIPTION, 4000, false);
+		var rights = rights(input);
+		requireOpened(ctx, ROOT, rights);
+		var genesis = RoomLattice.createGenesis(engine.getKeyPair(), name.toString());
+		AMap<AString, ACell> data = Maps.of(OWNER, ctx.getAuthorityDID(), PRINCIPAL, ctx.getUserDID(),
+			CREATED, engine.currentTimestamp(), PUBLIC, rights == null ? Vectors.empty() : rights, HISTORY, Vectors.empty());
+		return state.transact(draft -> {
+			var manager = rooms(draft).join(genesis);
+			if (description != null) manager.room().updateMetadata(m -> m.assoc(Keywords.DESCRIPTION, description));
+			AString id = hex(manager.roomID());
+			save(draft, id, data);
+			return summary(id, manager.room(), data);
+		});
+	}
+
+	private ACell moderate(RequestContext ctx, AdapterState state, AString id, ACell input, boolean delete) {
+		var seen = policy(state, id);
+		if (!ctx.getAuthorityDID().equals(seen.get(OWNER))) throw new AuthException(NOT_OWNER.formatted(id));
+		AString path = resource(id, seen);
+		engine.requireAuthority(ctx, path, ADMIN_SOCIAL_ROOM);
+		var rights = rights(input);
+		requireOpened(ctx, path, rights);
+		AString name = string(input, Fields.NAME, 256, false);
+		AString description = string(input, DESCRIPTION, 4000, false);
+		return state.transact(draft -> {
+			var data = checked(draft, id, seen);
+			if (delete) {
+				rooms(draft).leave(Blob.fromHex(id.toString()));
+				save(draft, id, null);
+				return Maps.of(ROOM, id, DELETED, true);
+			}
+			Room room = rooms(draft).get(Blob.fromHex(id.toString())).room();
+			if (name != null) room.updateMetadata(m -> m.assoc(Keywords.NAME, name));
+			if (description != null) room.updateMetadata(m -> m.assoc(Keywords.DESCRIPTION, description));
+			if (rights != null) {
+				data = data.assoc(PUBLIC, rights);
+				save(draft, id, data);
+			}
+			return summary(id, room, data);
+		});
+	}
+
+	private static ACell summary(AString id, Room room, AMap<AString, ACell> data) {
+		return Maps.of(ROOM, id, Fields.NAME, room.name(), OWNER, data.get(OWNER), CREATED, data.get(CREATED),
+			DESCRIPTION, room.metadata().get(Keywords.DESCRIPTION, Strings.EMPTY), PUBLIC, data.get(PUBLIC), COUNT, room.count());
+	}
+
+	private AMap<AString, ACell> summaries(RequestContext ctx, AdapterState state) {
+		AdapterState fixed = state.rebind(state.cursor().snapshot());
+		Rooms rooms = rooms(fixed);
+		AMap<AString, ACell> shown = Maps.empty();
+		for (var entry : policies(fixed).entrySet()) {
+			AString id = entry.getKey();
+			AMap<AString, ACell> data = RT.ensureMap(entry.getValue());
+			try {
+				require(ctx, data, id, CRUD_READ);
+			} catch (AuthException denied) {
+				continue;
+			}
+			shown = shown.assoc(id, summary(id, rooms.get(Blob.fromHex(id.toString())).room(), data));
+		}
+		return shown;
+	}
+
+	@Override public AForkableCursor<ACell> latticeView(AString owner, RequestContext ctx) {
+		return Cursors.immutable(Maps.of(ROOM, summaries(ctx, state(ctx))));
+	}
+
+	private RoomHistory readable(RequestContext ctx, AdapterState state, AString id) {
+		engine.requireStanding(ctx);
+		AdapterState fixed = state.rebind(state.cursor().snapshot());
+		var data = policy(fixed, id);
+		require(ctx, data, id, CRUD_READ);
+		return new RoomHistory(id, rooms(fixed).get(Blob.fromHex(id.toString())).room(), data);
+	}
+
+	/** Authorised in-process snapshot, keyed by binary post ID. No read position is allocated. */
+	public Index<Blob, ACell> posts(RequestContext ctx, AString room) {
+		if (engine.getAdapter(NAME) != this) throw new UnavailableException(STOPPED);
+		checkID(room);
+		return readable(ctx, state(ctx), room).posts();
+	}
+
+	private ACell post(RequestContext ctx, AdapterState state, AString id, ACell input) {
+		AString text = string(input, TEXT, Room.MAX_TEXT_BYTES, true);
+		Blob reply = postID(input, REPLY_TO);
+		AString request = string(input, REQUEST_ID, 128, false);
+		var seen = policy(state, id);
+		require(ctx, seen, id, SOCIAL_ROOM_POST);
+		AString actor = ctx.getAuthorityDID();
+		var tokens = ctx.getTokens();
+		var route = tokens.isEmpty() ? null : AccessToken.mark(RT.ensureMap(tokens.get(tokens.count() - 1)));
+		var key = request == null ? null : Vectors.of(actor, tokens, ctx.getCallable(), request).getHash();
+		return state.transact(draft -> {
+			var data = checked(draft, id, seen);
+			var manager = rooms(draft).get(Blob.fromHex(id.toString()));
+			Room room = manager.room();
+			if (key != null && RT.getIn(data, REQUEST, key) instanceof Blob previous) {
+				Room.Post p = room.get(previous);
+				if (!text.equals(p.text()) || !java.util.Objects.equals(reply, p.replyTo())) throw new ConflictException(REUSED);
+				return RoomHistory.post(p, route);
+			}
+			if (reply != null && room.get(reply) == null) throw new InvalidInputException(BAD_REPLY);
+			data = data.assoc(HISTORY, RoomHistory.retaining(data, room.value()));
+			Blob post = sign(manager, actor, text, reply);
+			if (key != null) data = data.assoc(REQUEST, RT.ensureHashMap(data.get(REQUEST)).assoc(key, post));
+			if (route != null) data = data.assoc(ROUTE, RT.ensureHashMap(data.get(ROUTE)).assoc(post, route));
+			save(draft, id, data);
+			return RoomHistory.post(room.get(post), route);
+		});
+	}
+
+	/** Exactly one request's delegation in the private draft. Never leave a
+	 * standing grant for an agent, a visitor or a token's issuer. */
+	private Blob sign(RoomManager manager, AString actor, AString text, Blob reply) {
+		var key = engine.getKeyPair();
+		try {
+			manager.setWriter(actor, key.getAccountKey(), true);
+			Blob id = manager.room().post(actor, key::signData, text.toString(), reply);
+			manager.setWriter(actor, key.getAccountKey(), false);
+			return id;
+		} catch (IllegalArgumentException e) {
+			throw new InvalidInputException(REJECTED, e);
+		}
+	}
+
+	private final Set<CompletableFuture<ACell>> waiting = new HashSet<>();
+	private boolean stopped;
+
+	int pendingWaits() {
+		synchronized (waiting) { return waiting.size(); }
+	}
+
+	private CompletableFuture<ACell> await(RequestContext ctx, AdapterState state, AString id, ACell input) {
+		AString token = string(input, OBSERVATION, 128, true);
+		int limit = limit(input);
+		long timeout = number(input, TIMEOUT, 300_000, 0, 86_400_000);
+		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+		var answer = new CompletableFuture<ACell>();
+		var changed = new Semaphore(0);
+		// A post always changes the local record, as do rights changes and deletion.
+		// Register before comparing. Never run gates or finish jobs on a committing thread.
+		var watch = adapterState().cursor().path(ROOM, id).watch((a, b) -> changed.release());
+		answer.whenComplete((value, failure) -> {
+			watch.close();
+			changed.release();
+			synchronized (waiting) { waiting.remove(answer); }
+		});
+		synchronized (waiting) {
+			if (stopped) {
+				answer.completeExceptionally(new UnavailableException(STOPPED));
+				return answer;
+			}
+			waiting.add(answer);
+		}
+		CompletableFuture.runAsync(() -> {
+			try {
+				while (true) {
+					changed.drainPermits();
+					if (answer.isDone()) return;
+					long left = deadline - System.nanoTime();
+					ACell page = readable(ctx, state, id).changes(ctx, token, limit, left <= 0);
+					if (page != null) {
+						answer.complete(page);
+						return;
+					}
+					changed.tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+				}
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				answer.cancel(false);
+			}
+		}, VIRTUAL_EXECUTOR).whenComplete((done, failure) -> {
+			if (failure != null) answer.completeExceptionally(unwrap(failure));
+		});
+		return answer;
+	}
+
+	@Override public void start() {
+		synchronized (waiting) { stopped = false; }
+	}
+
+	@Override public void stop() {
+		List<CompletableFuture<ACell>> pending;
+		synchronized (waiting) {
+			stopped = true;
+			pending = List.copyOf(waiting);
+		}
+		pending.forEach(f -> f.completeExceptionally(new UnavailableException(STOPPED)));
+	}
+
+	@Override public void close() { stop(); }
+
+	@Override public void deleteUserState(AString did, AdapterState state) {
+		for (var entry : policies(state).entrySet()) {
+			if (did.equals(RT.getIn(entry.getValue(), PRINCIPAL))) {
+				rooms(state).leave(Blob.fromHex(entry.getKey().toString()));
+				save(state, entry.getKey(), null);
+			}
+		}
+	}
+
+	@Override public void deleteAgentState(AString agentDID, AdapterState state) {
+		for (var entry : policies(state).entrySet()) {
+			AMap<AString, ACell> data = RT.ensureMap(entry.getValue());
+			if (agentDID.equals(data.get(OWNER))) save(state, entry.getKey(), data.assoc(OWNER, data.get(PRINCIPAL)));
+		}
+	}
+
+	private static void checkID(AString id) {
+		if (id == null || !ROOM_ID.matcher(id.toString()).matches()) throw new InvalidInputException(INVALID_ROOM);
+	}
+
+	private static Blob postID(ACell input, AString field) {
+		AString id = string(input, field, 80, false);
+		if (id == null) return null;
+		if (!POST_ID.matcher(id.toString()).matches()) throw new InvalidInputException(INVALID_POST.formatted(field));
+		return Blob.fromHex(id.toString());
+	}
+
+	private static AString string(ACell input, AString field, int max, boolean required) {
+		ACell value = RT.getIn(input, field);
+		if (value == null && !required) return null;
+		if (value instanceof AString s && s.count() <= max && (field.equals(DESCRIPTION) || !s.isBlank())) return s;
+		throw new InvalidInputException(field.equals(DESCRIPTION) ? INVALID_DESCRIPTION : INVALID_STRING.formatted(field, max));
+	}
+
+	private static int limit(ACell input) { return (int) number(input, LIMIT, 20, 1, 200); }
+
+	private static long number(ACell input, AString field, long fallback, long min, long max) {
+		ACell value = RT.getIn(input, field);
+		if (value == null) return fallback;
+		if (value instanceof CVMLong n && n.longValue() >= min && n.longValue() <= max) return n.longValue();
+		throw new InvalidInputException(INVALID_NUMBER.formatted(field, min, max));
+	}
+}

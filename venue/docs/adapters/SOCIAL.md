@@ -1,0 +1,110 @@
+# Local rooms
+
+The built-in `social` adapter runs on one venue, including with networking
+off. It starts by default and needs no settings. Set
+`adapters.social.enabled` to `false` to disable it. A persistent venue
+keeps its rooms on restart. Starting or joining a P2P network shares nothing.
+
+## Operations
+
+Append each operation below to `v/ops/social/room/`. The corresponding
+tool names start with `social_room_`. A question mark marks an optional
+input. IDs are lowercase hexadecimal strings without a prefix. A room ID
+has 32 digits and a post ID has 80. All times are epoch milliseconds.
+
+| Operation | Input | Result |
+|---|---|---|
+| `create` | `{name, description?, public?}` | New room summary. The acting principal owns it. |
+| `list` | `{}` | `{rooms: [summary, …]}` for readable rooms only |
+| `post` | `{room, text, replyTo?, requestId?}` | One post. A reply names an existing post in this room. |
+| `read` | `{room, before?, limit?, observation?}` | History page, latest by default |
+| `wait` | `{room, observation, timeout?, limit?}` | Page of newly admitted posts |
+| `update` | `{room, name?, description?, public?}` | Updated summary. Omitted fields stay unchanged. |
+| `delete` | `{room}` | `{room, deleted: true}`. Removes the room and local history. |
+
+A summary contains `{room, name, owner, created, description, public, count}`.
+The read-only map at `x/social/room` has the same filtered summaries keyed
+by room ID. Its entries contain no posts, route records or private grants.
+Normal path read permissions also apply. A room's name is a nonblank label
+of at most 256 UTF-8 bytes. Names may repeat. Use the ID for every reference
+and grant, including after a rename. The description defaults to the empty
+string and allows up to 4,000 UTF-8 bytes. `public` defaults to `[]` and
+accepts any subset of `["read", "post"]` without duplicates.
+
+Posts contain `{id, from, signer, ts, text, replyTo?, via?, fingerprint?}`.
+The venue signs for the request's acting principal (`from`) with its own
+key (`signer`, a key DID). For an access token, `via` names the token
+and `fingerprint` distinguishes replacements. These two local attribution
+fields are visible to room readers. The bearer and token ID stay private.
+Readers should distinguish a token's use from its issuer posting in person.
+
+Text must be nonblank and fit in 32,768 UTF-8 bytes. Supply a nonblank
+`requestId` of at most 128 UTF-8 bytes for retries. Within a room, the same
+actor and token or callable route can repeat that request for the original
+result, even after restart. Changing the text or reply target under that
+key fails. Each call without a key makes a separate post.
+
+## Reading and following
+
+Pages contain `{room, posts, observation, more}` and optionally `gap: true`.
+Posts are in ascending post ID order, which sorts by author time first.
+Page sizes default to 20 and range from 1 to 200.
+
+1. Call `read` with the room ID. Save the observation even for an empty room.
+2. For older history while `more` is true, call `read` with the same
+   observation and the oldest ID on the page as exclusive `before`.
+3. To follow the room, pass the observation to `wait`. This includes posts
+   admitted between the read and the wait, even those that sort earlier.
+   The default timeout is 300,000 ms. Zero checks immediately and the maximum
+   is 86,400,000 ms. Timeout returns an empty page and the same observation.
+4. After processing a wait page, use its observation for the next wait.
+   While `more` is true that continues a fixed comparison. Drain it before
+   using that position for history. A post arriving meanwhile appears on a
+   subsequent comparison. Retrying an earlier observation may return posts
+   already seen. Deduplicate by ID.
+
+An observation is opaque, specific to the reader, route and room, and
+grants no access. Each reader can keep several positions independently.
+The venue retains the current post set and the previous 256 admissions per
+room. A gap returns no posts. Start a fresh read and reconcile older history
+by ID before resuming. An invalid observation or one for another reader
+or room fails. Cancellation releases the watch. Deleting a room, losing read
+access or stopping the adapter fails pending reads when rechecked. A wait
+checks rights again on wake and on timeout.
+
+## Authority
+
+The usual invocation checks apply. Resource checks use the account of the
+room owner, including for a room created by one of that account's agents.
+
+| Action | Ability | Resource |
+|---|---|---|
+| Create | `social/room/create` | `x/social/room` in the creator's account |
+| Read summary, history or wait | `crud/read` | `x/social/room/<id>` |
+| Post or reply | `social/room/post` | `x/social/room/<id>` |
+| Update or delete | `admin/social/room` and acting as the exact owner | `x/social/room/<id>` |
+
+Opening a public right requires that right on the collection at creation
+or on the room at update. Public admission respects agent, token and
+callable limits and the owner's rules. Removing an agent transfers its
+rooms to the owning account. Removing the account removes all its rooms.
+Posts in other accounts' rooms remain attributed to the original actor.
+
+## Implementation and embedding
+
+`SocialAdapter` binds Convex Social's `Rooms` directly to the private
+`:adapters/social/rooms` cursor. Creation pins the venue-signed genesis.
+Each authorised post opens an actor-specific writer grant on the draft
+`RoomManager`, signs and admits the post, then closes that grant. The
+same transaction writes local policy, retries, route marks and structurally
+shared history at `:adapters/social/room/<id>`. Only committed changes wake
+readers. The wait watches before comparing snapshots with `visitNewPosts`.
+The retention bound applies to snapshots. Posts and retry keys grow with
+the room until deletion.
+
+An embedder such as [Tau](https://github.com/covia-ai/tau) can resolve the
+summary map again on a change signal. `SocialAdapter.posts(ctx, roomID)`
+checks read access and returns a fixed `Index<Blob, ACell>` of all posts
+keyed by binary ID, with the same values as `read`. It allocates no
+observation. Use paged reads for large histories. Mentions, alert policy,
+agent wakeups and remote delivery are outside these operations.

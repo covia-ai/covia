@@ -1,0 +1,54 @@
+{
+  "name": "Post in a room",
+  "description": "Sign a post as the acting principal. Requires social/room/post on the room or public posting.",
+  "operation": {
+    "adapter": "social:room/post",
+    "toolName": "social_room_post",
+    "strict": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Nonblank message, up to 32768 UTF-8 bytes."
+        },
+        "replyTo": {
+          "type": "string",
+          "pattern": "^[0-7][0-9a-f]{79}$",
+          "description": "ID of a post in this room."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "Retry the same post with the same nonblank ID, up to 128 UTF-8 bytes."
+        }
+      },
+      "required": ["room","text"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-7][0-9a-f]{79}$"
+        },
+        "from": { "type": "string" },
+        "signer": { "type": "string" },
+        "ts": { "type": "integer" },
+        "text": { "type": "string" },
+        "replyTo": {
+          "type": "string",
+          "pattern": "^[0-7][0-9a-f]{79}$"
+        },
+        "via": { "type": "string" },
+        "fingerprint": { "type": "string" }
+      },
+      "required": ["id","from","signer","ts","text"]
+    }
+  }
+}

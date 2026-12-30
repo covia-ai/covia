@@ -1,0 +1,235 @@
+package covia.adapter;
+
+import static covia.api.Fields.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInfo;
+
+import convex.auth.ucan.Capability;
+import convex.core.data.ACell;
+import convex.core.data.AMap;
+import convex.core.data.AString;
+import convex.core.data.Blob;
+import convex.core.data.Maps;
+import convex.core.data.Strings;
+import convex.core.data.Vectors;
+import convex.core.lang.RT;
+import convex.lattice.cursor.Root;
+import convex.social.Room;
+import convex.social.RoomLattice;
+import convex.social.Rooms;
+import covia.adapter.token.TokenAdapter;
+import covia.api.Abilities;
+import covia.exception.AuthException;
+import covia.exception.ConflictException;
+import covia.exception.InvalidInputException;
+import covia.exception.NotFoundException;
+import covia.grid.Principals;
+import covia.lattice.Covia;
+import covia.venue.Engine;
+import covia.venue.RequestContext;
+import covia.venue.TestEngine;
+
+class SocialAdapterTest {
+	private static final String OPS = "v/ops/social/room/";
+	private final Engine engine = TestEngine.ENGINE;
+	private final SocialAdapter social = (SocialAdapter) engine.getAdapter("social");
+	private RequestContext owner;
+	private AString room;
+
+	@BeforeEach void create(TestInfo info) {
+		owner = RequestContext.of(TestEngine.uniqueDID(info));
+		engine.admitUser(owner.getUserDID());
+		room = RT.ensureString(RT.getIn(call(owner, "create", NAME, "Planning"), ROOM));
+		assertTrue(room.toString().matches("[0-9a-f]{32}"));
+	}
+
+	private CompletableFuture<ACell> invoke(RequestContext ctx, String op, Object... fields) {
+		return engine.jobs().invokeInternal(OPS + op, Maps.of(fields), ctx).orTimeout(5, TimeUnit.SECONDS);
+	}
+
+	private ACell call(RequestContext ctx, String op, Object... fields) {
+		return invoke(ctx, op, fields).join();
+	}
+
+	private void refused(Class<? extends Exception> type, RequestContext ctx, String op, Object... fields) {
+		assertInstanceOf(type, assertThrows(CompletionException.class, () -> call(ctx, op, fields)).getCause());
+	}
+
+	private ACell position(RequestContext ctx) {
+		return RT.getIn(call(ctx, "read", ROOM, room), OBSERVATION);
+	}
+
+	private ACell changes(ACell observation, int limit) {
+		return call(owner, "wait", ROOM, room, OBSERVATION, observation, LIMIT, limit, TIMEOUT, 0);
+	}
+
+	private AString path() { return Strings.create(SocialAdapter.VIEW_PATH + "/" + room); }
+
+	@Test void historyAndWaitPinBothEndsAndRetryWithoutAcknowledging() {
+		ACell empty = position(owner);
+		ACell first = call(owner, "post", ROOM, room, TEXT, "first", REQUEST_ID, "once");
+		assertEquals(first, call(owner, "post", ROOM, room, TEXT, "first", REQUEST_ID, "once"));
+		refused(ConflictException.class, owner, "post", ROOM, room, TEXT, "other", REQUEST_ID, "once");
+		ACell reply = call(owner, "post", ROOM, room, TEXT, "next", REPLY_TO, RT.getIn(first, ID));
+		assertEquals(RT.getIn(first, ID), RT.getIn(reply, REPLY_TO));
+		ACell page = call(owner, "read", ROOM, room, LIMIT, 1);
+		assertTrue(RT.bool(RT.getIn(page, MORE)));
+		ACell start = changes(empty, 1);
+		assertEquals(start, changes(empty, 1));
+		assertTrue(RT.bool(RT.getIn(start, MORE)));
+		ACell third = call(owner, "post", ROOM, room, TEXT, "third");
+		ACell finish = changes(RT.getIn(start, OBSERVATION), 10);
+		assertFalse(RT.bool(RT.getIn(finish, MORE)));
+		assertEquals(RT.getIn(page, POSTS), RT.getIn(finish, POSTS));
+		ACell older = call(owner, "read", ROOM, room, OBSERVATION, RT.getIn(page, OBSERVATION),
+			BEFORE, RT.getIn(page, POSTS, 0, ID));
+		assertEquals(RT.getIn(start, POSTS), RT.getIn(older, POSTS));
+		assertFalse(RT.bool(RT.getIn(older, MORE)));
+		assertEquals(Vectors.of(third), RT.getIn(changes(RT.getIn(finish, OBSERVATION), 10), POSTS));
+		assertEquals(Vectors.empty(), RT.getIn(changes(position(owner), 10), POSTS));
+		assertEquals(3, social.posts(owner, room).count());
+	}
+
+	@Test void aGrantFollowsOnlyItsIDAndTheVenueSignsOnlyForTheCaller() {
+		AString did = owner.getUserDID();
+		var caps = Vectors.of(Capability.create(path(), Capability.CRUD_READ),
+			Capability.create(path(), Abilities.SOCIAL_ROOM_POST));
+		callAgentCreate(did, "writer", caps);
+		callAgentCreate(did, "sibling", Vectors.empty());
+		var writer = engine.context(did, Principals.agentDID(did, Strings.create("writer")));
+		var sibling = engine.context(did, Principals.agentDID(did, Strings.create("sibling")));
+		ACell made = call(writer, "post", ROOM, room, TEXT, "hello");
+		assertEquals(writer.getAuthorityDID(), RT.getIn(made, FROM));
+		assertEquals(convex.auth.did.DID.forKey(engine.getKeyPair().getAccountKey()), RT.getIn(made, SIGNER));
+		var state = engine.adapterState("social");
+		assertNull(social.checkStateMigration(List.of(state.get())));
+		var manager = new Rooms(Covia.entry(state.cursor(), ROOMS)).get(Blob.fromHex(room.toString()));
+		assertTrue(manager.delegates().isEmpty());
+		assertTrue(manager.writers().isEmpty());
+		Blob key = Blob.fromHex(RT.getIn(made, ID).toString());
+		assertTrue(manager.room().envelope(key).checkSignature());
+		assertEquals(made, social.posts(owner, room).get(key));
+		assertThrows(AuthException.class, () -> social.posts(sibling, room));
+		refused(AuthException.class, sibling, "read", ROOM, room);
+		refused(AuthException.class, sibling, "post", ROOM, room, TEXT, "no");
+		refused(AuthException.class, writer, "delete", ROOM, room);
+		refused(AuthException.class, writer, "create", NAME, "other");
+		refused(InvalidInputException.class, writer, "wait", ROOM, room, OBSERVATION, position(owner), TIMEOUT, 0);
+		var renamed = call(owner, "update", ROOM, room, NAME, "Final", DESCRIPTION, "ready");
+		assertEquals(renamed, engine.resolvePath(path(), writer));
+		assertNull(RT.getIn(renamed, POSTS));
+		ACell other = RT.getIn(call(owner, "create", NAME, "Planning"), ROOM);
+		assertNotEquals(room, other);
+		assertEquals(Vectors.of(renamed), RT.getIn(call(writer, "list"), ROOMS));
+		refused(AuthException.class, writer, "post", ROOM, other, TEXT, "no");
+		assertEquals(renamed, RT.getIn(engine.resolvePath(Strings.create(SocialAdapter.VIEW_PATH), owner), room));
+	}
+
+	private void callAgentCreate(AString did, String id, ACell caps) {
+		engine.jobs().invokeOperation("v/ops/agent/create", Maps.of(AGENT_ID, id, CONFIG,
+			Maps.of(OPERATION, "v/test/ops/echo", CAPS, caps)), RequestContext.of(did)).awaitResult(5000);
+	}
+
+	@Test void aTokenIsAttributedAndCannotUsePublicRightsBeyondItsScope() {
+		var tokens = (TokenAdapter) engine.getAdapter("token");
+		var name = Strings.create("editor");
+		var caps = Vectors.of(Capability.create(path(), Abilities.SOCIAL_ROOM_POST));
+		var issued = tokens.create(owner, name, Maps.of("test", Maps.empty()), caps, null, tokens.administration());
+		var ctx = engine.tokenContext(issued.token().reference());
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.of("read", "post"));
+		try {
+			refused(AuthException.class, ctx, "read", ROOM, room);
+			refused(AuthException.class, ctx, "update", ROOM, room, NAME, "no");
+			ACell post = call(ctx, "post", ROOM, room, TEXT, "one", REQUEST_ID, "a");
+			assertEquals(name, RT.getIn(post, VIA));
+			assertEquals(issued.token().reference().getHash(), RT.getIn(post, FINGERPRINT));
+			assertEquals(owner.getAuthorityDID(), RT.getIn(post, FROM));
+			assertEquals(post, RT.getIn(call(owner, "read", ROOM, room), POSTS, 0));
+			assertNull(RT.getIn(post, TOKEN));
+			assertNotEquals(RT.getIn(post, ID), RT.getIn(call(owner, "post", ROOM, room, TEXT, "one", REQUEST_ID, "a"), ID));
+		} finally {
+			call(owner, "delete", ROOM, room);
+		}
+	}
+
+	@Test void revokingTheReadersTokenWhileWaitingWithholdsTheNextPost() {
+		var tokens = (TokenAdapter) engine.getAdapter("token");
+		var name = Strings.create("reader");
+		var caps = Vectors.of(Capability.create(path(), Capability.CRUD_READ));
+		var issued = tokens.create(owner, name, Maps.of("test", Maps.empty()), caps, null, tokens.administration());
+		var reader = engine.tokenContext(issued.token().reference());
+		var wait = invoke(reader, "wait", ROOM, room, OBSERVATION, position(reader));
+		tokens.delete(owner, name, tokens.administration());
+		call(owner, "post", ROOM, room, TEXT, "private");
+		assertInstanceOf(AuthException.class, assertThrows(CompletionException.class, wait::join).getCause());
+	}
+
+	@Test void concurrentRetriesAdmitOneSignedPostPerRequest() {
+		var attempts = IntStream.range(0, 8).mapToObj(i -> CompletableFuture.supplyAsync(
+			() -> call(owner, "post", ROOM, room, TEXT, "same", REQUEST_ID, "request-" + (i % 2)),
+			AAdapter.VIRTUAL_EXECUTOR)).toList();
+		assertEquals(2, attempts.stream().map(CompletableFuture::join).distinct().count());
+		assertEquals(2, social.posts(owner, room).count());
+	}
+
+	@Test void waitWakesOnPostRevocationAndRemoval(TestInfo info) {
+		var visitor = RequestContext.of(Strings.create(TestEngine.uniqueDID(info) + "-visitor"));
+		assertNull(RT.getIn(engine.resolvePath(Strings.create(SocialAdapter.VIEW_PATH), visitor), room));
+		refused(AuthException.class, visitor, "read", ROOM, room);
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.of("read"));
+		refused(AuthException.class, visitor, "post", ROOM, room, TEXT, "no");
+		var wait = invoke(visitor, "wait", ROOM, room, OBSERVATION, position(visitor));
+		var made = call(owner, "post", ROOM, room, TEXT, "news");
+		assertEquals(Vectors.of(made), RT.getIn(wait.join(), POSTS));
+		var revoked = invoke(visitor, "wait", ROOM, room, OBSERVATION, position(visitor));
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.empty());
+		assertInstanceOf(AuthException.class, assertThrows(CompletionException.class, revoked::join).getCause());
+		var gone = invoke(owner, "wait", ROOM, room, OBSERVATION, position(owner));
+		call(owner, "delete", ROOM, room);
+		assertInstanceOf(NotFoundException.class, assertThrows(CompletionException.class, gone::join).getCause());
+	}
+
+	@Test void rejectsMalformedInputAndSpoofedAuthors() {
+		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, " ");
+		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "spoof", FROM, "another");
+		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "x", REPLY_TO, "0".repeat(80));
+		refused(InvalidInputException.class, owner, "read", ROOM, room, LIMIT, -1);
+		refused(InvalidInputException.class, owner, "update", ROOM, room, PUBLIC, Vectors.of("bad"));
+		refused(InvalidInputException.class, owner, "wait", ROOM, room, OBSERVATION, "wrong");
+		assertTrue(social.posts(owner, room).isEmpty());
+	}
+
+	@Test void aLateEntrySortsBeforeTheReadAndAnExpiredObservationReportsAGap() {
+		var key = engine.getKeyPair();
+		var rule = new RoomLattice(RoomLattice.createGenesis(key), (actor, signer) -> key.getAccountKey().equals(signer));
+		var clock = new AtomicLong(1000);
+		var history = new Room(new Root<>(), rule, clock::getAndDecrement);
+		history.post(key, "read already");
+		AMap<AString, ACell> local = Maps.of(HISTORY, Vectors.empty());
+		var first = new RoomHistory(room, history.snapshot(), local);
+		AString token = RT.ensureString(RT.getIn(first.read(owner, null, null, 1), OBSERVATION));
+		for (int i = 0; i <= RoomHistory.RETAIN; i++) {
+			local = local.assoc(HISTORY, RoomHistory.retaining(local, history.value()));
+			var late = history.post(key, "late");
+			var now = new RoomHistory(room, history.snapshot(), local);
+			if (i == 0) {
+				assertEquals(RoomHistory.hex(late), RT.getIn(now.changes(owner, token, 1, false), POSTS, 0, ID));
+				assertEquals(first.read(owner, null, null, 2), now.read(owner, token, null, 2));
+			}
+			if (i == RoomHistory.RETAIN) {
+				assertTrue(RT.bool(RT.getIn(now.changes(owner, token, 1, false), GAP)));
+				assertTrue(RT.bool(RT.getIn(now.read(owner, token, null, 1), GAP)));
+			}
+		}
+	}
+}

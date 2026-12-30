@@ -1268,6 +1268,7 @@ public class Engine {
 			new covia.adapter.A2AAdapter(),
 			new covia.adapter.RemoteAgentAdapter(),
 			new covia.adapter.P2PAdapter(),
+			new covia.adapter.SocialAdapter(),
 			new covia.adapter.tailscale.TailscaleAdapter(),
 			new covia.adapter.ConvexPeerAdapter(),
 			new ConvexAdapter(),

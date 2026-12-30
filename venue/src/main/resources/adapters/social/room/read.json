@@ -1,0 +1,77 @@
+{
+  "name": "Read room history",
+  "description": "Read latest posts in chronological order. Page backwards with the same observation and oldest ID as before. Start a fresh read on gap. Requires room read access.",
+  "operation": {
+    "adapter": "social:room/read",
+    "toolName": "social_room_read",
+    "strict": true,
+    "readOnly": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "before": {
+          "type": "string",
+          "pattern": "^[0-7][0-9a-f]{79}$",
+          "description": "Exclusive upper bound on post ID."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 20
+        },
+        "observation": {
+          "type": "string",
+          "description": "Opaque position from read or wait in this room as this reader."
+        }
+      },
+      "required": ["room"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "posts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-7][0-9a-f]{79}$"
+              },
+              "from": { "type": "string" },
+              "signer": { "type": "string" },
+              "ts": { "type": "integer" },
+              "text": { "type": "string" },
+              "replyTo": {
+                "type": "string",
+                "pattern": "^[0-7][0-9a-f]{79}$"
+              },
+              "via": { "type": "string" },
+              "fingerprint": { "type": "string" }
+            },
+            "required": ["id","from","signer","ts","text"]
+          }
+        },
+        "observation": {
+          "type": "string",
+          "description": "Opaque position from read or wait in this room as this reader."
+        },
+        "more": { "type": "boolean" },
+        "gap": { "type": "boolean" }
+      },
+      "required": ["room","posts","observation","more"]
+    }
+  }
+}

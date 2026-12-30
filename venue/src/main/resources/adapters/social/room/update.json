@@ -1,0 +1,71 @@
+{
+  "name": "Update a local room",
+  "description": "Change the supplied settings only. The room ID stays the same. Requires the owner with admin/social/room.",
+  "operation": {
+    "adapter": "social:room/update",
+    "toolName": "social_room_update",
+    "strict": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nonblank local label, up to 256 UTF-8 bytes. Names may repeat."
+        },
+        "description": {
+          "type": "string",
+          "description": "Up to 4000 UTF-8 bytes. Use an empty string to clear."
+        },
+        "public": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["read","post"]
+          },
+          "description": "Rights open to other participants at this venue. Use [] for private access.",
+          "uniqueItems": true,
+          "maxItems": 2
+        }
+      },
+      "required": ["room"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nonblank local label, up to 256 UTF-8 bytes. Names may repeat."
+        },
+        "description": {
+          "type": "string",
+          "description": "Up to 4000 UTF-8 bytes. Use an empty string to clear."
+        },
+        "public": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["read","post"]
+          },
+          "description": "Rights open to other participants at this venue. Use [] for private access.",
+          "uniqueItems": true,
+          "maxItems": 2
+        },
+        "owner": { "type": "string" },
+        "created": { "type": "integer" },
+        "count": { "type": "integer" }
+      },
+      "required": ["room","name","description","public","owner","created","count"]
+    }
+  }
+}

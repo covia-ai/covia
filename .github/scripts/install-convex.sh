@@ -41,4 +41,4 @@ fi
 # where Windows gives the temporary folder a shortened name such as RUNNER~1.
 echo "Building Convex $version at $commit"
 mvn -B -ntp -T 1C -f "$work/pom.xml" "$@" install -DskipTests -DskipITs \
-	-pl :convex-dlfs,:convex-restapi,:convex-java,:convex-p2p,:convex-db -am
+	-pl :convex-dlfs,:convex-restapi,:convex-java,:convex-p2p,:convex-social,:convex-db -am

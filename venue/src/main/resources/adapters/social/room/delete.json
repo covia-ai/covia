@@ -1,0 +1,33 @@
+{
+  "name": "Delete a local room",
+  "description": "Remove the local room and its history. Requires the owner with admin/social/room.",
+  "operation": {
+    "adapter": "social:room/delete",
+    "toolName": "social_room_delete",
+    "strict": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      },
+      "required": ["room"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Stable room ID from create or list.",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "deleted": { "type": "boolean" }
+      },
+      "required": ["room","deleted"]
+    }
+  }
+}

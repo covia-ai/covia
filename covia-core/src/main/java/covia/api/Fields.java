@@ -463,6 +463,19 @@ public class Fields {
 	/** A one-way hash that tells an access token from any other without showing its id. */
 	public static final StringShort FINGERPRINT = Strings.intern("fingerprint");
 
+	// Social rooms
+	public static final StringShort ROOM = Strings.intern("room");
+	public static final StringShort ROOMS = Strings.intern("rooms");
+	public static final StringShort POSTS = Strings.intern("posts");
+	public static final StringShort PUBLIC = Strings.intern("public");
+	public static final StringShort COUNT = Strings.intern("count");
+	public static final StringShort SIGNER = Strings.intern("signer");
+	public static final StringShort REPLY_TO = Strings.intern("replyTo");
+	public static final StringShort REQUEST_ID = Strings.intern("requestId");
+	public static final StringShort BEFORE = Strings.intern("before");
+	public static final StringShort OBSERVATION = Strings.intern("observation");
+	public static final StringShort GAP = Strings.intern("gap");
+
 	// Callables (venue/docs/CALLABLES.md)
 	/** A callable, by reference; in kept authority, the callable whose call left the work running. */
 	public static final StringShort CALLABLE = Strings.intern("callable");

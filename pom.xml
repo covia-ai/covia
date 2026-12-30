@@ -44,10 +44,10 @@
 		<maven.compiler.release>21</maven.compiler.release>
 		<maven.compiler.source>21</maven.compiler.source>
 		<junit.version>6.1.3</junit.version>
-		<convex.version>0.8.21</convex.version>
+		<convex.version>0.8.22-SNAPSHOT</convex.version>
 		<!-- The Convex commit that provides a SNAPSHOT convex.version, built by
 		     .github/scripts/install-convex.sh. Unused with a released version. -->
-		<convex.commit>f794769a2bb74a9e28502620ca5dd873d078b11c</convex.commit>
+		<convex.commit>e358b19b556ba450c324c12a838f02173e0e182e</convex.commit>
 		<maven.compiler.target>21</maven.compiler.target>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		

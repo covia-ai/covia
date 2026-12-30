@@ -181,6 +181,11 @@
 		</dependency>
 		<dependency>
 			<groupId>world.convex</groupId>
+			<artifactId>convex-social</artifactId>
+			<version>${convex.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>world.convex</groupId>
 			<artifactId>convex-p2p</artifactId>
 			<version>${convex.version}</version>
 		</dependency>

@@ -10,6 +10,7 @@ Companion reference to [`../AGENTS.md`](../AGENTS.md).
 | `job` | Universal Job inspection and control, local or remote; Grid Job reads remain compatibility entry points | `status`, `result`, `cancel`, `pause`, `resume`, `message` |
 | `remoteagent` | Covia agent proxy on a local or remote venue; selected by `g/<id>/agent.adapter`, used through `agent:chat` / `agent:request` | internal transport |
 | `p2p` | The venue's [Convex P2P node](CONFIG.md#p2p-network-adaptersp2p), off unless `adapters.p2p.join`, and [private saved peers](CONFIG.md#private-saved-peers) available offline | `peers`, `connect`, `saved`, `save`, `forget` |
+| `social` | [Local rooms](adapters/SOCIAL.md) with signed posts, replies, filtered summaries at `x/social/room` and resumable waits | `room/create`, `room/list`, `room/post`, `room/read`, `room/wait`, `room/update`, `room/delete` |
 | `tailscale` | The Tailscale daemon on the venue's host, read through its LocalAPI socket; venue-owned (`adapters/TAILSCALE.md`) | `status`, `peers`, `whois` |
 | `convex` | Convex blockchain, CAD3 conversion, and secret-backed Ed25519 keys | `query`, `transact`, `generate-key`, `sign`, `decode-cad3`, `encode-cad3` |
 | `convex-peer` | [Embedded Convex test network](CONFIG.md#embedded-convex-peer-adaptersconvex-peer), off by default. In-memory consensus and optional loopback TCP | `status`, `start`, `stop` |

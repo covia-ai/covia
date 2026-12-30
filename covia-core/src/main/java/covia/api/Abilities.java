@@ -190,6 +190,11 @@ public final class Abilities {
 	/** Look up the owner's private notes about a token or agent. */
 	public static final AString IDENTITY_READ = Strings.intern("identity/read");
 
+	/** Local rooms in the owner's x/social/room namespace. Reading uses crud/read. */
+	public static final AString SOCIAL_ROOM_CREATE = Strings.intern("social/room/create");
+	public static final AString SOCIAL_ROOM_POST = Strings.intern("social/room/post");
+	public static final AString ADMIN_SOCIAL_ROOM = Strings.intern("admin/social/room");
+
 	/** Read a notification feed or inbox, manage subscriptions, clear deliveries or publish. */
 	public static final AString NOTIFY_READ = Strings.intern("notify/read");
 	public static final AString NOTIFY_SUBSCRIBE = Strings.intern("notify/subscribe");
