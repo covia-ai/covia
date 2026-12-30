@@ -166,6 +166,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- Setting `etch.cipher` for a venue whose store was created without encryption logs a warning at each start, and `stateEncrypted` in `venue:show-config` says whether the store really is encrypted. A store keeps the encryption it was created with, but the report repeated the setting.
 - An admin operation refused because a capability's gate did not pass says so, with the gate's reason.
 - An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
 - `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
