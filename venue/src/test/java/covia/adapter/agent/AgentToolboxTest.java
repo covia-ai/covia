@@ -120,6 +120,30 @@ public class AgentToolboxTest {
 		}
 	}
 
+	/** SKILLS.md §4.2: a reply's calls run in order, so one round loads a parent and its child. */
+	@Test
+	public void aSkillAndTheChildItOpensLoadInOneReply() {
+		String childBody = "TOOLBOX_CHILD_SKILL_BODY";
+		write("w/toolbox/children/child", Maps.of(
+			"description", "Opened by the parent",
+			"content", Maps.of("inline", childBody)));
+		write(SKILLSET + "/parent", Maps.of(
+			"description", "Opens the child",
+			"content", Maps.of("inline", "TOOLBOX_PARENT_SKILL_BODY"),
+			"skill", Maps.of("skillsets", Vectors.of(Strings.create("w/toolbox/children")))));
+		for (AgentRuntime runtime : RUNTIMES) {
+			RunningAgent agent = start(runtime, runtime.name() + "-child-skill", sharedConfig(runtime));
+			AMap<AString, ACell> result = step(agent, "load both",
+				Maps.of("toolCalls", Vectors.of(
+					(ACell) Maps.of("id", "call_parent", "name", HarnessTools.SKILL_LOAD,
+						"arguments", Maps.of("name", "parent")),
+					(ACell) Maps.of("id", "call_child", "name", HarnessTools.SKILL_LOAD,
+						"arguments", Maps.of("name", "child")))), null);
+			assertTrue(hasSystemContent(result, "TOOLBOX_PARENT_SKILL_BODY"), runtime.name() + ": " + result);
+			assertTrue(hasSystemContent(result, childBody), runtime.name() + ": " + result);
+		}
+	}
+
 	@Test
 	public void cachedBindingsDoNotFollowAmbientOperationMetadataChanges() {
 		String path = "w/toolbox/mutable-operation";
