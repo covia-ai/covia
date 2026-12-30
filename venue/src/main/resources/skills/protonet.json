@@ -1,0 +1,13 @@
+{
+  "name": "protonet",
+  "description": "Protonet, the live Convex network, and test and local ones. Load to tell which network you are on, its status or protocol version.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "# Convex networks\n\n- **Protonet** is the live public network, `peer.convex.live`. Coins, actors and names there are real and lasting. A venue uses it unless its operator chose another peer.\n- **The public testnet** is for trying things out. Its coins are free and worth nothing, and it may be reset at any time.\n- **A local network** is best for developing actors: `convex local start` with the Convex command line runs one on your own machine.\n- **The venue's own test network**, if its operator turned it on, is run inside the venue and lost when it stops (convex-peer).\n\n## Which one am I on?\n\nWithout `peer`, query and transact use the venue's peer. Ask the network rather than assuming:\n\n```clojure\n[*timestamp* *juice-price* (count (:accounts *state*)) (count (:peers *state*))]\n```\n\nProtonet has several peers and thousands of accounts; a new local network has one peer and a few accounts. `*timestamp*` far from now means a quiet or stopped network.\n\nAnother `peer`, as `host:port`, works only if the operator allows it, and must speak Convex's binary protocol (port 18888 by default): a testnet offered only over HTTP can't be used this way. A refusal says so. It isn't something to work around: tell the user, who can ask the operator.\n\nAn address means a different account on each network, and so does a balance. Always say which network a result came from, and name it before a transaction.\n\n## Protocol version\n\n`(get-in *state* [:globals 6])` gives it; `nil` means version 0, from before upgrades existed. Networks move to a new version together, at an agreed time, so read it instead of assuming.\n\nA few behaviours differ between 0 and 1. Code that does the following works the same on both: give `:max-supply` when making a mintable token, return exactly `true` or `false` from a trust monitor, and give `update` one extra argument at most.\n\n## Keep queries small\n\n`*state*` is the whole network. Take one field of it, as above; never return it, or all its accounts.\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/convex/query"
+    ]
+  }
+}

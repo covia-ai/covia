@@ -87,6 +87,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
 - `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
 - `allowedHosts`: the host names a venue answers to. A local venue (loopback bind, no `trustedProxies`) checks `Host` by default and refuses other names with 421, so a DNS-rebinding page cannot reach it.
+- Eleven Convex reference skills in `v/skills/convex`, from accounts, contracts and costs to consensus, opened by the `convex` skill, which is now in `v/skills/root`.
 
 ### Changed
 

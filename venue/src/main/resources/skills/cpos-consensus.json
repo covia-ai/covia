@@ -1,0 +1,13 @@
+{
+  "name": "cpos-consensus",
+  "description": "How Convex reaches consensus: beliefs, stake, finality and consensus time. Load to explain when and why a transaction is final.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "# Convergent Proof of Stake\n\nConvex peers agree one ordering of transactions, with no leader and no voting rounds. Each peer keeps its own ordering of blocks and sends it to the others, signed, as its **belief**. On receiving beliefs it merges them with its own, weighted by stake, and adopts the ordering with the most support. Repeated by every peer, this converges quickly on one ordering.\n\n## When a transaction is final\n\nA block moves through four stages: in the ordering, **proposal**, **consensus**, **finality**. Each needs peers holding more than two thirds of the stake to agree on the stage before. Peers run a block's transactions once it is final, so a result means final: there are no confirmations to count, and a final block is never reorganised or orphaned. This usually takes from under a second to a few seconds.\n\nSafety holds while less than a third of the stake acts dishonestly.\n\n## Stake\n\nPeers stake coins to take part, and anyone can delegate stake to a peer and take it back. A peer needs at least 1,000 CVM of stake to produce blocks. The weight of a peer that goes quiet decays after about three minutes, down to a small floor, so absent peers don't hold the network up.\n\nRead it with a query:\n\n- `(count (:peers *state*))`: how many peers.\n- `(keys (:peers *state*))`: their keys.\n- `(get-in *state* [:peers 0xKEY :stake])`: a peer's own stake, in copper; `:delegated-stake` for what others added.\n\n## Time\n\n`*timestamp*` is consensus time: milliseconds taken from final blocks, the same for everyone. It moves only when blocks arrive, so on a quiet network it lags behind the clock. Scheduled transactions and stake decay follow it. A block dated more than 15 minutes behind it is refused, and peers don't agree to one dated ahead of their own clock until that time comes.\n\n## What follows\n\n- The result of a block depends only on the state before it and the block, so anyone can replay the history and reach the same state.\n- Each account numbers its transactions, so one can't be run twice.\n- The peer you submit through sees a transaction before others do, and could act on it or drop it. Use a peer you trust for anything sensitive.\n- No operator can reverse a final block.\n\nSpecifications: CAD051 (consensus), CAD016 (stake), CAD017 (running a peer).\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/convex/query"
+    ]
+  }
+}
