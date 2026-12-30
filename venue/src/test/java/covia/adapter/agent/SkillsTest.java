@@ -459,6 +459,47 @@ public class SkillsTest {
 				Vectors.of(Strings.create("w/sn1"), Strings.create("w/sn2")))));
 	}
 
+	/** Nothing a loaded skill names takes the place of a skill the config offers (#993). */
+	@Test
+	public void testConfiguredSourcesComeBeforeContributedOnes() {
+		write("w/own993/dup", Maps.of(Fields.DESCRIPTION, Strings.create("The owner's")));
+		write("w/child993/dup", Maps.of(Fields.DESCRIPTION, Strings.create("The loaded skill's")));
+		write("w/child993/extra", Maps.of(Fields.DESCRIPTION, Strings.create("Only the loaded skill's")));
+		write("w/set993/dup", Maps.of(Fields.DESCRIPTION, Strings.create("In the loaded skill's set")));
+		write("w/set993/extra", Maps.of(Fields.DESCRIPTION, Strings.create("Also in its set")));
+		write("w/parent993", Maps.of(
+			Fields.DESCRIPTION, Strings.create("Parent"),
+			Skills.K_SKILL, Maps.of(
+				Skills.K_SKILLS, Vectors.of(Strings.create("w/child993/dup"), Strings.create("w/child993/extra")),
+				Skills.K_SKILLSETS, Vectors.of(Strings.create("w/set993")))));
+		AMap<AString, ACell> loads = Maps.of(Strings.create("w/parent993"),
+			Maps.of(Skills.K_SKILL, convex.core.data.prim.CVMBool.TRUE));
+
+		for (Skills.SkillSources configured : List.of(
+				Skills.SkillSources.ofSkillsets(Vectors.of(Strings.create("w/own993"))),
+				Skills.SkillSources.ofSkills(Vectors.of(Strings.create("w/own993/dup"))))) {
+			Skills.SkillSources sources = Skills.effectiveSources(engine, ctx, configured, loads);
+			assertEquals("w/own993/dup", Skills.resolveByName(engine, ctx, sources, "dup").path().toString());
+			assertEquals(List.of("w/own993/dup", "w/child993/extra"), Skills.listSkills(engine, ctx, sources).stream()
+				.map(e -> e.path().toString()).toList());
+			assertEquals(List.of("w/own993/dup", "w/child993/dup", "w/set993/dup"),
+				Skills.sharedNames(engine, ctx, sources).getFirst().paths().stream().map(AString::toString).toList());
+		}
+	}
+
+	/** A source the agent may not read is passed over, as in the index, and named only when nothing matches. */
+	@Test
+	public void testUnreadableSkillsetDoesNotHideLaterSources() {
+		write("w/open993/child", Maps.of(Fields.DESCRIPTION, Strings.create("Readable")));
+		write("w/shut993/other", Maps.of(Fields.DESCRIPTION, Strings.create("Not readable")));
+		RequestContext capped = ctx.withCaps(Vectors.of(
+			(ACell) Capability.create(Strings.create("w/open993"), Capability.CRUD_READ)));
+		Skills.SkillSources sources = Skills.SkillSources.ofSkillsets(
+			Vectors.of(Strings.create("w/shut993"), Strings.create("w/open993")));
+		assertEquals("w/open993/child", Skills.resolveByName(engine, capped, sources, "child").path().toString());
+		assertThrows(AuthException.class, () -> Skills.resolveByName(engine, capped, sources, "other"));
+	}
+
 	/** In a skillset the key is the name, for the index and shared names as for the lookup. */
 	@Test
 	public void testSkillsetMembersAreNamedByKey() {

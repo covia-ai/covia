@@ -249,6 +249,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
 - The skill-authoring, skill-import, http, auth and adapters skills no longer give outdated advice on child skills, live index lines, identity across venues, identity token lifetime and disabled adapters.
 - An endpoint the operator configured at a private address passes the address policy however its port is written (`https://10.0.0.1:443`).
+- A skill the agent's config offers, such as the user's own in `w/skills`, is no longer replaced by one of the same name that a loaded skill names in `skill.skills` (#993).
 
 ## [0.12.1] - 2026-11-23
 
