@@ -185,6 +185,10 @@ public class CryptoAdapter extends AAdapter {
 		for (String skill : new String[] {"crypto", "hashing", "ed25519", "ecies", "jwt", "bip39"}) {
 			installSkill("crypto/" + skill, "/skills/" + skill + ".json");
 		}
+		// How an algorithm works inside: opened by the skill for using it
+		for (String skill : new String[] {"bip39-details", "slip10"}) {
+			installSkill("crypto-details/" + skill, "/skills/" + skill + ".json");
+		}
 	}
 
 	@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx,

@@ -1693,7 +1693,10 @@ The built-in `CryptoAdapter` uses the pinned Convex crypto implementation; no
 additional provider configuration or dependencies are needed. Disable with
 `adapters.crypto.enabled: false`. Operations live at `v/ops/crypto/<operation>`;
 the agent skill is `v/skills/crypto/crypto`, for keys, which opens one skill per
-algorithm beside it: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`.
+algorithm beside it: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`. `bip39` in
+turn opens `bip39-details` and `slip10`, which explain how phrases and derived
+keys are made. `storage-encryption`, also under `v/skills/venue`, explains how a
+venue encrypts its store and secrets.
 
 | Operation | Input | Result |
 |-----------|-------|--------|

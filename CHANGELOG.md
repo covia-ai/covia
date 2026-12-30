@@ -88,6 +88,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
 - `allowedHosts`: the host names a venue answers to. A local venue (loopback bind, no `trustedProxies`) checks `Host` by default and refuses other names with 421, so a DNS-rebinding page cannot reach it.
 - Skills for single cryptographic techniques: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`, in `v/skills/crypto`.
+- Skills that explain without bringing tools: `bip39-details` and `slip10`, in `v/skills/crypto-details`, and `storage-encryption`, in `v/skills/venue` and `v/skills/crypto`.
 
 ### Changed
 

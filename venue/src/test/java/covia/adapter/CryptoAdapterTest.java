@@ -682,6 +682,15 @@ class CryptoAdapterTest {
 		Set<String> operations = new TreeSet<>();
 		for (AString op : engine.getAdapter("crypto").getOperations().getKeys()) operations.add("v/ops/crypto/" + op);
 		assertEquals(operations, taught);
+
+		// The internals, each opened by the skill for using the algorithm
+		AMap<AString, ACell> details = RT.ensureMap(engine.resolvePath(Strings.create("v/skills/crypto-details"), ctx));
+		Skills.ResolvedSkill bip39 = Skills.resolveRef(engine, ctx, Strings.create("v/skills/crypto/bip39"));
+		assertEquals(details.count(), bip39.skills().count());
+		for (AString name : details.getKeys()) {
+			assertTrue(bip39.skills().contains(Strings.create("v/skills/crypto-details/" + name)), name.toString());
+			assertTrue(bip39.body().contains("load " + name) || bip39.body().contains("and " + name), name.toString());
+		}
 	}
 
 	@Test void publicKeyMayBeGivenAsADid() {
@@ -711,6 +720,22 @@ class CryptoAdapterTest {
 		assertEquals(value.getHash().toHexString(), hex(run("hash", Maps.of("data", value.getEncoding())), "digest"));
 		assertNotEquals(value.getHash().toHexString(), hex(run("hash", Maps.of("data", JSON.toString(value),
 			"encoding", "utf8")), "digest"));
+	}
+
+	/** The bytes the ed25519 skill gives for checking Convex signed data. */
+	@Test void convexSignedDataVerifiesAsTheSkillSays() {
+		AKeyPair pair = AKeyPair.generate();
+		String key = pair.getAccountKey().toHexString();
+		AMap<AString, ACell> small = Maps.of("name", "example");
+		assertTrue(small.isEmbedded());
+		assertEquals(CVMBool.TRUE, RT.getIn(run("verify", Maps.of("accountKey", key,
+			"signature", pair.signData(small).getSignature().toHexString(),
+			"data", small.getEncoding().toHexString())), "valid"));
+		AString large = Strings.create("x".repeat(141));
+		assertFalse(large.isEmbedded());
+		assertEquals(CVMBool.TRUE, RT.getIn(run("verify", Maps.of("accountKey", key,
+			"signature", pair.signData(large).getSignature().toHexString(),
+			"data", "20" + large.getHash().toHexString())), "valid"));
 	}
 
 	/** On a venue of its own, since it disables the adapter. */
