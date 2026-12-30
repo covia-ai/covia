@@ -130,7 +130,8 @@ public class SkillsLibraryTest {
 	}
 
 	/** Skills that explain how something works and bring no tools. */
-	private static final Set<String> EXPLANATORY = Set.of("bip39-details", "slip10", "storage-encryption");
+	private static final Set<String> EXPLANATORY = Set.of("bip39-details", "slip10", "storage-encryption",
+		"convex-ecosystem", "convex-lattice");
 
 	@Test
 	public void testLibraryMaterialised() {

@@ -1,0 +1,15 @@
+{
+  "name": "cad3-data",
+  "description": "CAD3, the encoding of Convex and Covia values, and the value IDs hashed from it. Load to encode, decode, hash or compare values.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "# CAD3: how Convex encodes data\n\nEvery Convex value has exactly one valid encoding in bytes, and each valid encoding stands for exactly one value. Its **value ID** is the SHA3-256 hash of that encoding, so equal values have equal IDs, wherever they were made. Covia uses the same encoding for everything it stores.\n\n## Structure\n\n- The first byte is a tag for the kind of value. `[1 2 3 4 5]` is `0x800511011102110311041105`: a vector, five elements, then each integer.\n- An encoding is at most 16,383 bytes. Larger values are trees of smaller ones.\n- A child whose encoding is 140 bytes or less is **embedded**, written inside its parent. A larger one is a **branch**: the parent holds its value ID. So a value is a Merkle tree, and its ID commits to everything beneath it.\n- Changing part of a large value makes new nodes only along the path to the change. The rest is shared with the old version.\n\n## Operations\n\n- encode-cad3 `{value}` gives the message as `0x` hex, including the branches of a large value. The value starts as JSON, so object keys are strings, not keywords.\n- decode-cad3 `{encoding}` turns such a message back into a value.\n- With a query, `(encoding [1 2 3])` gives one value's encoding and `(hash (encoding [1 2 3]))` its value ID. `(hash 0x…)` is SHA3-256 of the bytes given.\n\nAn ID is not the hash of a value's JSON or printed text, and hashing a multi-part message as a whole doesn't give one either: only the root value's own encoding counts.\n\n## Validity\n\nDecoding refuses bytes that no value encodes to: cut short, with bytes left over, an unknown tag, or an integer with needless leading bytes. So accept an encoding only by decoding it, and compare values by their IDs.\n\n## Uses\n\n- Comparing: two values of any size are the same if their IDs match.\n- Naming: an ID identifies content however you came by it, and content can be checked against it. It doesn't say who made it; for that you need a signature.\n- Copying: only the parts that are missing need to travel.\n\nSpecification: CAD003.\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/convex/query",
+      "v/ops/convex/encode-cad3",
+      "v/ops/convex/decode-cad3"
+    ]
+  }
+}
