@@ -200,7 +200,7 @@ A skill is an asset, and indexing one needs only `crud/read` over its path. An `
 
 **Assets and directories are never mixed at one level.** `v/skills` holds skillsets; `v/skills/root` holds the skills an agent starts with. This is what lets a level be walked without guessing what its entries are.
 
-Resolution order is **skills before skillsets**, each in declaration order. Name collisions are first-wins, so an explicitly named skill always beats a same-named member of a skillset. Two skills with one name are allowed, and whoever sets the agent up is warned (**Diagnostics** below).
+Resolution order is **skills before skillsets**, each in declaration order. Name collisions are first-wins, so an explicitly named skill beats a same-named member of a skillset. What the config names, of either kind, comes before anything a loaded skill contributes (§4.2). Two skills with one name are allowed, and whoever sets the agent up is warned (**Diagnostics** below).
 
 A non-empty declaration of either kind activates both halves of the feature: the initial index snapshot (§4.3) and the `skill_load` tool (§5). A malformed declaration (not a vector, non-string entry) throws at transition time — a configuration error to fix, not to mask.
 
@@ -246,7 +246,7 @@ A loaded skill may contribute more of both kinds through `skill.skills` and `ski
 }
 ```
 
-Effective sources are the configured refs followed by the immediate contributions of loaded skills, deduplicated first-wins **per kind**, so configured refs retain precedence. Each contributed ref has the same grammar and capability checks as a configured one; contributing a ref does not grant permission to read it.
+Effective sources are the configured refs followed by the immediate contributions of loaded skills. A name is looked up in the configured `skills`, the configured `skillsets`, the contributed `skills` and then the contributed `skillsets`, and the first to have it wins. So nothing an agent loads takes the place of a skill its config offers, such as the user's own in `w/skills`. Each contributed ref has the same grammar and capability checks as a configured one; contributing a ref does not grant permission to read it.
 
 Children are **discovered, not auto-loaded**. Loading `workspace` makes the skills under `v/skills/data` and the single `sql-review` path addressable by `skill_load {name}` on the next tool-loop step, and its acknowledgement names those newly revealed skills and gives their index lines. Loading one of those children may reveal a further layer. The resolver never walks an unloaded subtree, so cycles are inert and a broad hierarchy does not flood the prompt.
 
