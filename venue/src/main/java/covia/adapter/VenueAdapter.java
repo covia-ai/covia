@@ -254,7 +254,7 @@ public class VenueAdapter extends AAdapter {
 		AMap<AString, ACell> storage = Maps.of(
 			"statePersistence", persistence,
 			"contentBackend", config.getStorageType(),
-			"stateEncrypted", config.hasEncryptedEtchPolicy(),
+			"stateEncrypted", engine.isStoreEncrypted(),
 			"maxContentSize", config.getMaxContentSize());
 
 		AMap<AString, ACell> access = Maps.of(

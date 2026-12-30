@@ -1177,6 +1177,12 @@ public class Engine {
 		return control;
 	}
 
+	/** Whether the venue's store is really encrypted, whatever its configuration asks for. */
+	public boolean isStoreEncrypted() {
+		StoreControl control = storeControl;
+		return control != null && control.isEncrypted();
+	}
+
 	/**
 	 * Legacy catalogue helper for manually started engines and tests. Installs
 	 * defaults, publishes their assets and seeds MCP; does not perform recovery

@@ -45,7 +45,7 @@
           "properties": {
             "statePersistence": { "type": "string", "enum": ["persistent", "temporary", "memory-only"] },
             "contentBackend": { "type": "string" },
-            "stateEncrypted": { "type": "boolean" },
+            "stateEncrypted": { "type": "boolean", "description": "Whether the venue's store is really encrypted, read from the open store. It can be false although the venue's configuration asks for encryption: a store keeps the encryption it was created with." },
             "maxContentSize": { "type": "integer" }
           },
           "required": ["statePersistence", "contentBackend", "stateEncrypted", "maxContentSize"]

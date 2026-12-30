@@ -184,9 +184,16 @@ embedder configs validate) but fails closed on an operator launch.
   Etch store and rejects an `etch` block.
 - Fail-closed: an invalid field, unresolvable key, wrong-sized key, an
   encrypted cipher without a key source, or the wrong key for an existing
-  encrypted file are all startup errors — never a silently-unencrypted or
-  empty store. The store encryption key is independent of the venue identity
-  `seed`; rotate and guard them separately.
+  encrypted file are all startup errors, never an empty store. The store
+  encryption key is independent of the venue identity `seed`; rotate and guard
+  them separately.
+- **An existing store keeps its encryption.** These settings take effect when
+  the store file is created. A venue with an unencrypted store still starts when
+  `cipher` is added later, and the store stays unencrypted: the venue logs a
+  warning at each start, and `stateEncrypted` in `v/ops/venue/show-config` is
+  false, since it is read from the store and not from these settings. Garbage
+  collection doesn't encrypt a store either (rebuilding one with encryption is
+  covia#1041).
 
 ## Venue identity
 

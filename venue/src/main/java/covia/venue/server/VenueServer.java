@@ -195,6 +195,11 @@ public class VenueServer {
 	/** Per-caller request rate limiter; null when rate limiting is disabled. */
 	private RateLimiter rateLimiter;
 
+	/** Logged at each start on a store that is not encrypted although the config asks for it. */
+	public static final String STORE_NOT_ENCRYPTED = "The venue's store is NOT encrypted, although etch.cipher asks for "
+		+ "encryption: {}. A store file keeps the encryption it was created with, so what this venue "
+		+ "stores stays unencrypted. Only a new store is created encrypted (CONFIG.md, etch).";
+
 	public VenueServer(AMap<AString,ACell> config) {
 		this(config, null, VenueClock.SYSTEM);
 	}
@@ -226,6 +231,9 @@ public class VenueServer {
 				// that has lost its identity (#232).
 				storePreexisted = storeFileExists(this.config);
 				this.store = createStore(this.config);
+			}
+			if (this.config.hasEncryptedEtchPolicy() && !isEncrypted(this.store)) {
+				log.warn(STORE_NOT_ENCRYPTED, this.store);
 			}
 			AKeyPair keyPair = resolveKeyPair(this.config, storePreexisted);
 			this.host = LatticeHost.open(store);
@@ -351,6 +359,12 @@ public class VenueServer {
 			return collectAtStartup(opened, f, etchConfig, config.isEtchGcRetainSuperseded());
 		}
 		return opened;
+	}
+
+	/** Whether an open store is encrypted, read from the store itself. */
+	private static boolean isEncrypted(AStore store) {
+		return store instanceof EtchStore etch
+			&& etch.getConfig().getCipherMode() != EtchConfig.CipherMode.NONE;
 	}
 
 	/**
@@ -1747,6 +1761,11 @@ public class VenueServer {
 					+ " this venue's store is '" + config.getStore() + "'");
 			}
 			return etch;
+		}
+
+		@Override
+		public boolean isEncrypted() {
+			return VenueServer.isEncrypted(store);
 		}
 
 		@Override
