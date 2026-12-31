@@ -13,8 +13,8 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
+import convex.auth.did.DIDKeyAuthorizer;
 import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -33,6 +33,7 @@ import convex.social.Room;
 import convex.social.RoomLattice;
 import convex.social.RoomManager;
 import convex.social.Rooms;
+import convex.social.SignedSocialEvent;
 import covia.adapter.token.AccessToken;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -43,6 +44,7 @@ import covia.exception.UnavailableException;
 import covia.lattice.Covia;
 import covia.venue.AdapterState;
 import covia.venue.RequestContext;
+import covia.venue.migration.MigrationStep;
 
 /** Local signed conversations. Only the filtered summary and post projections
  * leave the adapter. See docs/adapters/SOCIAL.md. */
@@ -52,15 +54,16 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private static final AString ROOT = Strings.intern(VIEW_PATH);
 	private static final AString READ = Strings.intern("read");
 	private static final AString POST = Strings.intern("post");
-	private static final Pattern ROOM_ID = Pattern.compile("[0-9a-f]{32}");
-	private static final Pattern POST_ID = Pattern.compile("[0-7][0-9a-f]{79}");
+	static final AString LEGACY = Strings.intern("legacy");
+	private static final int ID_LENGTH = SignedSocialEvent.ID_BYTES * 2;
 	private static final String NO_PRINCIPAL = "Room operations require a principal";
 	private static final String NOT_FOUND = "No room with ID %s";
 	private static final String NOT_OWNER = "Only the owner of room %s moderates it";
 	private static final String CHANGED = "Room ownership or public rights changed during this request";
 	private static final String UNKNOWN = "Unknown social operation: ";
-	private static final String INVALID_ROOM = "room must be a 32-digit lowercase hexadecimal room ID";
-	private static final String INVALID_POST = "%s must be an 80-digit lowercase hexadecimal post ID";
+	private static final String INVALID_ID = "%s must be a 48-digit lowercase hexadecimal event ID ending in 0000";
+	private static final String UNKNOWN_STATE = "Unrecognised version 0 social room state";
+	private static final String NOT_SIGNER = "The venue key cannot sign room posts for this author";
 	private static final String INVALID_STRING = "%s must be a nonblank string of at most %d UTF-8 bytes";
 	private static final String INVALID_DESCRIPTION = "description must be a string of at most 4000 UTF-8 bytes";
 	private static final String INVALID_NUMBER = "%s must be an integer from %d to %d";
@@ -74,6 +77,34 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	@Override public String getDescription() {
 		return "Local collaboration rooms with signed posts, replies, history and waits for new posts.";
 	}
+
+	/** Keep the complete old collection and its policy together. Never interpret
+	 * a legacy signature, ID or retry key as a signed Social event. */
+	static final class ArchiveLegacyRooms implements MigrationStep {
+		@Override public ACell apply(ACell state) {
+			if (!(state instanceof AMap<?, ?> map)) throw new IllegalStateException(UNKNOWN_STATE);
+			if (map.isEmpty()) return state;
+			if (map.count() != 2 || !(map.get(ROOMS) instanceof Index<?, ?>)
+					|| !(map.get(ROOM) instanceof AMap<?, ?>)) throw new IllegalStateException(UNKNOWN_STATE);
+			return Maps.of(LEGACY, state);
+		}
+
+		/** Erasure uses the old local policy only. Archived managers remain opaque. */
+		static void deleteOwner(AString did, AdapterState state) {
+			AMap<AString, ACell> archive = RT.ensureMap(RT.getIn(state.get(), LEGACY));
+			if (archive == null) return;
+			AMap<AString, ACell> local = RT.ensureMap(archive.get(ROOM));
+			Index<Blob, ACell> managers = RT.ensureIndex(archive.get(ROOMS));
+			for (var entry : local.entrySet()) {
+				if (!did.equals(RT.getIn(entry.getValue(), PRINCIPAL))) continue;
+				local = local.dissoc(entry.getKey());
+				managers = managers.dissoc(Blob.fromHex(entry.getKey().toString()));
+			}
+			Covia.entry(state.cursor(), LEGACY).set(archive.assoc(ROOM, local).assoc(ROOMS, managers));
+		}
+	}
+
+	@Override public List<MigrationStep> stateSteps() { return List.of(new ArchiveLegacyRooms()); }
 
 	@Override protected void installAssets() {
 		for (String op : List.of("create", "list", "post", "read", "wait", "update", "delete")) {
@@ -89,8 +120,8 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 				return CompletableFuture.completedFuture(Maps.of(ROOMS, summaries(ctx, state).values()));
 			}
 			if ("room/create".equals(op)) return CompletableFuture.completedFuture(create(ctx, state, input));
-			AString id = string(input, ROOM, 32, true);
-			checkID(id);
+			AString id = string(input, ROOM, ID_LENGTH, true);
+			eventID(id, ROOM);
 			if ("room/wait".equals(op)) return await(ctx, state, id, input);
 			ACell result = switch (op) {
 				case "room/read" -> readable(ctx, state, id).read(ctx, string(input, OBSERVATION, 128, false),
@@ -112,8 +143,12 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	// Both the Social collection and private local policy belong to one atomic root.
-	private static Rooms rooms(AdapterState state) {
-		return new Rooms(Covia.entry(state.cursor(), ROOMS));
+	// Rebinding shares Convex's incremental text-post counters across fixed reads
+	// and drafts. Only the request's generation-checked cursor supplies data.
+	private final Rooms collection = new Rooms(Cursors.absent());
+
+	private Rooms rooms(AdapterState state) {
+		return collection.rebind(Covia.entry(state.cursor(), ROOMS));
 	}
 
 	private static AMap<AString, ACell> policies(AdapterState state) {
@@ -256,7 +291,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	/** Authorised in-process snapshot, keyed by binary post ID. No read position is allocated. */
 	public Index<Blob, ACell> posts(RequestContext ctx, AString room) {
 		if (engine.getAdapter(NAME) != this) throw new UnavailableException(STOPPED);
-		checkID(room);
+		eventID(room, ROOM);
 		return readable(ctx, state(ctx), room).posts();
 	}
 
@@ -267,6 +302,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		var seen = policy(state, id);
 		require(ctx, seen, id, SOCIAL_ROOM_POST);
 		AString actor = ctx.getAuthorityDID();
+		if (!DIDKeyAuthorizer.CONVEX.safeAuthorises(actor, engine.getAccountKey())) throw new AuthException(NOT_SIGNER);
 		var tokens = ctx.getTokens();
 		var route = tokens.isEmpty() ? null : AccessToken.mark(RT.ensureMap(tokens.get(tokens.count() - 1)));
 		var key = request == null ? null : Vectors.of(actor, tokens, ctx.getCallable(), request).getHash();
@@ -294,9 +330,10 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private Blob sign(RoomManager manager, AString actor, AString text, Blob reply) {
 		var key = engine.getKeyPair();
 		try {
-			manager.setWriter(actor, key.getAccountKey(), true);
+			boolean granted = manager.writers().contains(actor);
+			if (!granted) manager.setWriter(actor, true);
 			Blob id = manager.room().post(actor, key::signData, text.toString(), reply);
-			manager.setWriter(actor, key.getAccountKey(), false);
+			if (!granted) manager.setWriter(actor, false);
 			return id;
 		} catch (IllegalArgumentException e) {
 			throw new InvalidInputException(REJECTED, e);
@@ -371,6 +408,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	@Override public void close() { stop(); }
 
 	@Override public void deleteUserState(AString did, AdapterState state) {
+		ArchiveLegacyRooms.deleteOwner(did, state);
 		for (var entry : policies(state).entrySet()) {
 			if (did.equals(RT.getIn(entry.getValue(), PRINCIPAL))) {
 				rooms(state).leave(Blob.fromHex(entry.getKey().toString()));
@@ -386,15 +424,17 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		}
 	}
 
-	private static void checkID(AString id) {
-		if (id == null || !ROOM_ID.matcher(id.toString()).matches()) throw new InvalidInputException(INVALID_ROOM);
+	private static Blob eventID(AString id, AString field) {
+		Blob key = id != null && id.count() == ID_LENGTH ? Blob.fromHex(id.toString()) : null;
+		if (!SignedSocialEvent.validID(key) || !hex(key).equals(id)) {
+			throw new InvalidInputException(INVALID_ID.formatted(field));
+		}
+		return key;
 	}
 
 	private static Blob postID(ACell input, AString field) {
-		AString id = string(input, field, 80, false);
-		if (id == null) return null;
-		if (!POST_ID.matcher(id.toString()).matches()) throw new InvalidInputException(INVALID_POST.formatted(field));
-		return Blob.fromHex(id.toString());
+		AString id = string(input, field, ID_LENGTH, false);
+		return id == null ? null : eventID(id, field);
 	}
 
 	private static AString string(ACell input, AString field, int max, boolean required) {

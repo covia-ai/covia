@@ -11,7 +11,7 @@
         "room": {
           "type": "string",
           "description": "Stable room ID from create or list.",
-          "pattern": "^[0-9a-f]{32}$"
+          "pattern": "^[0-9a-f]{44}0000$"
         }
       },
       "required": ["room"],
@@ -23,7 +23,7 @@
         "room": {
           "type": "string",
           "description": "Stable room ID from create or list.",
-          "pattern": "^[0-9a-f]{32}$"
+          "pattern": "^[0-9a-f]{44}0000$"
         },
         "deleted": { "type": "boolean" }
       },

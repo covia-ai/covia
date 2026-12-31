@@ -3,7 +3,6 @@ package covia.adapter;
 import static covia.api.Fields.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 
 import convex.auth.ucan.Capability;
+import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -27,6 +27,7 @@ import convex.lattice.cursor.Root;
 import convex.social.Room;
 import convex.social.RoomLattice;
 import convex.social.Rooms;
+import convex.social.SignedSocialEvent;
 import covia.adapter.token.TokenAdapter;
 import covia.api.Abilities;
 import covia.exception.AuthException;
@@ -47,10 +48,11 @@ class SocialAdapterTest {
 	private AString room;
 
 	@BeforeEach void create(TestInfo info) {
-		owner = RequestContext.of(TestEngine.uniqueDID(info));
+		owner = RequestContext.of(convex.auth.did.DID.forKey(engine.getAccountKey())
+			.append(":u:" + TestEngine.uniqueName(info.getTestMethod().orElseThrow().getName())));
 		engine.admitUser(owner.getUserDID());
 		room = RT.ensureString(RT.getIn(call(owner, "create", NAME, "Planning"), ROOM));
-		assertTrue(room.toString().matches("[0-9a-f]{32}"));
+		assertTrue(room.toString().matches("[0-9a-f]{44}0000"));
 	}
 
 	private CompletableFuture<ACell> invoke(RequestContext ctx, String op, Object... fields) {
@@ -100,6 +102,22 @@ class SocialAdapterTest {
 		assertEquals(3, social.posts(owner, room).count());
 	}
 
+	@Test void directoryHistoryAndWaitIgnoreReposts() {
+		var first = call(owner, "post", ROOM, room, TEXT, "first");
+		var read = position(owner);
+		var manager = new Rooms(Covia.entry(engine.adapterState("social").cursor(), ROOMS)).get(Blob.fromHex(room.toString()));
+		manager.setWriter(engine.getAccountKey(), true);
+		var reference = manager.room().repost(engine.getKeyPair(), Blob.fromHex(RT.getIn(first, ID).toString()));
+		manager.setWriter(engine.getAccountKey(), false);
+		assertEquals(2, manager.room().events().count());
+		assertEquals(1, RT.ensureLong(RT.getIn(engine.resolvePath(path(), owner), COUNT)).longValue());
+		assertEquals(Vectors.of(first), RT.getIn(call(owner, "read", ROOM, room), POSTS));
+		assertEquals(Vectors.empty(), RT.getIn(changes(read, 1), POSTS));
+		assertEquals(read, position(owner));
+		assertEquals(1, social.posts(owner, room).count());
+		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "reply", REPLY_TO, reference.toHexString());
+	}
+
 	@Test void aGrantFollowsOnlyItsIDAndTheVenueSignsOnlyForTheCaller() {
 		AString did = owner.getUserDID();
 		var caps = Vectors.of(Capability.create(path(), Capability.CRUD_READ),
@@ -108,16 +126,28 @@ class SocialAdapterTest {
 		callAgentCreate(did, "sibling", Vectors.empty());
 		var writer = engine.context(did, Principals.agentDID(did, Strings.create("writer")));
 		var sibling = engine.context(did, Principals.agentDID(did, Strings.create("sibling")));
-		ACell made = call(writer, "post", ROOM, room, TEXT, "hello");
+		ACell question = call(owner, "post", ROOM, room, TEXT, "ready?");
+		ACell made = call(writer, "post", ROOM, room, TEXT, "hello", REPLY_TO, RT.getIn(question, ID));
 		assertEquals(writer.getAuthorityDID(), RT.getIn(made, FROM));
 		assertEquals(convex.auth.did.DID.forKey(engine.getKeyPair().getAccountKey()), RT.getIn(made, SIGNER));
 		var state = engine.adapterState("social");
-		assertNull(social.checkStateMigration(List.of(state.get())));
 		var manager = new Rooms(Covia.entry(state.cursor(), ROOMS)).get(Blob.fromHex(room.toString()));
-		assertTrue(manager.delegates().isEmpty());
 		assertTrue(manager.writers().isEmpty());
 		Blob key = Blob.fromHex(RT.getIn(made, ID).toString());
+		assertTrue(SignedSocialEvent.validID(key));
+		assertEquals(12, SignedSocialEvent.shortID(key).length());
 		assertTrue(manager.room().envelope(key).checkSignature());
+		assertEquals(writer.getAuthorityDID(), manager.room().get(key).actor());
+		assertEquals(did, manager.room().get(manager.room().get(key).replyTo()).actor());
+		assertFalse(manager.canPost(did, engine.getAccountKey()));
+		assertFalse(manager.canPost(writer.getAuthorityDID(), engine.getAccountKey()));
+		var replica = new Rooms(new Root<>()).join(manager.genesis());
+		replica.setWriter(did, true);
+		assertFalse(replica.canPost(writer.getAuthorityDID(), engine.getAccountKey()));
+		replica.setWriter(writer.getAuthorityDID(), true);
+		assertTrue(replica.canPost(writer.getAuthorityDID(), engine.getAccountKey()));
+		assertFalse(replica.canPost(writer.getAuthorityDID(), AKeyPair.generate().getAccountKey()));
+		assertFalse(replica.canPost(sibling.getAuthorityDID(), engine.getAccountKey()));
 		assertEquals(made, social.posts(owner, room).get(key));
 		assertThrows(AuthException.class, () -> social.posts(sibling, room));
 		refused(AuthException.class, sibling, "read", ROOM, room);
@@ -133,6 +163,18 @@ class SocialAdapterTest {
 		assertEquals(Vectors.of(renamed), RT.getIn(call(writer, "list"), ROOMS));
 		refused(AuthException.class, writer, "post", ROOM, other, TEXT, "no");
 		assertEquals(renamed, RT.getIn(engine.resolvePath(Strings.create(SocialAdapter.VIEW_PATH), owner), room));
+	}
+
+	@Test void publicPostingCannotAuthoriseTheVenueToSignForAnExternalKey() {
+		var external = RequestContext.of(convex.auth.did.DID.forKey(AKeyPair.generate().getAccountKey()));
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.of("read", "post"));
+		try {
+			assertNotNull(position(external));
+			refused(AuthException.class, external, "post", ROOM, room, TEXT, "not hosted");
+			assertTrue(social.posts(owner, room).isEmpty());
+		} finally {
+			call(owner, "delete", ROOM, room);
+		}
 	}
 
 	private void callAgentCreate(AString did, String id, ACell caps) {
@@ -202,7 +244,13 @@ class SocialAdapterTest {
 	@Test void rejectsMalformedInputAndSpoofedAuthors() {
 		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, " ");
 		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "spoof", FROM, "another");
-		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "x", REPLY_TO, "0".repeat(80));
+		refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "x", REPLY_TO, "0".repeat(48));
+		for (String bad : new String[]{"0".repeat(32), "0".repeat(80), "A".repeat(44) + "0000", "0".repeat(47) + "1"}) {
+			refused(InvalidInputException.class, owner, "read", ROOM, bad);
+			refused(InvalidInputException.class, owner, "read", ROOM, room, BEFORE, bad);
+			refused(InvalidInputException.class, owner, "post", ROOM, room, TEXT, "x", REPLY_TO, bad);
+			assertThrows(InvalidInputException.class, () -> social.posts(owner, Strings.create(bad)));
+		}
 		refused(InvalidInputException.class, owner, "read", ROOM, room, LIMIT, -1);
 		refused(InvalidInputException.class, owner, "update", ROOM, room, PUBLIC, Vectors.of("bad"));
 		refused(InvalidInputException.class, owner, "wait", ROOM, room, OBSERVATION, "wrong");
@@ -214,15 +262,22 @@ class SocialAdapterTest {
 		var rule = new RoomLattice(RoomLattice.createGenesis(key), (actor, signer) -> key.getAccountKey().equals(signer));
 		var clock = new AtomicLong(1000);
 		var history = new Room(new Root<>(), rule, clock::getAndDecrement);
-		history.post(key, "read already");
+		var read = history.post(key, "read already");
 		AMap<AString, ACell> local = Maps.of(HISTORY, Vectors.empty());
 		var first = new RoomHistory(room, history.snapshot(), local);
 		AString token = RT.ensureString(RT.getIn(first.read(owner, null, null, 1), OBSERVATION));
+		var reference = history.repost(key, read);
+		var afterRepost = new RoomHistory(room, history.snapshot(), local);
+		assertNull(afterRepost.changes(owner, token, 1, false));
+		assertEquals(1, afterRepost.posts().count());
+		assertFalse(afterRepost.posts().containsKey(reference));
 		for (int i = 0; i <= RoomHistory.RETAIN; i++) {
 			local = local.assoc(HISTORY, RoomHistory.retaining(local, history.value()));
 			var late = history.post(key, "late");
 			var now = new RoomHistory(room, history.snapshot(), local);
 			if (i == 0) {
+				assertEquals(2, now.posts().count());
+				assertEquals(2, RT.ensureVector(RT.getIn(now.read(owner, null, null, 3), POSTS)).count());
 				assertEquals(RoomHistory.hex(late), RT.getIn(now.changes(owner, token, 1, false), POSTS, 0, ID));
 				assertEquals(first.read(owner, null, null, 2), now.read(owner, token, null, 2));
 			}

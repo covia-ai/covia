@@ -15,6 +15,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.Blob;
 import convex.core.data.Index;
 import convex.core.data.Keyword;
 import convex.core.data.Maps;
@@ -38,6 +39,9 @@ class BundledAdapterMigrationTest {
 	/** The test adapter's state at versions 0 and 1, the same shape; its synthetic steps log themselves. */
 	private static final AMap<AString, ACell> TEST_STATE = Maps.of("users",
 		Maps.of("did:test:bundled-scratch", Maps.of("scratch", Maps.of("note", "kept"))));
+	private static final Blob ROOM_ID = Blob.fromHex("ab".repeat(16));
+	private static final ACell SOCIAL_STATE = Maps.of("rooms", Index.create(ROOM_ID, Maps.of("opaque", true)),
+		"room", Maps.of(ROOM_ID.toHexString(), Maps.of("principal", "did:test:owner")));
 
 	/**
 	 * Each versioned bundled adapter's state at every version, oldest first.
@@ -46,6 +50,7 @@ class BundledAdapterMigrationTest {
 	 * until it has one.
 	 */
 	static final Map<String, List<ACell>> STATES = Map.of(
+		"social", List.of(SOCIAL_STATE, Maps.of("legacy", SOCIAL_STATE)),
 		// Version 0 stored nothing; version 1 holds keyrings (HELD_KEYS.md).
 		"notify", List.of(Maps.empty(), Maps.of("events", Index.none())),
 		"crypto", List.of(Maps.empty(), Maps.of("version", 1L, "holders", Index.none())),

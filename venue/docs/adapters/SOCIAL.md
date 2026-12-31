@@ -5,12 +5,30 @@ off. It starts by default and needs no settings. Set
 `adapters.social.enabled` to `false` to disable it. A persistent venue
 keeps its rooms on restart. Starting or joining a P2P network shares nothing.
 
+## Upgrading an existing venue
+
+Before upgrading, export with the previous build, stop the venue and back
+up its store and keys. Test on a copy. The first start upgrades Social to
+version 1. It preserves the entire earlier collection and its access settings
+privately at `:adapters/social/legacy` and starts with an empty active
+collection. Even rooms that allowed public reads stay out of the directory.
+The venue never re-signs or sends archived events. Account deletion still
+removes that account's rooms from both collections.
+
+The old 32-digit room IDs and 80-digit post IDs cannot identify signed
+Social events. There is no automatic import or ID mapping. Any future
+import needs explicit selection, preservation of the original attribution,
+new IDs for rooms and replies, a review of grants and fresh observations.
+Restore the pre-upgrade backup to return to the previous build.
+
 ## Operations
 
 Append each operation below to `v/ops/social/room/`. The corresponding
 tool names start with `social_room_`. A question mark marks an optional
-input. IDs are lowercase hexadecimal strings without a prefix. A room ID
-has 32 digits and a post ID has 80. All times are epoch milliseconds.
+input. The room ID identifies the signed opening event. Both room and post
+IDs have 48 lowercase hexadecimal digits without a prefix. The last four
+digits are reserved and must be `0000`. Use full IDs for all requests and
+grants. A 12-digit short ID is for display only. All times are epoch milliseconds.
 
 | Operation | Input | Result |
 |---|---|---|
@@ -23,6 +41,8 @@ has 32 digits and a post ID has 80. All times are epoch milliseconds.
 | `delete` | `{room}` | `{room, deleted: true}`. Removes the room and local history. |
 
 A summary contains `{room, name, owner, created, description, public, count}`.
+Only text posts count, appear in history, advance waits or serve as reply
+targets. The opening event and reference-only reposts are excluded.
 The read-only map at `x/social/room` has the same filtered summaries keyed
 by room ID. Its entries contain no posts, route records or private grants.
 Normal path read permissions also apply. A room's name is a nonblank label
@@ -33,7 +53,10 @@ accepts any subset of `["read", "post"]` without duplicates.
 
 Posts contain `{id, from, signer, ts, text, replyTo?, via?, fingerprint?}`.
 The venue signs for the request's acting principal (`from`) with its own
-key (`signer`, a key DID). For an access token, `via` names the token
+key (`signer`, a key DID). It can sign only for that key's own DID or a
+Convex hosted identity under it, such as `did:key:<key>:u:alice:g:writer`.
+Public posting cannot authorise a signature for an unrelated DID. For
+an access token, `via` names the token
 and `fingerprint` distinguishes replacements. These two local attribution
 fields are visible to room readers. The bearer and token ID stay private.
 Readers should distinguish a token's use from its issuer posting in person.
@@ -93,9 +116,12 @@ Posts in other accounts' rooms remain attributed to the original actor.
 ## Implementation and embedding
 
 `SocialAdapter` binds Convex Social's `Rooms` directly to the private
-`:adapters/social/rooms` cursor. Creation pins the venue-signed genesis.
-Each authorised post opens an actor-specific writer grant on the draft
-`RoomManager`, signs and admits the post, then closes that grant. The
+`:adapters/social/rooms` cursor. Rebinding the collection to each snapshot
+lets listings reuse the incremental text counts. Creation pins the venue-signed
+genesis. Each authorised post uses a writer grant for the exact actor DID
+on the draft `RoomManager`. A grant created for a post closes as soon as the
+post is signed and admitted. A grant covers neither agents nor siblings of
+the named actor. The
 same transaction writes local policy, retries, route marks and structurally
 shared history at `:adapters/social/room/<id>`. Only committed changes wake
 readers. The wait watches before comparing snapshots with `visitNewPosts`.

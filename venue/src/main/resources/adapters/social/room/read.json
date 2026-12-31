@@ -12,11 +12,11 @@
         "room": {
           "type": "string",
           "description": "Stable room ID from create or list.",
-          "pattern": "^[0-9a-f]{32}$"
+          "pattern": "^[0-9a-f]{44}0000$"
         },
         "before": {
           "type": "string",
-          "pattern": "^[0-7][0-9a-f]{79}$",
+          "pattern": "^[0-9a-f]{44}0000$",
           "description": "Exclusive upper bound on post ID."
         },
         "limit": {
@@ -39,7 +39,7 @@
         "room": {
           "type": "string",
           "description": "Stable room ID from create or list.",
-          "pattern": "^[0-9a-f]{32}$"
+          "pattern": "^[0-9a-f]{44}0000$"
         },
         "posts": {
           "type": "array",
@@ -48,7 +48,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^[0-7][0-9a-f]{79}$"
+                "pattern": "^[0-9a-f]{44}0000$"
               },
               "from": { "type": "string" },
               "signer": { "type": "string" },
@@ -56,7 +56,7 @@
               "text": { "type": "string" },
               "replyTo": {
                 "type": "string",
-                "pattern": "^[0-7][0-9a-f]{79}$"
+                "pattern": "^[0-9a-f]{44}0000$"
               },
               "via": { "type": "string" },
               "fingerprint": { "type": "string" }

@@ -10,6 +10,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Migration
 
+- [Social rooms](venue/docs/adapters/SOCIAL.md#upgrading-an-existing-venue) use 48-digit signed event IDs. Earlier rooms stay in a private archive and the active directory starts empty.
 - The first start on a 0.12 store upgrades it (venue version 5), and 0.12 then refuses to open it. Back up the store and its keys, with the venue stopped, before upgrading: restoring that backup is the only way back.
 
 ### Added

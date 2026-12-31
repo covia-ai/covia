@@ -59,8 +59,9 @@ record RoomHistory(AString id, Room current, AMap<AString, ACell> local) {
 
 	Index<Blob, ACell> posts() {
 		Index<Blob, ACell> result = Index.none();
-		for (var e : current.entriesBefore(null, Integer.MAX_VALUE).entrySet()) {
-			result = result.assoc(e.getKey(), post(current.get(e.getKey())));
+		for (var e : current.events().entrySet()) {
+			Room.Post text = current.get(e.getKey());
+			if (text != null) result = result.assoc(e.getKey(), post(text));
 		}
 		return result;
 	}

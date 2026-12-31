@@ -121,6 +121,7 @@ A step's parts apply in the order listed.
 
 | Adapter | Step | Change | Code |
 |---------|------|--------|------|
+| `social` | 0 → 1 | Keeps the earlier rooms and local policies together under private `legacy`. New [rooms](adapters/SOCIAL.md#upgrading-an-existing-venue) use signed event IDs and start empty. | `SocialAdapter.ArchiveLegacyRooms` |
 | `test` | 0 → 1 | None: version 1 has version 0's shape | `TestAdapter.STATE_STEPS` |
 | `test` | 1 → 2, 2 → 3 | Synthetic, for tests: each appends the version it reaches to `migrations` | `TestAdapter.LogStep` |
 | `telegram`, `discord`, `whatsapp`, `slack` | 0 → 1 | A bot one of its user's agents created names that agent `caller`, not `principal` | `BotCaller` |
