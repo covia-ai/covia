@@ -5,6 +5,7 @@ import convex.core.data.AString;
 import convex.core.data.Blob;
 import convex.lattice.cursor.MissingValueException;
 import convex.p2p.P2PNode;
+import convex.p2p.SocialDirectory;
 import convex.social.Room;
 import convex.social.SignedSocialEvent;
 import convex.social.SocialUser;
@@ -50,6 +51,16 @@ public final class SocialPeer {
 	public SocialUser self() {
 		node();
 		return self;
+	}
+
+	/** Whether this user has opted into this node's signed public directory. */
+	public boolean listed() {
+		return SocialDirectory.isListed(self().profile(), social.engine.getAccountKey());
+	}
+
+	/** Change only the current user's listing. Includes sync, so call off the UI thread. */
+	public void setListed(boolean listed) {
+		p2p.setListed(this, listed);
 	}
 
 	/** Opens and joins a public room. Call sync after editing. */

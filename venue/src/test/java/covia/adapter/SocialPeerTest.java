@@ -2,6 +2,10 @@ package covia.adapter;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
@@ -9,24 +13,33 @@ import org.junit.jupiter.api.Test;
 import convex.auth.did.DID;
 import convex.auth.ucan.Capability;
 import convex.core.crypto.AKeyPair;
+import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
+import convex.core.data.AHashMap;
 import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.Blob;
+import convex.core.data.Keyword;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
 import convex.etch.EtchStore;
 import convex.net.PeerResolver;
 import convex.net.Transports;
+import convex.p2p.P2PIdentities;
+import convex.p2p.P2PLattice;
+import convex.p2p.SocialDirectory;
 import convex.social.SignedSocialEvent;
+import convex.social.Social;
 import convex.social.SocialEvent;
 import covia.adapter.token.TokenAdapter;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.InvalidInputException;
+import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
 import covia.venue.Config;
 import covia.venue.Engine;
@@ -36,6 +49,7 @@ import covia.venue.TestSignal;
 import covia.venue.TestTemp;
 
 class SocialPeerTest {
+	private static final String DIRECTORY = "v/ops/social/public/directory";
 	private static AMap<AString, ACell> config(boolean listen) {
 		var settings = listen ? Maps.of("join", true, "port", 0, "url", "tcp://localhost:0", "allowPrivateURL", true)
 			: Maps.of("join", true);
@@ -59,6 +73,186 @@ class SocialPeerTest {
 		var external = DID.forKey(AKeyPair.generate().getAccountKey()).append(":u:other");
 		engine.admitUser(external);
 		assertThrows(AuthException.class, () -> social.publicPeer(RequestContext.of(external)));
+		assertNull(engine.findAdapter(P2PAdapter.class).directory());
+		var offline = engine.jobs().invokeInternal(DIRECTORY, Maps.of(Fields.PEER, DID.forKey(engine.getAccountKey())),
+			engine.venueContext());
+		assertInstanceOf(UnavailableException.class, assertThrows(CompletionException.class, offline::join).getCause());
+	}
+
+	@Test void directoryBoundsUntrustedFields() {
+		var node = DID.forKey(AKeyPair.generate().getAccountKey());
+		var owner = node.append(":u:alice");
+		var huge = node.append(":u:" + "x".repeat(500));
+		var follows = new HashSet<AString>();
+		for (int i = 0; i < 24; i++) follows.add(node.append(":u:user" + i));
+		follows.add(huge);
+		var listing = new SocialDirectory.Listing(null, new SocialDirectory.Entry(node, Strings.create("bad\nname"), Set.of()),
+			List.of(new SocialDirectory.Entry(owner, Strings.create("Alice"), follows),
+				new SocialDirectory.Entry(huge, null, Set.of())));
+		var result = SocialAdapter.directoryView(listing);
+		assertEquals(node, RT.getIn(result, Fields.NODE, Fields.DID));
+		assertNull(RT.getIn(result, Fields.NODE, Fields.NAME));
+		assertEquals(CVMBool.FALSE, RT.getIn(result, Fields.NODE, Fields.MORE));
+		assertEquals(CVMBool.TRUE, RT.getIn(result, Fields.MORE));
+		assertEquals(1, RT.ensureVector(RT.getIn(result, Fields.MEMBERS)).count());
+		var entry = RT.getIn(result, Fields.MEMBERS, 0);
+		assertEquals(owner, RT.getIn(entry, Fields.DID));
+		assertEquals(Strings.create("Alice"), RT.getIn(entry, Fields.NAME));
+		var visible = RT.ensureVector(RT.getIn(entry, Fields.FOLLOWS));
+		assertEquals(16, visible.count());
+		assertFalse(visible.contains(huge));
+		assertEquals(CVMBool.TRUE, RT.getIn(entry, Fields.MORE));
+	}
+
+	@Test void directoryRequiresVenueReadEvenForAnAgent() {
+		var engine = Engine.createTemp(config(false));
+		try {
+			Engine.addDemoAssets(engine);
+			var operator = engine.venueContext();
+			var peer = DID.forKey(AKeyPair.generate().getAccountKey());
+			AMap<AString, ACell> request = Maps.of(Fields.PEER, peer);
+			var adapter = engine.findAdapter(SocialAdapter.class);
+			var anonymous = adapter.invokeFuture(RequestContext.ANONYMOUS,
+				Maps.of(Fields.OPERATION, Maps.of(Fields.ADAPTER, "social:public/directory")), request);
+			assertInstanceOf(AuthException.class, assertThrows(CompletionException.class, anonymous::join).getCause());
+			var denied = engine.jobs().invokeInternal(DIRECTORY, request, user(engine));
+			assertInstanceOf(AuthException.class, assertThrows(CompletionException.class, denied::join).getCause());
+			for (boolean grant : new boolean[] {false, true}) {
+				var id = Strings.create(grant ? "reader" : "other");
+				var caps = Vectors.of(Capability.create(Strings.create(DIRECTORY), Abilities.INVOKE));
+				if (grant) caps = caps.conj(Capability.create(Strings.create("p2p"), Abilities.P2P_READ));
+				engine.jobs().invokeInternal("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id, Fields.CONFIG,
+					Maps.of(Fields.OPERATION, DIRECTORY, Fields.CAPS, caps)), operator).join();
+				var actor = engine.stepContext(operator, id);
+				var read = engine.jobs().invokeInternal(DIRECTORY, request, actor);
+				var error = assertThrows(CompletionException.class, read::join).getCause();
+				if (grant) assertInstanceOf(NotFoundException.class, error);
+				else assertInstanceOf(AuthException.class, error);
+			}
+			var bad = engine.jobs().invokeInternal(DIRECTORY, Maps.of(Fields.PEER, peer.append(":u:alice")), operator);
+			assertInstanceOf(InvalidInputException.class, assertThrows(CompletionException.class, bad::join).getCause());
+		} finally {
+			engine.close();
+		}
+	}
+
+	@Test void fullDirectoryRefusesBeforeEditingAndIgnoresForeignAndAgentProfiles() {
+		var engine = Engine.createTemp(config(false));
+		try {
+			Engine.addDemoAssets(engine);
+			var peer = engine.findAdapter(SocialAdapter.class).publicPeer(user(engine));
+			var node = peer.node();
+			var key = engine.getAccountKey();
+			var base = DID.forKey(key);
+			assertFalse(peer.listed());
+			peer.setListed(true);
+			assertTrue(peer.listed());
+			assertNull(peer.self().profile().name());
+			peer.setListed(false);
+			var remote = AKeyPair.generate();
+			var foreign = DID.forKey(remote.getAccountKey()).append(":u:other");
+			engine.admitUser(foreign);
+			var outside = node.social(foreign, remote).user(foreign).profile();
+			outside.setName("Foreign");
+			SocialDirectory.setListed(outside, key, true);
+			var agent = peer.did().append(":g:writer");
+			var writer = node.social(agent, engine.getKeyPair()).user(agent).profile();
+			writer.setName("Writer");
+			SocialDirectory.setListed(writer, key, true);
+			node.releaseSocial(agent);
+			for (int i = 0; i < SocialDirectory.MAX_MEMBERS; i++) {
+				var did = base.append(":u:person" + i);
+				engine.admitUser(did);
+				var profile = node.social(did, engine.getKeyPair()).user(did).profile();
+				profile.setName("Person " + i);
+				SocialDirectory.setListed(profile, key, true);
+				node.releaseSocial(did);
+			}
+			peer.sync();
+			var members = RT.ensureVector(RT.getIn(node.p2p().getIdentity(), Keywords.METADATA, Social.KEY_SOCIAL));
+			assertEquals(SocialDirectory.MAX_MEMBERS, members.count());
+			assertFalse(members.contains(foreign));
+			assertFalse(members.contains(agent));
+			assertThrows(InvalidInputException.class, () -> peer.setListed(true));
+			assertFalse(peer.listed());
+		} finally {
+			engine.close();
+		}
+	}
+
+	@Test void signedDirectoryIsOptInAndRestoresWithoutSigningAccess() throws Exception {
+		var engine = Engine.createTemp(config(false));
+		try {
+			Engine.addDemoAssets(engine);
+			var ctx = user(engine);
+			var social = engine.findAdapter(SocialAdapter.class);
+			var network = engine.findAdapter(P2PAdapter.class);
+			var directory = network.directory();
+			assertNotNull(directory);
+			var alice = social.publicPeer(ctx);
+			var key = engine.getAccountKey();
+			var did = alice.did();
+			var other = DID.forKey(key).append(":u:other");
+			engine.admitUser(other);
+			var hidden = social.publicPeer(RequestContext.of(other));
+			hidden.self().profile().setName("Hidden");
+			alice.self().profile().setName("Alice");
+			alice.self().follows().follow(other);
+			assertFalse(alice.listed());
+			var node = alice.node();
+			var ids = new P2PIdentities(node.getCursor().path(P2PLattice.KEY_ID));
+			var initial = ids.publication(key);
+			AHashMap<Keyword, ACell> metadata = Maps.of(Keywords.NAME, "Extra metadata");
+			node.p2p().setIdentity(P2PLattice.createIdentity(initial.name(), Vectors.of(key),
+				metadata, initial.timestamp() + 1));
+			alice.sync();
+			assertEquals(metadata, ids.publication(key).metadata());
+			alice.setListed(true);
+			assertTrue(alice.listed());
+			assertFalse(hidden.listed());
+			var listed = ids.publication(key);
+			assertTrue(listed.timestamp() > initial.timestamp() + 1);
+			assertEquals(Vectors.of(did), listed.metadata().get(Social.KEY_SOCIAL));
+			assertEquals(metadata.get(Keywords.NAME), listed.metadata().get(Keywords.NAME));
+			assertTrue(engine.disableAdapter("p2p"));
+			assertNull(network.directory());
+			assertThrows(UnavailableException.class, alice::listed);
+			assertThrows(UnavailableException.class, () -> alice.setListed(false));
+			assertTrue(engine.enableAdapter("p2p"));
+			network = engine.findAdapter(P2PAdapter.class);
+			assertNotSame(directory, network.directory());
+			var restarted = network.node();
+			var restored = new P2PIdentities(restarted.getCursor().path(P2PLattice.KEY_ID));
+			assertTrue(restored.publication(key).timestamp() > listed.timestamp());
+			assertEquals(listed.metadata(), restored.publication(key).metadata());
+			var group = restarted.getNodeServer().getPropagators().getFirst();
+			group.whenAnnounced(root -> RT.getIn(root, Social.KEY_SOCIAL, did) != null)
+				.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
+			assertNull(RT.getIn(group.getAnnouncedCursor().get(), Social.KEY_SOCIAL, other));
+			assertThrows(IllegalStateException.class, () -> restarted.social().user(did).profile().setName("No signer"));
+			var reopened = social.publicPeer(ctx);
+			assertTrue(reopened.listed());
+			reopened.setListed(false);
+			assertFalse(reopened.listed());
+			assertEquals(metadata, restored.publication(key).metadata());
+			assertEquals("Alice", reopened.self().profile().name().toString());
+			assertTrue(reopened.self().follows().isFollowing(other));
+			reopened.setListed(true);
+			engine.deleteUser(engine.venueContext(), did);
+			assertThrows(AuthException.class, reopened::listed);
+			assertEquals(metadata, restored.publication(key).metadata());
+			engine.getVenueState().users().create(did);
+			var replacement = social.publicPeer(ctx);
+			assertFalse(replacement.listed());
+			replacement.setListed(true);
+			assertTrue(engine.disableAdapter("p2p"));
+			engine.deleteUser(engine.venueContext(), did);
+			engine.getVenueState().users().create(did);
+			assertTrue(engine.enableAdapter("p2p"));
+			assertFalse(social.publicPeer(ctx).listed());
+		} finally {
+			engine.close();
+		}
 	}
 
 	@Test void agentCanPublishOnlyToItsOwnFeedAndHasNoStandingSigner() {

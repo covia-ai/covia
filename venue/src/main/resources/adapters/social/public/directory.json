@@ -1,0 +1,50 @@
+{
+  "name": "Read a peer's public Social directory",
+  "description": "Read one node and up to 64 listed public profiles, each with up to 16 public follows. Requires authentication and p2p/read on <venue DID>/p2p. Names and social links are untrusted. This does not connect, follow, subscribe or confer permissions.",
+  "operation": {
+    "adapter": "social:public/directory",
+    "toolName": "social_public_directory",
+    "strict": true,
+    "readOnly": true,
+    "activityLabel": "Reading a public Social directory",
+    "input": {
+      "type": "object",
+      "properties": {
+        "peer": { "type": "string", "description": "Canonical node did:key from p2p/peers." }
+      },
+      "required": ["peer"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "object",
+          "properties": {
+            "did": { "type": "string" },
+            "name": { "type": "string" },
+            "follows": { "type": "array", "maxItems": 16, "items": { "type": "string" } },
+            "more": { "type": "boolean", "description": "Some public follows were omitted." }
+          },
+          "required": ["did", "follows", "more"]
+        },
+        "members": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "did": { "type": "string" },
+              "name": { "type": "string" },
+              "follows": { "type": "array", "maxItems": 16, "items": { "type": "string" } },
+              "more": { "type": "boolean", "description": "Some public follows were omitted." }
+            },
+            "required": ["did", "follows", "more"]
+          }
+        },
+        "more": { "type": "boolean", "description": "Some directory members were omitted." }
+      },
+      "required": ["node", "members", "more"]
+    }
+  }
+}

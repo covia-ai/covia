@@ -443,6 +443,9 @@ public class Fields {
 
 	// Convex related
 	public static final StringShort PEER = Strings.intern("peer");
+	public static final StringShort NODE = Strings.intern("node");
+	public static final StringShort MEMBERS = Strings.intern("members");
+	public static final StringShort FOLLOWS = Strings.intern("follows");
 	public static final StringShort ADDRESS = Strings.intern("address");
 	public static final StringShort SOURCE = Strings.intern("source");
 	public static final StringShort SEED = Strings.intern("seed");

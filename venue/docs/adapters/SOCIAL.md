@@ -188,6 +188,38 @@ the agent's grants, leaving the room or stopping the node wake the wait.
 Cancelling the request releases its watches. Receiving public text does
 not run an agent. The embedding application decides when to schedule one.
 
+## Public directories
+
+A joined node discovers public Social directories over authenticated
+connections in either direction. Each node signs its directory and each
+subject independently names the node in a signed public profile or identity.
+Names are claims. Use the full DID to identify the author. Discovery grants
+no permissions, follows no one, subscribes to no feeds or rooms and reveals
+no private saved peers. The public follows shown are the subject's own.
+
+`v/ops/social/public/directory` is a read-only lookup for an authenticated
+caller, including an agent, with `p2p/read` on `<venue DID>/p2p` and the
+usual permission to invoke the operation. Supply `{"peer":"did:key:…"}`
+using a node DID from `p2p/peers`. The result contains the following fields.
+
+- `node` and each entry in `members` contain `did`, optional `name`, an
+  array of up to 16 public follow DIDs in `follows` and a boolean `more`
+  indicating omitted follows. A node without a public profile name can
+  show its signed identity name. Only plain names up to 64 characters appear.
+- `members` holds up to 64 entries. The operation omits member and follow
+  DIDs longer than 256 UTF-8 bytes. Top-level `more` indicates omitted members.
+
+The operation returns the current snapshot without waiting for network
+traffic. Initially only the node DID may be known. Looking again after
+30 seconds can trigger a background refresh. An empty list can mean
+discovery is still in progress. A missing route or snapshot gives a
+not-found error. An offline node gives an unavailable error.
+
+Trusted applications borrow `P2PAdapter.directory()` alongside `node()`.
+Both return null while offline. Use `directory.lookup(peerKey)` for the
+native listing, which can be null. The adapter closes the directory
+before stopping its node. Reacquire both on restart or reconfiguration.
+
 ## Public peer for trusted embedders
 
 A trusted desktop such as [Tau](https://github.com/covia-ai/tau) can use
@@ -208,6 +240,15 @@ peer.sync();
 
 - `did()` is the full user DID. `self()` is the registered Social user for
   profile, follows and feed edits. The venue key signs for this DID.
+- `listed()` reads this user's opt-in for this node. `setListed(true)`
+  adds it to the signed public profile and the node's signed directory.
+  `setListed(false)` withdraws it. Both edits include a sync. Call them
+  off the UI thread. A full directory rejects a new listing before
+  changing the profile. Only the current hosted user can opt in through
+  this interface. Agents and tools have no listing operation.
+- Listing makes the DID discoverable alongside its public profile and
+  follows. Withdrawal and account deletion remove the association.
+  Other peers may retain copies of earlier publications.
 - `node()` borrows the **whole shared node**. Use `joinRoom(id)` and
   `leaveRoom(id)` there. A joined ID may be waiting for its opening event.
   Once available, `node().rooms().room(id)` gives the public history.
@@ -233,10 +274,13 @@ publisher sends no further updates.
 
 The node acquires and serves public data in a memory store separate from
 its private node records and the venue store. The P2P adapter
-persists the public Social records, public room records and joined IDs at
+persists the public Social records, public room records, joined IDs and
+the node's own identity metadata and timestamp at
 `:adapters/p2p/publicSocial` in the venue store. It also captures incoming
 changes during peer refresh and at shutdown. A joined node restores these
-when it starts. Opening a peer registers the user's signer again. Signers,
+when it starts. It rebuilds the directory from the signed profiles of
+live hosted users and serves listed authors without unlocking their
+signers. Opening a peer registers the user's signer again. Signers,
 network connections, the saved peer directory and local venue rooms are
 outside this snapshot.
 

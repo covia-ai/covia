@@ -19,6 +19,7 @@ import java.util.function.Function;
 
 import convex.auth.did.DIDKeyAuthorizer;
 import convex.auth.ucan.Capability;
+import convex.auth.ucan.UCAN;
 import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -29,11 +30,13 @@ import convex.core.data.Index;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.lattice.Watch;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
+import convex.p2p.SocialDirectory;
 import convex.social.PublicRooms;
 import convex.social.Room;
 import convex.social.RoomLattice;
@@ -43,6 +46,7 @@ import convex.social.SignedSocialEvent;
 import convex.social.Social;
 import convex.social.SocialEvent;
 import covia.adapter.token.AccessToken;
+import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConflictException;
@@ -78,6 +82,11 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private static final String NOT_SIGNER = "The venue key cannot sign room posts for this author";
 	private static final String DIRECT_USER = "Public Social requires a direct hosted user of this venue";
 	private static final String DIRECT_AGENT = "Public Social requires a live agent acting as itself for a hosted user";
+	private static final String DIRECTORY_AUTH = "Public directory lookup requires an authenticated principal";
+	private static final String BAD_PEER = "peer must be a node's canonical did:key";
+	private static final String NO_LISTING = "No public directory available for %s";
+	private static final int MAX_FOLLOWS = 16;
+	private static final int MAX_DID_BYTES = 256;
 	private static final String EXACT_GRANT = "The agent needs an explicit %s grant on %s";
 	private static final String FEED_REPLY = "A feed reply requires both a valid event ID and the original author's DID";
 	private static final String FEED_TEXT = "A public feed post requires nonblank text of at most " + SocialEvent.MAX_TEXT_BYTES + " UTF-8 bytes";
@@ -92,7 +101,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 
 	@Override public String getName() { return NAME; }
 	@Override public String getDescription() {
-		return "Local collaboration rooms and agent access to explicitly granted public P2P rooms.";
+		return "Local collaboration rooms, public P2P directories and agent access to explicitly granted public rooms.";
 	}
 
 	/** Keep the complete old collection and its policy together. Never interpret
@@ -130,14 +139,14 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		if (denial != null) throw new AuthException(denial);
 		AString did = ctx.getUserDID();
 		if (ctx.isNarrowed() || ctx.getCaps() != null || ctx.getExecutionScope().agentId() != null
-				|| ctx.getJob() != null || !hostedUser(did)) throw new AuthException(DIRECT_USER);
+				|| ctx.getJob() != null || !hostedUser(engine, did)) throw new AuthException(DIRECT_USER);
 		var p2p = publicNetwork();
 		var node = p2p.node();
 		if (node == null) throw new UnavailableException(P2PAdapter.NOT_JOINED);
 		return new SocialPeer(this, adapterState(did), p2p, node, did);
 	}
 
-	private boolean hostedUser(AString did) {
+	static boolean hostedUser(Engine engine, AString did) {
 		return did != null && !Principals.isAgentDID(did) && !engine.isPublicPrincipal(did)
 			&& Social.isOwnerDID(did) && DIDKeyAuthorizer.CONVEX.safeAuthorises(did, engine.getAccountKey())
 			&& !did.equals(convex.auth.did.DID.forKey(engine.getAccountKey()))
@@ -157,7 +166,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		var owner = ctx.getUserDID();
 		var actor = ctx.getAuthorityDID();
 		var agent = Engine.agentIdIn(owner, actor);
-		if (agent == null || !agent.equals(ctx.getAgentId()) || !hostedUser(owner) || !Social.isOwnerDID(actor)
+		if (agent == null || !agent.equals(ctx.getAgentId()) || !hostedUser(engine, owner) || !Social.isOwnerDID(actor)
 				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(actor, engine.getAccountKey())) throw new AuthException(DIRECT_AGENT);
 		Agent live = engine.getAgent(owner, agent);
 		if (live == null) throw new AuthException(DIRECT_AGENT);
@@ -195,6 +204,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	@Override protected void installAssets() {
+		installAsset("social/public/directory", "/adapters/social/public/directory.json");
 		for (String op : List.of("create", "list", "post", "read", "wait", "update", "delete")) {
 			installAsset("social/room/" + op, "/adapters/social/room/" + op + ".json");
 		}
@@ -205,8 +215,9 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 
 	@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
 		try {
-			AdapterState state = state(ctx);
 			String op = getSubOperation(meta);
+			if ("public/directory".equals(op)) return CompletableFuture.completedFuture(directory(ctx, input));
+			AdapterState state = state(ctx);
 			if ("room/list".equals(op)) {
 				return CompletableFuture.completedFuture(Maps.of(ROOMS, summaries(ctx, state).values()));
 			}
@@ -226,6 +237,50 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		} catch (RuntimeException e) {
 			return CompletableFuture.failedFuture(e);
 		}
+	}
+
+	/** Read the native public snapshot only. The operation never dials,
+	 * pins, follows or grants authority over the people it finds. */
+	private ACell directory(RequestContext ctx, ACell input) {
+		if (ctx == null || ctx.isAnonymous() || engine.isPublicPrincipal(ctx.getUserDID())
+				|| engine.isPublicPrincipal(ctx.getOrigin())) throw new AuthException(DIRECTORY_AUTH);
+		engine.requireStanding(ctx);
+		engine.requireVenueAuthority(ctx, P2PAdapter.RESOURCE, Abilities.P2P_READ);
+		var did = string(input, PEER, MAX_DID_BYTES, true);
+		var key = UCAN.fromDIDKey(did);
+		if (key == null || !did.equals(UCAN.toDIDKey(key))) throw new InvalidInputException(BAD_PEER);
+		var directory = publicNetwork().directory();
+		if (directory == null) throw new UnavailableException(P2PAdapter.NOT_JOINED);
+		var listing = directory.lookup(key);
+		if (listing == null) throw new NotFoundException(NO_LISTING.formatted(did), did.toString());
+		return directoryView(listing);
+	}
+
+	static ACell directoryView(SocialDirectory.Listing listing) {
+		AVector<ACell> members = Vectors.empty();
+		for (var member : listing.members()) {
+			if (members.count() == SocialDirectory.MAX_MEMBERS) break;
+			if (member.did().count() <= MAX_DID_BYTES) members = members.conj(directoryEntry(member));
+		}
+		var node = directoryEntry(listing.node());
+		if (!node.containsKey(Fields.NAME) && listing.identity() != null) {
+			var name = P2PAdapter.plain(listing.identity().name());
+			if (name != null) node = node.assoc(Fields.NAME, name);
+		}
+		return Maps.of(NODE, node, MEMBERS, members,
+			MORE, CVMBool.of(members.count() < listing.members().size()));
+	}
+
+	private static AMap<AString, ACell> directoryEntry(SocialDirectory.Entry entry) {
+		AVector<AString> follows = Vectors.empty();
+		for (AString did : entry.follows()) {
+			if (follows.count() == MAX_FOLLOWS) break;
+			if (did.count() <= MAX_DID_BYTES) follows = follows.conj(did);
+		}
+		AMap<AString, ACell> result = Maps.of(DID, entry.did(), FOLLOWS, follows,
+			MORE, CVMBool.of(follows.count() < entry.follows().size()));
+		var name = P2PAdapter.plain(entry.name());
+		return name == null ? result : result.assoc(Fields.NAME, name);
 	}
 
 	/** The actual agent must name this particular room and action in its own

@@ -10,8 +10,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -42,6 +44,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.store.MemoryStore;
+import convex.lattice.cursor.Cursors;
 import convex.node.LatticeConnectionManager;
 import convex.node.LatticePropagator;
 import convex.node.LatticePropagatorConfig;
@@ -49,6 +52,7 @@ import convex.node.NodeConfig;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
 import convex.p2p.P2PUser;
+import convex.p2p.SocialDirectory;
 import convex.social.PublicRooms;
 import convex.social.Social;
 import covia.api.Abilities;
@@ -77,7 +81,7 @@ import covia.venue.RequestContext;
  * any declared DID in its signed {@code :id} record. It has its own memory
  * store, because a node keeps its root in its store's root slot and the
  * venue's own node server already holds the venue store's. Only public Social
- * data and joined IDs pass between this store and private adapter state. A
+ * data, joined IDs and the node's own identity pass to private adapter state. A
  * separate serving store keeps the node's private records out of peer lookups.
  * A joined node forwards signed Convex point messages over
  * existing routes unless {@code adapters.p2p.relay} is false. Forwarding
@@ -150,12 +154,15 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	public static final String NOT_BOOLEAN = "adapters.p2p.%s must be true or false";
 	/** The node could not launch with the settings; the reason follows. */
 	public static final String LAUNCH_FAILED = "P2P node failed to launch: %s";
+	private static final String DIRECTORY_FULL = "The public directory accepts at most " + SocialDirectory.MAX_MEMBERS + " valid hosted DIDs";
+	private static final String BAD_PROFILE = "The public profile has invalid node associations";
 
 	static final AString K_JOIN = Strings.intern("join");
 	static final AString K_PEERS = Strings.intern("peers");
 	static final AString K_POLL_MS = Strings.intern("pollMs");
 	static final AString K_ADDRESS = Strings.intern("address");
 	static final AString K_JOINED = Strings.intern("joined");
+	private static final AString K_IDENTITY = Strings.intern("identity");
 	static final AString K_SELF = Strings.intern("self");
 	static final AString K_CONNECTED = Strings.intern("connected");
 	static final AString K_REACH = Strings.intern("reach");
@@ -210,6 +217,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	/** One launched node and the peer list last reported for it. */
 	private static final class Running {
 		final P2PNode node;
+		final SocialDirectory directory;
 		final PublicRoomHistory history = new PublicRoomHistory();
 		final long pollMs;
 		volatile boolean closed;
@@ -223,6 +231,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		Running(P2PNode node, long pollMs) {
 			this.node = node;
 			this.pollMs = pollMs;
+			this.directory = SocialDirectory.open(node);
 		}
 
 		LatticeConnectionManager links() {
@@ -269,6 +278,27 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	@Override public void deleteUserState(AString did, AdapterState state) {
 		state.delete(state.userPath(did, ""));
+	}
+
+	/** A later account at the same DID must not inherit a directory opt-in.
+	 * Withdraw just that flag, including while the node is offline. */
+	@Override public synchronized void onUserDeleted(AString did, AMap<AString, ACell> previousUser) {
+		if (engine == null || !Social.isOwnerDID(did)
+				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(did, engine.getAccountKey())) return;
+		var node = node();
+		if (node != null) node.releaseSocial(did);
+		AMap<AString, ACell> saved = RT.ensureMap(adapterState().read(PUBLIC_SOCIAL));
+		Index<Keyword, ACell> root = node == null ? RT.ensureIndex(RT.getIn(saved, Fields.DATA)) : node.getCursor().get();
+		if (RT.getIn(root, Social.KEY_SOCIAL, did) == null) return;
+		var cursor = node == null ? Cursors.root(root) : node.getCursor();
+		var social = Social.connect(cursor.path(Social.KEY_SOCIAL),
+			DIDKeyAuthorizer.CONVEX, (owner, value) -> did.equals(owner) ? engine.getKeyPair().signData(value) : null,
+			engine::currentTimestamp);
+		var profile = social.user(did).profile();
+		if (!SocialDirectory.isListed(profile, engine.getAccountKey())) return;
+		SocialDirectory.setListed(profile, engine.getAccountKey(), false);
+		if (node == null) adapterState().write(PUBLIC_SOCIAL, saved.assoc(Fields.DATA, cursor.get()));
+		else commitSocial(node);
 	}
 
 	@Override public void deleteAgentState(AString agentDID, AdapterState state) {
@@ -465,6 +495,13 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		return (r == null) ? null : r.node;
 	}
 
+	/** Borrow the running node's public Social directory, or null while
+	 * offline. Same lifetime as {@link #node()}. Only the adapter closes it. */
+	public SocialDirectory directory() {
+		Running r = running;
+		return r == null ? null : r.directory;
+	}
+
 	PublicRoomHistory publicHistory(P2PNode node) {
 		Running r = running;
 		if (r == null || r.node != node) throw new UnavailableException(NOT_JOINED);
@@ -493,6 +530,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			store.close();
 			throw e;
 		}
+		Running r;
 		try {
 			if (saved != null) {
 				AVector<Blob> joined = RT.ensureVector(RT.getIn(saved, K_JOINED));
@@ -501,7 +539,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			if (s.listens()) node.serveAllInbound();
 			if (s.relay()) node.relayMessages();
 			node.launch();
-			publishIdentity(node);
+			publishIdentity(node, RT.ensureHashMap(RT.getIn(saved, K_IDENTITY)));
+			r = new Running(node, s.pollMs());
 		} catch (IOException e) {
 			closeQuietly(node);
 			throw new UnavailableException(LAUNCH_FAILED.formatted(e.getMessage()), e);
@@ -513,7 +552,6 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			closeQuietly(node);
 			throw e;
 		}
-		Running r = new Running(node, s.pollMs());
 		running = r;
 		for (Peer peer : s.peers()) {
 			resolve(peer).thenCompose(address -> {
@@ -532,7 +570,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private static final String PUBLIC_SOCIAL = "publicSocial";
 
-	/** Capture only the two public regions and join choices. No node contacts,
+	/** Capture public Social, join choices and our own identity. No node contacts,
 	 * private key, venue root or local Social collection enters this value. */
 	private void saveSocial(P2PNode node) {
 		var root = node.getCursor().get();
@@ -540,11 +578,10 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		ACell social = root.get(Social.KEY_SOCIAL);
 		ACell rooms = RT.getIn(root, Keywords.APP, PublicRooms.KEY);
 		var previous = adapterState().read(PUBLIC_SOCIAL);
-		if (social == null && rooms == null && joined.isEmpty() && previous == null) return;
 		Index<Keyword, ACell> saved = Index.none();
 		if (social != null) saved = saved.assoc(Social.KEY_SOCIAL, social);
 		if (rooms != null) saved = saved.assoc(Keywords.APP, Index.create(PublicRooms.KEY, rooms));
-		ACell value = Maps.of(Fields.DATA, saved, K_JOINED, Vectors.create(joined));
+		ACell value = Maps.of(Fields.DATA, saved, K_JOINED, Vectors.create(joined), K_IDENTITY, node.p2p().getIdentity());
 		if (!value.equals(previous)) adapterState().write(PUBLIC_SOCIAL, value);
 	}
 
@@ -552,23 +589,85 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	void syncSocial(P2PNode node) {
 		synchronized (this) {
 			if (node != node()) throw new UnavailableException(NOT_JOINED);
-			node.getApplication().sync();
-			node.getNodeServer().getHost().sync();
-			saveSocial(node);
+			commitSocial(node);
 		}
 		engine.flush();
 	}
 
-	/** Publishes the venue's name and declared DID under its own key, so peers can show them. */
-	private void publishIdentity(P2PNode node) {
+	/** Serialise profile edits with the capacity check and node replacement. */
+	void setListed(SocialPeer peer, boolean listed) {
+		synchronized (this) {
+			var node = peer.node();
+			boolean before = peer.listed();
+			if (listed && !before) {
+				var members = listedUsers(node);
+				members.add(peer.did());
+				// Check before signing a profile that may replicate immediately.
+				directoryMetadata(null, members);
+			}
+			if (listed != before) {
+				try {
+					SocialDirectory.setListed(peer.self().profile(), engine.getAccountKey(), listed);
+				} catch (IllegalArgumentException e) {
+					throw new InvalidInputException(BAD_PROFILE, e);
+				}
+			}
+			commitSocial(node);
+		}
+		engine.flush();
+	}
+
+	private void commitSocial(P2PNode node) {
+		node.getApplication().sync();
+		publishIdentity(node, null);
+		saveSocial(node);
+	}
+
+	/** A replicated profile may be from anywhere. Only a live local user
+	 * can opt into this node's directory. Never enumerate contacts or follows. */
+	private Set<AString> listedUsers(P2PNode node) {
+		var members = new TreeSet<AString>();
+		var social = node.social().snapshot();
+		if (!social.exists()) return members;
+		var graph = social.value();
+		for (long i = 0; i < graph.count(); i++) {
+			if (graph.entryAt(i).getKey() instanceof AString did && SocialAdapter.hostedUser(engine, did)
+					&& SocialDirectory.isListed(social.user(did).profile(), engine.getAccountKey())) {
+				members.add(did);
+			}
+		}
+		return members;
+	}
+
+	private static AHashMap<Keyword, ACell> directoryMetadata(AHashMap<Keyword, ACell> metadata, Set<AString> members) {
+		try {
+			return SocialDirectory.metadata(metadata, members);
+		} catch (IllegalArgumentException e) {
+			throw new InvalidInputException(DIRECTORY_FULL, e);
+		}
+	}
+
+	/** Carry forward unrelated metadata and the identity clock, never a
+	 * saved member list. Pinning serves a restored profile without a signer. */
+	private void publishIdentity(P2PNode node, AHashMap<Keyword, ACell> saved) {
 		AccountKey self = engine.getAccountKey();
 		AString declared = engine.getDIDString();
-		AHashMap<Keyword, ACell> metadata = declared.equals(UCAN.toDIDKey(self)) ? null : Maps.of(ID_DID, declared);
-		long timestamp = engine.currentTimestamp().longValue();
 		P2PUser user = node.p2p();
-		user.setIdentity(P2PLattice.createIdentity(engine.config().getName(), Vectors.of(self), metadata, timestamp));
-		user.sync();
-		// Publish the working root before dialling the configured peers.
+		var current = user.getIdentity();
+		var previous = current == null ? saved : current;
+		AHashMap<Keyword, ACell> metadata = RT.ensureHashMap(RT.getIn(previous, Keywords.METADATA));
+		if (metadata == null) metadata = Maps.empty();
+		metadata = declared.equals(UCAN.toDIDKey(self)) ? metadata.dissoc(ID_DID) : metadata.assoc(ID_DID, declared);
+		var members = listedUsers(node);
+		metadata = directoryMetadata(metadata, members);
+		if (current == null || !Objects.equals(metadata, current.get(Keywords.METADATA))) {
+			for (AString did : members) node.pinSocial(did);
+			var time = RT.ensureLong(RT.getIn(previous, Keywords.TIMESTAMP));
+			long timestamp = engine.currentTimestamp().longValue();
+			if (time != null) timestamp = Math.max(timestamp, Math.incrementExact(time.longValue()));
+			user.setIdentity(P2PLattice.createIdentity(engine.config().getName(), Vectors.of(self), metadata, timestamp));
+			user.sync();
+		}
 		node.getNodeServer().getHost().sync();
 	}
 
@@ -587,7 +686,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		var host = node.getNodeServer().getHost();
 		// The host may still need cells acquired in the serving store at close.
 		try (var store = host.store(); var serving = group(node).getStore(); host) {
-			try (node) {
+			try (node; var directory = r.directory) {
 				node.getApplication().sync();
 				host.sync();
 			} finally {

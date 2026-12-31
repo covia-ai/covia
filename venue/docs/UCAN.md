@@ -267,7 +267,7 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `notify/update` | - | Mark read or archive on the selected inbox, with read access. |
 | `notify/publish` | - | Publish, send to oneself or withdraw as the account principal on `x/notify/feed`. An agent telling its own owner needs no capability. With feed read, inspect its history and recipients. See [Notifications](AGENT_NOTIFICATIONS.md). |
 | `admin/execute` | Every `admin/execute/…` | Run code in the venue process; runtime-specific leaves and resources are defined by their modules |
-| `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`) |
+| `p2p/read` | - | Inspect the venue's P2P node (`<venue>/p2p`). Authenticated callers can also read a connected peer's [public Social directory](adapters/SOCIAL.md#public-directories). |
 | `p2p/manage` | - | Connect the venue's P2P node (`<venue>/p2p`) |
 | `p2p/saved/read` | - | List the acting principal's saved nodes and labels (`<account DID>/x/p2p`) |
 | `p2p/saved/save` | - | Save a node and replace or clear its local name (`<account DID>/x/p2p`) |

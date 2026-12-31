@@ -4127,6 +4127,10 @@ can serve [public Social](adapters/SOCIAL.md#public-peer-for-trusted-embedders)
 for trusted desktop applications. When joined, it resumes public room
 memberships and restores public Social data from the venue store. Local
 rooms, archives, credentials and the private peer directory stay off the network.
+Authenticated connections in either direction automatically fetch the peer's
+[public Social directory](adapters/SOCIAL.md#public-directories), public
+profiles and public follows. Hosted users opt into their own node's directory
+individually. Joining the network lists no users by default.
 
 - `join` — set to `true` to participate. Registering or enabling the adapter,
   setting a port or configuring a relay alone leaves the node off.
