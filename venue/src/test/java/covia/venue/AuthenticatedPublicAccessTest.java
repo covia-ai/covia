@@ -84,13 +84,13 @@ public class AuthenticatedPublicAccessTest {
 	// ========== Job reads ==========
 
 	@Test
-	public void testDefaultPublicScopeDoesNotExposeJobApi() {
-		// ACTIVE public job — readable via the job surface (hot-cache path,
-		// canReadJob's public-scope fallback).
+	public void testPublicJobIsReadByItsId() {
+		// ACTIVE public job
 		Job activeJob = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), PUBLIC);
 		try {
-			assertThrows(AuthException.class, () -> engine.jobs().getJobData(activeJob.getID(), ALICE),
-				"public raw read permission does not expose Job APIs");
+			assertNotNull(engine.jobs().getJobData(activeJob.getID(), ALICE), "whoever names a public job reads it");
+			assertThrows(AuthException.class, () -> engine.jobs().cancelJob(activeJob.getID(), ALICE),
+				"reading a job is no leave to manage it");
 
 			// Parity, not blanket access: Bob's active job stays owner-only.
 			Job bobJob = engine.jobs().invokeOperation("v/test/ops/never", Maps.empty(), BOB);
@@ -118,6 +118,13 @@ public class AuthenticatedPublicAccessTest {
 			"terminal public-owned jobs are readable via the DID-URL path");
 		assertNull(RT.getIn(read, "value", Fields.CALLER.toString()),
 			"a lattice read carries the record as stored, leaving out a caller that is its account");
+
+		// Naming a job is the only way to it: the collection is not listed
+		for (String op : new String[] {"read", "list", "slice", "aggregate", "inspect"}) {
+			Job browse = engine.jobs().invokeOperation("v/ops/covia/" + op, Maps.of(Fields.PATH, PUBLIC_DID + "/j"), ALICE);
+			assertThrows(Exception.class, () -> browse.awaitResult(5000), op);
+			assertTrue(browse.getErrorMessage().contains("job/read"), browse.getErrorMessage());
+		}
 	}
 
 	// ========== Public-store secrets: use needs a grant, never a fallback ==========

@@ -34,21 +34,27 @@ public interface AccessPolicy {
 	 * ({@code <ownerDID>/<path>}); or nothing allows it, with the reason.
 	 *
 	 * @param address The address the request's authority must cover, or null
+	 * @param ability The ability it must cover there, or null for the one asked about
 	 * @param refusal Why nothing allows the request, or null
 	 */
-	record Need(AString address, String refusal) {
+	record Need(AString address, AString ability, String refusal) {
 
 		/** The request acts of right and needs no grant. */
-		public static final Need OF_RIGHT = new Need(null, null);
+		public static final Need OF_RIGHT = new Need(null, null, null);
 
 		/** The request needs authority over {@code address}. */
 		public static Need authorityOver(AString address) {
-			return new Need(Objects.requireNonNull(address, "address"), null);
+			return new Need(Objects.requireNonNull(address, "address"), null, null);
+		}
+
+		/** The request needs {@code ability} over {@code address}, whatever it asked to do there. */
+		public static Need authorityOver(AString address, AString ability) {
+			return new Need(Objects.requireNonNull(address, "address"), Objects.requireNonNull(ability, "ability"), null);
 		}
 
 		/** Nothing allows the request, for {@code reason}. */
 		public static Need refused(String reason) {
-			return new Need(null, Objects.requireNonNull(reason, "reason"));
+			return new Need(null, null, Objects.requireNonNull(reason, "reason"));
 		}
 	}
 

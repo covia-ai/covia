@@ -15,7 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 ### Added
 
 - `social/room` adds local rooms with signed posts, replies, filtered history and resumable waits.
-- Convex adds guides for Lisp, accounts, transfers, tokens, actors and CNS, plus recovery hints on query and transaction errors.
+- A `convex:query` or `convex:transact` answer that carries an error has a `hint` saying what to do next.
 - Owners can write private descriptions and handling instructions for tokens and agents with `identity/set`. Authorised local agents can look them up with `identity/get` and `identity/read`.
 - `logging.jobs`: one log line per job status change on the `JOBS` logger (operation, caller, status, duration; never content), for log pipelines such as Azure Monitor (#754).
 - Bundled model catalogue adds GLM as Mistral serves it, `zai-glm-5-4`, `zai-glm-5-3` and `zai-glm-5-3-flash`.
@@ -90,9 +90,17 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Connection skills for Cloudflare, Vercel, Confluence, Zendesk, Shopify, Trello and Datadog. Confluence, Zendesk, Shopify and Datadog take the user's site from `w/connections/<provider>` in their workspace.
 - `agent:create`, `agent:update` and `agent:updateSession` warn when different skills an agent starts with share a name, listing their paths; the first is still the one a name loads (#806).
 - `allowedHosts`: the host names a venue answers to. A local venue (loopback bind, no `trustedProxies`) checks `Host` by default and refuses other names with 421, so a DNS-rebinding page cannot reach it.
+- Skills for single cryptographic techniques: `hashing`, `ed25519`, `ecies`, `jwt` and `bip39`, in `v/skills/crypto`.
+- Skills that explain without bringing tools: `bip39-details` and `slip10`, in `v/skills/crypto-details`, and `storage-encryption`, in `v/skills/venue` and `v/skills/crypto`.
+- Eleven Convex reference skills in `v/skills/convex`, from accounts, contracts and costs to consensus, opened by the `convex` skill, which is now in `v/skills/root`.
 
 ### Changed
 
+- An anonymous caller reads its job's status and result by the job's id, at `GET /api/v1/jobs/{id}` too.
+- **Breaking:** listing anonymous callers' jobs needs `job/read` on their `j/` by every route; an `auth.public.caps` that grants `crud/read` there no longer covers it (`venue/docs/JOBS.md`).
+- `crypto:verify`, `crypto:encrypt` and `crypto:jwt-verify` take a `did:key` or multibase key as `accountKey`, besides the raw key.
+- The `crypto` skill is now in `v/skills/root`, so agents that list it find it. It now brings only the key operations; hashing, signing, encryption, JWT and recovery phrase operations come with the skill for each, which an agent loads next.
+- The `convex` skill brings `crypto:generate-key` instead of the deprecated `convex:generate-key` and `convex:sign`; the `covia` skill names `convex` and `convex-peer` instead of opening `v/skills/convex`.
 - An agent's turn may take 100 rounds of tool calls, not 30, unless the venue's or the agent's `maxToolIterations` says otherwise; a value that is not a whole number from 1 is refused on create and update (`venue/docs/CONFIG.md`) (#694).
 - **Breaking:** `file:copy` refuses a folder that holds anything. It made an empty folder and reported success.
 - An expired connection says to connect again only when the provider refused to renew it; after any other failure it says to try again.
@@ -173,6 +181,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Deleting an agent removes bots it created. Stopped bots cannot act as a replacement or as their owner.
 - Deleted Telegram bots and their conversations stay deleted when cleanup of an old workspace fails.
 - Webhook receipt pruning publishes one change per batch.
+- Setting `etch.cipher` for a venue whose store was created without encryption logs a warning at each start, and `stateEncrypted` in `venue:show-config` says whether the store really is encrypted. A store keeps the encryption it was created with, but the report repeated the setting.
 - An admin operation refused because a capability's gate did not pass says so, with the gate's reason.
 - An MCP server or tool given `auth: "oauth/<provider>"` is refused. The text itself was sent to the server as the token.
 - `connections:status` allows `oauth` as a credential's `source` in its output schema, as it answers for a connected account.
@@ -262,6 +271,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - **Breaking:** through an access token or a callable, another user's data that a presented grant or the public scope opens is reached only where the token's or callable's caps cover it too, for every operation.
 - The skill-authoring, skill-import, http, auth and adapters skills no longer give outdated advice on child skills, live index lines, identity across venues, identity token lifetime and disabled adapters.
 - An endpoint the operator configured at a private address passes the address policy however its port is written (`https://10.0.0.1:443`).
+- A skill the agent's config offers, such as the user's own in `w/skills`, is no longer replaced by one of the same name that a loaded skill names in `skill.skills` (#993).
 
 ## [0.12.1] - 2026-11-23
 

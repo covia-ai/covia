@@ -186,10 +186,13 @@ public class ConvexAdapter extends AAdapter {
 
 	@Override
 	protected void installAssets() {
-		installSkill("convex/convex", "/skills/convex.json");
-		for (String guide : new String[] {"convex-lisp", "convex-accounts", "convex-transfers",
-				"convex-tokens", "convex-actors", "convex-cns"}) {
-			installSkill("convex-guides/" + guide, "/skills/" + guide + ".json");
+		// The entry point is at its family path and the root mirror; it opens
+		// the family, one skill per subject (SKILLS.md §4.2).
+		installSkill("root/convex", "/skills/convex.json");
+		for (String skill : new String[] {"convex", "convex-accounts", "convex-lisp", "convex-contracts",
+				"convex-trust", "cns", "convex-costs", "cpos-consensus", "cad3-data", "protonet",
+				"convex-ecosystem", "convex-lattice"}) {
+			installSkill("convex/" + skill, "/skills/" + skill + ".json");
 		}
 		QUERY_OPERATION        = installAsset("convex/query",        "/adapters/convex/query.json");
 		TRANSACT_OPERATION     = installAsset("convex/transact",     "/adapters/convex/transact.json");
