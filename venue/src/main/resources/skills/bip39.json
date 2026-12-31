@@ -1,0 +1,20 @@
+{
+  "name": "bip39",
+  "description": "BIP39 recovery phrases and SLIP-10 key derivation: create or check a phrase, and derive Ed25519 keys from it by path.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "## BIP39 phrases and key derivation\nA recovery phrase of 12 to 24 English words backs up any number of keys: the same phrase, passphrase and path always give the same key.\n\n1. Get a phrase. Generate `{name, words?}` stores it as the secret `s/<name>`; `{keyring: true, label?}` keeps it in your keyring, where it can never be read back. `words` is 12 (the default), 15, 18, 21 or 24. For a phrase someone already has, they store it as a secret and you check it with `{mnemonic: \"s/<name>\"}`.\n2. Derive `{mnemonic, path?}` with `name` to store the key's seed as a secret, or `keyring: true` to hold the key. It returns `{accountKey, did, path}`.\n3. Compare `accountKey` with the one expected. A wrong path or passphrase gives a different, valid-looking key, not an error.\n\nBackup: these operations never show a phrase. A phrase in the keyring can't be written down, so it is no backup. When its owner needs a paper copy, store the phrase as a secret; the owner reads it out directly, not through an agent. Never ask for a phrase in conversation.\n\nPaths:\n- `m/44/864/0/0/0` is the default: 864 is Convex's registered coin type, and this is what the Convex CLI and GetMine's venue identity use. Change the third number for further accounts; `m/44/864/1/0/0` is GetMine's install identity.\n- Any path works, up to 255 numbers from 0 to 2147483647. All are hardened, with or without apostrophes, so a public key alone can't derive its children.\n- `m` alone is the master key, for recovering older wallets that used it.\n- Record the path with whatever uses the key: the phrase alone doesn't say it.\n\nLimits:\n- A key derived from a held phrase goes only into the keyring. Deriving from a secret works only for your own secrets.\n- `passphraseSecret: \"s/<name>\"` adds an optional BIP39 passphrase. It isn't stored with the phrase, and losing it loses the keys.\n- Ed25519 keys only. The same phrase in a Bitcoin or Ethereum wallet gives unrelated secp256k1 keys, which can't be derived or used here.\n\nHow it works inside: load bip39-details for how the words, checksum and seed are made, and slip10 for how keys come from the seed.\n"
+  },
+  "skill": {
+    "tools": [
+      "v/ops/crypto/generate-mnemonic",
+      "v/ops/crypto/validate-mnemonic",
+      "v/ops/crypto/derive-key",
+      "v/ops/crypto/list-keys"
+    ],
+    "skills": [
+      "v/skills/crypto-details/bip39-details",
+      "v/skills/crypto-details/slip10"
+    ]
+  }
+}

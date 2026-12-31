@@ -159,13 +159,23 @@ public final class Skills {
 	 * directory and a skill is an asset, and the two are not interchangeable
 	 * (SKILLS.md §4.1).
 	 *
-	 * <p>Listing walks {@code skills} before {@code skillsets}, and name
-	 * collisions are first-wins, so an explicitly named skill always beats a
-	 * same-named member of a skillset.</p>
+	 * <p>The first {@code configuredSkills} and {@code configuredSkillsets} refs
+	 * are the agent's own, from its config; any after them come from what it has
+	 * loaded. A name goes to the first source that has it, in the order of
+	 * {@link #tiers}: all the agent's own come first, so nothing it loads takes
+	 * the place of a skill its config offers. Within each of the two,
+	 * {@code skills} come before {@code skillsets}, so an explicitly named skill
+	 * beats a same-named member of a skillset.</p>
 	 */
-	public record SkillSources(AVector<ACell> skills, AVector<ACell> skillsets) {
+	public record SkillSources(AVector<ACell> skills, AVector<ACell> skillsets,
+			long configuredSkills, long configuredSkillsets) {
 		public static final SkillSources EMPTY =
 			new SkillSources(Vectors.empty(), Vectors.empty());
+
+		/** A surface whose refs are all the agent's own. */
+		public SkillSources(AVector<ACell> skills, AVector<ACell> skillsets) {
+			this(skills, skillsets, skills.count(), skillsets.count());
+		}
 
 		/** A surface of skillsets (directories) only — the common case. */
 		public static SkillSources ofSkillsets(AVector<ACell> skillsets) {
@@ -183,6 +193,15 @@ public final class Skills {
 
 		public boolean isEmpty() {
 			return count() == 0;
+		}
+
+		/** The agent's own refs, then those its loads contribute. */
+		List<SkillSources> tiers() {
+			if (configuredSkills == skills.count() && configuredSkillsets == skillsets.count()) return List.of(this);
+			return List.of(
+				new SkillSources(skills.slice(0, configuredSkills), skillsets.slice(0, configuredSkillsets)),
+				new SkillSources(skills.slice(configuredSkills, skills.count()),
+					skillsets.slice(configuredSkillsets, skillsets.count())));
 		}
 	}
 
@@ -219,6 +238,12 @@ public final class Skills {
 		List<SkillIndexEntry> out = new ArrayList<>();
 		if (sources == null) return out;
 		Set<String> seen = new HashSet<>();
+		for (SkillSources tier : sources.tiers()) listTier(engine, ctx, tier, out, seen, hidden);
+		return out;
+	}
+
+	private static void listTier(Engine engine, RequestContext ctx, SkillSources sources,
+			List<SkillIndexEntry> out, Set<String> seen, List<SkillIndexEntry> hidden) {
 		// Individual skills first: an explicitly named skill wins a name
 		// collision against a same-named member of a skillset.
 		for (long i = 0; i < sources.skills().count(); i++) {
@@ -277,7 +302,6 @@ public final class Skills {
 				out.add(new SkillIndexEntry(null, null, source, rootMessage(e), null));
 			}
 		}
-		return out;
 	}
 
 	/** A name that different skills share; loading it by name uses the first of {@code paths}. */
@@ -497,14 +521,17 @@ public final class Skills {
 	/**
 	 * Resolves a skill by name across the given sources (the {@code skill_load
 	 * {name}} lookup). First match in source order wins — consistent with the
-	 * index dedup. Throws with a diagnosable message when not found.
+	 * index dedup, which also passes over a source that cannot be read. When
+	 * nothing matches, throws why the first such source could not be read, or
+	 * else a message naming what is available.
 	 */
 	public static ResolvedSkill resolveByName(Engine engine, RequestContext ctx,
 			SkillSources sources, String name) {
-		if (sources != null) {
+		RuntimeException unreadable = null;
+		for (SkillSources tier : (sources != null) ? sources.tiers() : List.<SkillSources>of()) {
 			// Individual skills first — same precedence as the index.
-			for (long i = 0; i < sources.skills().count(); i++) {
-				AString source = RT.ensureString(sources.skills().get(i));
+			for (long i = 0; i < tier.skills().count(); i++) {
+				AString source = RT.ensureString(tier.skills().get(i));
 				if (source == null) continue;
 				try {
 					ResolvedSkill s = resolveRef(engine, ctx, source);
@@ -514,11 +541,17 @@ public final class Skills {
 					// looking so later sources retain first-valid-match semantics.
 				}
 			}
-			for (long i = 0; i < sources.skillsets().count(); i++) {
-				AString source = RT.ensureString(sources.skillsets().get(i));
+			for (long i = 0; i < tier.skillsets().count(); i++) {
+				AString source = RT.ensureString(tier.skillsets().get(i));
 				if (source == null) continue;
-				requireRead(engine, ctx, source);
-				ACell value = engine.resolvePathUnchecked(source, ctx);
+				ACell value;
+				try {
+					requireRead(engine, ctx, source);
+					value = engine.resolvePathUnchecked(source, ctx);
+				} catch (RuntimeException e) {
+					if (unreadable == null) unreadable = e;
+					continue;
+				}
 				if (!(value instanceof AMap)) continue;
 				ACell entry = ((AMap<?, ?>) value).get(Strings.create(name));
 				if (entry != null && isSkillValue(entry)) {
@@ -527,6 +560,7 @@ public final class Skills {
 				}
 			}
 		}
+		if (unreadable != null) throw unreadable;
 		throw new NotFoundException("skill '" + name + "' not found. " + availability(engine, ctx, sources), name);
 	}
 
@@ -1142,8 +1176,9 @@ public final class Skills {
 	 * loads, per kind. Any loads entry may declare {@code skills} and
 	 * {@code skillsets} — the same kind-agnostic rule as {@code tools}, so a
 	 * session profile or a plain note widens discovery exactly as a loaded
-	 * skill does. Configured sources retain priority; exact duplicate refs are
-	 * removed first-wins, in load order. Only the immediate refs on loaded
+	 * skill does. Configured sources retain priority over all contributed ones
+	 * ({@link SkillSources#tiers}); exact duplicate refs are removed first-wins,
+	 * in load order. Only the immediate refs on loaded
 	 * entries are considered: children are discoverable, never recursively
 	 * auto-loaded, so an unloaded subtree is never walked and cycles are inert.
 	 *
@@ -1168,6 +1203,7 @@ public final class Skills {
 			skillsets = appendSources(skillsets, configured.skillsets(), seenSets,
 				"config.skillsets", K_SKILLSETS);
 		}
+		long configuredSkills = skills.count(), configuredSkillsets = skillsets.count();
 		if (effectiveLoads == null) return new SkillSources(skills, skillsets);
 		for (var entry : Loads.ordered(effectiveLoads)) {
 			if (!(entry.getValue() instanceof AMap)) continue;
@@ -1189,7 +1225,7 @@ public final class Skills {
 			skills = appendContributed(skills, spec, K_SKILLS, seenSkills, entry.getKey(), facetSkills);
 			skillsets = appendContributed(skillsets, spec, K_SKILLSETS, seenSets, entry.getKey(), facetSkillsets);
 		}
-		return new SkillSources(skills, skillsets);
+		return new SkillSources(skills, skillsets, configuredSkills, configuredSkillsets);
 	}
 
 	/**

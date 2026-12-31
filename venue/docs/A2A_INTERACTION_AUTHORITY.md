@@ -101,4 +101,5 @@ refuse that config (`Admission.configProblem`).
 
 Every anonymous caller is the one public principal, so they share its jobs:
 what any of them may do with an anonymous task is what the operator's public
-scope allows. A job id is not a credential.
+scope allows. With the default scope, whoever names a task by its id reads it,
+and none can be listed ([JOBS.md](JOBS.md#job-abilities-and-lattice-crud)).

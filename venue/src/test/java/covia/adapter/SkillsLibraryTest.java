@@ -129,6 +129,10 @@ public class SkillsLibraryTest {
 		assertFalse(platformNames.contains("grid"), "SkillsAdapter no longer carries adapter skills");
 	}
 
+	/** Skills that explain how something works and bring no tools. */
+	private static final Set<String> EXPLANATORY = Set.of("bip39-details", "slip10", "storage-encryption",
+		"convex-ecosystem", "convex-lattice");
+
 	@Test
 	public void testLibraryMaterialised() {
 		for (String rel : shippedSkills()) {
@@ -147,7 +151,8 @@ public class SkillsLibraryTest {
 			assertFalse(s.description().isBlank(), name);
 			assertNotNull(s.body(), name + " must ship a body (content.inline)");
 			assertTrue(s.body().length() > 200, name + " body should be substantive");
-			assertTrue(s.toolOps().count() > 0, name + " should declare tools");
+			assertEquals(EXPLANATORY.contains(name), s.toolOps().isEmpty(),
+				name + " should declare tools, unless it only explains");
 		}
 	}
 

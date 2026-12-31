@@ -1,5 +1,6 @@
 package covia.venue;
 
+import convex.auth.ucan.Capability;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -30,19 +31,32 @@ public class AccessControl {
 	 * token. Being the record's caller is not a grant. Other principals need a
 	 * valid delegation.
 	 *
-	 * <p>The one exception is what an access token asks of an agent: asking is
-	 * of no use without the answer, so a token reads, follows, continues and
-	 * cancels its own asks while it may still ask that agent
-	 * ({@link #followsItsAsk}).</p>
+	 * <p>There are two exceptions, as asking is of no use without the answer. A
+	 * token reads, follows, continues and cancels its own asks of an agent while
+	 * it may still ask that agent ({@link #followsItsAsk}). And an anonymous
+	 * caller's job is read by its id ({@link #isAnonymousRead}).</p>
 	 *
 	 * @param account the account the job's record is kept in
 	 */
 	public boolean canAccessJob(RequestContext ctx, AString account, AMap<AString, ACell> jobData, AString ability) {
 		if (hasJobAuthority(ctx, account, jobData, ability)) return true;
-		if (!followsItsAsk(ctx, account, jobData, ability)) return false;
-		// No grant covers a token's own ask, so the rules on the job are asked here
+		if (!followsItsAsk(ctx, account, jobData, ability) && !isAnonymousRead(ctx, account, jobData, ability)) return false;
+		// No grant covers either with this ability, so the rules on the job are asked here
 		return jobData.get(Fields.ID) instanceof Blob id
 			&& engine.ruleDenial(ctx, JobManager.resource(account, id), ability, null) == null;
+	}
+
+	/**
+	 * Whether this is a read of a job in the account that anonymous callers
+	 * share, by a request that may read the account's data. Nothing but its
+	 * unguessable id tells one anonymous caller's job from another's, so
+	 * whoever names it reads it; listing the jobs still needs
+	 * {@link Abilities#JOB_READ}. The operator's public scope decides, as for
+	 * all else in that account.
+	 */
+	private boolean isAnonymousRead(RequestContext ctx, AString account, AMap<AString, ACell> jobData, AString ability) {
+		return Abilities.JOB_READ.equals(ability) && engine.isPublicPrincipal(account)
+			&& hasJobAuthority(ctx, account, jobData, Capability.CRUD_READ);
 	}
 
 	/**

@@ -16,6 +16,7 @@ import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
 import convex.core.data.Vectors;
+import convex.core.lang.RT;
 import convex.core.data.prim.CVMLong;
 import covia.api.Abilities;
 import covia.api.Fields;
@@ -313,7 +314,12 @@ public class AccessControlTest {
 			RequestContext.of(pub));
 		RequestContext readOnly = RequestContext.of(pub).withCaps(CapabilityChecker.readOnlyScope(pub));
 		try {
-			assertThrows(AuthException.class, () -> engine.jobs().getJobData(job.getID(), readOnly), "raw CRUD read grants no Job API access");
+			assertNotNull(engine.jobs().getJobData(job.getID(), readOnly), "whoever names an anonymous caller's job reads it");
+			assertThrows(AuthException.class, () -> engine.jobs().getJobs(readOnly), "listing the jobs needs job/read");
+			RequestContext lists = readOnly.withCaps(readOnly.getCaps().conj(Maps.of("with", "j/", "can", Abilities.JOB_READ)));
+			assertNotNull(engine.jobs().getJobs(lists).get(job.getID()));
+			assertNotNull(RT.getIn(engine.resolvePath(Strings.create("j"), lists), job.getID()), "job/read lists them as data too");
+			assertThrows(AuthException.class, () -> engine.resolvePath(Strings.create("j"), readOnly));
 			assertThrows(AuthException.class, () -> engine.jobs().cancelJob(job.getID(), readOnly),
 				"a read-only public caller must not cancel another anonymous caller's job");
 		} finally {

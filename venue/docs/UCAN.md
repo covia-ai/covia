@@ -995,7 +995,7 @@ record is an entry no grant of theirs covers.
 | `secret:set` | `secret/write` on `s/<name>` |
 | `hitl:list` | `{ with: "h/", can: "crud/read" }` |
 | `hitl:request` | `hitl/request` on another user's `h/`; requests within the acting authority's own user family need no capability. Approved grants pass the issuance checks (§4.1); responding requires the inbox owner in person with whole authority |
-| Job status/result, REST GET/SSE, Grid Job reads and A2A GetTask | `job/read` on `<owner>/j/<id>` |
+| Job status/result, REST GET/SSE, Grid Job reads and A2A GetTask | `job/read` on `<owner>/j/<id>`; for a job in the account anonymous callers share, `crud/read` is enough (JOBS.md, Job abilities and lattice CRUD) |
 | Job cancel/pause/resume/delete, including REST controls | `job/manage` on `<owner>/j/<id>`; response is an acknowledgement |
 | Job message delivery and task-specific agent continuation | `job/message` on `<owner>/j/<id>`; agent routes also enforce agent access |
 | A2A CancelTask / continuation | `job/read` plus `job/manage` / `job/message`, because A2A returns a Task record. An access token needs none of these on what it asked an agent (JOBS.md, Job capabilities) |

@@ -1,0 +1,13 @@
+{
+  "name": "convex-lattice",
+  "description": "The lattice model under Convex and Covia: merging replicas, signed ownership, and when consensus is needed instead. Load to explain it.",
+  "content": {
+    "contentType": "text/markdown",
+    "inline": "# The Convex lattice\n\nA lattice is a set of values with a merge: given any two, one agreed result that holds what matters of both. Replicas that merge whenever they meet end up equal, with no server deciding and no global order. Consensus (cpos-consensus) is built on this too, but most lattice data needs no consensus.\n\n## How it works\n\n- Values are immutable, in CAD3 encoding (cad3-data). A change makes a new version that shares the unchanged parts, so a snapshot is cheap and never changes under you.\n- A **cursor** is a changeable place that holds the current version at a path. Writing replaces that version in one step.\n- Each place in the tree has its own **merge rule**. Maps merge key by key. Sets can be united. A record with a timestamp often keeps the later version, so of two edits made apart, one wins and the other is dropped.\n- Order, grouping and repeats make no difference to a merge, which is why replicas can meet in any order, or see the same update twice.\n- Data that belongs to someone is signed with their key, and others' replicas refuse changes without a valid signature. Merging doesn't by itself decide who may read or write: access rules do.\n\n## Lattice or consensus?\n\nUse the lattice for data that has an owner, or where later or combined versions are fine: documents, messages, files, agent state. It is fast, private if you wish, works offline and costs no coins.\n\nUse a Convex transaction where everyone must agree what came first, or that something happened only once: payments, transferring an asset, claiming a name, a public commitment. A common pattern is both: data in the lattice, its hash in a transaction.\n\n## In Covia\n\nA venue is a lattice. Users' workspaces, agents, sessions, jobs, assets and secrets are places in it, each with its merge rule, and DLFS drives are file trees kept the same way. It is stored on disk in **Etch**, a database keyed by value ID. None of that puts anything on the Convex network, and no Convex account or coins are needed.\n\nThe lattice skill has the paths and how to read them.\n\nSpecifications: CAD024 (data lattice), CAD035 (cursors), CAD036 (lattice nodes), CAD038 (authentication).\n"
+  },
+  "skill": {
+    "skills": [
+      "v/skills/data/lattice"
+    ]
+  }
+}

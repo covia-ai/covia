@@ -87,10 +87,10 @@ public class VaultAdapter extends AAdapter {
 
 	@Override
 	public void start() {
-		if (!engine.config().hasEncryptedEtchPolicy()) {
-			log.warn("Vault adapter is enabled for DLFS drive '{}' but this venue does "
-				+ "not declare an encrypted Etch policy. Vault contents may be stored "
-				+ "unencrypted; configure etch.cipher and key management for sensitive data.",
+		if (!engine.isStoreEncrypted()) {
+			log.warn("Vault adapter is enabled for DLFS drive '{}' but this venue's "
+				+ "store is not encrypted, so neither are the vault's contents. For sensitive "
+				+ "data, set etch.cipher and its key before the store is first created.",
 				driveName);
 		}
 	}

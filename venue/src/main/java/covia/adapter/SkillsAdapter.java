@@ -184,7 +184,8 @@ public class SkillsAdapter extends AAdapter {
 	 * venue skill of the same name.</p>
 	 */
 	static final String[] LIBRARY = {
-		"covia", "venue", "discovery", "provenance", "skills", "skill-authoring", "skill-import", "lattice"
+		"covia", "venue", "discovery", "provenance", "skills", "skill-authoring", "skill-import", "lattice",
+		"storage-encryption"
 	};
 
 	/**
@@ -203,6 +204,8 @@ public class SkillsAdapter extends AAdapter {
 		{"skill-authoring", "building/skill-authoring"},
 		{"skill-import",    "building/skill-import"},
 		{"lattice",         "data/lattice",         "root/lattice"},
+		// About the venue, and asked about from either side
+		{"storage-encryption", "venue/storage-encryption", "crypto/storage-encryption"},
 	};
 
 	@Override
