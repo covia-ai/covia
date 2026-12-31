@@ -445,8 +445,14 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	// ========== Node lifecycle ==========
 
-	/** The running node, or null when the venue has not joined. */
-	P2PNode node() {
+	/**
+	 * Borrows the running node for trusted in-process code, or returns null
+	 * while offline. This gives full node access. Never pass it to agents or
+	 * remote callers, or close it. Discard borrowed components and watches
+	 * on stop, reconfiguration or adapter replacement and reacquire the node
+	 * from the current adapter. A concurrent stop can invalidate it at any time.
+	 */
+	public P2PNode node() {
 		Running r = running;
 		return (r == null) ? null : r.node;
 	}

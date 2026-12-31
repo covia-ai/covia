@@ -4168,6 +4168,13 @@ transports are shown.
 peer to dial for the life of the node, unless its job is cancelled before it
 connects, or fails, as when the peer refuses the first exchange of records. An embedding host subscribes to
 peer changes with `engine.findAdapter(P2PAdapter.class).subscribe(listener)`.
+
+Trusted in-process desktops can borrow `P2PAdapter.node()` to use native
+Convex lattice components directly. The adapter can be absent and the node
+is null while offline. The handle gives full node access. Keep it out of
+agent tools and remote responses. The adapter owns the node and closes it.
+Close your watches and discard borrowed components on stop, settings changes
+or replacement. Look up the current adapter and node again before resuming.
 `findAdapter` returns null while the adapter is disabled or failed. Disabling the
 adapter takes the node offline; reconfiguring it restarts the node. A node
 that cannot launch, such as on a port in use, leaves the adapter failed with
