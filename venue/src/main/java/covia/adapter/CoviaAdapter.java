@@ -35,6 +35,7 @@ import covia.grid.HexId;
 import convex.lattice.ALatticeComponent;
 import convex.lattice.NoSuchPathException;
 import covia.lattice.Access;
+import covia.api.Abilities;
 import covia.lattice.AccessPolicy;
 import covia.lattice.AdapterView;
 import covia.lattice.CoviaPath;
@@ -1384,7 +1385,10 @@ public class CoviaAdapter extends AAdapter {
 	 * only as {@code t/} inside the job and through that task read. The path is
 	 * read-only already ({@link #requireChangeable}).</p>
 	 */
-	private static Located inUser(VenueState state, User user, Path path) {
+	private Located inUser(VenueState state, User user, Path path) {
+		if (path.count() == 1 && Namespace.J.equals(path.get(0)) && engine.isPublicPrincipal(user.getDID())) {
+			return new Located(user, path, new Owner.Ownership(anonymousJobs(user.getDID()), path));
+		}
 		if (path.count() >= 3 && Namespace.J.equals(path.get(0))) {
 			Blob job = ValuePath.blobKey(path.get(1));
 			Path rest = (job == null) ? null : JobRecord.scratchIn(path.slice(2));
@@ -1393,6 +1397,22 @@ public class CoviaAdapter extends AAdapter {
 			}
 		}
 		return Located.below(user, path);
+	}
+
+	/**
+	 * The policy of the anonymous callers' {@code j/} collection. They share one
+	 * account, in which a job's id is what tells its asker from the others
+	 * ({@link covia.venue.AccessControl#canAccessJob}), so reading the
+	 * collection, which lists the ids, needs {@code job/read}, as listing the
+	 * jobs through the Job API does.
+	 */
+	private static AccessPolicy anonymousJobs(AString owner) {
+		String base = owner.toString();
+		return (ctx, ability, path) -> {
+			AString address = AccessPolicy.address(base, path);
+			return Capability.CRUD_READ.equals(ability)
+				? AccessPolicy.Need.authorityOver(address, Abilities.JOB_READ) : AccessPolicy.Need.authorityOver(address);
+		};
 	}
 
 	/**

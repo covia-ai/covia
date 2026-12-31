@@ -139,7 +139,9 @@ An unscoped authenticated owner has these rights by default. An agent, scoped
 session or access token must have the required effective authority: creator
 attribution supplies no bypass. Creating or invoking work grants no continuing
 Job permissions; its direct invocation response is still returned to the caller.
-The one exception is what an access token asks of an agent (`agent:request`,
+There are two exceptions. A job in the account anonymous callers share is read by
+its id ([below](#job-abilities-and-lattice-crud)). The other is what an access
+token asks of an agent (`agent:request`,
 `agent:chat`): asking is of no use without the answer. While the token stands
 and its caps still let it ask that agent, it may read, follow and cancel those
 jobs on any route with no Job ability, and send them more if its caps cover
@@ -232,8 +234,12 @@ require the caller's current local Job permissions.
 The Job API has no CRUD fallback: `crud/read` grants no Job API read, and no
 CRUD write ability grants `job/manage` or `job/message`. A raw lattice read of
 `j/` needs CRUD, and no raw CRUD write changes framework-managed Job state.
-Public read-only defaults grant no Job API access; grant the public principal
-`job/read` to expose shared Jobs. The reader agent template includes Job read
+Anonymous callers share one account, so one's job is told from another's only by
+its id: whoever may read that account's data (`crud/read`, which the default
+public scope gives) reads a job there by naming it, through the Job API or as
+data. Listing or counting those jobs needs `job/read` on that account's `j/` by
+every route, which the default does not give; an operator who wants them
+browsed grants it in `auth.public.caps`. The reader agent template includes Job read
 permission; the full and manager templates start with empty caps and need
 task-specific grants; the admin template is unrestricted.
 
@@ -349,8 +355,9 @@ higher. So:
   take the jobs since a time, or page back from the newest, by position
   without reading every record.
 
-The random half is unpredictable: an id is not a credential, but one
-observed id does not reveal the next.
+The random half is unpredictable, so one observed id does not reveal the next.
+An id is not a credential, except for the jobs anonymous callers share
+([Job abilities](#job-abilities-and-lattice-crud)).
 
 ## Record fields: `caller`, `op`, `adapter`, `parent` and `schedule`
 

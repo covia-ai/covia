@@ -179,6 +179,6 @@ public final class Access {
 		AccessPolicy.Need need = ownership.need(ctx, ability, levels);
 		if (need == null) throw new IllegalStateException(String.format(NO_OWNER, CoviaPath.address(ownership.below())));
 		if (need.refusal() != null) throw new AuthException(need.refusal());
-		authority.require(ctx, need.address(), ability);
+		authority.require(ctx, need.address(), (need.ability() != null) ? need.ability() : ability);
 	}
 }
