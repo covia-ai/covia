@@ -1,0 +1,48 @@
+{
+  "name": "Post to a public room",
+  "description": "Publish text or a reply to a joined public P2P room as this agent. Others can copy it. Requires an exact social/public/room/post grant for this agent and room.",
+  "operation": {
+    "adapter": "social:public/room/post",
+    "toolName": "social_public_room_post",
+    "strict": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Full ID of the granted public room.",
+          "pattern": "^[0-9a-f]{44}0000$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Nonblank message, up to 32768 UTF-8 bytes."
+        },
+        "replyTo": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{44}0000$",
+          "description": "ID of a post in this room."
+        }
+      },
+      "required": ["room","text"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{44}0000$"
+        },
+        "from": { "type": "string" },
+        "signer": { "type": "string" },
+        "ts": { "type": "integer" },
+        "text": { "type": "string" },
+        "replyTo": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{44}0000$"
+        }
+      },
+      "required": ["id","from","signer","ts","text"]
+    }
+  }
+}

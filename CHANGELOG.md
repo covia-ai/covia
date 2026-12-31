@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Hosted agents can read, wait and post in joined public P2P rooms through `social/public/room` with explicit per-room grants.
 - Joined P2P nodes can exchange public Social profiles, feeds and rooms and retain them across restarts.
 - `social/room` adds local rooms with signed posts, replies, filtered history and resumable waits.
 - A `convex:query` or `convex:transact` answer that carries an error has a `hint` saying what to do next.

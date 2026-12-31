@@ -1,8 +1,11 @@
 package covia.adapter;
 
+import convex.core.crypto.AKeyPair;
 import convex.core.data.AString;
 import convex.core.data.Blob;
+import convex.lattice.cursor.MissingValueException;
 import convex.p2p.P2PNode;
+import convex.social.Room;
 import convex.social.SignedSocialEvent;
 import convex.social.SocialUser;
 import covia.exception.InvalidInputException;
@@ -61,14 +64,29 @@ public final class SocialPeer {
 
 	/** Signs a public text post or reply as this exact DID. Call sync after editing. */
 	public void post(Blob room, String text, Blob replyTo) {
-		var current = node();
+		post(joined(node(), room), did(), social.engine.getKeyPair(), text, replyTo);
+	}
+
+	static Room joined(P2PNode current, Blob room) {
 		if (!SignedSocialEvent.validID(room) || !current.joinedRooms().contains(room)) throw new InvalidInputException(NO_ROOM);
 		var target = current.rooms().room(room);
 		if (target == null) throw new UnavailableException(NO_ROOM);
-		if (text == null || text.isBlank() || (replyTo != null && (!SignedSocialEvent.validID(replyTo)
-				|| target.get(replyTo) == null))) throw new InvalidInputException(BAD_POST);
+		return target;
+	}
+
+	static Room.Post post(Room target, AString actor, AKeyPair key, String text, Blob replyTo) {
+		if (text == null || text.isBlank() || (replyTo != null && !SignedSocialEvent.validID(replyTo))) {
+			throw new InvalidInputException(BAD_POST);
+		}
 		try {
-			target.post(did(), social.engine.getKeyPair()::signData, text, replyTo);
+			// A bare Room.post can initialise a missing record. Claim an existing
+			// record through signing so a simultaneous leave cannot recreate it.
+			return target.exclusive().transact(room -> {
+				if (replyTo != null && room.get(replyTo) == null) throw new InvalidInputException(BAD_POST);
+				return room.get(room.post(actor, key::signData, text, replyTo));
+			});
+		} catch (MissingValueException e) {
+			throw new UnavailableException(NO_ROOM, e);
 		} catch (IllegalArgumentException e) {
 			throw new InvalidInputException(BAD_POST, e);
 		}

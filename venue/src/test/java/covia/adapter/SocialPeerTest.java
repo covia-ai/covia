@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 import convex.auth.did.DID;
+import convex.auth.ucan.Capability;
 import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -22,6 +23,7 @@ import convex.net.Transports;
 import convex.social.SignedSocialEvent;
 import convex.social.SocialEvent;
 import covia.adapter.token.TokenAdapter;
+import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.InvalidInputException;
@@ -220,6 +222,33 @@ class SocialPeerTest {
 				signal.await("Alice's reply", () -> bob.node().rooms().room(room).count() == 2);
 				assertTrue(bob.node().rooms().room(room).history(null, 2).stream()
 					.anyMatch(post -> post.replyTo() != null && original.equals(post.replyTo()) && alice.did().equals(post.actor())));
+
+				// An incoming merge wakes an agent, whose signed reply crosses the same link.
+				var path = Strings.create("x/social/public/room/" + room.toHexString());
+				var grants = Vectors.of(Capability.create(path, Abilities.SOCIAL_PUBLIC_ROOM_READ),
+					Capability.create(path, Abilities.SOCIAL_PUBLIC_ROOM_POST));
+				var owner = user(home);
+				var agentId = Strings.create("partner");
+				home.jobs().invokeInternal("v/ops/agent/create", Maps.of(Fields.AGENT_ID, agentId, Fields.CONFIG,
+					Maps.of(Fields.OPERATION, "v/ops/social/room/list", Fields.CAPS, grants)), owner).join();
+				var partner = home.stepContext(owner, agentId);
+				String ops = "v/ops/social/public/room/";
+				AMap<AString, ACell> request = Maps.of(Fields.ROOM, room.toHexString());
+				var read = home.jobs().invokeInternal(ops + "read", request, partner).join();
+				var waiting = home.jobs().invokeInternal(ops + "wait",
+					request.assoc(Fields.OBSERVATION, RT.getIn(read, Fields.OBSERVATION)), partner);
+				bob.post(room, "anyone there?", null);
+				bob.sync();
+				var page = waiting.get(TestSignal.TIMEOUT_MS, TimeUnit.MILLISECONDS);
+				assertEquals(bob.did(), RT.getIn(page, Fields.POSTS, 0, Fields.FROM));
+				var parent = RT.getIn(page, Fields.POSTS, 0, Fields.ID);
+				var reply = home.jobs().invokeInternal(ops + "post", request.assoc(Fields.REPLY_TO, parent)
+					.assoc(Fields.TEXT, Strings.create("yes")), partner).join();
+				var replyID = Blob.fromHex(RT.getIn(reply, Fields.ID).toString());
+				signal.await("agent reply", () -> bob.node().rooms().room(room).get(replyID) != null);
+				var received = bob.node().rooms().room(room).get(replyID);
+				assertEquals(partner.getAuthorityDID(), received.actor());
+				assertEquals(parent, RoomHistory.hex(received.replyTo()));
 			}
 		} finally {
 			home.close();
@@ -230,8 +259,7 @@ class SocialPeerTest {
 		try {
 			Engine.addDemoAssets(next);
 			var bob = next.findAdapter(SocialAdapter.class).publicPeer(user(next));
-			assertTrue(bob.node().rooms().room(room).history(null, 2).stream()
-				.anyMatch(post -> post.replyTo() != null && original.equals(post.replyTo())));
+			assertEquals(4, bob.node().rooms().room(room).count());
 		} finally {
 			next.close();
 		}

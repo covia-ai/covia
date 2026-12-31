@@ -207,6 +207,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	/** One launched node and the peer list last reported for it. */
 	private static final class Running {
 		final P2PNode node;
+		final PublicRoomHistory history = new PublicRoomHistory();
 		final long pollMs;
 		volatile boolean closed;
 		Thread watcher;
@@ -457,6 +458,12 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		return (r == null) ? null : r.node;
 	}
 
+	PublicRoomHistory publicHistory(P2PNode node) {
+		Running r = running;
+		if (r == null || r.node != node) throw new UnavailableException(NOT_JOINED);
+		return r.history;
+	}
+
 	/**
 	 * Launches a node for {@code s}; caller holds this adapter's lock.
 	 *
@@ -556,6 +563,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private void shut(Running r) {
 		r.closed = true;
+		r.history.close();
 		if (r.watcher != null && r.watcher != Thread.currentThread()) r.watcher.interrupt();
 		var node = r.node;
 		var host = node.getNodeServer().getHost();

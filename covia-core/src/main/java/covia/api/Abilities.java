@@ -193,6 +193,8 @@ public final class Abilities {
 	/** Local rooms in the owner's x/social/room namespace. Reading uses crud/read. */
 	public static final AString SOCIAL_ROOM_CREATE = Strings.intern("social/room/create");
 	public static final AString SOCIAL_ROOM_POST = Strings.intern("social/room/post");
+	public static final AString SOCIAL_PUBLIC_ROOM_READ = Strings.intern("social/public/room/read");
+	public static final AString SOCIAL_PUBLIC_ROOM_POST = Strings.intern("social/public/room/post");
 	public static final AString ADMIN_SOCIAL_ROOM = Strings.intern("admin/social/room");
 
 	/** Read a notification feed or inbox, manage subscriptions, clear deliveries or publish. */

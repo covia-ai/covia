@@ -260,6 +260,8 @@ Abilities follow UCAN's slash-delimited convention with no leading slash. `*` is
 | `social/room/create` | - | Create a [local room](adapters/SOCIAL.md) on `x/social/room` in the creator's account |
 | `social/room/post` | - | Post on `x/social/room/<id>` in the owner's account. Reading and waiting use `crud/read` there. |
 | `admin/social/room` | - | Update or delete `x/social/room/<id>` as the room owner |
+| `social/public/room/read` | - | Read and wait in a [joined public room](adapters/SOCIAL.md#agent-operations-in-joined-public-rooms). Requires an exact agent grant on `x/social/public/room/<id>`. |
+| `social/public/room/post` | - | Post and reply as the hosted agent. Requires an exact agent grant on `x/social/public/room/<id>`. |
 | `notify/read` | - | Read the account feed (`x/notify/feed`, with its agents' beneath it), principal inbox (`x/notify/inbox`) or presenting token's inbox (`x/notify/client`). Each requires a grant on that resource. |
 | `notify/subscribe` | - | Change subscriptions on the selected inbox, with read access to that inbox and the source. |
 | `notify/update` | - | Mark read or archive on the selected inbox, with read access. |

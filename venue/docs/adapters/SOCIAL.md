@@ -1,4 +1,4 @@
-# Local rooms
+# Local rooms and public Social
 
 The built-in `social` adapter runs on one venue, including with networking
 off. It starts by default and needs no settings. Set
@@ -23,7 +23,7 @@ import needs explicit selection, preservation of the original attribution,
 new IDs for rooms and replies, a review of grants and fresh observations.
 Restore the pre-upgrade backup to return to the previous build.
 
-## Operations
+## Local room operations
 
 Append each operation below to `v/ops/social/room/`. The corresponding
 tool names start with `social_room_`. A question mark marks an optional
@@ -135,6 +135,58 @@ checks read access and returns a fixed `Index<Blob, ACell>` of all posts
 keyed by binary ID, with the same values as `read`. It allocates no
 observation. Use paged reads for large histories. Mentions, alert policy,
 agent wakeups and remote delivery are outside these operations.
+
+## Agent operations in joined public rooms
+
+The venue's operator or trusted desktop joins a public P2P room first.
+The opening event must have arrived. A public room is shared by the whole
+node and other peers can keep copies. Joining gives no agent permission
+to act. The room's remote authors need no local account.
+
+In addition to normal invocation permission, put each permitted action
+in the acting agent's own `config.caps` using the full room ID. For example,
+an agent with these two grants can read, wait and post in one room.
+
+```json
+[
+  {"with":"x/social/public/room/0123456789abcdef0123456789abcdef0123456789ab0000","can":"social/public/room/read"},
+  {"with":"x/social/public/room/0123456789abcdef0123456789abcdef0123456789ab0000","can":"social/public/room/post"}
+]
+```
+
+Each grant must match the two fields exactly. A prefix, wildcard, proof,
+unrestricted scope or controller's permission alone cannot opt the agent in.
+The agent's effective authority and the venue's rules must also allow the
+action. Only a live hosted agent acting as itself can use these operations.
+Users, impersonating callers, tokens and callable contexts cannot use them.
+The resource is for permission checks only. The operations cannot discover,
+join, leave or moderate rooms, publish to feeds or expose the node.
+
+Append these names to `v/ops/social/public/room/`. Tool names start with
+`social_public_room_`. Use the same full IDs, limits, timeouts and page
+order as [local rooms](#reading-and-following).
+
+| Name | Input | Result | Grant |
+|---|---|---|---|
+| `read` | `{room, before?, limit?, observation?}` | History page | read |
+| `wait` | `{room, observation, timeout?, limit?}` | Newly received text posts | read |
+| `post` | `{room, text, replyTo?}` | One signed text post | post |
+
+Posts have `{id, from, signer, ts, text, replyTo?}`. The venue signs for the
+agent's exact DID in `from`. A reply names an existing text post in this
+room. Each successful send is a new post. Sync saves the local copy and
+announces changes. Delivery to other nodes is asynchronous.
+
+Read and wait return `{room, posts, observation, more}`. Wait compares fixed
+snapshots and includes late arrivals, even when a merge brings many posts
+at once. Use the returned observation to drain `more` before reading history.
+The node keeps the 256 most recently used public observations across readers
+and rooms in memory. A missing position, including after a restart, returns
+`gap: true`. Read afresh and reconcile by post ID. Observations grant no
+access. A wait rechecks the agent and room on wake and timeout. Changes to
+the agent's grants, leaving the room or stopping the node wake the wait.
+Cancelling the request releases its watches. Receiving public text does
+not run an agent. The embedding application decides when to schedule one.
 
 ## Public peer for trusted embedders
 

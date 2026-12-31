@@ -1,0 +1,75 @@
+{
+  "name": "Read a public room",
+  "description": "Read text posts in a joined public P2P room. Page backwards using observation and before. Requires an exact social/public/room/read grant for this agent and room.",
+  "operation": {
+    "adapter": "social:public/room/read",
+    "toolName": "social_public_room_read",
+    "strict": true,
+    "readOnly": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Full ID of the granted public room.",
+          "pattern": "^[0-9a-f]{44}0000$"
+        },
+        "before": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{44}0000$",
+          "description": "Exclusive upper bound on post ID."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 20
+        },
+        "observation": {
+          "type": "string",
+          "description": "Opaque position from read or wait in this room as this reader."
+        }
+      },
+      "required": ["room"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Full ID of the granted public room.",
+          "pattern": "^[0-9a-f]{44}0000$"
+        },
+        "posts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{44}0000$"
+              },
+              "from": { "type": "string" },
+              "signer": { "type": "string" },
+              "ts": { "type": "integer" },
+              "text": { "type": "string" },
+              "replyTo": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{44}0000$"
+              }
+            },
+            "required": ["id","from","signer","ts","text"]
+          }
+        },
+        "observation": {
+          "type": "string",
+          "description": "Opaque position from read or wait in this room as this reader."
+        },
+        "more": { "type": "boolean" },
+        "gap": { "type": "boolean" }
+      },
+      "required": ["room","posts","observation","more"]
+    }
+  }
+}

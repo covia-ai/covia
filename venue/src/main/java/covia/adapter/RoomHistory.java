@@ -24,8 +24,8 @@ import covia.venue.RequestContext;
  * The count locates a retained snapshot, never a position in post ID order. */
 record RoomHistory(AString id, Room current, AMap<AString, ACell> local) {
 	static final int RETAIN = 256;
-	private static final String BAD_OBSERVATION = "Invalid observation for this reader and room";
-	private static final String UNFINISHED = "Drain the remaining wait pages before using this observation for history";
+	static final String BAD_OBSERVATION = "Invalid observation for this reader and room";
+	static final String UNFINISHED = "Drain the remaining wait pages before using this observation for history";
 
 	/** Keep shared immutable Social values, never a copy per reader or per read. */
 	static AVector<ACell> retaining(AMap<AString, ACell> local, ACell previous) {

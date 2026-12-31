@@ -17,7 +17,7 @@ The canonical adapter table lives in `venue/docs/REFERENCE.md` ("Adapter Referen
 | Data & state | `covia` (lattice CRUD), `asset`, `dlfs`, `vault`, `memory`, `secret`, `file`, `archive` |
 | Execution | `langchain` (LLMs), `mcp`, `http`, `convex`, `jvm`, `schema`, `orchestrator`, `scheduler` |
 | Agents | `agent`, `llmagent`, `goaltree`, `skills`, `hitl` |
-| Collaboration | `social` (local rooms under `v/ops/social/room/`) |
+| Collaboration | `social` (local rooms under `v/ops/social/room/` and explicitly granted public P2P rooms under `v/ops/social/public/room/`) |
 | Federation | `grid`, `ucan` |
 | Admin | `user`, `venue` (runtime adapter/module lifecycle) |
 | Modules (not in covia.jar) | `sql` (covia-sql), `python` (covia-python-adapter), `telegram` (covia-telegram), `discord` (covia-discord), `whatsapp` (covia-whatsapp), `slack` (covia-slack), `sonnylabs` (covia-sonnylabs), `documents` (covia-documents), `speech` (covia-speech), `claudecode` (covia-claude-code), `kubernetes` (covia-kubernetes) |

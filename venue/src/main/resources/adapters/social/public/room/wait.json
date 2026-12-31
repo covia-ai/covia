@@ -1,0 +1,76 @@
+{
+  "name": "Wait for public room posts",
+  "description": "Wait for new text posts after an observation in a joined public P2P room. Drain more pages by repeating with the returned observation. Read again on gap. Requires an exact social/public/room/read grant for this agent and room.",
+  "operation": {
+    "adapter": "social:public/room/wait",
+    "toolName": "social_public_room_wait",
+    "strict": true,
+    "input": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Full ID of the granted public room.",
+          "pattern": "^[0-9a-f]{44}0000$"
+        },
+        "observation": {
+          "type": "string",
+          "description": "Opaque position from read or wait in this room as this reader."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 20
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000,
+          "default": 300000,
+          "description": "Milliseconds to wait. Zero checks immediately."
+        }
+      },
+      "required": ["room","observation"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "room": {
+          "type": "string",
+          "description": "Full ID of the granted public room.",
+          "pattern": "^[0-9a-f]{44}0000$"
+        },
+        "posts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{44}0000$"
+              },
+              "from": { "type": "string" },
+              "signer": { "type": "string" },
+              "ts": { "type": "integer" },
+              "text": { "type": "string" },
+              "replyTo": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{44}0000$"
+              }
+            },
+            "required": ["id","from","signer","ts","text"]
+          }
+        },
+        "observation": {
+          "type": "string",
+          "description": "Opaque position from read or wait in this room as this reader."
+        },
+        "more": { "type": "boolean" },
+        "gap": { "type": "boolean" }
+      },
+      "required": ["room","posts","observation","more"]
+    }
+  }
+}

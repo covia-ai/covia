@@ -3,6 +3,8 @@ package covia.adapter;
 import static covia.adapter.RoomHistory.hex;
 import static convex.auth.ucan.Capability.CRUD_READ;
 import static covia.api.Abilities.ADMIN_SOCIAL_ROOM;
+import static covia.api.Abilities.SOCIAL_PUBLIC_ROOM_POST;
+import static covia.api.Abilities.SOCIAL_PUBLIC_ROOM_READ;
 import static covia.api.Abilities.SOCIAL_ROOM_CREATE;
 import static covia.api.Abilities.SOCIAL_ROOM_POST;
 import static covia.api.Fields.*;
@@ -13,8 +15,10 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import convex.auth.did.DIDKeyAuthorizer;
+import convex.auth.ucan.Capability;
 import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
@@ -27,8 +31,10 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
+import convex.lattice.Watch;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
+import convex.social.PublicRooms;
 import convex.social.Room;
 import convex.social.RoomLattice;
 import convex.social.RoomManager;
@@ -46,15 +52,17 @@ import covia.exception.UnavailableException;
 import covia.grid.Principals;
 import covia.lattice.Covia;
 import covia.venue.AdapterState;
+import covia.venue.Agent;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.migration.MigrationStep;
 
-/** Local signed conversations. Only the filtered summary and post projections
- * leave the adapter. See docs/adapters/SOCIAL.md. */
+/** Local signed conversations and separately authorised public Social.
+ * See docs/adapters/SOCIAL.md. */
 public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	public static final String NAME = "social";
 	public static final String VIEW_PATH = "x/social/room";
+	public static final String PUBLIC_ROOM_PATH = "x/social/public/room";
 	private static final AString ROOT = Strings.intern(VIEW_PATH);
 	private static final AString READ = Strings.intern("read");
 	private static final AString POST = Strings.intern("post");
@@ -69,7 +77,8 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private static final String UNKNOWN_STATE = "Unrecognised version 0 social room state";
 	private static final String NOT_SIGNER = "The venue key cannot sign room posts for this author";
 	private static final String DIRECT_USER = "Public Social requires a direct hosted user of this venue";
-	private static final String FEED_AGENT = "Publishing requires a live agent acting as itself for a hosted user";
+	private static final String DIRECT_AGENT = "Public Social requires a live agent acting as itself for a hosted user";
+	private static final String EXACT_GRANT = "The agent needs an explicit %s grant on %s";
 	private static final String FEED_REPLY = "A feed reply requires both a valid event ID and the original author's DID";
 	private static final String FEED_TEXT = "A public feed post requires nonblank text of at most " + SocialEvent.MAX_TEXT_BYTES + " UTF-8 bytes";
 	private static final String INVALID_STRING = "%s must be a nonblank string of at most %d UTF-8 bytes";
@@ -83,7 +92,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 
 	@Override public String getName() { return NAME; }
 	@Override public String getDescription() {
-		return "Local collaboration rooms with signed posts, replies, history and waits for new posts.";
+		return "Local collaboration rooms and agent access to explicitly granted public P2P rooms.";
 	}
 
 	/** Keep the complete old collection and its policy together. Never interpret
@@ -142,17 +151,24 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		return p2p;
 	}
 
-	/** Trusted embedding boundary. The caller must first authorise public
-	 * publishing for this agent. Only its own feed can be edited here. */
-	public Blob postPublicAsAgent(RequestContext ctx, String text, Blob replyTo, AString replyAuthor) {
-		if (ctx == null || ctx.isNarrowed() || ctx.getCaller() != null) throw new AuthException(FEED_AGENT);
+	private Agent publicAgent(RequestContext ctx) {
+		if (ctx == null || ctx.isNarrowed() || ctx.getCaller() != null) throw new AuthException(DIRECT_AGENT);
 		engine.requireStanding(ctx);
 		var owner = ctx.getUserDID();
 		var actor = ctx.getAuthorityDID();
 		var agent = Engine.agentIdIn(owner, actor);
-		if (agent == null || !agent.equals(ctx.getAgentId()) || !hostedUser(owner)
-				|| engine.getAgent(owner, agent) == null || !Social.isOwnerDID(actor)
-				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(actor, engine.getAccountKey())) throw new AuthException(FEED_AGENT);
+		if (agent == null || !agent.equals(ctx.getAgentId()) || !hostedUser(owner) || !Social.isOwnerDID(actor)
+				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(actor, engine.getAccountKey())) throw new AuthException(DIRECT_AGENT);
+		Agent live = engine.getAgent(owner, agent);
+		if (live == null) throw new AuthException(DIRECT_AGENT);
+		return live;
+	}
+
+	/** Trusted embedding boundary. The caller must first authorise public
+	 * publishing for this agent. Only its own feed can be edited here. */
+	public Blob postPublicAsAgent(RequestContext ctx, String text, Blob replyTo, AString replyAuthor) {
+		publicAgent(ctx);
+		var actor = ctx.getAuthorityDID();
 		if (text == null || text.isBlank() || Strings.create(text).count() > SocialEvent.MAX_TEXT_BYTES) {
 			throw new InvalidInputException(FEED_TEXT);
 		}
@@ -182,6 +198,9 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		for (String op : List.of("create", "list", "post", "read", "wait", "update", "delete")) {
 			installAsset("social/room/" + op, "/adapters/social/room/" + op + ".json");
 		}
+		for (String op : List.of("read", "post", "wait")) {
+			installAsset("social/public/room/" + op, "/adapters/social/public/room/" + op + ".json");
+		}
 	}
 
 	@Override public CompletableFuture<ACell> invokeFuture(RequestContext ctx, AMap<AString, ACell> meta, ACell input) {
@@ -193,7 +212,8 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 			}
 			if ("room/create".equals(op)) return CompletableFuture.completedFuture(create(ctx, state, input));
 			AString id = string(input, ROOM, ID_LENGTH, true);
-			eventID(id, ROOM);
+			Blob key = eventID(id, ROOM);
+			if (op.startsWith("public/room/")) return publicRoom(ctx, op, id, key, input);
 			if ("room/wait".equals(op)) return await(ctx, state, id, input);
 			ACell result = switch (op) {
 				case "room/read" -> readable(ctx, state, id).read(ctx, string(input, OBSERVATION, 128, false),
@@ -206,6 +226,54 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		} catch (RuntimeException e) {
 			return CompletableFuture.failedFuture(e);
 		}
+	}
+
+	/** The actual agent must name this particular room and action in its own
+	 * configuration. A parent path, unrestricted controller or proof cannot opt it in. */
+	private Agent requirePublicRoom(RequestContext ctx, AString id, AString ability) {
+		var live = publicAgent(ctx);
+		AString path = Strings.create(PUBLIC_ROOM_PATH + "/" + id);
+		var caps = RT.ensureVector(RT.getIn(live.getConfig(), CAPS));
+		if (caps == null || !caps.contains(Capability.create(path, ability))) {
+			throw new AuthException(EXACT_GRANT.formatted(ability, path));
+		}
+		engine.requireAuthority(ctx, path, ability);
+		return live;
+	}
+
+	private CompletableFuture<ACell> publicRoom(RequestContext ctx, String op, AString id, Blob key, ACell input) {
+		boolean post = op.equals("public/room/post");
+		var agent = requirePublicRoom(ctx, id, post ? SOCIAL_PUBLIC_ROOM_POST : SOCIAL_PUBLIC_ROOM_READ);
+		var p2p = publicNetwork();
+		var node = p2p.node();
+		var history = p2p.publicHistory(node);
+		var actor = ctx.getAuthorityDID();
+		Room room = SocialPeer.joined(node, key);
+		if (post) {
+			var text = string(input, TEXT, Room.MAX_TEXT_BYTES, true);
+			Blob reply = postID(input, REPLY_TO);
+			var made = SocialPeer.post(room, actor, engine.getKeyPair(), text.toString(), reply);
+			p2p.syncSocial(node);
+			return CompletableFuture.completedFuture(RoomHistory.post(made, null));
+		}
+		boolean wait = op.equals("public/room/wait");
+		var token = string(input, OBSERVATION, 128, wait);
+		int limit = limit(input);
+		if (!wait) {
+			if (!op.equals("public/room/read")) throw new InvalidInputException(UNKNOWN + op);
+			return CompletableFuture.completedFuture(history.read(actor, id, room.snapshot(), token, postID(input, BEFORE), limit));
+		}
+		return await(input, wake -> {
+			var stop = history.onStop(wake);
+			var events = node.getCursor().path(Keywords.APP, PublicRooms.KEY, key).watch((a, b) -> wake.run());
+			var rights = agent.cursor().path(Agent.KEY_CONFIG).watch((a, b) -> wake.run());
+			return () -> { rights.close(); events.close(); stop.close(); };
+		}, timedOut -> {
+			requirePublicRoom(ctx, id, SOCIAL_PUBLIC_ROOM_READ);
+			p2p.publicHistory(node);
+			var latest = SocialPeer.joined(node, key).snapshot();
+			return history.changes(actor, id, latest, token, limit, timedOut);
+		});
 	}
 
 	private AdapterState state(RequestContext ctx) {
@@ -422,13 +490,17 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private CompletableFuture<ACell> await(RequestContext ctx, AdapterState state, AString id, ACell input) {
 		AString token = string(input, OBSERVATION, 128, true);
 		int limit = limit(input);
+		return await(input, wake -> adapterState().cursor().path(ROOM, id).watch((a, b) -> wake.run()),
+			timedOut -> readable(ctx, state, id).changes(ctx, token, limit, timedOut));
+	}
+
+	private CompletableFuture<ACell> await(ACell input, Function<Runnable, Watch> subscribe, Function<Boolean, ACell> check) {
 		long timeout = number(input, TIMEOUT, 300_000, 0, 86_400_000);
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
 		var answer = new CompletableFuture<ACell>();
 		var changed = new Semaphore(0);
-		// A post always changes the local record, as do rights changes and deletion.
 		// Register before comparing. Never run gates or finish jobs on a committing thread.
-		var watch = adapterState().cursor().path(ROOM, id).watch((a, b) -> changed.release());
+		var watch = subscribe.apply(changed::release);
 		answer.whenComplete((value, failure) -> {
 			watch.close();
 			changed.release();
@@ -447,7 +519,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 					changed.drainPermits();
 					if (answer.isDone()) return;
 					long left = deadline - System.nanoTime();
-					ACell page = readable(ctx, state, id).changes(ctx, token, limit, left <= 0);
+					ACell page = check.apply(left <= 0);
 					if (page != null) {
 						answer.complete(page);
 						return;
