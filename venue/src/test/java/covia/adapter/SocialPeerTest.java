@@ -19,6 +19,9 @@ import convex.core.lang.RT;
 import convex.etch.EtchStore;
 import convex.net.PeerResolver;
 import convex.net.Transports;
+import convex.social.SignedSocialEvent;
+import convex.social.SocialEvent;
+import covia.adapter.token.TokenAdapter;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.InvalidInputException;
@@ -54,6 +57,60 @@ class SocialPeerTest {
 		var external = DID.forKey(AKeyPair.generate().getAccountKey()).append(":u:other");
 		engine.admitUser(external);
 		assertThrows(AuthException.class, () -> social.publicPeer(RequestContext.of(external)));
+	}
+
+	@Test void agentCanPublishOnlyToItsOwnFeedAndHasNoStandingSigner() {
+		var engine = Engine.createTemp(config(false));
+		try {
+			Engine.addDemoAssets(engine);
+			var owner = user(engine);
+			var social = engine.findAdapter(SocialAdapter.class);
+			var desktop = social.publicPeer(owner);
+			var id = Strings.create("writer");
+			engine.jobs().invokeInternal("v/ops/agent/create", Maps.of(Fields.AGENT_ID, id, Fields.CONFIG,
+				Maps.of(Fields.OPERATION, "v/ops/social/room/list")), owner).join();
+			var ctx = engine.stepContext(engine.harnessContext(owner.getUserDID(), id), id);
+			var actor = owner.getUserDID().append(":g:writer");
+			assertEquals(actor, ctx.getAuthorityDID());
+			assertThrows(AuthException.class, () -> social.publicPeer(ctx));
+			var post = social.postPublicAsAgent(ctx, "signed by writer", null, null);
+			assertTrue(SignedSocialEvent.validID(post));
+			var feed = desktop.node().social().user(actor).feed();
+			assertEquals(actor, feed.getPost(post).get(SocialEvent.AUTHOR));
+			assertEquals(engine.getAccountKey(), feed.events().get(post).getAccountKey());
+			assertTrue(feed.events().get(post).checkSignature());
+			assertEquals(0, desktop.self().feed().count());
+			assertThrows(IllegalStateException.class, () -> feed.post("no signer left"));
+			var parent = desktop.self().feed().post("question");
+			var reply = social.postPublicAsAgent(ctx, "answer", parent, desktop.did());
+			assertEquals(parent, feed.getPost(reply).get(SocialEvent.REPLY_TO));
+			assertEquals(desktop.did(), feed.getPost(reply).get(SocialEvent.REPLY_DID));
+			assertEquals(actor, feed.getPost(reply).get(SocialEvent.AUTHOR));
+			assertTrue(desktop.node().joinedRooms().isEmpty());
+
+			var tokens = engine.findAdapter(TokenAdapter.class);
+			var issued = tokens.create(owner, Strings.create("writer-token"), actor, Maps.of("test", Maps.empty()),
+				Vectors.empty(), null, tokens.administration());
+			var token = engine.tokenContext(issued.token().reference());
+			assertEquals(actor, token.getAuthorityDID());
+			for (var invalid : new RequestContext[] {null, owner, token, owner.withAgentId(id),
+					RequestContext.of(actor), ctx.withAgentId(Strings.create("sibling")),
+					RequestContext.ofAgent(owner.getUserDID(), Strings.create("missing")),
+					RequestContext.ofAgent(DID.forKey(AKeyPair.generate().getAccountKey()).append(":u:other"), id)}) {
+				assertThrows(AuthException.class, () -> social.postPublicAsAgent(invalid, "spoof", null, null));
+			}
+			assertThrows(InvalidInputException.class, () -> social.postPublicAsAgent(ctx, " ", null, null));
+			assertThrows(InvalidInputException.class, () -> social.postPublicAsAgent(ctx, "é".repeat(17000), null, null));
+			assertThrows(InvalidInputException.class, () -> social.postPublicAsAgent(ctx, "x", parent, null));
+			assertThrows(InvalidInputException.class, () -> social.postPublicAsAgent(ctx, "x", null, desktop.did()));
+			assertThrows(InvalidInputException.class, () -> social.postPublicAsAgent(ctx, "x", Blob.EMPTY, desktop.did()));
+			assertThrows(InvalidInputException.class, () -> social.postPublicAsAgent(ctx, "x", parent, Strings.create("invalid")));
+			engine.jobs().invokeInternal("v/ops/agent/delete", Maps.of(Fields.AGENT_ID, id), owner).join();
+			assertThrows(AuthException.class, () -> social.postPublicAsAgent(ctx, "removed", null, null));
+			assertEquals(2, feed.count());
+		} finally {
+			engine.close();
+		}
 	}
 
 	@Test void publicRoomsAndFollowsSurviveEtchReopenWithoutLocalRooms() throws Exception {
@@ -109,7 +166,7 @@ class SocialPeerTest {
 				assertEquals(peer.did(), restored.creatorDID());
 				assertEquals(peer.did(), restored.get(first).actor());
 				assertEquals(2, restored.count());
-				assertTrue(restored.history(null, 2).stream().anyMatch(post -> first.equals(post.replyTo())));
+				assertTrue(restored.history(null, 2).stream().anyMatch(post -> post.replyTo() != null && first.equals(post.replyTo())));
 				peer.post(room, "three", first);
 				peer.sync();
 				assertEquals(3, restored.count());
@@ -162,7 +219,7 @@ class SocialPeerTest {
 				alice.sync();
 				signal.await("Alice's reply", () -> bob.node().rooms().room(room).count() == 2);
 				assertTrue(bob.node().rooms().room(room).history(null, 2).stream()
-					.anyMatch(post -> original.equals(post.replyTo()) && alice.did().equals(post.actor())));
+					.anyMatch(post -> post.replyTo() != null && original.equals(post.replyTo()) && alice.did().equals(post.actor())));
 			}
 		} finally {
 			home.close();
@@ -174,7 +231,7 @@ class SocialPeerTest {
 			Engine.addDemoAssets(next);
 			var bob = next.findAdapter(SocialAdapter.class).publicPeer(user(next));
 			assertTrue(bob.node().rooms().room(room).history(null, 2).stream()
-				.anyMatch(post -> original.equals(post.replyTo())));
+				.anyMatch(post -> post.replyTo() != null && original.equals(post.replyTo())));
 		} finally {
 			next.close();
 		}

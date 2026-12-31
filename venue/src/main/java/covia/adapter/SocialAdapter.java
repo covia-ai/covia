@@ -35,6 +35,7 @@ import convex.social.RoomManager;
 import convex.social.Rooms;
 import convex.social.SignedSocialEvent;
 import convex.social.Social;
+import convex.social.SocialEvent;
 import covia.adapter.token.AccessToken;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -45,6 +46,7 @@ import covia.exception.UnavailableException;
 import covia.grid.Principals;
 import covia.lattice.Covia;
 import covia.venue.AdapterState;
+import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.migration.MigrationStep;
 
@@ -67,6 +69,9 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private static final String UNKNOWN_STATE = "Unrecognised version 0 social room state";
 	private static final String NOT_SIGNER = "The venue key cannot sign room posts for this author";
 	private static final String DIRECT_USER = "Public Social requires a direct hosted user of this venue";
+	private static final String FEED_AGENT = "Publishing requires a live agent acting as itself for a hosted user";
+	private static final String FEED_REPLY = "A feed reply requires both a valid event ID and the original author's DID";
+	private static final String FEED_TEXT = "A public feed post requires nonblank text of at most " + SocialEvent.MAX_TEXT_BYTES + " UTF-8 bytes";
 	private static final String INVALID_STRING = "%s must be a nonblank string of at most %d UTF-8 bytes";
 	private static final String INVALID_DESCRIPTION = "description must be a string of at most 4000 UTF-8 bytes";
 	private static final String INVALID_NUMBER = "%s must be an integer from %d to %d";
@@ -115,17 +120,62 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		String denial = engine.inPersonDenial(ctx);
 		if (denial != null) throw new AuthException(denial);
 		AString did = ctx.getUserDID();
-		if (ctx.isNarrowed() || ctx.getCaps() != null
-				|| ctx.getExecutionScope().agentId() != null || ctx.getJob() != null || Principals.isAgentDID(did)
-				|| !Social.isOwnerDID(did)
-				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(did, engine.getAccountKey())
-				|| did.equals(convex.auth.did.DID.forKey(engine.getAccountKey()))
-				|| engine.getVenueState().users().user(did) == null) throw new AuthException(DIRECT_USER);
-		if (engine.getAdapter(NAME) != this) throw new UnavailableException(STOPPED);
-		var p2p = engine.findAdapter(P2PAdapter.class);
-		var node = p2p == null ? null : p2p.node();
+		if (ctx.isNarrowed() || ctx.getCaps() != null || ctx.getExecutionScope().agentId() != null
+				|| ctx.getJob() != null || !hostedUser(did)) throw new AuthException(DIRECT_USER);
+		var p2p = publicNetwork();
+		var node = p2p.node();
 		if (node == null) throw new UnavailableException(P2PAdapter.NOT_JOINED);
 		return new SocialPeer(this, adapterState(did), p2p, node, did);
+	}
+
+	private boolean hostedUser(AString did) {
+		return did != null && !Principals.isAgentDID(did) && !engine.isPublicPrincipal(did)
+			&& Social.isOwnerDID(did) && DIDKeyAuthorizer.CONVEX.safeAuthorises(did, engine.getAccountKey())
+			&& !did.equals(convex.auth.did.DID.forKey(engine.getAccountKey()))
+			&& engine.getVenueState().users().user(did) != null;
+	}
+
+	private P2PAdapter publicNetwork() {
+		if (engine.getAdapter(NAME) != this) throw new UnavailableException(STOPPED);
+		var p2p = engine.findAdapter(P2PAdapter.class);
+		if (p2p == null) throw new UnavailableException(P2PAdapter.NOT_JOINED);
+		return p2p;
+	}
+
+	/** Trusted embedding boundary. The caller must first authorise public
+	 * publishing for this agent. Only its own feed can be edited here. */
+	public Blob postPublicAsAgent(RequestContext ctx, String text, Blob replyTo, AString replyAuthor) {
+		if (ctx == null || ctx.isNarrowed() || ctx.getCaller() != null) throw new AuthException(FEED_AGENT);
+		engine.requireStanding(ctx);
+		var owner = ctx.getUserDID();
+		var actor = ctx.getAuthorityDID();
+		var agent = Engine.agentIdIn(owner, actor);
+		if (agent == null || !agent.equals(ctx.getAgentId()) || !hostedUser(owner)
+				|| engine.getAgent(owner, agent) == null || !Social.isOwnerDID(actor)
+				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(actor, engine.getAccountKey())) throw new AuthException(FEED_AGENT);
+		if (text == null || text.isBlank() || Strings.create(text).count() > SocialEvent.MAX_TEXT_BYTES) {
+			throw new InvalidInputException(FEED_TEXT);
+		}
+		if (replyTo == null ? replyAuthor != null : !SignedSocialEvent.validID(replyTo)
+				|| replyAuthor == null || !Social.isOwnerDID(replyAuthor)) throw new InvalidInputException(FEED_REPLY);
+
+		var p2p = publicNetwork();
+		var node = p2p.node();
+		Blob id;
+		// Serialise temporary signer registration with other posts and node replacement.
+		synchronized (p2p) {
+			if (node == null || node != p2p.node()) throw new UnavailableException(P2PAdapter.NOT_JOINED);
+			try {
+				var feed = node.social(actor, engine.getKeyPair()).user(actor).feed();
+				id = replyTo == null ? feed.post(text) : feed.reply(text, replyTo, replyAuthor);
+			} catch (IllegalArgumentException e) {
+				throw new InvalidInputException(REJECTED, e);
+			} finally {
+				node.releaseSocial(actor);
+			}
+		}
+		p2p.syncSocial(node);
+		return id;
 	}
 
 	@Override protected void installAssets() {
