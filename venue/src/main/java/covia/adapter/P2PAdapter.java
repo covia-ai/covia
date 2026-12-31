@@ -30,6 +30,8 @@ import convex.core.data.AMap;
 import convex.core.data.AString;
 import convex.core.data.AVector;
 import convex.core.data.AccountKey;
+import convex.core.data.Blob;
+import convex.core.data.Index;
 import convex.core.data.Keyword;
 import convex.core.data.Maps;
 import convex.core.data.SignedData;
@@ -45,6 +47,8 @@ import convex.node.NodeConfig;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
 import convex.p2p.P2PUser;
+import convex.social.PublicRooms;
+import convex.social.Social;
 import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -70,9 +74,9 @@ import covia.venue.RequestContext;
  * venue's key-derived {@code did:key}, and it publishes the venue's name and
  * any declared DID in its signed {@code :id} record. It has its own memory
  * store, because a node keeps its root in its store's root slot and the
- * venue's own node server already holds the venue store's. It serves only
- * the infrastructure regions ({@code :p2p}, {@code :id}), so no venue state
- * is replicated. A joined node forwards signed Convex point messages over
+ * venue's own node server already holds the venue store's. Only public Social
+ * data and joined IDs pass between this store and private adapter state.
+ * A joined node forwards signed Convex point messages over
  * existing routes unless {@code adapters.p2p.relay} is false. Forwarding
  * installs no message handler and starts no venue jobs.</p>
  *
@@ -104,8 +108,8 @@ import covia.venue.RequestContext;
  *
  * <p>Discovery grants no authority. Covia defines what a venue or agent
  * offers and who may invoke it. Embedders decide which peers to save
- * privately and how to present them. Social follows belong to the social
- * layer, so this node serves no {@code :social} region. See the P2P
+ * privately and how to present them. Public Social is available to trusted
+ * embedders through {@link SocialAdapter#publicPeer}. See the P2P
  * responsibilities in {@code venue/docs/CONFIG.md}.</p>
  */
 public class P2PAdapter extends AAdapter implements AutoCloseable {
@@ -441,7 +445,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	// ========== Node lifecycle ==========
 
-	/** Test hook: the running node, or null when the venue has not joined. */
+	/** The running node, or null when the venue has not joined. */
 	P2PNode node() {
 		Running r = running;
 		return (r == null) ? null : r.node;
@@ -454,8 +458,15 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	 *         port already in use
 	 */
 	private void launch(Settings s) {
-		P2PNode node = P2PNode.create(new MemoryStore(), s.node(), engine.getKeyPair(), P2PLattice.ROOT);
+		var store = new MemoryStore();
+		var saved = adapterState().read(PUBLIC_SOCIAL);
+		if (saved != null) store.setRootData(RT.getIn(saved, Fields.DATA));
+		P2PNode node = P2PNode.create(store, s.node(), engine.getKeyPair());
 		try {
+			if (saved != null) {
+				AVector<Blob> joined = RT.ensureVector(RT.getIn(saved, K_JOINED));
+				for (Blob room : joined) node.joinRoom(room);
+			}
 			if (s.listens()) node.serveAllInbound();
 			if (s.relay()) node.relayMessages();
 			node.launch();
@@ -488,6 +499,35 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		r.watcher = Thread.ofVirtual().name("p2p-watcher").start(() -> watch(r));
 	}
 
+	private static final String PUBLIC_SOCIAL = "publicSocial";
+
+	/** Capture only the two public regions and join choices. No node contacts,
+	 * private key, venue root or local Social collection enters this value. */
+	private void saveSocial(P2PNode node) {
+		var root = node.getCursor().get();
+		var joined = node.joinedRooms();
+		ACell social = root.get(Social.KEY_SOCIAL);
+		ACell rooms = RT.getIn(root, Keywords.APP, PublicRooms.KEY);
+		var previous = adapterState().read(PUBLIC_SOCIAL);
+		if (social == null && rooms == null && joined.isEmpty() && previous == null) return;
+		Index<Keyword, ACell> saved = Index.none();
+		if (social != null) saved = saved.assoc(Social.KEY_SOCIAL, social);
+		if (rooms != null) saved = saved.assoc(Keywords.APP, Index.create(PublicRooms.KEY, rooms));
+		ACell value = Maps.of(Fields.DATA, saved, K_JOINED, Vectors.create(joined));
+		if (!value.equals(previous)) adapterState().write(PUBLIC_SOCIAL, value);
+	}
+
+	/** Publish work on this exact node and commit the public projection to the venue. */
+	void syncSocial(P2PNode node) {
+		synchronized (this) {
+			if (node != node()) throw new UnavailableException(NOT_JOINED);
+			node.getApplication().sync();
+			node.getNodeServer().getHost().sync();
+			saveSocial(node);
+		}
+		engine.flush();
+	}
+
 	/** Publishes the venue's name and declared DID under its own key, so peers can show them. */
 	private void publishIdentity(P2PNode node) {
 		AccountKey self = engine.getAccountKey();
@@ -511,8 +551,21 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	private void shut(Running r) {
 		r.closed = true;
 		if (r.watcher != null && r.watcher != Thread.currentThread()) r.watcher.interrupt();
-		closeQuietly(r.node);
-		report(r, Map.of(), true);
+		var node = r.node;
+		var host = node.getNodeServer().getHost();
+		try (var store = host.store(); host) {
+			try (node) {
+				node.getApplication().sync();
+				host.sync();
+			} finally {
+				// Include the last inbound merge before dropping the acquisition store.
+				saveSocial(node);
+			}
+		} catch (IOException e) {
+			log.warn("Unable to finish P2P shutdown", e);
+		} finally {
+			report(r, Map.of(), true);
+		}
 	}
 
 	/**
@@ -527,6 +580,9 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 			CompletableFuture<ACell> changed = propagator.nextAnnounce();
 			try {
 				report(r, list(r.node), false);
+				synchronized (this) {
+					if (running == r) saveSocial(r.node);
+				}
 			} catch (RuntimeException e) {
 				log.debug("P2P peer refresh failed", e);
 			}

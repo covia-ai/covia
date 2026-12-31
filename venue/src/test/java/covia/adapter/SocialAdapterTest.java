@@ -188,6 +188,7 @@ class SocialAdapterTest {
 		var caps = Vectors.of(Capability.create(path(), Abilities.SOCIAL_ROOM_POST));
 		var issued = tokens.create(owner, name, Maps.of("test", Maps.empty()), caps, null, tokens.administration());
 		var ctx = engine.tokenContext(issued.token().reference());
+		assertThrows(AuthException.class, () -> social.publicPeer(ctx));
 		call(owner, "update", ROOM, room, PUBLIC, Vectors.of("read", "post"));
 		try {
 			refused(AuthException.class, ctx, "read", ROOM, room);

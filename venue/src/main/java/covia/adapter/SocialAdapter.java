@@ -34,6 +34,7 @@ import convex.social.RoomLattice;
 import convex.social.RoomManager;
 import convex.social.Rooms;
 import convex.social.SignedSocialEvent;
+import convex.social.Social;
 import covia.adapter.token.AccessToken;
 import covia.api.Fields;
 import covia.exception.AuthException;
@@ -41,6 +42,7 @@ import covia.exception.ConflictException;
 import covia.exception.InvalidInputException;
 import covia.exception.NotFoundException;
 import covia.exception.UnavailableException;
+import covia.grid.Principals;
 import covia.lattice.Covia;
 import covia.venue.AdapterState;
 import covia.venue.RequestContext;
@@ -64,6 +66,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private static final String INVALID_ID = "%s must be a 48-digit lowercase hexadecimal event ID ending in 0000";
 	private static final String UNKNOWN_STATE = "Unrecognised version 0 social room state";
 	private static final String NOT_SIGNER = "The venue key cannot sign room posts for this author";
+	private static final String DIRECT_USER = "Public Social requires a direct hosted user of this venue";
 	private static final String INVALID_STRING = "%s must be a nonblank string of at most %d UTF-8 bytes";
 	private static final String INVALID_DESCRIPTION = "description must be a string of at most 4000 UTF-8 bytes";
 	private static final String INVALID_NUMBER = "%s must be an integer from %d to %d";
@@ -105,6 +108,25 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	@Override public List<MigrationStep> stateSteps() { return List.of(new ArchiveLegacyRooms()); }
+
+	/** Trusted desktop access to this venue's shared public node. Never expose
+	 * the returned handle to an operation, remote client or sandbox. */
+	public SocialPeer publicPeer(RequestContext ctx) {
+		String denial = engine.inPersonDenial(ctx);
+		if (denial != null) throw new AuthException(denial);
+		AString did = ctx.getUserDID();
+		if (ctx.isNarrowed() || ctx.getCaps() != null
+				|| ctx.getExecutionScope().agentId() != null || ctx.getJob() != null || Principals.isAgentDID(did)
+				|| !Social.isOwnerDID(did)
+				|| !DIDKeyAuthorizer.CONVEX.safeAuthorises(did, engine.getAccountKey())
+				|| did.equals(convex.auth.did.DID.forKey(engine.getAccountKey()))
+				|| engine.getVenueState().users().user(did) == null) throw new AuthException(DIRECT_USER);
+		if (engine.getAdapter(NAME) != this) throw new UnavailableException(STOPPED);
+		var p2p = engine.findAdapter(P2PAdapter.class);
+		var node = p2p == null ? null : p2p.node();
+		if (node == null) throw new UnavailableException(P2PAdapter.NOT_JOINED);
+		return new SocialPeer(this, adapterState(did), p2p, node, did);
+	}
 
 	@Override protected void installAssets() {
 		for (String op : List.of("create", "list", "post", "read", "wait", "update", "delete")) {

@@ -3,7 +3,9 @@
 The built-in `social` adapter runs on one venue, including with networking
 off. It starts by default and needs no settings. Set
 `adapters.social.enabled` to `false` to disable it. A persistent venue
-keeps its rooms on restart. Starting or joining a P2P network shares nothing.
+keeps its rooms on restart. Starting or joining a P2P network never shares
+these rooms, even when their local `public` setting grants reads and posts.
+The [public peer](#public-peer-for-trusted-embedders) uses a separate collection.
 
 ## Upgrading an existing venue
 
@@ -120,9 +122,8 @@ Posts in other accounts' rooms remain attributed to the original actor.
 lets listings reuse the incremental text counts. Creation pins the venue-signed
 genesis. Each authorised post uses a writer grant for the exact actor DID
 on the draft `RoomManager`. A grant created for a post closes as soon as the
-post is signed and admitted. A grant covers neither agents nor siblings of
-the named actor. The
-same transaction writes local policy, retries, route marks and structurally
+post is signed and admitted. Each agent needs its own grant. The same
+transaction writes local policy, retries, route marks and structurally
 shared history at `:adapters/social/room/<id>`. Only committed changes wake
 readers. The wait watches before comparing snapshots with `visitNewPosts`.
 The retention bound applies to snapshots. Posts and retry keys grow with
@@ -134,3 +135,49 @@ checks read access and returns a fixed `Index<Blob, ACell>` of all posts
 keyed by binary ID, with the same values as `read`. It allocates no
 observation. Use paged reads for large histories. Mentions, alert policy,
 agent wakeups and remote delivery are outside these operations.
+
+## Public peer for trusted embedders
+
+A trusted desktop such as [Tau](https://github.com/covia-ai/tau) can use
+the existing [P2P node](../CONFIG.md#p2p-network-adaptersp2p) for public
+Social. Enable `adapters.p2p.join`. Outbound connections need no listener.
+Use a direct, unrestricted request context for a registered user hosted
+under the venue key. Agents, tokens, callable contexts and external keys
+cannot open this interface. No operation or tool exposes it.
+
+```java
+SocialPeer peer = engine.findAdapter(SocialAdapter.class).publicPeer(ctx);
+peer.node().connect(PeerResolver.parse(address)).get(20, TimeUnit.SECONDS);
+peer.self().profile().setName("Alice");
+Blob room = peer.createRoom("Open discussion");
+peer.post(room, "Hello", null);
+peer.sync();
+```
+
+- `did()` is the full user DID. `self()` is the registered Social user for
+  profile, follows and feed edits. The venue key signs for this DID.
+- `node()` borrows the **whole shared node**. Use `joinRoom(id)` and
+  `leaveRoom(id)` there. A joined ID may be waiting for its opening event.
+  Once available, `node().rooms().room(id)` gives the public history.
+  Joins and leaves affect everyone using the node. Public material can be
+  copied by other peers. Leaving a room cannot retract their copies.
+  Deleting a local account ends its access and leaves public records intact.
+- `createRoom(name)` opens and joins a public room. `post(room, text, replyTo)`
+  takes binary IDs. Pass null for a new post or a text post ID from that room
+  for a reply. There is no operation to publish or join a private venue room.
+- Call `sync()` after each edit, off the UI thread. It announces changes
+  and flushes a local snapshot. It gives no receipt from a remote peer.
+  Edits may already be visible to peers before this call.
+
+Keep these handles inside trusted application code. The live Convex views
+include node-wide authority and can outlive a session. Discard them on
+sign-out, account deletion, settings changes and adapter restart. Never
+close the borrowed node. Reacquire the peer for the current user.
+
+The node uses a separate memory store for acquisition. The P2P adapter
+persists the public Social records, public room records and joined IDs at
+`:adapters/p2p/publicSocial` in the venue store. It also captures incoming
+changes during peer refresh and at shutdown. A joined node restores these
+when it starts. Opening a peer registers the user's signer again. Signers,
+network connections, the saved peer directory and local venue rooms are
+outside this snapshot.
