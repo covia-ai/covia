@@ -4119,8 +4119,11 @@ Runs a Convex P2P node inside the venue (`convex-p2p`). Off by default: with
 `joined: false`. The node uses the venue's key, so its identity on the network
 is the venue's key-derived `did:key`; it publishes the venue's `name` and any
 declared `did` in its signed identity record, where peers list the declared
-DID as `alsoKnownAs` (a claim, not a verified identity). It uses a separate
-network store. Alongside discovery it can serve [public Social](adapters/SOCIAL.md#public-peer-for-trusted-embedders)
+DID as `alsoKnownAs` (a claim, not a verified identity). The node keeps
+its own state in memory and answers peer requests from a separate serving
+store. Only the public view enters that store, so a peer cannot retrieve
+a private node record by requesting its hash. Alongside discovery the node
+can serve [public Social](adapters/SOCIAL.md#public-peer-for-trusted-embedders)
 for trusted desktop applications. When joined, it resumes public room
 memberships and restores public Social data from the venue store. Local
 rooms, archives, credentials and the private peer directory stay off the network.

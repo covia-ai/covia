@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import convex.auth.ucan.UCAN;
 import convex.core.crypto.AKeyPair;
+import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
@@ -24,10 +25,12 @@ import convex.core.data.Strings;
 import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.lang.RT;
+import convex.lattice.LocalLattice;
 import convex.node.LatticeGroupPolicy;
 import convex.node.LatticePropagator;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
+import convex.social.PublicRooms;
 import covia.utils.SettingPaths;
 import covia.api.Abilities;
 import covia.api.Fields;
@@ -236,11 +239,24 @@ public class P2PAdapterTest {
 				"without a port the node only dials out");
 
 			P2PAdapter adapter = engine.findAdapter(P2PAdapter.class);
-			// No peers or other writes to trigger publication. Check the published root.
+			// With no peers connected, check what the node actually serves.
 			var host = adapter.node().getNodeServer().getHost();
-			ACell published = host.store().getRootData();
+			var group = propagator(engine);
+			var serving = group.getStore();
+			assertNotSame(host.store(), serving);
+			var secret = Strings.create("private local record ".repeat(50));
+			var local = adapter.node().getApplication().addLocal(Keywords.APP);
+			local.<AString>field(Keywords.NAME, Strings.EMPTY).set(secret);
+			adapter.node().getApplication().sync();
+			host.sync();
+			assertNotNull(host.store().refForHash(secret.getHash()));
+			ACell published = group.getAnnouncedCursor().get();
+			assertNull(RT.getIn(published, LocalLattice.KEY_LOCAL));
+			assertNull(serving.refForHash(secret.getHash()));
 			assertNotNull(RT.getIn(published, P2PLattice.KEY_ID, engine.getAccountKey()),
 				"joining publishes the venue's signed identity");
+			var publicHash = RT.getIn(published, P2PLattice.KEY_ID, engine.getAccountKey()).getHash();
+			assertNotNull(serving.refForHash(publicHash));
 			BlockingQueue<P2PAdapter.PeerEvent> events = new LinkedBlockingQueue<>();
 			adapter.subscribe(events::add);
 			// A saved key has no signed entry and creates no route. Observe a
@@ -266,11 +282,47 @@ public class P2PAdapterTest {
 			engine.configureAdapter("p2p", Maps.empty());
 			assertThrows(IllegalStateException.class, host::sync, "leaving closes the private host");
 			assertNull(host.store().getRootData(), "leaving clears the private memory store");
+			assertNull(serving.refForHash(publicHash), "leaving clears the serving store");
 			assertEquals("Private label", adapter.savedPeers(venue).list().get(savedDid.toString()));
 			assertEquals(CVMBool.FALSE, RT.getIn(peers(engine), P2PAdapter.K_JOINED));
 			await(events, e -> P2PAdapter.REMOVED.equals(e.type()) && otherDid.equals(e.did()), "leaving lists it removed");
 		} finally {
 			engine.close();
+		}
+	}
+
+	@Test
+	public void listenerJoinsQuietRoomOverExistingInboundConnection() throws Exception {
+		Engine listener = joined("Listener", true);
+		Engine publisher = joined("Publisher", false);
+		try {
+			var receiver = listener.findAdapter(P2PAdapter.class).node();
+			var source = publisher.findAdapter(P2PAdapter.class).node();
+			var link = source.connect(listener.getAccountKey(), receiver.getHostAddress()).get(WAIT_MS, TimeUnit.MILLISECONDS);
+			trusted(listener, publisher);
+			var group = propagator(publisher);
+			// No broadcasts after joining. Only a fetch over the inbound route can deliver the post.
+			group.setPolicy(LatticeGroupPolicy.DEFAULT.withUpdates(key -> false));
+			var room = source.createRoom(publisher.getKeyPair(), "Quiet room");
+			var id = room.roomID();
+			var post = room.post(publisher.getKeyPair(), "Earlier history ".repeat(500));
+			source.getNodeServer().getHost().sync();
+			var history = room.value();
+			group.whenAnnounced(root -> history.equals(RT.getIn(root, Keywords.APP, PublicRooms.KEY, id)))
+				.get(WAIT_MS, TimeUnit.MILLISECONDS);
+			assertFalse(source.getNodeServer().push(group, link).get(WAIT_MS, TimeUnit.MILLISECONDS).isError());
+			assertNull(receiver.rooms().room(id));
+			var received = new TestSignal();
+			try (var watch = receiver.getCursor().watch((a, b) -> received.signal())) {
+				assertTrue(receiver.joinRoom(id));
+				received.await("quiet public history", () -> receiver.rooms().room(id) != null
+					&& receiver.rooms().room(id).get(post) != null);
+			}
+			assertEquals(room.get(post), receiver.rooms().room(id).get(post));
+			assertNull(propagator(listener).getConnectionManager().getConnection(publisher.getAccountKey()));
+		} finally {
+			publisher.close();
+			listener.close();
 		}
 	}
 

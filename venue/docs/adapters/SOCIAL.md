@@ -226,7 +226,13 @@ include node-wide authority and can outlive a session. Discard them on
 sign-out, account deletion, settings changes and adapter restart. Never
 close the borrowed node. Reacquire the peer for the current user.
 
-The node uses a separate memory store for acquisition. The P2P adapter
+Joining a public room fetches existing history from connected peers,
+including a publisher that dialled this node and has no listener.
+An authenticated inbound connection can carry that fetch even when the
+publisher sends no further updates.
+
+The node acquires and serves public data in a memory store separate from
+its private node records and the venue store. The P2P adapter
 persists the public Social records, public room records and joined IDs at
 `:adapters/p2p/publicSocial` in the venue store. It also captures incoming
 changes during peer refresh and at shutdown. A joined node restores these

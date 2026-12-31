@@ -22,6 +22,7 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import convex.api.Convex;
+import convex.auth.did.DIDKeyAuthorizer;
 import convex.auth.ucan.UCAN;
 import convex.core.cvm.Keywords;
 import convex.core.data.ACell;
@@ -43,6 +44,7 @@ import convex.core.lang.RT;
 import convex.core.store.MemoryStore;
 import convex.node.LatticeConnectionManager;
 import convex.node.LatticePropagator;
+import convex.node.LatticePropagatorConfig;
 import convex.node.NodeConfig;
 import convex.p2p.P2PLattice;
 import convex.p2p.P2PNode;
@@ -75,7 +77,8 @@ import covia.venue.RequestContext;
  * any declared DID in its signed {@code :id} record. It has its own memory
  * store, because a node keeps its root in its store's root slot and the
  * venue's own node server already holds the venue store's. Only public Social
- * data and joined IDs pass between this store and private adapter state.
+ * data and joined IDs pass between this store and private adapter state. A
+ * separate serving store keeps the node's private records out of peer lookups.
  * A joined node forwards signed Convex point messages over
  * existing routes unless {@code adapters.p2p.relay} is false. Forwarding
  * installs no message handler and starts no venue jobs.</p>
@@ -441,7 +444,11 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	}
 
 	private static LatticeConnectionManager links(P2PNode node) {
-		return node.getNodeServer().getPropagators().get(0).getConnectionManager();
+		return group(node).getConnectionManager();
+	}
+
+	private static LatticePropagator group(P2PNode node) {
+		return node.getNodeServer().getPropagators().get(0);
 	}
 
 	// ========== Node lifecycle ==========
@@ -474,7 +481,18 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		var store = new MemoryStore();
 		var saved = adapterState().read(PUBLIC_SOCIAL);
 		if (saved != null) store.setRootData(RT.getIn(saved, Fields.DATA));
-		P2PNode node = P2PNode.create(store, s.node(), engine.getKeyPair());
+		// A peer can request cells by hash. Only materialise the public projection
+		// in the store from which Convex answers those requests.
+		var serving = new MemoryStore();
+		P2PNode node;
+		try {
+			node = P2PNode.create(store, serving, s.node(), LatticePropagatorConfig.from(s.node()),
+				engine.getKeyPair(), P2PLattice.NODE_ROOT, DIDKeyAuthorizer.CONVEX);
+		} catch (RuntimeException e) {
+			serving.close();
+			store.close();
+			throw e;
+		}
 		try {
 			if (saved != null) {
 				AVector<Blob> joined = RT.ensureVector(RT.getIn(saved, K_JOINED));
@@ -567,7 +585,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 		if (r.watcher != null && r.watcher != Thread.currentThread()) r.watcher.interrupt();
 		var node = r.node;
 		var host = node.getNodeServer().getHost();
-		try (var store = host.store(); host) {
+		// The host may still need cells acquired in the serving store at close.
+		try (var store = host.store(); var serving = group(node).getStore(); host) {
 			try (node) {
 				node.getApplication().sync();
 				host.sync();
@@ -588,7 +607,7 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 	 * connection state, which Convex announces no other way.
 	 */
 	private void watch(Running r) {
-		LatticePropagator propagator = r.node.getNodeServer().getPropagators().get(0);
+		LatticePropagator propagator = group(r.node);
 		while (!r.closed) {
 			// Taken before the read, so a change during it ends the next wait
 			CompletableFuture<ACell> changed = propagator.nextAnnounce();
@@ -652,8 +671,8 @@ public class P2PAdapter extends AAdapter implements AutoCloseable {
 
 	private static void closeQuietly(P2PNode node) {
 		var host = node.getNodeServer().getHost();
-		// The node stops networking. The adapter also owns the private host and store.
-		try (var store = host.store(); host; node) {
+		// The node stops networking. The adapter also owns the host and both stores.
+		try (var store = host.store(); var serving = group(node).getStore(); host; node) {
 			// Closed in reverse order, even if launch failed.
 		} catch (IOException | RuntimeException e) {
 			log.debug("Closing P2P node failed", e);

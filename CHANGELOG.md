@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- Joining a public room fetches earlier posts over an authenticated inbound connection, even when the publisher cannot be dialled.
 - Hosted agents can read, wait and post in joined public P2P rooms through `social/public/room` with explicit per-room grants.
 - Joined P2P nodes can exchange public Social profiles, feeds and rooms and retain them across restarts.
 - `social/room` adds local rooms with signed posts, replies, filtered history and resumable waits.
@@ -174,6 +175,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Fixed
 
+- P2P nodes answer peer requests from a separate public store, keeping private node records out of lookups by hash.
 - Cancelling a queued Convex peer start or stop prevents the change. Start works again after an unexpected peer shutdown.
 - Concurrent `convex:transact` calls with the same peer, signer, address and timeout share sequence allocation.
 - Cancelling a Convex job while it connects prevents submission. Transactions already sent may still take effect.
