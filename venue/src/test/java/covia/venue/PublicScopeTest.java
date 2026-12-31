@@ -164,6 +164,34 @@ public class PublicScopeTest {
 			"the direct read endpoint needs only resource authority");
 	}
 
+	/** Anonymous callers share an account, so each finds its own job by the id it was given. */
+	@Test
+	public void anonymousJobIsReadByItsIdAndNotListed() throws Exception {
+		String id = anonymousJob(secureBase);
+		var job = get(secureBase + "/api/v1/jobs/" + id);
+		assertEquals(200, job.statusCode(), job.body());
+		assertEquals(Status.FAILED, convex.core.lang.RT.getIn(convex.core.util.JSON.parse(job.body()), covia.api.Fields.STATUS));
+		assertEquals(200, get(secureBase + "/api/v1/values/read?path=j/" + id).statusCode());
+
+		assertEquals(403, get(secureBase + "/api/v1/jobs").statusCode());
+		for (String route : new String[] {"read", "list", "slice", "count", "aggregate", "inspect"}) {
+			assertEquals(403, get(secureBase + "/api/v1/values/" + route + "?path=j").statusCode(), route);
+		}
+
+		// The operator's own scope decides: one that leaves the jobs out opens none
+		assertEquals(403, get(customBase + "/api/v1/jobs/" + anonymousJob(customBase)).statusCode());
+	}
+
+	/** The id of a finished job an anonymous caller invoked. */
+	private static String anonymousJob(String base) throws Exception {
+		String body = convex.core.util.JSON.toString(Maps.of("operation", OP_ECHO, "input", Maps.of("hi", "there"), "wait", true));
+		var response = TestHTTP.CLIENT.send(java.net.http.HttpRequest.newBuilder(URI.create(base + "/api/v1/invoke"))
+				.header("Content-Type", "application/json")
+				.POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build(),
+			java.net.http.HttpResponse.BodyHandlers.ofString());
+		return convex.core.lang.RT.getIn(convex.core.util.JSON.parse(response.body()), covia.api.Fields.ID).toString();
+	}
+
 	@Test
 	public void anonymousShowConfigAllowedByDefault() throws Exception {
 		assertEquals(Status.FAILED, anonymousOutcome(OP_SHOW_CONFIG, Maps.empty()));

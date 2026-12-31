@@ -93,6 +93,8 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Changed
 
+- An anonymous caller reads its job's status and result by the job's id, at `GET /api/v1/jobs/{id}` too.
+- **Breaking:** listing anonymous callers' jobs needs `job/read` on their `j/` by every route; an `auth.public.caps` that grants `crud/read` there no longer covers it (`venue/docs/JOBS.md`).
 - `crypto:verify`, `crypto:encrypt` and `crypto:jwt-verify` take a `did:key` or multibase key as `accountKey`, besides the raw key.
 - The `crypto` skill is now in `v/skills/root`, so agents that list it find it. It now brings only the key operations; hashing, signing, encryption, JWT and recovery phrase operations come with the skill for each, which an agent loads next.
 - The `convex` skill brings `crypto:generate-key` instead of the deprecated `convex:generate-key` and `convex:sign`; the `covia` skill names `convex` and `convex-peer` instead of opening `v/skills/convex`.
