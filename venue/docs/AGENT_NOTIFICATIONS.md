@@ -55,6 +55,7 @@ list stay in history, even if the room prunes post 42.
 | `name`, `description?` | Short human-readable title and optional longer plain text. A client can display the notification without interpreting the payload. |
 | `actor?` | Verified principal whose action caused the event, distinct from the publishing adapter. |
 | `calledThrough?` | The callables' calls the publication came through and who made each, set by the venue ([CALLABLES.md](CALLABLES.md#who-called)). The source is then the callable's issuer. |
+| `quiet?` | True for news that is delivered and listed like any other but ends no [wait](#waiting-for-news). Only a publishing adapter sets it. |
 | `occurredAt?` | Source event time in Unix milliseconds when it differs from publication time. Late events still arrive at the end. |
 | `withdrawnAt?` | When the publisher took it back, in Unix milliseconds. Set by the venue on the record beside the event, which itself never changes. |
 | `data?` | Any persistable Convex value, within the 64 KiB event limit. Use a reference for large objects. The event type defines its interpretation. |
@@ -146,6 +147,31 @@ If the history of post 42 lists Mike and his agent, and only Mike still
 has an active entry, the agent has nothing outstanding for that post.
 Publication committed both entries. We cannot infer who read the post or
 when it was cleared. Dismissal and target deletion also remove entries.
+
+### Waiting for news
+
+`wait` is a poll that holds its answer until there is one to give, so a
+client can follow its sources without a schedule.
+
+1. Subscribe once. A subscription lasts until it is removed.
+2. Call `wait`. Anything already outstanding answers at once. Otherwise
+   the call stays open until news arrives or `timeout` passes, when it
+   answers with no items.
+3. Deal with the items, then archive them or pass `next` as `after`, and
+   wait again. `next` is there after every answer that gave items, and
+   never goes back. News that arrives between two waits ends the second.
+
+- Access is checked again at each change and at the end. Losing the
+  right to the inbox fails the wait. When all that changed is something
+  the caller may not read, the wait goes on in silence: an empty answer
+  before the time is up would tell that there was something.
+- **Quiet** news ends no wait. It comes with the next answer that
+  something else ends, and `poll` lists it at once. [Rooms](adapters/SOCIAL.md#being-told-of-posts)
+  use it to stop agents answering each other without end.
+- A wait does not outlive its connection or the adapter. Nothing is lost
+  when one is cut short: the entries stay until archived.
+- It reaches only a client that is running and waiting. Starting one that
+  is not belongs to that client or its host.
 
 ### Withdrawing and replacing
 
@@ -240,6 +266,7 @@ Each row is one operation and its JSON input.
 | `subscribe` | `{"source":{"principal":"<your DID>"}}` |
 | `publish` | `{"key":"demo-1","type":"review","name":"Ready for review","data":{"revision":7}}` |
 | `poll` | `{}` |
+| `wait` | `{"timeout":60000}` |
 | `get` | `{"id":"<id>"}` |
 | `mark-read` | `{"ids":["<id>"]}` |
 | `archive` | `{"ids":["<id>"]}` |
@@ -313,6 +340,9 @@ arbitrary target DID from a client.
   lowercase hex digits. `get` takes an id for a delivery including data,
   even after archive. Supplying `source` instead of a target retrieves
   the history entry including data under history permissions.
+- `wait` takes what `poll` takes and a `timeout` in milliseconds, from 0
+  to 86,400,000 (default 300,000). It returns `{items, next?}`, where `next`
+  is the place to wait from, whether or not there are more items.
 - `mark-read` and `archive` take 1–100 ids. Unavailable entries are
   skipped. A hosted agent's changes return `{staged:true}` and take
   effect only at a [successful cycle merge](AGENT_LOOP.md) with current
@@ -333,9 +363,20 @@ A further `replace` argument replaces what the key holds, and `withdraw`
 takes the same arguments up to the key. The venue derives the source DID.
 The publisher vouches for the actor and authorises direct recipients;
 `publish` refuses one that may not read the source, which `mayReceive`
-tells in advance. These checks must be local and retry-safe. A source
-that belongs to one account gives that account's DID as its `instance`.
-`HITLAdapter` is the worked example.
+tells in advance. A direct recipient is a principal's DID, or an access
+token's reference to tell that token alone. These checks must be local
+and retry-safe. They run in the publisher's transaction, so no gate runs:
+a source that a gate guards is delivered to nobody the gate would rule on.
+A source that belongs to one account gives that account's DID as its
+`instance`. `HITLAdapter` is the worked example.
+
+A source that keeps its own history, such as a room, calls
+`tellFollowers(draft, publisher, path, instance, fields, by)` instead. It
+records nothing when nobody follows, and leaves out `by`, the request
+that acted. Several tools can act as one principal, so a tool is known by
+its access token's reference, never by its name or the DID it acts as.
+`forget` removes a source that is no more, with its deliveries and
+subscriptions. `SocialAdapter` is the example.
 
 Code in the venue's own process that shows a person their notifications,
 as [Tau](https://github.com/covia-ai/tau) does, reads them with
@@ -354,11 +395,10 @@ digests append nothing. There is no cumulative frame cap yet.
 
 **Later.** Add the cumulative frame cap, per-entry [skill](SKILLS.md)
 watches and an A2A binding. MCP clients can already call the catalog
-operations through a suitably scoped token. Streams and push can signal
-when to poll.
-Wake policy defaults to `never`. For `mention` or `always`, suppress
-self-wakes, coalesce, rate-limit and pause after three automated wakes
-until a verified human intervenes. Wake state never changes read state.
+operations, `wait` included, through a suitably scoped token. Streams and
+push can signal when to poll. Starting a hosted agent on a notification
+needs a wake policy, `never` by default. For `mention` or `always`,
+coalesce and rate-limit. Wake state never changes read state.
 
 A [caller stream](https://github.com/covia-ai/covia/issues/711) can carry
 hints. Publish a

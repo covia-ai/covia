@@ -1,0 +1,65 @@
+{
+	"name": "Wait for notifications",
+	"description": "Wait until something is outstanding, then answer as poll does. Pass next as after to wait for what comes later, or archive what you have handled. Empty on timeout. Quiet news, such as posts after a run of automated ones, ends no wait: poll lists it.",
+	"creator": "Covia",
+	"operation": {
+		"adapter": "notify:wait",
+		"readOnly": true,
+		"toolName": "notify_wait",
+		"input": {
+			"type": "object",
+			"properties": {
+				"target": {
+					"type": "string",
+					"enum": [
+						"self",
+						"token"
+					],
+					"description": "Choose self for the principal, token for a separate client. Required for token requests."
+				},
+				"after": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$",
+					"description": "Exclusive id from next. Without it, anything already outstanding answers at once."
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100,
+					"default": 20
+				},
+				"view": {
+					"type": "string",
+					"enum": [
+						"active",
+						"unread"
+					]
+				},
+				"timeout": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 86400000,
+					"default": 300000,
+					"description": "Milliseconds to wait. Zero checks immediately."
+				}
+			},
+			"additionalProperties": false
+		},
+		"output": {
+			"type": "object",
+			"properties": {
+				"items": {
+					"type": "array",
+					"items": {
+						"type": "object"
+					}
+				},
+				"next": {
+					"type": "string",
+					"pattern": "^[0-9a-f]{32}$",
+					"description": "Position to pass as after to the next wait, whether or not there are more."
+				}
+			}
+		}
+	}
+}

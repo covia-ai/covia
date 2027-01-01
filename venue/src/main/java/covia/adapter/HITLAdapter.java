@@ -801,13 +801,6 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 
 	// ========== Telling the person asked ==========
 
-	/** The adapter that tells people, or null when either it or this one is not running here. */
-	private NotificationAdapter notifications() {
-		return engine.getAdapter(NotificationAdapter.ADAPTER) instanceof NotificationAdapter adapter
-			&& engine.adapterFailure(NotificationAdapter.ADAPTER) == null
-			&& engine.adapterFailure(getName()) == null ? adapter : null;
-	}
-
 	/**
 	 * Notifies {@code asked} of a request in {@code venue}'s transaction. The
 	 * notification names the request, which holds what is asked. The request
@@ -815,7 +808,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 	 * who may not have them.
 	 */
 	private void tell(VenueState venue, AString asked, AMap<AString, ACell> record, AString type, String key) {
-		NotificationAdapter notifications = notifications();
+		NotificationAdapter notifications = NotificationAdapter.runningFor(engine, this);
 		if (notifications == null || !notifications.mayReceive(asked, this, null, asked)) return;
 		AString title = RT.ensureString(record.get(Hitl.TITLE));
 		AMap<AString, ACell> data = Maps.of(Hitl.ID, Strings.create(Ids.stored(record.get(Hitl.ID)).toHexString()));
@@ -830,7 +823,7 @@ public class HITLAdapter extends AAdapter implements NotificationSource {
 
 	/** Withdraws the notification of a request that is no longer open, in {@code venue}'s transaction. */
 	private void untell(VenueState venue, AString asked, Blob id) {
-		NotificationAdapter notifications = notifications();
+		NotificationAdapter notifications = NotificationAdapter.runningFor(engine, this);
 		if (notifications != null) notifications.withdraw(venue, this, null, asked, Strings.create(id.toHexString()));
 	}
 

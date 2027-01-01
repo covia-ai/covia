@@ -69,9 +69,10 @@
           "description": "Opaque position from read or wait in this room as this reader."
         },
         "more": { "type": "boolean" },
-        "gap": { "type": "boolean" }
+        "gap": { "type": "boolean" },
+        "source": { "type": "object", "description": "Pass to notify:subscribe to be told of posts in this room." }
       },
-      "required": ["room","posts","observation","more"]
+      "required": ["room","posts","observation","more","source"]
     }
   }
 }

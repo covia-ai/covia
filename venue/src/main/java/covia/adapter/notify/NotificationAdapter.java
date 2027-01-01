@@ -27,6 +27,7 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import covia.adapter.AAdapter;
+import covia.adapter.Waits;
 import covia.adapter.callable.CallableAdapter;
 import covia.api.Abilities;
 import covia.exception.AuthException;
@@ -37,16 +38,17 @@ import covia.exception.NotFoundException;
 import covia.grid.Principals;
 import covia.venue.AdapterState;
 import covia.venue.AgentEvents;
+import covia.venue.Engine;
 import covia.venue.RequestContext;
 import covia.venue.VenueState;
 import covia.venue.migration.MigrationStep;
 import covia.utils.SettingPaths;
 
 /** Shared event history with an independent active index for each reader. */
-public final class NotificationAdapter extends AAdapter {
+public final class NotificationAdapter extends AAdapter implements AutoCloseable {
 	public static final String ADAPTER = "notify";
 	private static final List<String> OPS = List.of("publish", "send", "withdraw", "subscribe", "unsubscribe",
-		"subscriptions", "poll", "get", "digest", "markRead", "archive", "history", "prune");
+		"subscriptions", "poll", "wait", "get", "digest", "markRead", "archive", "history", "prune");
 	/** The field of a source that tells one use of a reusable name from the next. */
 	public static final AString INSTANCE = Strings.intern("instance");
 	/** The most bytes of a notification's name; {@link #fitName} cuts a longer one. */
@@ -57,6 +59,8 @@ public final class NotificationAdapter extends AAdapter {
 	static final long DEFAULT_MAX_UNREAD = 20;
 	/** The event field naming the principal whose action caused it, which the publisher vouches for. */
 	public static final AString ACTOR = Strings.intern("actor");
+	/** The event field, true, of news that is delivered and listed but ends nobody's wait. Only a publishing adapter sets it. */
+	public static final AString QUIET = Strings.intern("quiet");
 	private static final AString OCCURRED = Strings.intern("occurredAt");
 	private static final AString AFTER = Strings.intern("after");
 	private static final AString BEFORE = Strings.intern("before");
@@ -72,7 +76,7 @@ public final class NotificationAdapter extends AAdapter {
 	private static final AString FEED = Strings.intern("x/notify/feed");
 	private static final AString INBOX = Strings.intern("x/notify/inbox");
 	private static final AString CLIENT = Strings.intern("x/notify/client");
-	private static final Set<AString> EVENT_FIELDS = Set.of(NAME, TYPE, DESCRIPTION, KEY, DATA, OCCURRED, ACTOR, CALLED_THROUGH);
+	private static final Set<AString> EVENT_FIELDS = Set.of(NAME, TYPE, DESCRIPTION, KEY, DATA, OCCURRED, ACTOR, CALLED_THROUGH, QUIET);
 	private static final int MAX_PAGE = 100;
 	private static final int MAX_BYTES = 65536;
 	private static final String DENIED = "No access to this notification source or target";
@@ -91,9 +95,19 @@ public final class NotificationAdapter extends AAdapter {
 	private static final String BAD_LIMIT = "limit must be an integer from 1 to 100";
 	private static final String BAD_TYPES = "types must be a nonempty array of event kinds";
 	private static final String BAD_SESSION = "Digest delivery needs a session of the subscribing agent";
+	private static final String BAD_VIEW = "Unknown poll view";
 	private static final String NO_EVENT = "No accessible notification for this id";
+	private static final String STOPPED = "Notifications are stopped";
 
+	private final Waits waits = new Waits(STOPPED);
 	private volatile long maxUnread = DEFAULT_MAX_UNREAD;
+
+	/** The adapter {@code publisher} tells people through, or null when either of them is not running here. */
+	public static NotificationAdapter runningFor(Engine engine, AAdapter publisher) {
+		return engine.getAdapter(ADAPTER) instanceof NotificationAdapter adapter
+			&& engine.adapterFailure(ADAPTER) == null
+			&& engine.adapterFailure(publisher.getName()) == null ? adapter : null;
+	}
 
 	@Override public String getName() { return ADAPTER; }
 	@Override public String getDescription() { return "Durable notifications, subscriptions and independent read state."; }
@@ -172,6 +186,7 @@ public final class NotificationAdapter extends AAdapter {
 		if (fields.get(ACTOR) != null) identity(fields.get(ACTOR), BAD_EVENT);
 		if (fields.get(OCCURRED) != null && !(fields.get(OCCURRED) instanceof CVMLong))
 			throw new InvalidInputException(BAD_EVENT);
+		if (fields.get(QUIET) != null && !(fields.get(QUIET) instanceof CVMBool)) throw new InvalidInputException(BAD_EVENT);
 		if (Cells.storageSize(fields.dissoc(ACTOR).dissoc(CALLED_THROUGH)) > MAX_BYTES) throw new InvalidInputException("Notification exceeds 64 KiB");
 		return fields.assoc(SOURCE, source);
 	}
@@ -224,9 +239,10 @@ public final class NotificationAdapter extends AAdapter {
 		return p != null && p.mayReadNotifications(ctx, source);
 	}
 
+	/** Asked inside the publisher's transaction, so it runs no gate: a source that a gate guards is not followed. */
 	private boolean eligible(ACell target, AMap<AString, ACell> source) {
 		try {
-			RequestContext ctx = reader(target);
+			RequestContext ctx = reader(target).withoutGates();
 			return engine.authorityCovers(ctx, resource(target), Abilities.NOTIFY_READ) && readable(ctx, source);
 		} catch (AuthException noLongerStanding) {
 			return false;
@@ -239,7 +255,14 @@ public final class NotificationAdapter extends AAdapter {
 	 * {@link #publish} refuses a direct recipient that may not.
 	 */
 	public boolean mayReceive(AString principal, AAdapter publisher, String path, AString instance) {
-		return eligible(Maps.of(PRINCIPAL, principal), sourceOf(publisher, path, instance));
+		return eligible(recipient(principal), sourceOf(publisher, path, instance));
+	}
+
+	/** The target a direct recipient names: a principal by its DID, or one access token by its reference. */
+	private AMap<AString, ACell> recipient(ACell direct) {
+		if (direct instanceof AString principal) return Maps.of(PRINCIPAL, principal);
+		AMap<AString, ACell> token = RT.ensureMap(direct);
+		return Maps.of(PRINCIPAL, engine.tokenContext(token).getAuthorityDID(), TOKEN, token);
 	}
 
 	/**
@@ -248,9 +271,13 @@ public final class NotificationAdapter extends AAdapter {
 	 * A source with a reusable name should supply a stable instance id. A
 	 * source that belongs to one account gives that account's DID as its
 	 * instance, and goes when the account is deleted.
+	 *
+	 * @param direct whom to tell besides the source's followers: each a
+	 *               principal's DID, or an access token's reference for that
+	 *               token alone
 	 */
 	public Blob publish(VenueState draft, AAdapter publisher, String path, AString instance,
-			AMap<AString, ACell> fields, Set<AString> direct) {
+			AMap<AString, ACell> fields, Set<? extends ACell> direct) {
 		return publish(draft, publisher, path, instance, fields, direct, false);
 	}
 
@@ -261,15 +288,57 @@ public final class NotificationAdapter extends AAdapter {
 	 *                place of what the publisher sent there, which is withdrawn
 	 */
 	public Blob publish(VenueState draft, AAdapter publisher, String path, AString instance,
-			AMap<AString, ACell> fields, Set<AString> direct, boolean replace) {
+			AMap<AString, ACell> fields, Set<? extends ACell> direct, boolean replace) {
 		AMap<AString, ACell> src = sourceOf(publisher, path, instance);
 		AVector<ACell> targets = Vectors.empty();
-		for (AString principal : direct) {
-			ACell t = Maps.of(PRINCIPAL, principal);
+		for (ACell named : direct) {
+			ACell t = recipient(named);
 			if (!eligible(t, src)) throw new AuthException(DENIED);
 			targets = targets.conj(t);
 		}
-		return append(adapterState().inVenue(draft), src, fields, targets, replace);
+		AdapterState state = adapterState().inVenue(draft);
+		NotificationStore store = new NotificationStore(state.get());
+		Blob result = append(store, src, fields, targets, replace);
+		store.save(state);
+		return result;
+	}
+
+	/**
+	 * Tells a source's followers of something {@code by} did, in the
+	 * publisher's venue transaction. {@code by} is not told of its own act.
+	 * Several tools may act as one principal, so each is known by its access
+	 * token. Nothing is recorded when there is nobody to tell, so this suits a
+	 * source that keeps a history of its own.
+	 *
+	 * @return the notification's id, or null when there is nobody to tell
+	 */
+	public Blob tellFollowers(VenueState draft, AAdapter publisher, String path, AString instance,
+			AMap<AString, ACell> fields, RequestContext by) {
+		AMap<AString, ACell> src = sourceOf(publisher, path, instance);
+		AdapterState state = adapterState().inVenue(draft);
+		if (state.get() == null) return null;
+		NotificationStore store = new NotificationStore(state.get());
+		AVector<ACell> targets = store.followers(src, fields.get(TYPE), t -> !isSelf(t, by) && eligible(t, src));
+		if (targets.isEmpty()) return null;
+		Blob result = store.publish(event(fields, src), targets, false, engine.currentTimestamp().longValue());
+		store.save(state);
+		return result;
+	}
+
+	/** Whether {@code target} is the requester: its access token, or its principal when nothing narrows it. */
+	private static boolean isSelf(ACell target, RequestContext ctx) {
+		if (!ctx.getAuthorityDID().equals(RT.getIn(target, PRINCIPAL))) return false;
+		ACell token = RT.getIn(target, TOKEN);
+		return token == null ? !ctx.isNarrowed() : ctx.getTokens().contains(token);
+	}
+
+	/** Removes a source that is no more, with what it sent and who followed it, in the publisher's venue transaction. */
+	public void forget(VenueState draft, AAdapter publisher, String path, AString instance) {
+		AdapterState state = adapterState().inVenue(draft);
+		if (state.get() == null) return;
+		NotificationStore store = new NotificationStore(state.get());
+		store.removeSources(sourceOf(publisher, path, instance)::equals);
+		store.save(state);
 	}
 
 	/**
@@ -296,15 +365,10 @@ public final class NotificationAdapter extends AAdapter {
 		return src;
 	}
 
-	private Blob append(AdapterState state, AMap<AString, ACell> src, AMap<AString, ACell> fields, AVector<ACell> direct, boolean replace) {
-		NotificationStore store = new NotificationStore(state.get());
-		Blob result = append(store, src, fields, direct, replace);
-		store.save(state);
-		return result;
-	}
-
 	private Blob append(NotificationStore store, AMap<AString, ACell> src, AMap<AString, ACell> fields, AVector<ACell> direct, boolean replace) {
-		return store.publish(event(fields, src), direct, t -> eligible(t, src), replace, engine.currentTimestamp().longValue());
+		AMap<AString, ACell> event = event(fields, src);
+		AVector<ACell> targets = direct.concat(store.followers(src, event.get(TYPE), t -> eligible(t, src)));
+		return store.publish(event, targets, replace, engine.currentTimestamp().longValue());
 	}
 
 	/** {@code text} as a notification's name: within {@link #MAX_NAME} bytes, a longer one cut and ended with an ellipsis. */
@@ -352,7 +416,8 @@ public final class NotificationAdapter extends AAdapter {
 				throw new AuthException(DENIED);
 			AMap<AString, ACell> in = input == null ? Maps.empty() : RT.ensureMap(input);
 			if (in == null) throw new InvalidInputException("Expected a notification request object");
-			return CompletableFuture.completedFuture(invoke(ctx, getSubOperation(meta), in));
+			String op = getSubOperation(meta);
+			return "wait".equals(op) ? await(ctx, in) : CompletableFuture.completedFuture(invoke(ctx, op, in));
 		} catch (Exception e) {
 			return CompletableFuture.failedFuture(e);
 		}
@@ -393,7 +458,7 @@ public final class NotificationAdapter extends AAdapter {
 				if (!history.history(src).containsKey(id)) throw new NotFoundException(NO_EVENT, hex(id).toString());
 				return history.event(id).assoc(RECIPIENTS, history.recipients(id));
 			}
-			return page(history, ctx, in, null, src);
+			return page(history, ctx, Query.of(in), null, src);
 		}
 		AMap<AString, ACell> t = target(ctx, in.get(TARGET));
 		engine.requireAuthority(ctx, resource(t), Abilities.NOTIFY_READ);
@@ -421,7 +486,7 @@ public final class NotificationAdapter extends AAdapter {
 				}
 				yield Maps.of(ITEMS, items);
 			}
-			case "poll" -> page(store, ctx, in, t, null);
+			case "poll" -> page(store, ctx, Query.of(in), t, null);
 			case "digest" -> digest(store, ctx, t);
 			case "get" -> {
 				Blob id = id(in.get(ID));
@@ -473,7 +538,7 @@ public final class NotificationAdapter extends AAdapter {
 	 * then the callable's issuer. No caller may say that itself.
 	 */
 	private static AMap<AString, ACell> fields(RequestContext ctx, AMap<AString, ACell> in) {
-		if (in.containsKey(CALLED_THROUGH)) throw new InvalidInputException(BAD_EVENT);
+		if (in.containsKey(CALLED_THROUGH) || in.containsKey(QUIET)) throw new InvalidInputException(BAD_EVENT);
 		AVector<ACell> calledThrough = CallableAdapter.calledThrough(ctx);
 		AMap<AString, ACell> fields = in.dissoc(REPLACE);
 		return (calledThrough == null) ? fields : fields.assoc(CALLED_THROUGH, calledThrough);
@@ -518,22 +583,58 @@ public final class NotificationAdapter extends AAdapter {
 		return event.assoc(DELIVERY, fields);
 	}
 
+	/** The part of a list a request asks for. */
+	private record Query(Blob after, int limit, boolean unread) {
+		static Query of(AMap<AString, ACell> in) {
+			ACell view = in.get(VIEW);
+			if (view != null && !UNREAD.equals(view) && !ACTIVE.equals(view)) throw new InvalidInputException(BAD_VIEW);
+			return new Query(NotificationAdapter.after(in), NotificationAdapter.limit(in), UNREAD.equals(view));
+		}
+	}
+
+	/** Answers as a poll does once something worth waking for is outstanding, or with nothing when time runs out. */
+	private CompletableFuture<ACell> await(RequestContext ctx, AMap<AString, ACell> in) {
+		AMap<AString, ACell> t = target(ctx, in.get(TARGET));
+		Query query = Query.of(in);
+		AdapterState state = adapterState(ctx.getUserDID());
+		return waits.await(Waits.timeout(in), wake -> adapterState().cursor().path(ACTIVE, t).watch((a, b) -> wake.run()), timedOut -> {
+			engine.requireAuthority(ctx, resource(t), Abilities.NOTIFY_READ);
+			NotificationStore store = new NotificationStore(state.get());
+			AVector<ACell> items = wakes(store, ctx, query, t) ? RT.ensureVector(RT.getIn(page(store, ctx, query, t, null), ITEMS)) : Vectors.empty();
+			if (items.isEmpty() && !timedOut) return null;
+			ACell next = items.isEmpty() ? in.get(AFTER) : RT.getIn(items, items.count() - 1, ID);
+			return next == null ? Maps.of(ITEMS, items) : Maps.of(ITEMS, items, NEXT, next);
+		});
+	}
+
+	/** Whether anything from where {@code query} starts is readable and not quiet, however far beyond its limit. */
+	private boolean wakes(NotificationStore store, RequestContext ctx, Query query, ACell t) {
+		Index<Blob, ACell> rows = store.active(t);
+		for (long i = NotificationStore.start(rows, query.after()); i < rows.count(); i++) {
+			var entry = rows.entryAt(i);
+			AMap<AString, ACell> event = store.event(entry.getKey());
+			if (!CVMBool.TRUE.equals(event.get(QUIET)) && shown(ctx, event, entry.getValue(), query.unread())) return true;
+		}
+		return false;
+	}
+
+	/** Whether a poll shows {@code ctx} this active entry. */
+	private boolean shown(RequestContext ctx, AMap<AString, ACell> event, ACell entry, boolean unread) {
+		return !(unread && RT.getIn(entry, READ_AT) != null) && readable(ctx, source(event.get(SOURCE)));
+	}
+
 	/** A cursor may name only a visible entry. Revocations must not leak ids or counts. */
-	private ACell page(NotificationStore store, RequestContext ctx, AMap<AString, ACell> in, ACell t, ACell history) {
+	private ACell page(NotificationStore store, RequestContext ctx, Query query, ACell t, ACell history) {
 		Index<Blob, ACell> rows = history == null ? store.active(t) : store.history(history);
-		long start = NotificationStore.start(rows, after(in));
-		int size = limit(in);
-		boolean unread = UNREAD.equals(in.get(VIEW));
-		if (in.get(VIEW) != null && !unread && !ACTIVE.equals(in.get(VIEW))) throw new InvalidInputException("Unknown poll view");
+		long start = NotificationStore.start(rows, query.after());
 		AVector<ACell> items = Vectors.empty();
 		Blob last = null;
 		for (long i = start; i < rows.count(); i++) {
 			var entry = rows.entryAt(i);
 			Blob id = entry.getKey();
 			AMap<AString, ACell> event = store.event(id).dissoc(DATA);
-			if (history == null && ((unread && RT.getIn(entry.getValue(), READ_AT) != null)
-					|| !readable(ctx, source(event.get(SOURCE))))) continue;
-			if (items.count() == size) return Maps.of(ITEMS, items, NEXT, hex(last));
+			if (history == null && !shown(ctx, event, entry.getValue(), query.unread())) continue;
+			if (items.count() == query.limit()) return Maps.of(ITEMS, items, NEXT, hex(last));
 			items = items.conj(history == null ? delivery(event, t, entry.getValue())
 				: event.assoc(RECIPIENTS, store.recipients(id)));
 			last = id;
@@ -629,6 +730,10 @@ public final class NotificationAdapter extends AAdapter {
 		}
 		store.save(state);
 	}
+
+	@Override public void start() { waits.start(); }
+	@Override public void stop() { waits.stop(); }
+	@Override public void close() { stop(); }
 
 	/** A deleted account goes with what it and its agents received and sent, and what was published for it alone. */
 	@Override public void deleteUserState(AString did, AdapterState state) {

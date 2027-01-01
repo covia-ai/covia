@@ -97,8 +97,18 @@ final class NotificationStore {
 
 	static AString hex(Blob id) { return Strings.create(id.toHexString()); }
 
+	/** The targets subscribed to events of {@code type} from {@code source} that are {@code eligible} for this one. */
+	AVector<ACell> followers(ACell source, ACell type, Predicate<ACell> eligible) {
+		AVector<ACell> out = Vectors.empty();
+		for (var sub : map(subscriptions().get(source)).entrySet()) {
+			AVector<ACell> types = RT.ensureVector(RT.getIn(sub.getValue(), TYPES));
+			if ((types == null || types.contains(type)) && eligible.test(sub.getKey())) out = out.conj(sub.getKey());
+		}
+		return out;
+	}
+
 	/** @param replace whether different content under the event's key takes the place of what the source published there */
-	Blob publish(AMap<AString, ACell> event, AVector<ACell> direct, Predicate<ACell> eligible, boolean replace, long now) {
+	Blob publish(AMap<AString, ACell> event, AVector<ACell> targets, boolean replace, long now) {
 		ACell source = event.get(SOURCE);
 		ACell key = event.get(KEY);
 		if (key != null && RT.getIn(root, BY_KEY, source, key) instanceof Blob previous) {
@@ -109,13 +119,7 @@ final class NotificationStore {
 		AMap<ACell, ACell> keys = map(RT.getIn(root, BY_KEY, source));
 
 		AMap<ACell, ACell> recipients = Maps.empty();
-		for (ACell target : direct) recipients = recipients.assoc(target, CVMBool.TRUE);
-		for (var sub : map(subscriptions().get(source)).entrySet()) {
-			AVector<ACell> types = RT.ensureVector(RT.getIn(sub.getValue(), TYPES));
-			if ((types == null || types.contains(event.get(TYPE))) && eligible.test(sub.getKey())) {
-				recipients = recipients.assoc(sub.getKey(), CVMBool.TRUE);
-			}
-		}
+		for (ACell target : targets) recipients = recipients.assoc(target, CVMBool.TRUE);
 		Blob id = nextId((Blob) root.get(LAST), now);
 		ACell record = Maps.of(EVENT, event, RECIPIENTS, recipients);
 		root = root.assoc(LAST, id).assoc(EVENTS, events().assoc(id, record));

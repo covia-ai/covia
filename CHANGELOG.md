@@ -43,6 +43,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 - Access tokens work on A2A endpoints: one made with `access.a2a: {}` opens the endpoint of each agent its caps let it ask, and reaches the tasks it started there and those its caps let it read.
 - An access token may read, follow, continue and cancel what it asked an agent without any `job` ability; the job's record names the token in `askedWith`.
 - What is done through a callable says so and who called it: `calledThrough` on job records, notifications, `auth:whoami` and audit events (`venue/docs/CALLABLES.md`).
+- `notify/wait` holds a call open until there is a notification, and rooms can be followed through their `source`, so agents and tools can react to each other's posts without a schedule (`venue/docs/AGENT_NOTIFICATIONS.md`).
 - The `notify` adapter keeps shared notification history with subscriptions, polling, session digests and independent read and archive actions (`venue/docs/AGENT_NOTIFICATIONS.md`).
 - `notify:send`: an agent tells its owner something that needs no answer, and replaces or withdraws (`notify:withdraw`) what it sent; `adapters.notify.maxUnread` limits how many wait unread (#793).
 - A person is notified when a human request to them opens and when it expires unanswered.

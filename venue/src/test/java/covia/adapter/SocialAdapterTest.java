@@ -18,6 +18,7 @@ import convex.core.crypto.AKeyPair;
 import convex.core.data.ACell;
 import convex.core.data.AMap;
 import convex.core.data.AString;
+import convex.core.data.AVector;
 import convex.core.data.Blob;
 import convex.core.data.Maps;
 import convex.core.data.Strings;
@@ -42,6 +43,9 @@ import covia.venue.TestEngine;
 
 class SocialAdapterTest {
 	private static final String OPS = "v/ops/social/room/";
+	private static final AString SELF = Strings.create("self");
+	private static final AString TARGET = Strings.create("target");
+	private static final AString IDS = Strings.create("ids");
 	private final Engine engine = TestEngine.ENGINE;
 	private final SocialAdapter social = (SocialAdapter) engine.getAdapter("social");
 	private RequestContext owner;
@@ -215,6 +219,112 @@ class SocialAdapterTest {
 		tokens.delete(owner, name, tokens.administration());
 		call(owner, "post", ROOM, room, TEXT, "private");
 		assertInstanceOf(AuthException.class, assertThrows(CompletionException.class, wait::join).getCause());
+	}
+
+	private ACell notify(RequestContext ctx, String op, Object... fields) {
+		return engine.jobs().invokeInternal("v/ops/notify/" + op, Maps.of(fields), ctx).orTimeout(5, TimeUnit.SECONDS).join();
+	}
+
+	private ACell source() { return RT.getIn(call(owner, "read", ROOM, room), SOURCE); }
+
+	/** A tool with an access token of the owner's that may read, post in and follow the room. */
+	private RequestContext tool(String name) {
+		var tokens = (TokenAdapter) engine.getAdapter("token");
+		var client = Strings.create("x/notify/client");
+		var caps = Vectors.of(Capability.create(path(), Capability.CRUD_READ), Capability.create(path(), Abilities.SOCIAL_ROOM_POST),
+			Capability.create(client, Abilities.NOTIFY_READ), Capability.create(client, Abilities.NOTIFY_SUBSCRIBE),
+			Capability.create(client, Abilities.NOTIFY_UPDATE));
+		var issued = tokens.create(owner, Strings.create(name), Maps.of("test", Maps.empty()), caps, null, tokens.administration());
+		var ctx = engine.tokenContext(issued.token().reference());
+		notify(ctx, "subscribe", TARGET, TOKEN, SOURCE, source());
+		return ctx;
+	}
+
+	private static AVector<ACell> keys(ACell page) {
+		return RT.ensureVector(RT.getIn(page, ITEMS)).map(item -> RT.getIn(item, KEY));
+	}
+
+	private AVector<ACell> told(RequestContext ctx, ACell target) { return keys(notify(ctx, "poll", TARGET, target)); }
+
+	@Test void followersAreToldOfEveryPostButTheirOwn() {
+		notify(owner, "subscribe", SOURCE, source());
+		RequestContext one = tool("one");
+		RequestContext two = tool("two");
+		var waiting = engine.jobs().invokeInternal("v/ops/notify/wait", Maps.of(TARGET, TOKEN), two).orTimeout(5, TimeUnit.SECONDS);
+		ACell byOne = RT.getIn(call(one, "post", ROOM, room, TEXT, "from one", REQUEST_ID, "a"), ID);
+		call(one, "post", ROOM, room, TEXT, "from one", REQUEST_ID, "a");
+		ACell got = waiting.join();
+		assertEquals(byOne, RT.getIn(got, ITEMS, 0, KEY), "a tool is told of another tool's post, though both act as one principal");
+		assertEquals(source(), RT.getIn(got, ITEMS, 0, SOURCE));
+		ACell detail = notify(two, "get", TARGET, TOKEN, ID, RT.getIn(got, ITEMS, 0, ID));
+		assertEquals(room, RT.getIn(detail, DATA, ROOM));
+		assertEquals(Strings.create("one"), RT.getIn(detail, DATA, VIA));
+		assertFalse(detail.toString().contains("from one"), "what was said stays in the room");
+
+		assertEquals(Vectors.empty(), told(one, TOKEN), "nobody is told of their own post");
+		assertEquals(Vectors.of(byOne), told(owner, SELF), "the person is told what their tool posts, and a retry says it once");
+		ACell byOwner = RT.getIn(call(owner, "post", ROOM, room, TEXT, "from the owner"), ID);
+		assertEquals(Vectors.of(byOne), told(owner, SELF));
+		assertEquals(Vectors.of(byOwner), told(one, TOKEN));
+		assertEquals(Vectors.of(byOne, byOwner), told(two, TOKEN));
+	}
+
+	@Test void onlyReadersFollowARoomAndItsRemovalForgetsThem(TestInfo info) {
+		var visitor = RequestContext.of(Strings.create(TestEngine.uniqueDID(info) + "-visitor"));
+		engine.admitUser(visitor.getUserDID());
+		ACell source = source();
+		assertInstanceOf(AuthException.class,
+			assertThrows(CompletionException.class, () -> notify(visitor, "subscribe", SOURCE, source)).getCause());
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.of("read"));
+		notify(visitor, "subscribe", SOURCE, source);
+		ACell first = RT.getIn(call(owner, "post", ROOM, room, TEXT, "open"), ID);
+		assertEquals(Vectors.of(first), told(visitor, SELF));
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.empty());
+		call(owner, "post", ROOM, room, TEXT, "closed");
+		assertEquals(Vectors.empty(), told(visitor, SELF));
+		call(owner, "update", ROOM, room, PUBLIC, Vectors.of("read"));
+		assertEquals(Vectors.of(first), told(visitor, SELF), "a post made while it was closed to them was never sent");
+		var notes = engine.adapterState("notify");
+		assertNotNull(RT.getIn(notes.get(), "subscriptions", source));
+		call(owner, "delete", ROOM, room);
+		assertNull(RT.getIn(notes.get(), "subscriptions", source));
+		assertNull(RT.getIn(notes.get(), "active", Maps.of(PRINCIPAL, visitor.getUserDID())));
+	}
+
+	@Test void postingRunsNoGateThatGuardsAFollowersAccess() {
+		RequestContext reader = tool("reader");
+		// It passes whenever it runs, so being told would show that the poster's transaction ran it.
+		engine.jobs().invokeOperation("v/ops/rule/create", Maps.of(NAME, "ask", Capability.WITH, path(), Capability.CAN, Capability.CRUD_READ,
+			Capability.NB, Maps.of("gate", "v/test/ops/allowgate")), owner).awaitResult(5000);
+		say(owner, "guarded");
+		assertEquals(1, RT.ensureVector(RT.getIn(call(reader, "read", ROOM, room), POSTS)).count(), "a read of the room runs it");
+		assertEquals(Vectors.empty(), told(reader, TOKEN));
+		engine.jobs().invokeOperation("v/ops/rule/delete", Maps.of(NAME, "ask"), owner).awaitResult(5000);
+		assertEquals(Vectors.of(say(owner, "open")), told(reader, TOKEN));
+	}
+
+	@Test void aRunOfAutomatedPostsGoesQuietUntilAPersonPosts() {
+		RequestContext one = tool("one");
+		RequestContext two = tool("two");
+		for (int i = 0; i < SocialAdapter.AUTOMATED_WAKES; i++) {
+			var from = i % 2 == 0 ? one : two;
+			assertEquals(Vectors.of(say(from, "turn " + i)), wakes(from == one ? two : one));
+		}
+		ACell quiet = say(one, "still here");
+		assertEquals(Vectors.empty(), keys(notify(two, "wait", TARGET, TOKEN, TIMEOUT, 0)));
+		assertEquals(Vectors.of(quiet), told(two, TOKEN), "it is listed as ever");
+		ACell person = say(owner, "go on");
+		assertEquals(Vectors.of(quiet, person), wakes(two));
+		assertEquals(Vectors.of(say(one, "thanks")), wakes(two));
+	}
+
+	private ACell say(RequestContext ctx, String text) { return RT.getIn(call(ctx, "post", ROOM, room, TEXT, text), ID); }
+
+	/** The posts that end a tool's wait, which it then archives. */
+	private AVector<ACell> wakes(RequestContext ctx) {
+		ACell got = notify(ctx, "wait", TARGET, TOKEN);
+		notify(ctx, "archive", TARGET, TOKEN, IDS, RT.ensureVector(RT.getIn(got, ITEMS)).map(item -> RT.getIn(item, ID)));
+		return keys(got);
 	}
 
 	@Test void concurrentRetriesAdmitOneSignedPostPerRequest() {

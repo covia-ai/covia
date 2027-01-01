@@ -9,13 +9,9 @@ import static covia.api.Abilities.SOCIAL_ROOM_CREATE;
 import static covia.api.Abilities.SOCIAL_ROOM_POST;
 import static covia.api.Fields.*;
 
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 
 import convex.auth.did.DIDKeyAuthorizer;
 import convex.auth.ucan.Capability;
@@ -33,7 +29,6 @@ import convex.core.data.Vectors;
 import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
-import convex.lattice.Watch;
 import convex.lattice.cursor.AForkableCursor;
 import convex.lattice.cursor.Cursors;
 import convex.p2p.SocialDirectory;
@@ -45,6 +40,9 @@ import convex.social.Rooms;
 import convex.social.SignedSocialEvent;
 import convex.social.Social;
 import convex.social.SocialEvent;
+import covia.adapter.callable.CallableAdapter;
+import covia.adapter.notify.NotificationAdapter;
+import covia.adapter.notify.NotificationSource;
 import covia.adapter.token.AccessToken;
 import covia.api.Abilities;
 import covia.api.Fields;
@@ -59,11 +57,12 @@ import covia.venue.AdapterState;
 import covia.venue.Agent;
 import covia.venue.Engine;
 import covia.venue.RequestContext;
+import covia.venue.VenueState;
 import covia.venue.migration.MigrationStep;
 
 /** Local signed conversations and separately authorised public Social.
  * See docs/adapters/SOCIAL.md. */
-public final class SocialAdapter extends AAdapter implements AutoCloseable {
+public final class SocialAdapter extends AAdapter implements AutoCloseable, NotificationSource {
 	public static final String NAME = "social";
 	public static final String VIEW_PATH = "x/social/room";
 	public static final String PUBLIC_ROOM_PATH = "x/social/public/room";
@@ -98,6 +97,13 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 	private static final String REUSED = "requestId was already used for a different post";
 	private static final String REJECTED = "Social could not admit this actor or post";
 	private static final String STOPPED = "Social adapter is stopped";
+	/** The notification that a room has a new post. */
+	public static final AString ROOM_POST = Strings.intern("room.post");
+	private static final String NEW_POST = "New post in %s";
+	/** How many posts in a row by agents and tools may end a follower's wait. Later ones are quiet until a person posts. */
+	static final int AUTOMATED_WAKES = 6;
+	/** A room's count of posts since a person last posted. Absent for none. */
+	private static final AString AUTOMATED = Strings.intern("automated");
 
 	@Override public String getName() { return NAME; }
 	@Override public String getDescription() {
@@ -227,8 +233,11 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 			if (op.startsWith("public/room/")) return publicRoom(ctx, op, id, key, input);
 			if ("room/wait".equals(op)) return await(ctx, state, id, input);
 			ACell result = switch (op) {
-				case "room/read" -> readable(ctx, state, id).read(ctx, string(input, OBSERVATION, 128, false),
-					postID(input, BEFORE), limit(input));
+				case "room/read" -> {
+					var history = readable(ctx, state, id);
+					yield history.read(ctx, string(input, OBSERVATION, 128, false), postID(input, BEFORE), limit(input))
+						.assoc(SOURCE, source(id, history.local()));
+				}
 				case "room/post" -> post(ctx, state, id, input);
 				case "room/update", "room/delete" -> moderate(ctx, state, id, input, op.equals("room/delete"));
 				default -> throw new InvalidInputException(UNKNOWN + op);
@@ -318,7 +327,7 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 			if (!op.equals("public/room/read")) throw new InvalidInputException(UNKNOWN + op);
 			return CompletableFuture.completedFuture(history.read(actor, id, room.snapshot(), token, postID(input, BEFORE), limit));
 		}
-		return await(input, wake -> {
+		return waits.await(Waits.timeout(input), wake -> {
 			var stop = history.onStop(wake);
 			var events = node.getCursor().path(Keywords.APP, PublicRooms.KEY, key).watch((a, b) -> wake.run());
 			var rights = agent.cursor().path(Agent.KEY_CONFIG).watch((a, b) -> wake.run());
@@ -335,6 +344,11 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		if (ctx == null || ctx.isAnonymous()) throw new AuthException(NO_PRINCIPAL);
 		engine.requireStanding(ctx);
 		return adapterState(ctx.getUserDID()).withDefault(Maps.empty());
+	}
+
+	/** Changes rooms in one venue transaction, which what is told of the change joins. */
+	private ACell transact(AdapterState state, BiFunction<VenueState, AdapterState, ACell> change) {
+		return engine.getVenueState().transact(venue -> change.apply(venue, state.inVenue(venue).withDefault(Maps.empty())));
 	}
 
 	// Both the Social collection and private local policy belong to one atomic root.
@@ -431,11 +445,13 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		requireOpened(ctx, path, rights);
 		AString name = string(input, Fields.NAME, 256, false);
 		AString description = string(input, DESCRIPTION, 4000, false);
-		return state.transact(draft -> {
+		return transact(state, (venue, draft) -> {
 			var data = checked(draft, id, seen);
 			if (delete) {
 				rooms(draft).leave(Blob.fromHex(id.toString()));
 				save(draft, id, null);
+				var notifications = NotificationAdapter.runningFor(engine, this);
+				if (notifications != null) notifications.forget(venue, this, sourcePath(id), RT.ensureString(data.get(PRINCIPAL)));
 				return Maps.of(ROOM, id, DELETED, true);
 			}
 			Room room = rooms(draft).get(Blob.fromHex(id.toString())).room();
@@ -449,9 +465,49 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		});
 	}
 
-	private static ACell summary(AString id, Room room, AMap<AString, ACell> data) {
+	private ACell summary(AString id, Room room, AMap<AString, ACell> data) {
 		return Maps.of(ROOM, id, Fields.NAME, room.name(), OWNER, data.get(OWNER), CREATED, data.get(CREATED),
-			DESCRIPTION, room.metadata().get(Keywords.DESCRIPTION, Strings.EMPTY), PUBLIC, data.get(PUBLIC), COUNT, room.count());
+			DESCRIPTION, room.metadata().get(Keywords.DESCRIPTION, Strings.EMPTY), PUBLIC, data.get(PUBLIC), COUNT, room.count())
+			.assoc(SOURCE, source(id, data));
+	}
+
+	private static String sourcePath(AString id) { return ROOM + "/" + id; }
+
+	/** What a reader subscribes to, to be told of this room's posts. It goes with the owning account. */
+	private ACell source(AString id, AMap<AString, ACell> data) {
+		return Maps.of(PRINCIPAL, principal(sourcePath(id)), NotificationAdapter.INSTANCE, data.get(PRINCIPAL));
+	}
+
+	/** Whoever may read a room may be told of its posts. */
+	@Override public boolean mayReadNotifications(RequestContext reader, AMap<AString, ACell> source) {
+		String path = AAdapter.path(engine, RT.ensureString(source.get(PRINCIPAL)));
+		if (path == null || !path.startsWith(VIEW_PATH + "/")) return false;
+		AString id = Strings.create(path.substring(VIEW_PATH.length() + 1));
+		AMap<AString, ACell> data = RT.ensureMap(policies(adapterState()).get(id));
+		if (data == null || !source(id, data).equals(source)) return false;
+		AString room = resource(id, data);
+		return admitted(reader, data, room, CRUD_READ) ? engine.ruleDenial(reader, room, CRUD_READ, null) == null
+			: engine.authorityCovers(reader, room, CRUD_READ);
+	}
+
+	/** Tells the room's followers of a post, in the transaction that admits it. Its text stays in the room. */
+	private void tell(VenueState venue, RequestContext ctx, AString id, Room room, AMap<AString, ACell> data, AMap<AString, ACell> post) {
+		var notifications = NotificationAdapter.runningFor(engine, this);
+		if (notifications == null) return;
+		AMap<AString, ACell> about = Maps.of(ROOM, id, POST, post.get(ID));
+		for (AString field : List.of(REPLY_TO, VIA, FINGERPRINT)) {
+			if (post.containsKey(field)) about = about.assoc(field, post.get(field));
+		}
+		AMap<AString, ACell> fields = Maps.of(TYPE, ROOM_POST, KEY, post.get(ID), NotificationAdapter.ACTOR, post.get(FROM), DATA, about,
+			Fields.NAME, NotificationAdapter.fitName(Strings.create(NEW_POST.formatted(room.name()))));
+		if (automated(data) > AUTOMATED_WAKES) fields = fields.assoc(NotificationAdapter.QUIET, CVMBool.TRUE);
+		var calledThrough = CallableAdapter.calledThrough(ctx);
+		if (calledThrough != null) fields = fields.assoc(CALLED_THROUGH, calledThrough);
+		notifications.tellFollowers(venue, this, sourcePath(id), RT.ensureString(data.get(PRINCIPAL)), fields, ctx);
+	}
+
+	private static long automated(AMap<AString, ACell> data) {
+		return data.get(AUTOMATED) instanceof CVMLong n ? n.longValue() : 0;
 	}
 
 	private AMap<AString, ACell> summaries(RequestContext ctx, AdapterState state) {
@@ -501,7 +557,8 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		var tokens = ctx.getTokens();
 		var route = tokens.isEmpty() ? null : AccessToken.mark(RT.ensureMap(tokens.get(tokens.count() - 1)));
 		var key = request == null ? null : Vectors.of(actor, tokens, ctx.getCallable(), request).getHash();
-		return state.transact(draft -> {
+		boolean inPerson = engine.actsDirectlyAs(ctx, actor);
+		return transact(state, (venue, draft) -> {
 			var data = checked(draft, id, seen);
 			var manager = rooms(draft).get(Blob.fromHex(id.toString()));
 			Room room = manager.room();
@@ -515,8 +572,11 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 			Blob post = sign(manager, actor, text, reply);
 			if (key != null) data = data.assoc(REQUEST, RT.ensureHashMap(data.get(REQUEST)).assoc(key, post));
 			if (route != null) data = data.assoc(ROUTE, RT.ensureHashMap(data.get(ROUTE)).assoc(post, route));
+			data = inPerson ? data.dissoc(AUTOMATED) : data.assoc(AUTOMATED, CVMLong.create(automated(data) + 1));
 			save(draft, id, data);
-			return RoomHistory.post(room.get(post), route);
+			var made = RoomHistory.post(room.get(post), route);
+			tell(venue, ctx, id, room, data, made);
+			return made;
 		});
 	}
 
@@ -535,75 +595,19 @@ public final class SocialAdapter extends AAdapter implements AutoCloseable {
 		}
 	}
 
-	private final Set<CompletableFuture<ACell>> waiting = new HashSet<>();
-	private boolean stopped;
+	private final Waits waits = new Waits(STOPPED);
 
-	int pendingWaits() {
-		synchronized (waiting) { return waiting.size(); }
-	}
+	int pendingWaits() { return waits.pending(); }
 
 	private CompletableFuture<ACell> await(RequestContext ctx, AdapterState state, AString id, ACell input) {
 		AString token = string(input, OBSERVATION, 128, true);
 		int limit = limit(input);
-		return await(input, wake -> adapterState().cursor().path(ROOM, id).watch((a, b) -> wake.run()),
+		return waits.await(Waits.timeout(input), wake -> adapterState().cursor().path(ROOM, id).watch((a, b) -> wake.run()),
 			timedOut -> readable(ctx, state, id).changes(ctx, token, limit, timedOut));
 	}
 
-	private CompletableFuture<ACell> await(ACell input, Function<Runnable, Watch> subscribe, Function<Boolean, ACell> check) {
-		long timeout = number(input, TIMEOUT, 300_000, 0, 86_400_000);
-		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
-		var answer = new CompletableFuture<ACell>();
-		var changed = new Semaphore(0);
-		// Register before comparing. Never run gates or finish jobs on a committing thread.
-		var watch = subscribe.apply(changed::release);
-		answer.whenComplete((value, failure) -> {
-			watch.close();
-			changed.release();
-			synchronized (waiting) { waiting.remove(answer); }
-		});
-		synchronized (waiting) {
-			if (stopped) {
-				answer.completeExceptionally(new UnavailableException(STOPPED));
-				return answer;
-			}
-			waiting.add(answer);
-		}
-		CompletableFuture.runAsync(() -> {
-			try {
-				while (true) {
-					changed.drainPermits();
-					if (answer.isDone()) return;
-					long left = deadline - System.nanoTime();
-					ACell page = check.apply(left <= 0);
-					if (page != null) {
-						answer.complete(page);
-						return;
-					}
-					changed.tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
-				}
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				answer.cancel(false);
-			}
-		}, VIRTUAL_EXECUTOR).whenComplete((done, failure) -> {
-			if (failure != null) answer.completeExceptionally(unwrap(failure));
-		});
-		return answer;
-	}
-
-	@Override public void start() {
-		synchronized (waiting) { stopped = false; }
-	}
-
-	@Override public void stop() {
-		List<CompletableFuture<ACell>> pending;
-		synchronized (waiting) {
-			stopped = true;
-			pending = List.copyOf(waiting);
-		}
-		pending.forEach(f -> f.completeExceptionally(new UnavailableException(STOPPED)));
-	}
-
+	@Override public void start() { waits.start(); }
+	@Override public void stop() { waits.stop(); }
 	@Override public void close() { stop(); }
 
 	@Override public void deleteUserState(AString did, AdapterState state) {

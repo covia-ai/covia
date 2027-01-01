@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -29,7 +31,9 @@ import covia.api.Abilities;
 import covia.api.Fields;
 import covia.exception.AuthException;
 import covia.exception.ConfigurationException;
+import covia.exception.InvalidInputException;
 import covia.exception.JobFailedException;
+import covia.exception.UnavailableException;
 import covia.grid.Principals;
 import covia.venue.Config;
 import covia.venue.Engine;
@@ -145,7 +149,7 @@ class NotificationAdapterTest {
 
 	private RequestContext client(ACell caps) {
 		ACell issued = run(alice, "mcp/create-token", "name", "reader", "tools", Vectors.of("v/ops/notify/poll",
-			"v/ops/notify/subscribe", "v/ops/notify/archive", "v/ops/notify/get", "v/ops/notify/mark-read"), "caps", caps);
+			"v/ops/notify/subscribe", "v/ops/notify/wait", "v/ops/notify/archive", "v/ops/notify/get", "v/ops/notify/mark-read"), "caps", caps);
 		return engine.tokenContext(engine.tokens().lookup(RT.getIn(issued, "token").toString()));
 	}
 
@@ -185,6 +189,59 @@ class NotificationAdapterTest {
 			refused(() -> run(reader, "notify/get", "target", "token", "id", old));
 			refused(() -> run(reader, "notify/get", "target", "token", "id", id));
 		}
+	}
+
+	private CompletableFuture<ACell> wait(RequestContext ctx, Object... args) {
+		return engine.jobs().invokeInternal("v/ops/notify/wait", Maps.of(args), ctx).orTimeout(5, TimeUnit.SECONDS);
+	}
+
+	private NotificationAdapter adapter() { return (NotificationAdapter) engine.getAdapter("notify"); }
+
+	@Test void aWaitAnswersAsAPollDoesAndItsPositionNeverRepeats() {
+		call("subscribe", "source", feed);
+		ACell none = wait(alice, "timeout", 0L).join();
+		assertEquals(Maps.of("items", Vectors.empty()), none);
+		var waiting = wait(alice);
+		ACell first = post("first");
+		ACell got = waiting.join();
+		assertEquals(items(call("poll")), items(got));
+		assertEquals(first, RT.getIn(got, "next"), "the position is there even with nothing more to page through");
+		assertEquals(got, wait(alice).join(), "what is outstanding answers at once");
+
+		assertEquals(Maps.of("items", Vectors.empty(), "next", first), wait(alice, "after", first, "timeout", 0L).join());
+		var later = wait(alice, "after", first);
+		ACell second = post("second");
+		ACell third = post("third");
+		assertEquals(second, RT.getIn(later.join(), "items", 0, "id"));
+		ACell page = wait(alice, "after", first, "limit", 1L).join();
+		assertEquals(second, RT.getIn(page, "next"));
+		assertEquals(third, RT.getIn(wait(alice, "after", second).join(), "next"));
+	}
+
+	@Test void aWaitChecksItsInputAndAccess() {
+		for (Object[] bad : new Object[][] { { "timeout", -1L }, { "timeout", "soon" }, { "limit", 0L }, { "after", "zz" }, { "view", "all" } }) {
+			assertInstanceOf(InvalidInputException.class, assertThrows(CompletionException.class, () -> wait(alice, bad).join()).getCause());
+		}
+		RequestContext client = client(Vectors.of(
+			Capability.create(Strings.create("x/notify/client"), Abilities.NOTIFY_READ),
+			Capability.create(Strings.create("v/ops/notify/"), Abilities.INVOKE)));
+		assertInstanceOf(AuthException.class, assertThrows(CompletionException.class, () -> wait(client, "target", "self").join()).getCause());
+		assertEquals(0, items(wait(client, "target", "token", "timeout", 0L).join()).count());
+		run(alice, "mcp/delete-token", "name", "reader");
+		assertInstanceOf(AuthException.class,
+			assertThrows(CompletionException.class, () -> wait(client, "target", "token", "timeout", 0L).join()).getCause());
+	}
+
+	@Test void stoppingTheAdapterEndsItsWaits() {
+		engine = Engine.createTemp(CONFIG);
+		Engine.addDemoAssets(engine);
+		var waiting = wait(alice);
+		assertTrue(engine.disableAdapter("notify"));
+		assertInstanceOf(UnavailableException.class, assertThrows(CompletionException.class, waiting::join).getCause());
+		assertTrue(engine.enableAdapter("notify"));
+		call("subscribe", "source", feed);
+		post("again");
+		assertEquals(1, items(wait(alice).join()).count());
 	}
 
 	@Test void embeddedReadNeedsInboxAccessEvenWhenTheFeedStaysReadable() {
@@ -371,18 +428,23 @@ class NotificationAdapterTest {
 
 	/** Synthetic room and transition. The latter uses the same tool context as an LLM. */
 	private class Rooms extends AAdapter implements NotificationSource {
-		boolean readable = true;
+		private final String name;
+		/** @param name its own in each test, since they share a venue */
+		Rooms(String name) { this.name = name; }
+		volatile boolean readable = true;
 		volatile boolean fail;
 		ACell notification;
 		volatile ACell staged;
-		@Override public String getName() { return "rooms"; }
+		@Override public String getName() { return name; }
 		@Override public String getDescription() { return "Notification test"; }
 		@Override protected void installAssets() {
-			installAsset("rooms/step", Maps.of("name", "Notification test transition", "operation", Maps.of("adapter", "rooms:step")));
+			installAsset(name + "/step", Maps.of("name", "Notification test transition", "operation", Maps.of("adapter", name + ":step")));
 		}
+		volatile Runnable asked = () -> {};
 		@Override public boolean mayReadNotifications(RequestContext ctx, AMap<AString, ACell> source) {
+			asked.run();
 			return readable && principal("design").equals(source.get(Fields.PRINCIPAL))
-				&& Strings.create("r1").equals(source.get(Strings.create("instance")));
+				&& owner.equals(source.get(Strings.create("instance")));
 		}
 		@Override public boolean mayInspectRecipients(RequestContext reader, AMap<AString, ACell> source) {
 			return owner.equals(reader.getAuthorityDID());
@@ -397,27 +459,77 @@ class NotificationAdapterTest {
 		}
 	}
 
+	private ACell roomSource(Rooms rooms) { return Maps.of("principal", rooms.principal("design"), "instance", owner); }
+
+	private Blob publish(Rooms rooms, AMap<AString, ACell> event, Set<? extends ACell> direct) {
+		return engine.getVenueState().transact(draft -> adapter().publish(draft, rooms, "design", owner, event, direct));
+	}
+
+	@Test void newsTheReaderMayNoLongerReadLeavesItsWaitSilent() {
+		engine = roomVenue;
+		Rooms rooms = new Rooms("closing-room");
+		engine.registerAdapter(rooms);
+		call("subscribe", "source", roomSource(rooms));
+		call("subscribe", "source", feed);
+		var checked = new CompletableFuture<Void>();
+		publish(rooms, Maps.of("type", "room.post", "name", "secret"), Set.of());
+		rooms.readable = false;
+		rooms.asked = () -> checked.complete(null);
+		var waiting = wait(alice);
+		checked.orTimeout(5, TimeUnit.SECONDS).join();
+		assertFalse(waiting.isDone(), "an empty answer would tell that there was something");
+		ACell own = post("own");
+		assertEquals(Vectors.of(own), items(waiting.join()).map(item -> RT.getIn(item, "id")));
+	}
+
+	@Test void quietNewsIsListedButEndsNoWait() {
+		engine = roomVenue;
+		Rooms rooms = new Rooms("quiet-room");
+		engine.registerAdapter(rooms);
+		call("subscribe", "source", roomSource(rooms));
+		ACell quiet = NotificationStore.hex(publish(rooms, Maps.of("type", "room.post", "name", "quiet", "quiet", true), Set.of()));
+		assertEquals(quiet, RT.getIn(call("poll"), "items", 0, "id"));
+		assertEquals(Maps.of("items", Vectors.empty()), wait(alice, "timeout", 0L).join(), "nor is its position given away unread");
+		ACell loud = NotificationStore.hex(publish(rooms, Maps.of("type", "room.post", "name", "loud"), Set.of()));
+		assertEquals(Vectors.of(quiet, loud), items(wait(alice).join()).map(item -> RT.getIn(item, "id")));
+		assertEquals(quiet, RT.getIn(wait(alice, "limit", 1L).join(), "next"), "news further down a page still counts");
+		refused(() -> call("publish", "type", "t", "name", "n", "quiet", true));
+		refused(() -> call("send", "type", "t", "name", "n", "quiet", true));
+	}
+
+	@Test void oneTokenCanBeToldDirectly() {
+		engine = roomVenue;
+		Rooms rooms = new Rooms("direct-room");
+		engine.registerAdapter(rooms);
+		RequestContext token = client(Config.UNRESTRICTED);
+		publish(rooms, Maps.of("type", "review", "name", "For one tool"), Set.of(token.getTokens().get(0)));
+		assertEquals(1, items(run(token, "notify/poll", "target", "token")).count());
+		assertTrue(items(call("poll")).isEmpty(), "its issuer is another recipient");
+		run(alice, "mcp/delete-token", "name", "reader");
+		assertThrows(AuthException.class, () -> publish(rooms, Maps.of("type", "review", "name", "Too late"), Set.of(token.getTokens().get(0))));
+	}
+
 	@Test void twoReadersAtomicPublisherAndFailedTurn() {
 		engine = roomVenue;
 		AString agentDID = Principals.agentDID(owner, AGENT);
-		Rooms rooms = new Rooms();
+		Rooms rooms = new Rooms("rooms");
 		engine.registerAdapter(rooms);
 		run(alice, "agent/create", "agentId", AGENT, "config", TestEngine.unrestricted(Maps.of(
 			"operation", "v/ops/rooms/step", "acceptTasks", true)));
 		RequestContext reader = engine.context(owner, agentDID);
-		ACell src = Maps.of("principal", rooms.principal("design"), "instance", "r1");
+		ACell src = roomSource(rooms);
 		RequestContext session = reader.withSessionId(Blob.fromHex("0102"));
 		run(session, "notify/subscribe", "source", src, "digest", true);
 		call("subscribe", "source", src);
-		NotificationAdapter adapter = (NotificationAdapter) engine.getAdapter("notify");
+		NotificationAdapter adapter = adapter();
 		AMap<AString, ACell> event = Maps.of("type", "room.post", "name", "post 42", "key", "42");
 		assertThrows(IllegalStateException.class, () -> engine.getVenueState().execute(draft -> {
-			adapter.publish(draft, rooms, "design", Strings.create("r1"), event, Set.of(owner));
+			adapter.publish(draft, rooms, "design", owner, event, Set.of(owner));
 			throw new IllegalStateException("abort");
 		}));
 		assertTrue(items(call("poll")).isEmpty());
 		Blob key = engine.getVenueState().transact(draft ->
-			adapter.publish(draft, rooms, "design", Strings.create("r1"), event, Set.of(owner)));
+			adapter.publish(draft, rooms, "design", owner, event, Set.of(owner)));
 		rooms.notification = NotificationStore.hex(key);
 		assertEquals(1, items(call("poll")).count());
 		assertEquals(1, items(run(session, "notify/digest")).count());

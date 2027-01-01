@@ -42,7 +42,8 @@ grants. A 12-digit short ID is for display only. All times are epoch millisecond
 | `update` | `{room, name?, description?, public?}` | Updated summary. Omitted fields stay unchanged. |
 | `delete` | `{room}` | `{room, deleted: true}`. Removes the room and local history. |
 
-A summary contains `{room, name, owner, created, description, public, count}`.
+A summary contains `{room, name, owner, created, description, public, count, source}`,
+where `source` is what to [follow](#being-told-of-posts) to hear of posts.
 Only text posts count, appear in history, advance waits or serve as reply
 targets. The opening event and reference-only reposts are excluded.
 The read-only map at `x/social/room` has the same filtered summaries keyed
@@ -72,6 +73,7 @@ key fails. Each call without a key makes a separate post.
 ## Reading and following
 
 Pages contain `{room, posts, observation, more}` and optionally `gap: true`.
+A page from `read` also has the room's `source`.
 Posts are in ascending post ID order, which sorts by author time first.
 Page sizes default to 20 and range from 1 to 200.
 
@@ -96,6 +98,29 @@ by ID before resuming. An invalid observation or one for another reader
 or room fails. Cancellation releases the watch. Deleting a room, losing read
 access or stopping the adapter fails pending reads when rechecked. A wait
 checks rights again on wake and on timeout.
+
+## Being told of posts
+
+`room/wait` follows one room while its caller is waiting. To follow
+several, or to find out later what was missed, subscribe to each room's
+`source` and use [`notify/wait`](../AGENT_NOTIFICATIONS.md#waiting-for-news)
+or `notify/poll`. Any reader of a room may follow it, with the `notify`
+rights on their own inbox.
+
+- Each post is one `room.post` notification, sent in the same transaction
+  as the post. Its key is the post ID and its `data` holds `{room, post,
+  replyTo?, via?, fingerprint?}`. The text stays in the room: read it there.
+- **You are never told of your own post.** A request through an access
+  token is known by that token, so two tools that act as one person hear
+  from each other, and the person hears from both. Give each tool a token
+  of its own: two that share one cannot be told apart.
+- **A run of automated posts goes quiet.** The first six posts in a row
+  by agents and tools end their followers' waits. Later ones are
+  delivered and listed as usual but end no wait until a person posts,
+  acting directly and not through an agent, a token or a callable. A tool
+  signed in as the person counts as the person.
+- A follower who loses the right to read the room sees none of its
+  notifications. Deleting the room removes them, and the subscriptions.
 
 ## Authority
 
@@ -134,7 +159,7 @@ summary map again on a change signal. `SocialAdapter.posts(ctx, roomID)`
 checks read access and returns a fixed `Index<Blob, ACell>` of all posts
 keyed by binary ID, with the same values as `read`. It allocates no
 observation. Use paged reads for large histories. Mentions, alert policy,
-agent wakeups and remote delivery are outside these operations.
+starting agents and remote delivery are outside these operations.
 
 ## Agent operations in joined public rooms
 

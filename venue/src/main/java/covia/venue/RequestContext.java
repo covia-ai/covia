@@ -801,6 +801,16 @@ public class RequestContext {
 	}
 
 	/**
+	 * This context with every gate refusing, for a check that must run nothing,
+	 * such as one inside a transaction that may run again: a gated grant
+	 * authorises nothing and a gated rule refuses, as within a gate's own
+	 * evaluation.
+	 */
+	public RequestContext withoutGates() {
+		return new RequestContext(authority, executionScope, rawUcans, op, cancellation, invocationInput, null, true, job, cycle, sessionDelivery, venueSession, carried, origin, caller, scopeSource);
+	}
+
+	/**
 	 * Builds the constrained context used to execute an {@code nb.gate}
 	 * operation. The gate may invoke its own definition and use the caller's
 	 * ordinary ungated grants, but it does not receive an unrestricted scope or

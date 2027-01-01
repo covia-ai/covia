@@ -63,9 +63,10 @@
         },
         "owner": { "type": "string" },
         "created": { "type": "integer" },
-        "count": { "type": "integer" }
+        "count": { "type": "integer" },
+        "source": { "type": "object", "description": "Pass to notify:subscribe to be told of posts in this room." }
       },
-      "required": ["room","name","description","public","owner","created","count"]
+      "required": ["room","name","description","public","owner","created","count","source"]
     }
   }
 }

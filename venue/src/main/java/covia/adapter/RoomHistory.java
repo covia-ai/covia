@@ -92,7 +92,7 @@ record RoomHistory(AString id, Room current, AMap<AString, ACell> local) {
 		}
 	}
 
-	ACell read(RequestContext ctx, AString token, Blob before, int limit) {
+	AMap<AString, ACell> read(RequestContext ctx, AString token, Blob before, int limit) {
 		Position position = token == null ? new Position(current.count()) : Position.parse(ctx, id, token);
 		if (position.from != position.to) throw new InvalidInputException(UNFINISHED);
 		Room fixed = snapshot(position.from);
@@ -127,7 +127,7 @@ record RoomHistory(AString id, Room current, AMap<AString, ACell> local) {
 		return Maps.of(ROOM, id, POSTS, posts, OBSERVATION, token, MORE, more);
 	}
 
-	private ACell gap(AString token) {
+	private AMap<AString, ACell> gap(AString token) {
 		return page(Vectors.empty(), token, false).assoc(GAP, convex.core.data.prim.CVMBool.TRUE);
 	}
 }
