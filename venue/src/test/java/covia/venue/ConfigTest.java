@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,6 +29,40 @@ import covia.exception.ConfigurationException;
  * hardcoded constants in {@code AgentAdapter}.
  */
 public class ConfigTest {
+
+	@Test
+	public void listenerDefaultsFollowTheWholeList() {
+		assertEquals(List.of(), new Config(null).getBindAddresses());
+		assertEquals(List.of("localhost"), new Config(Maps.of(Config.BIND_ADDRESS, "localhost")).getBindAddresses());
+		Config local = new Config(Maps.of(Config.STRICT_CONFIG, true, Config.BIND_ADDRESSES,
+			Vectors.of("127.0.0.1", "0:0:0:0:0:0:0:1")));
+		assertFalse(local.isRateLimitEnabled());
+		assertTrue(local.isAllowPrivateNetwork());
+		assertTrue(local.getHostPolicy().enforced());
+		assertTrue(local.getCorsPolicy().loopback());
+
+		for (var hosts : List.of(Vectors.of("127.0.0.1", "10.0.0.5"), Vectors.of("10.0.0.5", "::1"))) {
+			Config mixed = new Config(Maps.of(Config.BIND_ADDRESSES, hosts));
+			assertEquals(hosts.get(0).toString(), mixed.getBindAddress());
+			assertEquals(List.of(hosts.get(0).toString(), hosts.get(1).toString()), mixed.getBindAddresses());
+			assertTrue(mixed.isRateLimitEnabled());
+			assertFalse(mixed.isAllowPrivateNetwork());
+			assertFalse(mixed.getHostPolicy().enforced());
+			assertTrue(mixed.getCorsPolicy().anyOrigin());
+		}
+	}
+
+	@Test
+	public void listenerListRequiresDistinctExplicitAddresses() {
+		for (ACell bad : new ACell[] {null, Strings.create("127.0.0.1"), Vectors.empty(), Vectors.of(1),
+				Vectors.of(""), Vectors.of("not-an-address"), Vectors.of(":::"),
+				Vectors.of("0.0.0.0"), Vectors.of("127.0.0.1", "::"),
+				Vectors.of("::1", "0:0:0:0:0:0:0:1"), Vectors.of("127.0.0.1", "127.0.0.1")}) {
+			assertThrows(ConfigurationException.class, () -> new Config(Maps.of(Config.BIND_ADDRESSES, bad)));
+		}
+		assertThrows(ConfigurationException.class, () -> new Config(Maps.of(
+			Config.BIND_ADDRESS, "127.0.0.1", Config.BIND_ADDRESSES, Vectors.of("::1"))));
+	}
 
 	@Test
 	public void testReadOnlyRecordingDefaultsOffAndCanBeForced() {

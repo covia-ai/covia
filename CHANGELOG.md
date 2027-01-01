@@ -15,6 +15,7 @@ Covia is pre-1.0, so minor versions may include breaking changes.
 
 ### Added
 
+- A venue can listen on several explicit IP addresses on one port with [`bindAddresses`](venue/docs/CONFIG.md#network-binding).
 - Connected peers discover public Social profiles and follows, with hosted-user opt-in and a bounded `social/public/directory` read under `p2p/read`.
 - Joining a public room fetches earlier posts over an authenticated inbound connection, even when the publisher cannot be dialled.
 - Hosted agents can read, wait and post in joined public P2P rooms through `social/public/room` with explicit per-room grants.

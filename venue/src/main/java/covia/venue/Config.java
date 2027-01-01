@@ -1,7 +1,9 @@
 package covia.venue;
 
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -147,10 +149,12 @@ public class Config {
 	/**
 	 * Key for the HTTP connector's bind address (network interface to listen
 	 * on). Distinct from {@link #HOSTNAME}, which is the venue's advertised
-	 * public host. When unset the connector binds all interfaces (0.0.0.0);
-	 * set to {@code "127.0.0.1"} to restrict to loopback.
+	 * public host. Without this or {@link #BIND_ADDRESSES} the connector
+	 * binds all interfaces. Set to {@code "127.0.0.1"} to restrict to loopback.
 	 */
 	public static final AString BIND_ADDRESS = Strings.intern("bindAddress");
+	/** Exact listener addresses, as an alternative to the single bindAddress. */
+	public static final AString BIND_ADDRESSES = Strings.intern("bindAddresses");
 	/** Reverse proxies whose {@code X-Forwarded-For} names the client: IP literals, CIDR ranges, {@code "loopback"}. */
 	public static final AString TRUSTED_PROXIES = Strings.intern("trustedProxies");
 
@@ -476,11 +480,12 @@ public class Config {
 	// ========== Instance fields ==========
 
 	private final AMap<AString, ACell> config;
+	private final Bindings bindings;
 
 	private static final Set<String> KNOWN_FIELDS = Set.of(
 		"name", "description", "did", "hostname", "rootPage",
 		"defaultLlmOperation", "defaultTransitionOp", "maxToolIterations",
-		"port", "bindAddress", "trustedProxies", "baseUrl", "rateLimit", "acceptQueueSize",
+		"port", "bindAddress", "bindAddresses", "trustedProxies", "baseUrl", "rateLimit", "acceptQueueSize",
 		"httpSelectors", "httpAcceptors", "mcp", "a2a", "adapters",
 		"modules", "dynamicModules", "users", "store", "seed", "keystore", "storage", "etch",
 		"maxContentSize", "auth", "webdav", "file", "corsOrigins", "allowedHosts",
@@ -495,6 +500,7 @@ public class Config {
 	 */
 	public Config(AMap<AString, ACell> config) {
 		this.config = (config == null) ? Maps.empty() : config;
+		bindings = readBindings();
 		validate();
 	}
 
@@ -560,7 +566,6 @@ public class Config {
 		if (config.get(TIMEZONE) != null && TimeZones.parse(config.get(TIMEZONE)) == null) {
 			throw malformed("timezone", TimeZones.problem(config.get(TIMEZONE)));
 		}
-		optionalString(config, BIND_ADDRESS, "bindAddress");
 		optionalString(config, STORE, "store");
 		validateEtch();
 		getSeed();
@@ -1287,8 +1292,7 @@ public class Config {
 	}
 
 	/**
-	 * Get the configured bind address (network interface the HTTP connector
-	 * listens on).
+	 * The first configured listener, also used for this venue's own HTTP calls.
 	 *
 	 * <p>Unlike {@link #getHostname()} this is a socket bind address, not the
 	 * advertised public host. When unset, returns {@code null} and the
@@ -1298,14 +1302,55 @@ public class Config {
 	 * @return bind address string, or {@code null} to bind all interfaces
 	 */
 	public String getBindAddress() {
-		AString bindAddress = RT.ensureString(config.get(BIND_ADDRESS));
-		return (bindAddress != null) ? bindAddress.toString() : null;
+		return bindings.addresses().isEmpty() ? null : bindings.addresses().get(0);
 	}
 
-	/** True when the connector binds only the loopback interface. */
+	/** Configured HTTP listeners in order. Empty means the wildcard bind. */
+	public List<String> getBindAddresses() {
+		return bindings.addresses();
+	}
+
+	/** Whether only explicitly listed listeners may be opened, with no implicit loopback mirror. */
+	public boolean hasExplicitBindList() {
+		return config.containsKey(BIND_ADDRESSES);
+	}
+
+	private record Bindings(List<String> addresses, boolean loopbackOnly) {}
+
+	private Bindings readBindings() {
+		AString single = optionalString(config, BIND_ADDRESS, "bindAddress");
+		if (!hasExplicitBindList()) {
+			if (single == null) return new Bindings(List.of(), false);
+			String b = single.toString();
+			return new Bindings(List.of(b), b.equals("127.0.0.1") || b.equalsIgnoreCase("localhost") || b.equals("::1"));
+		}
+		if (single != null) throw malformed("bindAddresses", "cannot be combined with bindAddress");
+		AVector<?> entries = optionalStringVector(config, BIND_ADDRESSES, "bindAddresses");
+		if (entries == null || entries.count() == 0) throw malformed("bindAddresses", "must be a non-empty array");
+		List<String> hosts = new ArrayList<>();
+		Set<InetAddress> seen = new LinkedHashSet<>();
+		for (long i = 0; i < entries.count(); i++) {
+			String host = entries.get(i).toString();
+			String path = "bindAddresses[" + i + "]";
+			// Literal addresses only: configuration validation must not resolve DNS names.
+			InetAddress address;
+			if (!HostPolicy.isIpLiteral(host.toLowerCase(Locale.ROOT))) throw malformed(path, IP_LITERAL_REQUIRED);
+			try {
+				address = InetAddress.getByName(host);
+			} catch (UnknownHostException e) {
+				throw malformed(path, IP_LITERAL_REQUIRED);
+			}
+			if (address.isAnyLocalAddress()) throw malformed(path, "cannot be a wildcard address");
+			if (!seen.add(address)) throw malformed(path, "duplicates an earlier address");
+			hosts.add(host);
+		}
+		return new Bindings(List.copyOf(hosts), seen.stream().allMatch(InetAddress::isLoopbackAddress));
+	}
+
+	private static final String IP_LITERAL_REQUIRED = "must be an IPv4 or IPv6 literal";
+
 	private boolean isLoopbackBind() {
-		String b = getBindAddress();
-		return b != null && (b.equals("127.0.0.1") || b.equalsIgnoreCase("localhost") || b.equals("::1"));
+		return bindings.loopbackOnly();
 	}
 
 	/**

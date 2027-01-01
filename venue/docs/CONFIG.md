@@ -415,7 +415,40 @@ setup for the whole JVM, whichever venues it hosts:
 - `port`: HTTP listen port (default `8080`; `0` takes any free one). A venue that
   cannot listen on it refuses to start, before it upgrades its store or resumes
   any work.
-- `bindAddress`: network interface the HTTP connector binds to. When omitted, the venue binds **all interfaces** (`0.0.0.0`) — reachable from the LAN. Set to `"127.0.0.1"` to restrict the venue to loopback (recommended when embedding the venue as a local subprocess). This is the socket bind address and is distinct from `hostname`, which is the venue's *advertised* public host used to derive `baseUrl`/DID.
+- `bindAddress` selects one interface. With `127.0.0.1` or `::1`, the
+  venue also tries the other loopback family on the same port if available.
+- `bindAddresses` selects an exact list of interfaces. For example, to
+  serve a local proxy and a private network on the same machine, use the
+  machine's own private address alongside loopback.
+
+```json
+{
+  "strictConfig": true,
+  "port": 8080,
+  "bindAddresses": ["127.0.0.1", "10.0.0.5"]
+}
+```
+
+Use one setting at a time. Omitting both binds **all interfaces**. The list
+must contain at least one distinct IPv4 or IPv6 literal. Wildcards, names
+and duplicate addresses are refused. Include both `127.0.0.1` and `::1` to
+require both. Every listed address must bind on the same port, including
+when `port` is `0`. If any bind fails, startup fails and releases the others.
+
+All listeners serve the same routes, identity and data. The first address is
+used for the venue's own MCP calls. The advertised `hostname` and venue DID
+stay the same. A client reaching a named venue over a private address can
+supply its expected DID separately with
+`VenueHTTP.create(address, expectedDID, auth)`. Use the `id` the venue
+publishes in `/.well-known/did.json`. Protect traffic between hosts with
+an authenticated, encrypted connection.
+
+Defaults apply to the whole venue. If any address is outside loopback, rate
+limiting defaults on, Private Network Access defaults off, and CORS and Host
+checks use the LAN defaults below. Set `corsOrigins` and `allowedHosts`
+explicitly to restrict them. Set `strictConfig: true` when a configuration
+may also reach older versions that would ignore `bindAddresses` and listen
+on every interface.
 
 ## Trusted proxies (`trustedProxies`)
 
@@ -458,7 +491,7 @@ frontend explicitly:
 
 Supported forms:
 
-- Omitted — for a **local venue** (a loopback `bindAddress` and no
+- Omitted — for a **local venue** (only loopback listeners and no
   `trustedProxies`), `["loopback", "https://app.covia.ai",
   "https://preview.covia.ai"]` and the origin of its `baseUrl`, which its own
   pages have; otherwise `"*"`. Any web page the person
@@ -495,8 +528,8 @@ A page from an allowed origin may send `Authorization`, `X-Covia-Ucans`,
 policy, so a hosted https page can reach this venue on a loopback/private
 address (Chrome/Edge/Firefox otherwise fail such a fetch with `TypeError`).
 
-Its **default follows the bind**: a loopback-bound venue (`bindAddress` of
-`127.0.0.1`/`localhost`/`::1`) answers PNA preflights automatically — that is
+Its **default follows the bind**: a venue with only loopback listeners
+answers PNA preflights automatically — that is
 the "hosted demo → the venue you just started locally" first-touch flow, and a
 loopback venue is reachable only from its own machine. A public- or LAN-bound
 venue (including the default all-interfaces bind) keeps it **off**: PNA exists
@@ -530,7 +563,7 @@ opening a WebSocket.
 }
 ```
 
-- Omitted — checked for a local venue (loopback `bindAddress`, no
+- Omitted — checked for a local venue (only loopback listeners, no
   `trustedProxies`), not checked otherwise, since a LAN or public venue's
   names cannot be known in advance.
 - An array of host names (no scheme, port optional and ignored) — checked on
@@ -4263,7 +4296,7 @@ Reads the Tailscale daemon on the venue's host: `tailscale:status`,
 `tailscale:peers` and `tailscale:whois`, each venue-owned and requiring
 `tailscale/read` on `<venue DID>/tailscale`. The venue does not join a
 tailnet itself: install Tailscale on the host and log it in, and the venue's
-port is reachable from the tailnet unless `bindAddress` keeps it on loopback.
+port is reachable from the tailnet unless the venue binds only to loopback.
 The operations fail as unavailable while the daemon is not running. Design,
 answer shapes and platform notes are in
 [adapters/TAILSCALE.md](adapters/TAILSCALE.md).

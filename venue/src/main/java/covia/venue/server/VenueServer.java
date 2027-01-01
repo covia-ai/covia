@@ -833,17 +833,28 @@ public class VenueServer {
 	 */
 	private static void requirePortFree(Config config) {
 		int port = config.getPort();
-		if (port == 0) return;
-		String bindAddress = config.getBindAddress();
+		if (config.hasExplicitBindList()) {
+			// Even an ephemeral port needs each explicitly listed interface to exist.
+			for (String address : config.getBindAddresses()) requirePortFree(address, port);
+		} else if (port != 0) {
+			requirePortFree(config.getBindAddress(), port);
+		}
+	}
+
+	private static void requirePortFree(String bindAddress, int port) {
 		try (ServerSocketChannel probe = ServerSocketChannel.open()) {
 			probe.socket().setReuseAddress(true); // as Jetty's connector does
 			probe.bind((bindAddress != null) ? new InetSocketAddress(bindAddress, port) : new InetSocketAddress(port));
 		} catch (IOException | RuntimeException e) {
 			// Unchecked for an address that does not resolve or is of a kind this machine lacks
-			String address = (bindAddress != null) ? bindAddress + " port " + port : "port " + port;
-			String reason = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
-			throw new JavalinBindException(PORT_UNAVAILABLE.formatted(address, reason), e);
+			throw unavailable(bindAddress, port, e);
 		}
+	}
+
+	private static JavalinBindException unavailable(String host, int port, Exception cause) {
+		String address = (host != null) ? host + " port " + port : "port " + port;
+		String reason = (cause.getMessage() != null) ? cause.getMessage() : cause.getClass().getSimpleName();
+		return new JavalinBindException(PORT_UNAVAILABLE.formatted(address, reason), cause);
 	}
 
 	/** Complete durable/runtime bootstrap before the server becomes reachable. */
@@ -918,7 +929,7 @@ public class VenueServer {
 		// One line an operator can check a deployment's posture from (#537).
 		Config.HostPolicy hosts = config.getHostPolicy();
 		log.info("Posture: bind {}, public access {}, CORS {}, hosts {}, security headers {}, rate limit {}, trusted proxies {}",
-			(config.getBindAddress() != null) ? config.getBindAddress() : "0.0.0.0 (all interfaces)",
+			config.getBindAddresses().isEmpty() ? "0.0.0.0 (all interfaces)" : String.join(", ", config.getBindAddresses()),
 			config.isPublicAccess() ? "on" : "off",
 			describe(config.getCorsPolicy()),
 			hosts.enforced() ? "IP literals, localhost, " + String.join(", ", hosts.names()) : "any",
@@ -1086,20 +1097,40 @@ public class VenueServer {
 		org.eclipse.jetty.server.Server jettyServer=app.jettyServer().server();
 		setupJettyServer(jettyServer,port);
 		app.start();
-		addSecondLoopbackConnector(jettyServer);
+		// Only the legacy single-address setting adds an optional listener.
+		if (!config.hasExplicitBindList()) addSecondLoopbackConnector(jettyServer);
 	}
 
 	protected void setupJettyServer(org.eclipse.jetty.server.Server jettyServer, Integer port) {
 		if (port==null) port=8080;
-		ServerConnector connector = buildConnector(jettyServer);
+		List<String> addresses = config.getBindAddresses();
+		if (addresses.size() <= 1) {
+			addListener(jettyServer, config.getBindAddress(), port);
+			return;
+		}
+
+		// Jetty opens sockets separately from starting the acceptors. Reserve all of
+		// them before serving requests, sharing the first socket's ephemeral port.
+		List<ServerConnector> listeners = new ArrayList<>();
+		for (String address : addresses) {
+			try {
+				ServerConnector listener = addListener(jettyServer, address, port);
+				listeners.add(listener);
+				listener.open();
+				port = listener.getLocalPort();
+			} catch (IOException | RuntimeException failure) {
+				listeners.forEach(ServerConnector::close);
+				throw unavailable(address, port, failure);
+			}
+		}
+	}
+
+	private ServerConnector addListener(org.eclipse.jetty.server.Server server, String host, int port) {
+		ServerConnector connector = buildConnector(server);
+		connector.setHost(host);
 		connector.setPort(port);
-		// Restrict the listening interface when a bind address is configured.
-		// When unset, Jetty binds the wildcard address (0.0.0.0 / all
-		// interfaces) — the historical default.
-		String bindAddress = config.getBindAddress();
-		if (bindAddress != null) connector.setHost(bindAddress);
-		jettyServer.addConnector(connector);
-		log.info("Venue HTTP connector bound to {}:{}", (bindAddress != null) ? bindAddress : "0.0.0.0", port);
+		server.addConnector(connector);
+		return connector;
 	}
 
 	/**
@@ -1146,10 +1177,7 @@ public class VenueServer {
 		String other = bindAddress.contains(":") ? "127.0.0.1" : "::1";
 		try {
 			int actualPort = ((ServerConnector) jettyServer.getConnectors()[0]).getLocalPort();
-			ServerConnector second = buildConnector(jettyServer);
-			second.setPort(actualPort);
-			second.setHost(other);
-			jettyServer.addConnector(second);
+			ServerConnector second = addListener(jettyServer, other, actualPort);
 			second.start();
 			log.info("Loopback bind also listening on {}:{}", other, actualPort);
 		} catch (Exception e) {

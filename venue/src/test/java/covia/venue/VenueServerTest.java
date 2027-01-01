@@ -6,7 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
@@ -46,7 +49,9 @@ import convex.core.data.prim.CVMBool;
 import convex.core.data.prim.CVMLong;
 import convex.core.lang.RT;
 import convex.core.util.JSON;
+import covia.test.IntegrationTest;
 import covia.exception.ConfigurationException;
+import io.javalin.util.JavalinBindException;
 import covia.api.Fields;
 import covia.exception.ResponseException;
 import covia.grid.AContent;
@@ -1191,9 +1196,93 @@ public class VenueServerTest {
 		}
 	}
 
+	@Test @IntegrationTest
+	public void explicitListenersShareOnePortAndReleaseItOnClose() throws Exception {
+		// Two IPv4 addresses exercise the list independently of the legacy IPv6 mirror.
+		String other = loopbackAvailable("127.0.0.2") ? "127.0.0.2" : "::1";
+		org.junit.jupiter.api.Assumptions.assumeTrue(loopbackAvailable(other));
+		VenueServer server = VenueServer.launch(Maps.of(Config.PORT, 0, Config.STORE, "memory",
+			Config.HOSTNAME, "venue.example", Config.USERS, Maps.of(Config.AUTO_CREATE, true),
+			Config.ENABLE_PRIVATE_JOBS, true, Config.BIND_ADDRESSES, Vectors.of("127.0.0.1", other)));
+		int port = server.port();
+		try {
+			assertTrue(port > 0);
+			// Both addresses serve the same named venue. A client given that DID
+			// can sign for it over either address and see the same workspace.
+			VenueAuth auth = VenueAuth.keyPair(AKeyPair.generate(), 30);
+			String did = "did:web:venue.example";
+			VenueHTTP first = VenueHTTP.create(new URI("http", null, "127.0.0.1", port, "/", null, null), did, auth);
+			VenueHTTP second = VenueHTTP.create(new URI("http", null, other, port, "/", null, null), did, auth);
+			String path = "w/listener-test";
+			first.run("v/ops/covia/write", Maps.of(Fields.PATH, path, Fields.VALUE, "shared")).get(5, TimeUnit.SECONDS);
+			ACell read = second.runPrivate("v/ops/covia/read", Maps.of(Fields.PATH, path)).get(5, TimeUnit.SECONDS);
+			assertEquals(Strings.create("shared"), RT.getIn(read, Fields.VALUE));
+		} finally {
+			server.close();
+		}
+		try (ServerSocket first = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"));
+				ServerSocket second = new ServerSocket(port, 1, InetAddress.getByName(other))) {
+			assertTrue(first.isBound() && second.isBound());
+		}
+	}
+
+	@Test @IntegrationTest
+	public void aSingleExplicitAddressLeavesTheOtherLoopbackFamilyFree() throws Exception {
+		org.junit.jupiter.api.Assumptions.assumeTrue(ipv6LoopbackAvailable());
+		VenueServer server = VenueServer.launch(Maps.of(Config.PORT, 0, Config.STORE, "memory",
+			Config.BIND_ADDRESSES, Vectors.of("127.0.0.1")));
+		try (ServerSocket other = new ServerSocket(server.port(), 1, InetAddress.getByName("::1"))) {
+			assertTrue(other.isBound());
+		} finally {
+			server.close();
+		}
+	}
+
+	@Test @IntegrationTest
+	public void aPortTakenDuringBootstrapReleasesTheOtherListener() throws Exception {
+		org.junit.jupiter.api.Assumptions.assumeTrue(ipv6LoopbackAvailable());
+		try (ServerSocket second = new ServerSocket()) {
+			int port;
+			try (ServerSocket free = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+				port = free.getLocalPort();
+			}
+			var failure = assertThrows(JavalinBindException.class, () -> VenueServer.launch(
+				Maps.of(Config.PORT, port, Config.STORE, "memory", Config.BIND_ADDRESSES, Vectors.of("127.0.0.1", "::1")),
+				List.of(), engine -> {
+					try {
+						second.bind(new java.net.InetSocketAddress("::1", port));
+					} catch (java.io.IOException e) {
+						throw new java.io.UncheckedIOException(e);
+					}
+					return CompletableFuture.completedFuture(null);
+				}));
+			assertTrue(second.isBound());
+			assertTrue(failure.getMessage().contains("::1"));
+			try (ServerSocket first = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {
+				assertTrue(first.isBound());
+			}
+		}
+	}
+
+	@Test @IntegrationTest
+	public void anExplicitListRequiresEveryListenerBeforeBootstrap() throws Exception {
+		org.junit.jupiter.api.Assumptions.assumeTrue(ipv6LoopbackAvailable());
+		try (ServerSocket taken = new ServerSocket(0, 1, InetAddress.getByName("::1"))) {
+			int port = taken.getLocalPort();
+			var failure = assertThrows(JavalinBindException.class, () -> VenueServer.launch(
+				Maps.of(Config.PORT, port, Config.STORE, "memory",
+					Config.BIND_ADDRESSES, Vectors.of("127.0.0.1", "::1")),
+				List.of(), engine -> fail("the second listener is already taken")));
+			assertTrue(failure.getMessage().contains("::1"));
+		}
+	}
+
 	private static boolean ipv6LoopbackAvailable() {
-		try (java.net.ServerSocket s = new java.net.ServerSocket(
-				0, 1, java.net.InetAddress.getByName("::1"))) {
+		return loopbackAvailable("::1");
+	}
+
+	private static boolean loopbackAvailable(String host) {
+		try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName(host))) {
 			return true;
 		} catch (Exception e) {
 			return false;
