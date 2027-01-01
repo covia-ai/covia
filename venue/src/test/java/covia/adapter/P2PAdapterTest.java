@@ -250,12 +250,14 @@ public class P2PAdapterTest {
 			adapter.node().getApplication().sync();
 			host.sync();
 			assertNotNull(host.store().refForHash(secret.getHash()));
-			ACell published = group.getAnnouncedCursor().get();
+			// Host sync submits the snapshot. The serving store can still be
+			// announcing the earlier snapshot from before identity publication.
+			var self = engine.getAccountKey();
+			ACell published = group.whenAnnounced(root -> RT.getIn(root, P2PLattice.KEY_ID, self) != null)
+				.get(WAIT_MS, TimeUnit.MILLISECONDS);
 			assertNull(RT.getIn(published, LocalLattice.KEY_LOCAL));
 			assertNull(serving.refForHash(secret.getHash()));
-			assertNotNull(RT.getIn(published, P2PLattice.KEY_ID, engine.getAccountKey()),
-				"joining publishes the venue's signed identity");
-			var publicHash = RT.getIn(published, P2PLattice.KEY_ID, engine.getAccountKey()).getHash();
+			var publicHash = RT.getIn(published, P2PLattice.KEY_ID, self).getHash();
 			assertNotNull(serving.refForHash(publicHash));
 			BlockingQueue<P2PAdapter.PeerEvent> events = new LinkedBlockingQueue<>();
 			adapter.subscribe(events::add);
