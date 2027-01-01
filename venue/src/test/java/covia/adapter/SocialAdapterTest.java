@@ -310,10 +310,12 @@ class SocialAdapterTest {
 			var from = i % 2 == 0 ? one : two;
 			assertEquals(Vectors.of(say(from, "turn " + i)), wakes(from == one ? two : one));
 		}
+		var open = engine.jobs().invokeInternal("v/ops/notify/wait", Maps.of(TARGET, TOKEN), two).orTimeout(5, TimeUnit.SECONDS);
 		ACell quiet = say(one, "still here");
 		assertEquals(Vectors.empty(), keys(notify(two, "wait", TARGET, TOKEN, TIMEOUT, 0)));
 		assertEquals(Vectors.of(quiet), told(two, TOKEN), "it is listed as ever");
 		ACell person = say(owner, "go on");
+		assertEquals(Vectors.of(quiet, person), keys(open.join()), "a wait already open holds through it too");
 		assertEquals(Vectors.of(quiet, person), wakes(two));
 		assertEquals(Vectors.of(say(one, "thanks")), wakes(two));
 	}
